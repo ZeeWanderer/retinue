@@ -1,46 +1,36 @@
 # Blend2D Integration Issues
 
-Reviewed 2026-10-23 against Blend2D **0.21.3**, commit
-`58ca9460b4138af6e793184682e9324e0a8053b2`, on Linux x86-64.
-These are findings about the pinned version, not a claim about the latest
-upstream code or existing issue reports.
+Applies to the [pinned Blend2D development revision](https://github.com/blend2d/blend2d/tree/dae2d66b03e1561cbb4e3feff009b43517a6521f).
 
-## Queued Mask Lifetime: Bug
+## Integer Translation and Conic Stroke Coverage
 
-**Symptom:** asynchronous A8 mask draws retain their source allocation after the
-context finishes. Repeated glyph rendering can leak memory despite cache eviction.
+Stroking a rounded rectangle at its final coordinates can produce a different
+edge pixel than translating the context by an integer and stroking the same
+rectangle. This also occurs with Blend2D alone, without Retinue's renderer.
 
-**Reproduce:** create a PRGB32 target and a context with two rendering threads;
-wrap an A8 allocation with `BLImage::create_from_data` and a counted destroy callback.
-Submit a solid-colour `fill_mask`, reset the caller's mask image, then end/destroy
-the context. The callback should run exactly once; the unpatched path retains it.
-The allocation must remain valid until the callback runs.
-
-**Cause:** `fill_clipped_box_masked_a<kAsync>` increments the image reference count
-but omits both the retained-mask flag and the cleanup-queue mark. The release loop
-requires those markers. See the pinned [enqueue code][mask-enqueue] and
-[batch cleanup][mask-cleanup].
-
-**Current fix:** insert these lines before retaining the mask:
+On a transparent 220 x 180 PRGB32 image, use these calls in two fresh contexts:
 
 ```cpp
-command->add_flags(RenderCommandFlags::kRetainsMaskImageData);
-ctx_impl->worker_mgr().command_appender().mark_fetch_data();
+ctx.clip_to_rect(BLRectI{5, 6, 190, 160});
+ctx.set_stroke_width(1);
+if (translated) ctx.translate(-9, -7);
+ctx.stroke_round_rect(BLRoundRect{translated ? 20.5 : 11.5,
+                                 translated ? 92.5 : 85.5,
+                                 109, 35, 7.5, 7.5},
+                      BLRgba32(40, 230, 90, 153));
+ctx.flush(BL_CONTEXT_FLUSH_SYNC);
 ```
 
-Our [CMake workaround](../../crates/retinue-render/native/blend2d-mask-retention.cmake)
-compiles a corrected source copy, leaving the vendor checkout untouched. It stops
-the build if the expected code changes. The regression test
-`queued_images_and_masks_live_until_completion_or_drop` in
-[blend2d.rs](../../crates/retinue-render/src/painter/blend2d.rs) covers explicit finish,
-context drop and 1/2/4 threads. `make test-gui` runs it against the **patched** build;
-an upstream reproduction must use stock Blend2D without our CMake replacement.
-
-**Upstream:** suitable for a bug report with the lifetime reproducer and patch.
+At pixel (119, 92), the premultiplied green byte is 8 with final coordinates
+and 9 with the translated context. Neither draw reports an error. This is a
+coverage-rounding difference, not missing geometry. Retinue's equivalence test
+keeps the scene without the inset shadow byte-exact and checks the shadow
+separately.
 
 ## Fractional Mask Positioning: Missing Support
 
-**Symptom:** cached glyph rendering fails during fractional scroll/translation.
+**Symptom:** a mask cannot be drawn at a fractional pixel offset. This
+restriction applies to mask draws, not to Retinue's native glyph runs.
 With a valid, visible A8 mask and target, this illustrates the failing case:
 
 ```cpp
@@ -50,8 +40,7 @@ BLResult result = ctx.fill_mask(BLPointI(0, 0), mask, BLRgba32(0xFFFFFFFF));
 ```
 
 The [mask dispatch][mask-transform] implements the pixel-aligned path; fractional
-placement and more general transforms reach explicit TODOs. This is separate from
-the reference leak and is not restricted to multithreaded rendering.
+placement and more general transforms reach explicit TODOs.
 
 **Current workaround:** keep animation state fractional but snap displayed scroll
 origins to physical pixels. Paint, hit testing and accessibility share that origin.
@@ -69,7 +58,7 @@ prefer a compatible monochrome outline for a missing glyph, or the primary
 face's missing-glyph box. Do not discard the rest of the line or add a second
 rasterizer. This is an integration limitation, not a reported upstream bug.
 
-Bypassing the validator on the pinned revision, a positioned U+1F600 glyph
+In the 0.21.3 control, bypassing the validator, a positioned U+1F600 glyph
 from Noto COLRv1 opened, submitted and finished successfully but left a
 transparent target unchanged. The same native bridge and target painted the
 monochrome Symbola outline. The check is conservative at face granularity;
@@ -80,6 +69,4 @@ text/emoji run with a real color font: check color pixels, face/index selection,
 editor advances and queued draw lifetime. Relax only the tested format in the
 validator. Successfully opening a color font does not establish color rendering.
 
-[mask-enqueue]: https://github.com/blend2d/blend2d/blob/58ca9460b4138af6e793184682e9324e0a8053b2/blend2d/raster/rastercontext.cpp#L3140-L3174
-[mask-cleanup]: https://github.com/blend2d/blend2d/blob/58ca9460b4138af6e793184682e9324e0a8053b2/blend2d/raster/rastercontext.cpp#L998-L1020
-[mask-transform]: https://github.com/blend2d/blend2d/blob/58ca9460b4138af6e793184682e9324e0a8053b2/blend2d/raster/rastercontext.cpp#L3593-L3660
+[mask-transform]: https://github.com/blend2d/blend2d/blob/dae2d66b03e1561cbb4e3feff009b43517a6521f/blend2d/raster/raster_context.cpp#L3694-L3709

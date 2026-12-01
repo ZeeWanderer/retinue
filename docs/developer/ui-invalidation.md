@@ -150,7 +150,7 @@ Blend2D chooses horizontal bands from target dimensions and worker count, not
 from our damage rectangles. Its workers process interleaved bands and skip
 irrelevant commands. Geometry jobs use a separate shared job index. These are
 not reasons to repaint entire horizontal bands or merge separated dirty areas.
-Verify the pinned `rastercontext.cpp` and `workerproc.cpp` when upgrading; see
+Verify the pinned `raster_context.cpp` and `worker_proc.cpp` when upgrading; see
 [Blend2D multithreading](https://blend2d.com/doc/multithreaded-rendering.html).
 
 Chrome still recorded during paint must invalidate both old and new layout

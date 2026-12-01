@@ -97,7 +97,7 @@ fn fixture(kind: &str, side: u32) -> PaintFrame {
 fn native_cost_benchmark() {
     let path = std::env::var("COST_REPORT").expect("COST_REPORT");
     let mut output = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
-    writeln!(output, "kind,side,threads,mode,sample,total_ns,submit_ns,finish_ns,estimated,items,area,solid,blended,sampled,commands,edges,glyphs,copy_estimated").unwrap();
+    writeln!(output, "kind,side,threads,mode,sample,total_ns,submit_ns,finish_ns,estimated,items,area,solid,blended,sampled,commands,edges,glyphs,copy_estimated,native_glyphs").unwrap();
     for kind in [
         "fill",
         "rounded",
@@ -165,8 +165,8 @@ fn native_cost_benchmark() {
                         p.finish().unwrap();
                         let done = Instant::now();
                         if sample >= 16 {
-                            writeln!(output, "{kind},{side},{threads},{mode},{sample},{},{},{},{estimate},{},{},{},{},{},{},{},{},{copy_estimate}",
-                                (done-start).as_nanos(), (submitted-start).as_nanos(), (done-submitted).as_nanos(), frame.instances().len(), region.area(), work.solid, work.blended, work.sampled, work.commands, work.edges, work.glyphs).unwrap();
+                            writeln!(output, "{kind},{side},{threads},{mode},{sample},{},{},{},{estimate},{},{},{},{},{},{},{},{},{copy_estimate},{}",
+                                (done-start).as_nanos(), (submitted-start).as_nanos(), (done-submitted).as_nanos(), frame.instances().len(), region.area(), work.solid, work.blended, work.sampled, work.commands, work.edges, work.glyphs, work.native_glyphs).unwrap();
                         }
                     }
                 }

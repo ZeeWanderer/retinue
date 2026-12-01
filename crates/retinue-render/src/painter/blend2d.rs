@@ -1086,6 +1086,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn queued_rounded_outline_after_line_finishes_and_paints() {
+        for threads in [1, 2, 4] {
+            let mut pixels = vec![0; 220 * 180 * 4];
+            let mut ctx =
+                Context::new(&mut pixels, 220, 180, NonZeroU32::new(threads).unwrap()).unwrap();
+            ctx.stroke_line((0.25, 8.5), (175.5, 11.75), 1.0, 0xffffffff);
+            ctx.stroke_round_rect(
+                Rect {
+                    x: 2,
+                    y: 3,
+                    width: 162,
+                    height: 132,
+                },
+                8,
+                2,
+                0xff00ff00,
+            );
+            ctx.finish().unwrap();
+            let pixel = |x, y| &pixels[(y * 220 + x) * 4..(y * 220 + x) * 4 + 4];
+            assert_eq!(pixel(80usize, 3usize), &[0, 255, 0, 255]);
+            assert_eq!(pixel(2, 3), &[0; 4]); // Rounded corner, not a square outline.
+            assert_eq!(pixel(80, 70), &[0; 4]);
+        }
+    }
+
+    #[test]
     fn queued_polygon_consumes_points_before_the_input_is_reused() {
         for threads in [1, 2, 4] {
             let mut pixels = vec![0; 32 * 32 * 4];

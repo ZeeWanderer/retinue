@@ -87,11 +87,10 @@ Prefer direct geometry or reusable native objects over raster snapshots unless
 the actual workload benefits. Measure submission **and completion**, all-thread
 CPU, memory and small dirty regions, not just full-buffer wall time.
 
-Blend2D v0.21.2-0.21.3 miss queued mask cleanup markers. The native build compiles a
-corrected copy of `rastercontext.cpp`; it does not modify the vendor checkout.
-`native/blend2d-mask-retention.cmake` contains the two-line correction and rejects
-a changed patch site. Review/remove it on dependency updates. Lifetime tests cover
-images, masks, early drop, errors and cache eviction.
+The bridge submits circles and rounded rectangles as native geometry. Blend2D
+represents their arcs as rational quadratic (conic) segments. Text is submitted
+as positioned glyph runs; the bridge does not reshape strings. See the
+[integration limits](blend2d-issues.md) for masks and fonts.
 
 ## Runtime Cache
 
@@ -414,7 +413,7 @@ Both harnesses exclude recording code from normal companion builds.
 - [Blend2D image preparation](https://blend2d.com/doc/classBLImage.html)
 - [Linux process CPU clocks](https://man7.org/linux/man-pages/man2/clock_gettime.2.html)
 - [Linux process CPU utilization and normalization](https://man7.org/linux/man-pages/man1/pidstat.1.html)
-- [Pinned band/command execution](https://github.com/blend2d/blend2d/blob/58ca9460b4138af6e793184682e9324e0a8053b2/blend2d/raster/workerproc.cpp)
+- [Pinned band/command execution](https://github.com/blend2d/blend2d/blob/dae2d66b03e1561cbb4e3feff009b43517a6521f/blend2d/raster/worker_proc.cpp)
 - [Wayland surface damage, frame callbacks and buffer lifetime](https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_surface)
 - [Calloop event waits and deadline timeouts](https://docs.rs/calloop/0.14.4/calloop/struct.EventLoop.html)
 - [Calloop coalescing cross-thread wakeups](https://docs.rs/calloop/0.14.4/calloop/ping/index.html)

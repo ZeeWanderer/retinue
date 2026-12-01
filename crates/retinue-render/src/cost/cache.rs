@@ -17,7 +17,7 @@ struct Coefficients {
 }
 
 // Cold caller-only producers versus warm consumers. Relative scores, not timings.
-// Calibration and limits: tools/benchmarks/history/2026-11-10-text.md.
+// Calibration and limits: tools/benchmarks/README.md, Native Updates And Coefficients.
 const NATIVE: Coefficients = Coefficients {
     solid_pixel: 0.5,
     blended_pixel: 1.0,

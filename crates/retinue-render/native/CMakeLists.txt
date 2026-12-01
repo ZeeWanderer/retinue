@@ -31,10 +31,9 @@ if(RETINUE_CPU_BASELINE)
 endif()
 
 add_subdirectory("${BLEND2D_DIR}" blend2d)
-include(blend2d-mask-retention.cmake)
 
-add_library(retinue_blend2d_bridge STATIC blend2d_bridge.c)
-target_compile_features(retinue_blend2d_bridge PRIVATE c_std_11)
+add_library(retinue_blend2d_bridge STATIC blend2d_bridge.cpp)
+target_compile_features(retinue_blend2d_bridge PRIVATE cxx_std_20)
 target_compile_definitions(retinue_blend2d_bridge PRIVATE BL_STATIC)
 target_include_directories(
   retinue_blend2d_bridge
