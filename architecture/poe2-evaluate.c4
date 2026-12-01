@@ -1,0 +1,69 @@
+model {
+  extend poe {
+    observer = component 'Session observation and publication' { metadata { source 'apps/poe2companion/src/runtime.rs' transport 'apps/poe2companion/src/transport.rs' } }
+    jobs = component 'Evaluate request worker' {
+      description 'Moves clipboard acquisition and daemon requests off the overlay event loop. Replies wake the host; the host checks item generation before changing visible state.'
+      metadata { source 'apps/poe2companion/src/domain/trade.rs' consumer 'apps/poe2companion/src/presentation/overlay_host.rs' }
+    }
+  }
+  poeProviders = boundary 'External PoE2 data providers' {
+    metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade_http.erl' }
+    trade = boundary 'Official trade API'
+    repo = boundary 'RePoE catalog'
+    estimate = boundary 'PoE Overlay prediction service'
+    images = boundary 'PoE image CDN'
+  }
+  poe.observer -> adapters.poeAdapter 'Polls session observations'
+  poe.observer -> client.wire 'Publishes changes to the daemon'
+  extend daemon.poe2 {
+    handler = boundary 'PoE2 connection handler' {
+      description 'Runs on the native connection, not as a sixth game service. Correlates asynchronous replies with request IDs.'
+      metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_handler.erl' }
+    }
+    session = service 'Observed session' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_service.erl' } }
+    trade = service 'Evaluate and trade requests' {
+      description 'Admits one active trade worker. Matching callers can share work; a different concurrent request can get a busy response. Cache-only restore bypasses worker admission.'
+      metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade.erl' tests 'apps/retinue_daemon/test/retinue_poe2_trade_eunit.erl' }
+    }
+    catalog = service 'Trade catalog' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_catalog.erl' } }
+    prediction = service 'Price estimates' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_prediction.erl' } }
+    assets = service 'Currency artwork' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_assets.erl' } }
+  }
+  poe.evaluate -> poe.jobs 'Submits work for the current item'
+  poe.jobs -> client.wire 'Requests item evaluation, search or restore'
+  daemon.socket -> daemon.poe2.handler 'Selects game handler'
+  daemon.poe2.handler -> daemon.poe2.session 'Publishes or subscribes to session state'
+  daemon.poe2.handler -> daemon.poe2.trade 'Submits correlated Evaluate requests'
+  daemon.poe2.handler -> daemon.poe2.assets 'Resolves currency images independently of trade'
+  daemon.poe2.trade -> daemon.poe2.catalog 'Enriches item data; uses cached metadata on restore'
+  daemon.poe2.trade -> daemon.poe2.prediction 'Delegates eligible normalized items without holding the trade worker'
+  daemon.poe2.trade -> poeProviders.trade 'Search, listings and metadata subject to rate budgets'
+  daemon.poe2.catalog -> poeProviders.repo 'Populates catalog on demand'
+  daemon.poe2.prediction -> poeProviders.estimate 'Requests an estimate for eligible items'
+  daemon.poe2.assets -> poeProviders.trade 'Resolves currency identifiers from static trade data'
+  daemon.poe2.assets -> poeProviders.images 'Fetches allowed currency artwork'
+}
+
+views {
+  view poeEvaluateOwners of poe {
+    title 'Who owns Evaluate data and work?'
+    include poe.evaluate, poe.jobs, client.wire, daemon.socket, daemon.poe2.*
+  }
+  view poeDataSources of daemon.poe2 {
+    title 'Which upstream services does PoE2 depend on?'
+    include daemon.poe2.trade, daemon.poe2.catalog, daemon.poe2.prediction, daemon.poe2.assets, poeProviders.*
+  }
+  dynamic view poeEvaluateRestore {
+    title 'Restore a cached Evaluate search while trade work is in flight'
+    poe.evaluate -> poe.jobs 'Request restore for this item generation'
+    poe.jobs -> client.wire 'Send the restore request'
+    client.wire -> daemon.socket 'Submit over the local connection'
+    daemon.socket -> daemon.poe2.handler 'Dispatch trade_restore'
+    daemon.poe2.handler -> daemon.poe2.trade 'Route the request even if a search worker is busy'
+    daemon.poe2.trade -> daemon.poe2.catalog 'Use cached enrichment if needed; never refresh upstream on this path'
+    daemon.poe2.trade -> daemon.poe2.handler 'Return cached result or cache miss'
+    daemon.poe2.handler -> client.wire 'Reply on the connection with the request ID'
+    client.wire -> poe.jobs 'Deliver the correlated reply'
+    poe.jobs -> poe.evaluate 'Wake the host; apply only to the current item'
+  }
+}

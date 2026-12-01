@@ -1,0 +1,63 @@
+model {
+  extend wf {
+    kiosk = component 'Ducat tooltip and quote state' { metadata { source 'apps/wfcompanion/src/ducats.rs' } }
+    inventory = component 'Inventory collector' { metadata { source 'apps/wfcompanion/src/inventory.rs' } }
+    outbox = component 'Daemon requests and publication' { metadata { source 'apps/wfcompanion/src/daemon.rs' replay 'apps/wfcompanion/src/daemon/replay.rs' } }
+  }
+  extend daemon.warframe {
+    rpc = component 'Warframe Erlang request router' { metadata { source 'apps/retinue_daemon/src/games/warframe/wf_rpc.erl' } }
+    handler = boundary 'Warframe native connection handler' { metadata { source 'apps/retinue_daemon/src/games/warframe/wf_local_handler.erl' } }
+    world = service 'World state and subscriptions' { metadata { source 'apps/retinue_daemon/src/games/warframe/worldstate/wf_worldstate_service.erl' } }
+    notify = service 'Notifications' { metadata { source 'apps/retinue_daemon/src/games/warframe/worldstate/wf_notification_service.erl' } }
+    player = service 'Player snapshots and subscriptions' { metadata { source 'apps/retinue_daemon/src/games/warframe/player/wf_player_service.erl' } }
+    projections = component 'Player view projections' { metadata { source 'apps/retinue_daemon/src/games/warframe/player/wf_player_views.erl' } }
+    metadataService = service 'Game metadata' { metadata { source 'apps/retinue_daemon/src/games/warframe/catalog/wf_game_metadata_service.erl' } }
+    issues = service 'Warframe resolution issues' { metadata { source 'apps/retinue_daemon/src/games/warframe/catalog/wf_resolution_issues.erl' } }
+    query = service 'Dataset queries' { metadata { source 'apps/retinue_daemon/src/games/warframe/query/wf_query_service.erl' } }
+    forma = service 'Forma planning' { metadata { source 'apps/retinue_daemon/src/games/warframe/forma/wf_forma_service.erl' } }
+    builds = service 'Build groups, imports and statistics' { metadata { source 'apps/retinue_daemon/src/games/warframe/build/wf_build_service.erl' } }
+    market = service 'Market queries' { metadata { source 'apps/retinue_daemon/src/games/warframe/market/wf_market_service.erl' } }
+    account = service 'Market account' { metadata { source 'apps/retinue_daemon/src/games/warframe/market/wf_market_account_service.erl' } }
+    presence = service 'Market presence' { metadata { source 'apps/retinue_daemon/src/games/warframe/market/wf_market_presence_service.erl' } }
+    limiter = service 'Market request budget' { metadata { source 'apps/retinue_daemon/src/games/warframe/market/wf_market_limiter.erl' } }
+    assets = service 'Asset resolution and delivery' { metadata { source 'apps/retinue_daemon/src/games/warframe/market/wf_asset_service.erl' } }
+  }
+  daemon.dispatch -> daemon.warframe.rpc 'Dispatches Warframe Erlang requests'
+  wf.kiosk -> adapters.warframeAdapter 'Reads current tooltip identity'
+  wf.kiosk -> wf.outbox 'Requests ducat inventory and quotes independently'
+  wf.inventory -> wf.outbox 'Publishes observed inventory'
+  wf.outbox -> daemon.socket 'Owns a reconnecting Unix socket and framed reader'
+  wf.outbox -> contracts 'Uses the shared wire schema with Warframe-specific framing and replay'
+  daemon.socket -> daemon.health 'Validates and records reported adapter outcomes'
+  daemon.socket -> daemon.warframe.handler 'Routes native messages for a Warframe connection'
+  daemon.warframe.rpc -> daemon.warframe.world 'Queries and subscriptions'
+  daemon.warframe.rpc -> daemon.warframe.notify 'Reads and updates notification settings'
+  daemon.warframe.rpc -> daemon.warframe.query 'Executes dataset queries'
+  daemon.warframe.rpc -> daemon.warframe.forma 'Submits Forma requests'
+  daemon.warframe.rpc -> daemon.warframe.builds 'Submits build-stat requests'
+  daemon.warframe.rpc -> daemon.warframe.player 'Reads or clears player snapshot'
+  daemon.warframe.rpc -> daemon.warframe.market 'Submits market requests'
+  daemon.warframe.rpc -> daemon.warframe.issues 'Refreshes and lists resolution issues'
+  daemon.warframe.handler -> daemon.warframe.player 'Publishes and reads session data'
+  daemon.warframe.handler -> daemon.warframe.projections 'Requests derived page data'
+  daemon.warframe.projections -> daemon.warframe.player 'Reads the player snapshot for a projection'
+  daemon.warframe.projections -> daemon.warframe.sources 'Validates sources needed for projections'
+  daemon.warframe.handler -> daemon.warframe.builds 'Submits build jobs'
+  daemon.warframe.handler -> daemon.warframe.world 'Reads world state and subscribes to updates'
+  daemon.warframe.handler -> daemon.warframe.notify 'Reads and updates notifications'
+  daemon.warframe.handler -> daemon.warframe.metadataService 'Publishes and reads game metadata'
+  daemon.warframe.handler -> daemon.warframe.issues 'Reconciles reported problems'
+  daemon.warframe.handler -> daemon.warframe.market 'Resolves prices and searches'
+  daemon.warframe.handler -> daemon.warframe.assets 'Resolves images'
+  daemon.warframe.handler -> daemon.warframe.account 'Requests market account operations'
+  daemon.warframe.handler -> daemon.warframe.presence 'Requests market presence and updates'
+  daemon.warframe.notify -> daemon.warframe.world 'Subscribes to changes'
+  daemon.warframe.market -> daemon.warframe.limiter 'Shares upstream rate limit through the market API'
+  daemon.warframe.account -> daemon.warframe.limiter 'Shares upstream rate limit through the account API'
+}
+views {
+  view warframeServices of daemon.warframe {
+    title 'Warframe request and data owners'
+    include daemon.warframe.*
+  }
+}

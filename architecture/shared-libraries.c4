@@ -1,0 +1,39 @@
+model {
+  extend cli {
+    mcp = boundary 'MCP server' { metadata { source 'apps/retinue_cli/src/mcp/retinue_mcp_server.erl' adapter 'apps/retinue_cli/src/mcp/retinue_mcp.erl' } }
+  }
+  extend adapters {
+    native = library 'Shared process observation' { metadata { source 'crates/retinue-native' } }
+    warframeAdapter = library 'Warframe adapter' { metadata { source 'crates/retinue-warframe' } }
+    poeAdapter = library 'PoE2 adapter' { metadata { source 'crates/retinue-poe2' } }
+  }
+  extend ui {
+    authoring = component 'View authoring and lowering' { metadata { source 'crates/retinue-ui/src/authoring/compiler.rs' macros 'crates/retinue-ui-macros/src/lib.rs' } }
+  }
+  backends = library 'Text and raster backends' {
+    shaping = library 'Parley text shaping and layout' { metadata { source 'crates/retinue-ui/src/drawing/text/paragraph.rs' } }
+    native = library 'Blend2D rasterizer' { metadata { source 'crates/retinue-render/vendor/blend2d' integration 'crates/retinue-render/build.rs' } }
+    jit = library 'AsmJit' { metadata { source 'crates/retinue-render/vendor/asmjit' } }
+  }
+  cli.mcp -> daemon.rpc 'Daemon-backed tools use the Erlang client'
+  inspect -> client.wire 'Queries the daemon for supported inspection commands'
+  wf -> adapters.warframeAdapter 'Uses Warframe observations'
+  inspect -> adapters.warframeAdapter 'Inspects Warframe'
+  inspect -> adapters.poeAdapter 'Inspects PoE2'
+  adapters.warframeAdapter -> adapters.native 'Uses shared readers'
+  adapters.poeAdapter -> adapters.native 'Uses shared readers'
+  ui.authoring -> ui.graph 'Instantiates compiled layout descriptions'
+  ui.text -> backends.shaping 'Resolves text layout before recording runs'
+  render.painter -> backends.native 'Submits native drawing and finishes the target'
+  backends.native -> backends.jit 'Builds raster pipelines on supported targets'
+}
+views {
+  view nativeObservation of adapters {
+    title 'Which clients share native observation code?'
+    include wf, poe.observer, inspect, adapters.*
+  }
+  view viewToPixels of ui {
+    title 'From view declarations to raster execution'
+    include ui.authoring, ui.graph, ui.scene, taffy, ui.text, render.frame, render.repair, render.packet, render.painter, backends.*
+  }
+}

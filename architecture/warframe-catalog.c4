@@ -1,0 +1,23 @@
+model {
+  extend daemon.warframe {
+    exports = service 'Searchable export rows' {
+      description 'Loads catalog generations on demand and groups matching requests. After the last worker finishes, an idle timer can evict the in-memory rows; it does not remove the source files.'
+      metadata { source 'apps/retinue_daemon/src/games/warframe/catalog/wf_exports_store.erl' tests 'apps/retinue_daemon/test/wf_exports_store_eunit.erl' }
+    }
+    sources = service 'Source validation and refresh' {
+      description 'Serializes source jobs. A managed query can trigger refresh without a connected game; recurring background refresh depends on active Warframe source clients.'
+      metadata { source 'apps/retinue_daemon/src/games/warframe/catalog/wf_source_manager.erl' tests 'apps/retinue_daemon/test/wf_source_manager_eunit.erl' }
+    }
+  }
+  daemon.warframe.rpc -> daemon.warframe.exports 'Queues export queries'
+  daemon.warframe.rpc -> daemon.warframe.sources 'Explicit source refresh'
+  daemon.warframe.exports -> daemon.warframe.sources 'Validates required files for a query'
+  daemon.socket -> daemon.warframe.sources 'Reports active Warframe clients; replays interest after service restart'
+}
+
+views {
+  view warframeCatalogDemand {
+    title 'What keeps Warframe catalog data current and resident?'
+    include cli, daemon.rpc, daemon.dispatch, daemon.socket, daemon.warframe.rpc, daemon.warframe.exports, daemon.warframe.sources
+  }
+}

@@ -9,7 +9,7 @@ specification {
 model {
   cli = application 'Retinue CLI' {
     description 'One command tree with game-specific entry aliases. Formats user output; does not own game catalogs.'
-    metadata { source 'apps/retinue_cli/src' guide 'docs/developer/daemon.md' }
+    metadata { source 'apps/retinue_cli/src' guide 'docs/developer/cli.md' }
   }
   desktop = application 'Warframe desktop GUI' {
     metadata { source 'apps/wfgui/src' guide 'docs/gui.md' }
@@ -36,7 +36,7 @@ model {
     media = component 'Relic scene image loader' { metadata { source 'apps/wfcompanion/src/domain/media.rs' } }
   }
   poe = application 'Path of Exile 2 companion' {
-    metadata { source 'apps/poe2companion' }
+    metadata { source 'apps/poe2companion' guide 'docs/poe2.md' }
     evaluate = component 'Evaluate panel' { metadata { source 'apps/poe2companion/src/presentation/evaluate/panel.rs' host 'apps/poe2companion/src/presentation/overlay_host.rs' } }
     chrome = component 'Local panel artwork' { metadata { source 'apps/poe2companion/src/presentation/evaluate/artwork.rs' } }
     currencies = component 'Market currency images' { metadata { source 'apps/poe2companion/src/domain/currency.rs' } }
@@ -80,7 +80,6 @@ model {
   }
   cli -> daemon.rpc 'Requests and responses as Erlang terms'
   desktop -> client.wire 'Requests page data and receives updates'
-  wf -> client.wire 'Reports observations and requests Warframe data'
   poe -> client.wire 'Reports observations and requests trade data'
   wf -> client.lifecycle 'Preserves running game on companion replacement'
   poe -> client.lifecycle 'Preserves running game on companion replacement'
@@ -103,6 +102,12 @@ model {
 }
 
 views {
-  view system { include * }
-  view daemonServices of daemon { include daemon.* }
+  view system {
+    title 'Retinue applications and shared infrastructure'
+    include *
+  }
+  view daemonServices of daemon {
+    title 'Daemon entry points and game supervision'
+    include daemon.*
+  }
 }

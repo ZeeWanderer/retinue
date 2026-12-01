@@ -1,0 +1,34 @@
+specification {
+  deploymentNode machine
+  deploymentNode processGroup
+}
+
+deployment {
+  linux = machine 'Linux user session' {
+    apps = processGroup 'User applications (independently launched)' {
+      instanceOf cli
+      instanceOf desktop
+      instanceOf inspect
+    }
+    companions = processGroup 'Game companions (separate executables)' {
+      instanceOf wf
+      instanceOf poe
+      instanceOf arc
+    }
+    beam = processGroup 'One daemon BEAM instance' {
+      instanceOf daemon
+    }
+    apps.desktop -> beam.daemon 'Local Unix socket'
+    apps.inspect -> beam.daemon 'Local Unix socket for daemon-backed commands'
+    companions.wf -> beam.daemon 'Local Unix socket'
+    companions.poe -> beam.daemon 'Local Unix socket'
+  }
+}
+
+views {
+  deployment view localRuntime {
+    title 'Local process boundaries'
+    description 'Optional clients are shown together, not required to run together. Game services share one daemon VM; a companion reload does not restart it.'
+    include linux.apps.*, linux.companions.*, linux.beam.*
+  }
+}
