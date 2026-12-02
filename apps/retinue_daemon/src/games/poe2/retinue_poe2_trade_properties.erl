@@ -1,5 +1,25 @@
 -module(retinue_poe2_trade_properties).
--export([extract/1, targets/1, filter/1]).
+-export([extract/1, targets/1, filter/1, listing_dps/1]).
+
+%% A listing shows its actual damage, not the projected maximum-quality search filter.
+listing_dps(#{<<"properties">> := Properties}) ->
+    DamageKeys = [<<"physical">>, <<"elemental">>, <<"chaos">>],
+    Relevant = [P || #{<<"text">> := Text} = P <- Properties,
+        lists:member(spec(hd(binary:split(Text, <<": ">>))), [<<"aps">> | DamageKeys])],
+    case [parse(P) || P <- Relevant] of
+        [] -> undefined;
+        Parsed ->
+            Speeds = [N || {<<"aps">>, N, _} <- Parsed],
+            Hits = [{K, N} || {K, N, _} <- Parsed, lists:member(K, DamageKeys)],
+            case Speeds of
+                [Aps] when Aps > 0, Hits =/= [], length(Hits) + 1 =:= length(Parsed) ->
+                    case length(lists:ukeysort(1, Hits)) =:= length(Hits) of
+                        true -> round2(lists:sum([round2(N * Aps) || {_, N} <- Hits]));
+                        false -> undefined
+                    end;
+                _ -> undefined
+            end
+    end.
 
 extract(Item) ->
     Properties = maps:get(<<"properties">>, Item, []),

@@ -177,7 +177,7 @@ trade_args() ->
     #{<<"text">> => <<"Rarity: Normal\nRing\n--------\nItem Level: 1">>,
       <<"league">> => <<"Standard">>, <<"status">> => <<"securable">>,
       <<"rarity">> => null, <<"currency">> => null, <<"indexed">> => <<"1day">>,
-      <<"item_level">> => #{<<"min">> => 1, <<"max">> => null}, <<"sort">> => <<"asc">>,
+      <<"item_level">> => #{<<"min">> => 1, <<"max">> => null}, <<"sort">> => <<"asc">>, <<"sort_by">> => <<"quality">>,
       <<"base">> => false, <<"refresh">> => false, <<"conditions">> => [],
       <<"filters">> => [#{<<"id">> => <<"stat">>, <<"min">> => 0, <<"max">> => 1.0},
                         #{<<"id">> => <<"other">>, <<"max">> => null}]}.

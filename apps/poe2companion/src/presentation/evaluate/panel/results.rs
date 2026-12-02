@@ -1,29 +1,117 @@
 use super::*;
 use crate::data::evaluation::Listing;
 
+#[cfg(test)]
+mod motion_comparison;
+
+#[derive(Clone, Copy)]
+pub(super) struct ListingBar {
+    track: Rect,
+    thumb: Rect,
+    max: usize,
+}
+
+impl ListingBar {
+    fn new(list: Rect, visible: usize, total: usize, offset: usize, scale: f32) -> Option<Self> {
+        let max = total.checked_sub(visible)?;
+        if max == 0 || visible == 0 || list.height < 2 || list.width == 0 {
+            return None;
+        }
+        let width = px(6, scale).clamp(1, list.width);
+        let track = Rect {
+            x: list.x + list.width - width,
+            width,
+            ..list
+        };
+        let height = ((track.height as f64 * visible as f64 / total as f64) as u32)
+            .clamp(px(12, scale).clamp(1, track.height - 1), track.height - 1);
+        let y = track.y
+            + (f64::from(track.height - height) * offset.min(max) as f64 / max as f64).round()
+                as u32;
+        Some(Self {
+            track,
+            thumb: Rect { y, height, ..track },
+            max,
+        })
+    }
+
+    fn travel(self) -> f64 {
+        (self.track.height - self.thumb.height).into()
+    }
+
+    fn grab(self, y: f64, offset: usize) -> f64 {
+        if y >= f64::from(self.thumb.y) && y < f64::from(self.thumb.y + self.thumb.height) {
+            y - f64::from(self.track.y)
+                - self.travel() * offset.min(self.max) as f64 / self.max as f64
+        } else {
+            f64::from(self.thumb.height) * 0.5
+        }
+    }
+
+    fn offset(self, y: f64, grab: f64) -> usize {
+        (((y - f64::from(self.track.y) - grab) / self.travel()).clamp(0., 1.) * self.max as f64)
+            .round() as usize
+    }
+}
+
+impl EvaluatePanel {
+    pub fn grab_listings(&self, interaction: &mut Interaction, y: f64) {
+        interaction.listing_grab = self.listing_bar.map(|bar| bar.grab(y, interaction.scroll));
+        self.scrub_listings(interaction, y);
+    }
+
+    pub fn scrub_listings(&self, interaction: &mut Interaction, y: f64) -> bool {
+        let Some(bar) = self.listing_bar else {
+            interaction.listing_grab = None;
+            return false;
+        };
+        let Some(grab) = interaction.listing_grab else {
+            return false;
+        };
+        let next = bar.offset(y, grab);
+        std::mem::replace(&mut interaction.scroll, next) != next
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Column {
     Eye,
     Price,
+    TradeMethod,
     ItemLevel,
     RequiredLevel,
     GemLevel,
     Quality,
     Sockets,
+    Dps,
     Account,
     Listed,
 }
 
 impl Column {
+    fn sort(self) -> Option<ListingSort> {
+        Some(match self {
+            Self::Price => ListingSort::Price,
+            Self::ItemLevel => ListingSort::ItemLevel,
+            Self::RequiredLevel => ListingSort::RequiredLevel,
+            Self::GemLevel => ListingSort::GemLevel,
+            Self::Sockets => ListingSort::Sockets,
+            Self::Dps => ListingSort::Dps,
+            Self::Quality => ListingSort::Quality,
+            Self::Listed => ListingSort::Listed,
+            _ => return None,
+        })
+    }
     fn title(self) -> &'static str {
         match self {
-            Self::Eye => "",
+            Self::Eye | Self::TradeMethod => "",
             Self::Price => "Price",
             Self::ItemLevel => "iLvL",
             Self::RequiredLevel => "rLvL",
             Self::GemLevel => "LvL",
             Self::Quality => "Q%",
             Self::Sockets => "S+",
+            Self::Dps => "DPS",
             Self::Account => "Account",
             Self::Listed => "Listed",
         }
@@ -33,9 +121,10 @@ impl Column {
         match self {
             Self::Eye => 24,
             Self::Price => 90,
+            Self::TradeMethod => 12,
             Self::ItemLevel | Self::RequiredLevel => 50,
             Self::GemLevel | Self::Sockets => 44,
-            Self::Quality => 52,
+            Self::Quality | Self::Dps => 52,
             Self::Listed => 72,
             Self::Account => 0,
         }
@@ -44,7 +133,7 @@ impl Column {
     fn value(self, listing: &Listing, now: u64) -> String {
         let integer = |value: Option<u32>| value.map(|n| n.to_string()).unwrap_or_default();
         match self {
-            Self::Eye => String::new(),
+            Self::Eye | Self::TradeMethod => String::new(),
             Self::Price => format!(
                 "{} \u{00d7} {}",
                 number(listing.amount),
@@ -55,17 +144,29 @@ impl Column {
             Self::GemLevel => integer(listing.gem_level),
             Self::Quality => format!("{}%", listing.quality),
             Self::Sockets => integer(listing.gem_sockets),
+            Self::Dps => listing.dps.map(number).unwrap_or_else(|| "-".into()),
             Self::Account => listing.account.clone(),
             Self::Listed => age(listing.indexed_at, now),
         }
     }
 }
 
-fn columns(rarity: &str, rect: Rect, scale: f32) -> Vec<(Column, Rect)> {
+fn columns(
+    rarity: &str,
+    category: &str,
+    mixed: bool,
+    rect: Rect,
+    scale: f32,
+) -> Vec<(Column, Rect)> {
     let mut columns = vec![Column::Eye, Column::Price];
-    columns.extend(match rarity {
-        "Gem" => vec![Column::GemLevel, Column::Quality, Column::Sockets],
-        "Unique" => vec![Column::RequiredLevel, Column::Quality],
+    if mixed {
+        columns.push(Column::TradeMethod);
+    }
+    columns.extend(match (rarity, category) {
+        ("Unique", c) if c.starts_with("weapon.") => vec![Column::RequiredLevel, Column::Dps],
+        (_, c) if c.starts_with("weapon.") => vec![Column::ItemLevel, Column::Dps],
+        ("Gem", _) => vec![Column::GemLevel, Column::Sockets, Column::Quality],
+        ("Unique", _) => vec![Column::RequiredLevel, Column::Quality],
         _ => vec![Column::ItemLevel, Column::Quality],
     });
     columns.extend([Column::Account, Column::Listed]);
@@ -93,6 +194,49 @@ fn columns(rarity: &str, rect: Rect, scale: f32) -> Vec<(Column, Rect)> {
         .collect()
 }
 
+fn trade_method_icon(p: &mut Canvas, cell: Rect, instant: bool, color: [u8; 4], scale: f32) {
+    let s = f64::from(scale);
+    let x = f64::from(cell.x);
+    let y = f64::from(cell.y) + (f64::from(cell.height) - 12.0 * s) / 2.0;
+    let mut stroke = |points: &[(f64, f64)]| {
+        for pair in points.windows(2) {
+            let [(ax, ay), (bx, by)] = [pair[0], pair[1]];
+            p.draw_line(
+                (x + ax * s, y + ay * s),
+                (x + bx * s, y + by * s),
+                1.4 * s,
+                color,
+            );
+        }
+    };
+    if instant {
+        stroke(&[
+            (2., 3.5),
+            (2., 1.5),
+            (10.5, 1.5),
+            (10.5, 10.5),
+            (2., 10.5),
+            (2., 8.5),
+        ]);
+        stroke(&[(0.5, 6.), (7., 6.)]);
+        stroke(&[(5., 3.8), (7.5, 6.), (5., 8.2)]);
+    } else {
+        stroke(&[
+            (1., 1.5),
+            (11., 1.5),
+            (11., 8.),
+            (6., 8.),
+            (3., 10.8),
+            (3., 8.),
+            (1., 8.),
+            (1., 1.5),
+        ]);
+        for dx in [3., 5.5, 8.] {
+            stroke(&[(dx, 4.75), (dx + 0.9, 4.75)]);
+        }
+    }
+}
+
 impl EvaluatePanel {
     pub(super) fn paint_results(
         &mut self,
@@ -107,12 +251,19 @@ impl EvaluatePanel {
         };
         let table = layout.bounds(Node::Table);
         fill(p, table, rgba(49, 48, 42, 255));
-        let rarity = model
+        let (rarity, category) = model
             .evaluation
             .as_ref()
-            .map(|e| e.item.rarity.as_str())
+            .map(|e| {
+                (
+                    e.item.rarity.as_str(),
+                    e.item.category.as_deref().unwrap_or_default(),
+                )
+            })
             .unwrap_or_default();
-        let columns = columns(rarity, table, s);
+        let mixed = results.listings.iter().any(|l| l.trade_type == "secure")
+            && results.listings.iter().any(|l| l.trade_type == "whisper");
+        let columns = columns(rarity, category, mixed, table, s);
         for (column, rect) in &columns {
             let text_x = self.table_text(
                 p,
@@ -123,11 +274,14 @@ impl EvaluatePanel {
                 rgba(203, 201, 191, 255),
                 s,
             );
-            if *column == Column::Price {
+            if let Some(sort) = column.sort() {
                 self.hits.push(Hit {
-                    target: Target::Sort,
+                    target: Target::Sort(sort),
                     rect: *rect,
                 });
+                if sort != model.sort {
+                    continue;
+                }
                 let x = text_x.saturating_sub(px(10, s)) as f64;
                 let y = (rect.y + rect.height / 2) as f64;
                 let direction = if model.descending { 1.0 } else { -1.0 };
@@ -153,7 +307,7 @@ impl EvaluatePanel {
             target: Target::Results,
             rect: list,
         });
-        if results.listings.is_empty() {
+        if results.listings.is_empty() && results.next_offset.is_none() && !model.results_stale {
             self.label(
                 p,
                 Rect {
@@ -265,6 +419,16 @@ impl EvaluatePanel {
                 }
                 let mut color = if *column == Column::Price { INK } else { MUTED };
                 color[3] = opacity;
+                if *column == Column::TradeMethod {
+                    if listing.trade_type == "secure" || listing.trade_type == "whisper" {
+                        self.hits.push(Hit {
+                            target: Target::TradeMethod(index),
+                            rect,
+                        });
+                        trade_method_icon(p, rect, listing.trade_type == "secure", color, s);
+                    }
+                    continue;
+                }
                 if *column == Column::Price {
                     self.hits.push(Hit {
                         target: Target::ListingCurrency(index),
@@ -286,26 +450,20 @@ impl EvaluatePanel {
                 );
             }
         }
-        if results.listings.len() > self.visible_listings {
-            let track = Rect {
-                x: list.x + list.width - px(6, s),
-                width: px(6, s),
-                ..list
-            };
-            let height =
-                track.height * self.visible_listings as u32 / results.listings.len() as u32;
-            fill(p, track, BORDER);
-            fill(
-                p,
-                Rect {
-                    y: track.y
-                        + (track.height - height) * scroll as u32
-                            / (results.listings.len() - self.visible_listings).max(1) as u32,
-                    height,
-                    ..track
-                },
-                MUTED,
-            );
+        if let Some(bar) = ListingBar::new(
+            list,
+            self.visible_listings,
+            results.listings.len(),
+            scroll,
+            s,
+        ) {
+            fill(p, bar.track, BORDER);
+            fill(p, bar.thumb, MUTED);
+            self.hits.push(Hit {
+                target: Target::ResultsScrollbar,
+                rect: bar.track,
+            });
+            self.listing_bar = Some(bar);
         }
     }
 
@@ -668,6 +826,93 @@ mod tests {
     use crate::data::evaluation::Results;
 
     #[test]
+    fn scrollbar_hit_drag_release_and_wheel_share_the_listing_offset() {
+        let mut model = fixture();
+        let rows = &mut model.results.as_mut().unwrap().listings;
+        *rows = rows.iter().cloned().cycle().take(1000).collect();
+        let mut interaction = Interaction {
+            scroll: 511,
+            ..Default::default()
+        };
+        let mut view = EvaluatePanel::new().unwrap();
+        let frame = Frame {
+            size: (1280, 960),
+            scale: 1.2,
+            zoom: 1.2,
+            phase: 0.,
+        };
+        assert!(
+            view.poll_prepare(frame, &model, &interaction)
+                .unwrap()
+                .is_ready()
+        );
+        let bar = view.listing_bar.unwrap();
+        let x = f64::from(bar.thumb.x + bar.thumb.width / 2);
+        let y = f64::from(bar.thumb.y + 2);
+        assert_eq!(view.hit(x, y), Some(Target::ResultsScrollbar));
+        view.grab_listings(&mut interaction, y);
+        assert_eq!(interaction.scroll, 511, "no rounding jump on grab");
+        assert!(view.scrub_listings(&mut interaction, 0.));
+        assert_eq!(interaction.scroll, 0);
+        assert!(view.scrub_listings(&mut interaction, 2000.));
+        assert_eq!(interaction.scroll, bar.max);
+        interaction.listing_grab = None;
+        assert!(!view.scrub_listings(&mut interaction, y));
+        let middle = f64::from(bar.track.y) + 0.25 * f64::from(bar.track.height);
+        view.grab_listings(&mut interaction, middle);
+        assert!(interaction.scroll > 0 && interaction.scroll < bar.max / 2);
+        interaction.leave_panel();
+        assert!(!view.scrub_listings(&mut interaction, y));
+        assert!(ListingBar::new(bar.track, 10, 10, 0, 1.).is_none());
+    }
+
+    #[test]
+    fn translated_results_keep_one_opacity_raster_at_the_surface_edge() {
+        let mut model = fixture();
+        let rows = model.results.take();
+        let mut view = EvaluatePanel::new().unwrap();
+        let frame = Frame {
+            size: (840, 640),
+            scale: 1.,
+            zoom: 1.,
+            phase: 0.,
+        };
+        let start = std::time::Instant::now();
+        let mut tick = |model: &EvaluateModel, ms| {
+            assert!(
+                view.poll_prepare_at(
+                    frame,
+                    model,
+                    &Interaction::default(),
+                    Some(start + std::time::Duration::from_millis(ms))
+                )
+                .unwrap()
+                .is_ready()
+            );
+            view.composition
+                .frame()
+                .instances()
+                .iter()
+                .find(|i| i.key == Key::new("evaluate.results", 0))
+                .and_then(|i| match i.program.commands().as_slice() {
+                    [retinue_render::Command::Composite { group, .. }] => {
+                        Some((group.clone(), i.origin().1, i.program.size().1))
+                    }
+                    _ => None,
+                })
+        };
+        tick(&model, 0);
+        model.results = rows;
+        let (raster, y, h) = tick(&model, 1000).unwrap();
+        assert!(y as f32 + h > 640.);
+        for ms in [1033, 1067, 1100, 1150] {
+            let (current, new_y, _) = tick(&model, ms).unwrap();
+            assert!(new_y < y);
+            assert!(std::sync::Arc::ptr_eq(&current, &raster));
+        }
+    }
+
+    #[test]
     fn selected_text_includes_reference_side_shadows_without_expanding_the_row() {
         let view = EvaluatePanel::new().unwrap();
         let row = Row {
@@ -734,7 +979,7 @@ mod tests {
         }
     }
 
-    fn fixture() -> EvaluateModel {
+    pub(super) fn fixture() -> EvaluateModel {
         let data: serde_json::Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/evaluate-reference.json"
@@ -759,7 +1004,7 @@ mod tests {
                 height: px(32, s),
             };
             for rarity in ["Rare", "Unique", "Gem"] {
-                let columns = columns(rarity, table, s);
+                let columns = columns(rarity, "accessory.ring", false, table, s);
                 assert_eq!(columns[0].0, Column::Eye);
                 assert_eq!(columns[0].1.width, px(24, s));
                 assert_eq!(columns[1].1.x, table.x + px(24, s));
@@ -777,6 +1022,249 @@ mod tests {
                     rarity == "Unique"
                 );
             }
+            for (rarity, level) in [
+                ("Unique", Column::RequiredLevel),
+                ("Rare", Column::ItemLevel),
+            ] {
+                let weapon = columns(rarity, "weapon.spear", false, table, s);
+                assert_eq!((weapon[2].0, weapon[3].0), (level, Column::Dps));
+            }
+        }
+    }
+
+    #[test]
+    fn reveal_clips_ink_and_input_together_then_stops_waking() {
+        use std::time::{Duration, Instant};
+        let render = Frame {
+            size: (1280, 900),
+            zoom: 1.0,
+            scale: 1.0,
+            phase: 0.0,
+        };
+        let mut reading = EvaluateModel::new("Standard".into());
+        reading.loading = true;
+        let full = fixture();
+        let interaction = Interaction::default();
+        let mut view = EvaluatePanel::new().unwrap();
+        view.preview_time = Some(100);
+        let start = Instant::now();
+        let prepare = |view: &mut EvaluatePanel, model: &EvaluateModel, ms| match view
+            .poll_prepare_at(
+                render,
+                model,
+                &interaction,
+                Some(start + Duration::from_millis(ms)),
+            )
+            .unwrap()
+        {
+            std::task::Poll::Ready(damage) => damage,
+            std::task::Poll::Pending => panic!("synchronous test layout suspended"),
+        };
+        prepare(&mut view, &reading, 0);
+        let before = view.panel.height;
+        assert!(view.reveal_deadline().is_none());
+        prepare(&mut view, &full, 5);
+        assert_eq!(view.panel.height, before);
+        prepare(&mut view, &full, 65);
+        let middle = view.panel.height;
+        assert!(before < middle && view.reveal_deadline().is_some());
+        let edge = view.panel.y + middle;
+        assert!(
+            view.pointer_regions()
+                .iter()
+                .all(|r| r.y + r.height <= edge)
+        );
+        let surface = Rect {
+            width: render.size.0,
+            height: render.size.1,
+            ..Default::default()
+        };
+        let mut pixels = vec![0; (surface.width * surface.height * 4) as usize];
+        view.paint_prepared(&mut pixels, surface).unwrap();
+        assert!(
+            pixels[(edge * surface.width * 4) as usize..]
+                .iter()
+                .all(|&v| v == 0)
+        );
+        let damage = prepare(&mut view, &full, 200);
+        assert!(view.panel.height > middle && view.reveal_deadline().is_none());
+        assert!(view.pointer_regions().iter().any(|r| r.y + r.height > edge));
+        view.paint_prepared(&mut pixels, damage.regions(render.size))
+            .unwrap();
+        let mut settled = vec![0; pixels.len()];
+        let mut reference = EvaluatePanel::new().unwrap();
+        reference.preview_time = view.preview_time;
+        reference
+            .paint(&mut settled, render, &full, &interaction)
+            .unwrap();
+        assert!(
+            pixels == settled,
+            "the last animated frame must match the settled panel"
+        );
+    }
+
+    #[test]
+    fn modifier_collapse_retains_paint_not_hits_and_reverses_from_current_height() {
+        for (size, scale) in [((1280, 1100), 1.0), ((1280, 900), 1.25)] {
+            check_modifier_disclosure(Frame {
+                size,
+                scale,
+                zoom: scale,
+                phase: 0.0,
+            });
+        }
+    }
+
+    fn check_modifier_disclosure(frame: Frame) {
+        use std::time::{Duration, Instant};
+        let mut model = fixture();
+        let mut view = EvaluatePanel::new().unwrap();
+        let start = Instant::now();
+        let interaction = Interaction::default();
+        let sample = |v: &mut EvaluatePanel, m: &EvaluateModel, ms| {
+            assert!(
+                v.poll_prepare_at(
+                    frame,
+                    m,
+                    &interaction,
+                    Some(start + Duration::from_millis(ms))
+                )
+                .unwrap()
+                .is_ready()
+            );
+            v.panel.height
+        };
+        let expanded = sample(&mut view, &model, 0);
+        let heading = view.field_rect(Target::Sort(ListingSort::Price)).unwrap();
+        let surface = Rect {
+            width: frame.size.0,
+            height: frame.size.1,
+            ..Default::default()
+        };
+        let mut before = vec![0; (surface.width * surface.height * 4) as usize];
+        view.paint_prepared(&mut before, surface).unwrap();
+        let mut after = vec![0; before.len()];
+        let results = model.results.take();
+        model.filters[0].enabled = !model.filters[0].enabled;
+        model.invalidate();
+        assert_eq!(sample(&mut view, &model, 10), expanded);
+        assert!(
+            view.hits.iter().all(|h| h.target != Target::Search),
+            "incoming Search has no visible area on the first exit frame"
+        );
+        assert!(view.field_rect(Target::Sort(ListingSort::Price)).is_none());
+        assert!(view.reveal_deadline().is_some());
+        view.paint_prepared(&mut after, surface).unwrap();
+        let row = ((heading.y + heading.height / 2) * surface.width + heading.x) as usize * 4;
+        let range = row..row + heading.width as usize * 4;
+        assert!(before[range.clone()].chunks_exact(4).any(|p| p[0] > 100));
+        assert_eq!(before[range.clone()], after[range]);
+        let halfway = sample(&mut view, &model, 70);
+        assert!(halfway < expanded);
+        let layers = view.composition.frame().instances();
+        let layer = |k| layers.iter().find(|i| i.key == Key::new(k, 0)).unwrap();
+        let incoming = layer("evaluate.search-button").visible_bounds();
+        let outgoing = layer("evaluate.results").visible_bounds();
+        assert!(!incoming.is_empty() && !outgoing.is_empty());
+        assert!(
+            !incoming.intersection(outgoing).is_empty(),
+            "replacement must share the layout slot"
+        );
+        let alpha = |name| match layer(name).program.commands().as_slice() {
+            [retinue_render::Command::Composite { alpha, .. }] => *alpha,
+            _ => panic!("mid-transition section must composite isolated ink"),
+        };
+        let search_alpha = alpha("evaluate.search-button");
+        let results_alpha = alpha("evaluate.results");
+        assert!(search_alpha > 0 && results_alpha < 255);
+        assert!((i32::from(search_alpha) + i32::from(results_alpha) - 255).abs() <= 1);
+        let button_ink = super::motion_comparison::render(
+            std::slice::from_ref(layer("evaluate.search-button")),
+            frame.size,
+            surface,
+        );
+        view.paint_prepared(&mut after, surface).unwrap();
+        let mut hits = view.hits.iter().filter(|h| h.target == Target::Search);
+        let button = hits.next().unwrap().rect;
+        let caps: Vec<_> = hits.collect();
+        assert_eq!(caps.len(), 2);
+        for cap in caps {
+            let rect = cap.rect;
+            assert!(rect.width > 0 && rect.height > 0);
+            assert!(
+                (rect.x..rect.x + rect.width)
+                    .filter(|&x| x < button.x || x >= button.x + button.width)
+                    .any(|x| (rect.y..rect.y + rect.height).any(|y| {
+                        let i = ((y * surface.width + x) * 4) as usize;
+                        button_ink[i + 3] >= search_alpha.div_ceil(4)
+                    })),
+                "missing visible ornament during collapse: {rect:?}"
+            );
+        }
+        model.results = results;
+        assert_eq!(sample(&mut view, &model, 70), halfway);
+        view.paint_prepared(&mut before, surface).unwrap();
+        let overlap = incoming.intersection(outgoing);
+        for y in overlap.y..overlap.y + overlap.height {
+            let first = ((y * surface.width + overlap.x) * 4) as usize;
+            let row = first..first + overlap.width as usize * 4;
+            assert!(
+                before[row.clone()] == after[row],
+                "ink jumped at reversal on row {y}"
+            );
+        }
+        assert!(
+            sample(&mut view, &model, 90) <= halfway,
+            "spring preserves velocity at reversal"
+        );
+        assert_eq!(sample(&mut view, &model, 950), expanded);
+        assert!(view.reveal_deadline().is_none());
+
+        model.invalidate();
+        sample(&mut view, &model, 1000);
+        let collapsed = sample(&mut view, &model, 1900);
+        assert!(collapsed < halfway);
+        assert!(view.reveal_deadline().is_none());
+        assert!(
+            !view
+                .composition
+                .frame()
+                .instances()
+                .iter()
+                .any(|i| i.key == Key::new("evaluate.results", 0))
+        );
+        view.paint_prepared(&mut after, surface).unwrap();
+        let mut reference = EvaluatePanel::new().unwrap();
+        reference
+            .paint(&mut before, frame, &model, &interaction)
+            .unwrap();
+        assert!(
+            before == after,
+            "settled collapse must match an unanimated frame"
+        );
+    }
+
+    #[test]
+    fn trade_method_only_occupies_space_on_mixed_pages() {
+        let render = Frame {
+            size: (1280, 900),
+            scale: 1.0,
+            zoom: 1.0,
+            phase: 0.0,
+        };
+        let mut model = fixture();
+        let mut view = EvaluatePanel::new().unwrap();
+        for (method, count) in [("secure", 0), ("whisper", 3), ("secure", 0)] {
+            model.results.as_mut().unwrap().listings[0].trade_type = method.into();
+            view.prepare(render, &model, &Interaction::default())
+                .unwrap();
+            assert_eq!(
+                view.hits
+                    .iter()
+                    .filter(|h| matches!(h.target, Target::TradeMethod(_)))
+                    .count(),
+                count
+            );
         }
     }
 

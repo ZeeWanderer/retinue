@@ -40,7 +40,7 @@ async fn prediction_requires_its_negotiated_optional_feature() {
             support::write(
                 &mut writer,
                 json!({"id":1,"ok":true,"compatible":true,
-                "game":"poe2","envelope":2,"transport":"protobuf","interfaces":{"session":2,"trade":5,"native":1},
+                "game":"poe2","envelope":2,"transport":"protobuf","interfaces":{"session":2,"trade":6,"native":1},
                 "features": if enabled {vec!["trade.prediction"]} else {vec![]}}),
             )
             .await;
@@ -75,9 +75,9 @@ async fn prediction_requires_its_negotiated_optional_feature() {
 #[tokio::test]
 async fn trade_negotiates_its_contract_and_rejects_wrong_datasets() {
     for (trade_version, dataset, expected) in [
-        (5, "trade_leagues", None),
-        (4, "trade_leagues", Some(ErrorKind::Unsupported)),
-        (5, "session", Some(ErrorKind::InvalidData)),
+        (6, "trade_leagues", None),
+        (5, "trade_leagues", Some(ErrorKind::Unsupported)),
+        (6, "session", Some(ErrorKind::InvalidData)),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("daemon.sock");
@@ -89,7 +89,7 @@ async fn trade_negotiates_its_contract_and_rejects_wrong_datasets() {
             let hello = support::read(&mut reader).await;
             assert_eq!(
                 hello["interfaces"],
-                json!({"session":2,"trade":5,"native":1})
+                json!({"session":2,"trade":6,"native":1})
             );
             assert_eq!(hello["mode"], "overlay");
             support::write(
@@ -98,7 +98,7 @@ async fn trade_negotiates_its_contract_and_rejects_wrong_datasets() {
                 "game":"poe2","envelope":2,"transport":"protobuf","interfaces":{"session":2,"trade":trade_version,"native":1}}),
             )
             .await;
-            if trade_version == 5 {
+            if trade_version == 6 {
                 let request = support::read(&mut reader).await;
                 assert_eq!(request, json!({"id":2,"op":"trade_leagues"}));
                 support::write(

@@ -11,6 +11,9 @@ build(Request, Item, Leagues, Options) ->
         Base = maps:get(<<"base">>, Request, true),
         require(is_boolean(Base), invalid_search_options),
         Sort = maps:get(<<"sort">>, Request, <<"asc">>),
+        SortBy = maps:get(<<"sort_by">>, Request, <<"price">>),
+        require(lists:member(SortBy, [<<"price">>, <<"ilvl">>, <<"quality">>, <<"indexed">>,
+                                      <<"lvl">>, <<"gem_level">>, <<"gem_sockets">>, <<"dps">>]), invalid_search_options),
         require(lists:member(Sort, [<<"asc">>, <<"desc">>]), invalid_search_options),
         Filters = maps:get(<<"filters">>, Request, []),
         require(is_list(Filters) andalso length(Filters) =< 32, invalid_filters),
@@ -74,7 +77,7 @@ build(Request, Item, Leagues, Options) ->
             false -> QueryWithProperties
         end,
         Query = case Rarity of <<"Unique">> -> Query1#{<<"name">> => Name}; _ -> Query1 end,
-        {ok, #{<<"query">> => Query, <<"sort">> => #{<<"price">> => Sort}}}
+        {ok, #{<<"query">> => Query, <<"sort">> => #{SortBy => Sort}}}
     catch
         throw:Reason -> error(Reason);
         _:_ -> error(invalid_filters)
@@ -204,7 +207,8 @@ listing(#{<<"id">> := Id, <<"item">> := Item, <<"listing">> := Listing})
     case {Price, Account} of
         {#{<<"amount">> := Amount, <<"currency">> := Currency}, #{<<"name">> := AccountName}}
           when is_number(Amount), Amount > 0, is_binary(Currency), is_binary(AccountName) ->
-            {true, #{<<"id">> => Id, <<"name">> => maps:get(<<"name">>, Item, <<>>),
+            Preview = retinue_poe2_trade_item:from_listing(Item),
+            Row = #{<<"id">> => Id, <<"name">> => maps:get(<<"name">>, Item, <<>>),
                      <<"base">> => maps:get(<<"baseType">>, Item, maps:get(<<"typeLine">>, Item, <<>>)),
                      <<"item_level">> => item_level(maps:get(<<"ilvl">>, Item, null)),
                      <<"gem_level">> => gem_level(Item),
@@ -213,7 +217,7 @@ listing(#{<<"id">> := Id, <<"item">> := Item, <<"listing">> := Listing})
                          Sockets when is_list(Sockets) -> length(Sockets);
                          _ -> null
                      end,
-                     <<"item">> => retinue_poe2_trade_item:from_listing(Item),
+                     <<"item">> => Preview,
                      <<"type">> => text(maps:get(<<"type">>, Listing, <<>>)),
                      <<"quality">> => quality(Item),
                      <<"amount">> => Amount, <<"currency">> => Currency,
@@ -223,7 +227,11 @@ listing(#{<<"id">> := Id, <<"item">> := Item, <<"listing">> := Listing})
                      <<"indexed_at">> => case retinue_time:parse(maps:get(<<"indexed">>, Listing, null)) of
                          {ok, Millis} -> Millis div 1000;
                          error -> null
-                     end}};
+                     end},
+            {true, case retinue_poe2_trade_properties:listing_dps(Preview) of
+                undefined -> Row;
+                Dps -> Row#{<<"dps">> => Dps}
+            end};
         _ -> false
     end;
 listing(_) -> false.

@@ -26,5 +26,5 @@ export default async function exercise(page) {
     await page.waitForFunction(selected => document.querySelector('input[type="radio"]:checked')?.value === selected, test.profiles[0]);
     assert.deepEqual(await page.locator('input[type="radio"]').evaluateAll(inputs => inputs.map(i => i.value)), test.profiles, test.name);
   }
-  return {source: "PoE Overlay II 1.68.0 category defaults", cases};
+  return {source: "PoE Overlay II 1.70.0 category defaults", cases};
 }

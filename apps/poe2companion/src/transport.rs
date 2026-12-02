@@ -34,7 +34,7 @@ impl Connection {
             "interfaces":{"session":2,"native":1}, "features":[], "client":"poe2companion",
             "version":env!("CARGO_PKG_VERSION"), "pid":std::process::id(), "mode":mode});
         if trade {
-            hello["interfaces"]["trade"] = json!(5);
+            hello["interfaces"]["trade"] = json!(6);
             hello["features"] = json!(["trade.prediction"]);
         }
         let reply =
@@ -46,12 +46,12 @@ impl Connection {
             || reply["interfaces"]["native"] != 1
             || reply["transport"] != "protobuf"
             || reply["game"] != "poe2"
-            || (trade && reply["interfaces"]["trade"] != 5)
+            || (trade && reply["interfaces"]["trade"] != 6)
         {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 if trade {
-                    "daemon contract mismatch: need envelope 2, native 1, poe2 session 2 and trade 5"
+                    "daemon contract mismatch: need envelope 2, native 1, poe2 session 2 and trade 6"
                 } else {
                     "daemon contract mismatch: need envelope 2, native 1 and poe2 session 2"
                 },
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(hello["interfaces"]["native"], 1);
         assert_eq!(hello["game"], "poe2");
         assert_eq!(hello["transport"], "protobuf");
-        let mut interfaces = json!({"session":2,"trade":5});
+        let mut interfaces = json!({"session":2,"trade":6});
         if native {
             interfaces["native"] = 1.into();
         }

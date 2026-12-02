@@ -331,6 +331,10 @@ metadata_backed_search_options_test() ->
         <<"indexed">> => <<"1day">>, <<"sort">> => <<"desc">>,
         <<"item_level">> => #{<<"min">> => 75, <<"max">> => 85}},
     {ok, #{<<"sort">> := #{<<"price">> := <<"desc">>}, <<"query">> := Query}} = build(Request, Item, leagues()),
+    lists:foreach(fun(Key) ->
+        {ok, Sorted} = build(Request#{<<"sort_by">> => Key}, Item, leagues()),
+        ?assertEqual(#{Key => <<"desc">>}, maps:get(<<"sort">>, Sorted))
+    end, [<<"ilvl">>, <<"quality">>, <<"indexed">>, <<"lvl">>, <<"dps">>, <<"gem_level">>, <<"gem_sockets">>]),
     #{<<"type_filters">> := #{<<"filters">> := Types},
       <<"trade_filters">> := #{<<"filters">> := Trade},
       <<"misc_filters">> := #{<<"filters">> := Misc}} = maps:get(<<"filters">>, Query),
@@ -343,7 +347,7 @@ metadata_backed_search_options_test() ->
         ?assertMatch({error, _}, build((search_request())#{Key => Value}, Item, leagues()))
     end, [{<<"status">>, <<"made-up">>}, {<<"rarity">>, <<"future">>},
           {<<"currency">>, <<"dollars">>}, {<<"indexed">>, <<"tomorrow">>},
-          {<<"sort">>, <<"wrong">>}, {<<"item_level">>, #{<<"min">> => 101}},
+          {<<"sort">>, <<"wrong">>}, {<<"sort_by">>, <<"account">>}, {<<"item_level">>, #{<<"min">> => 101}},
           {<<"item_level">>, #{<<"min">> => 12.5}},
           {<<"item_level">>, #{<<"min">> => 80, <<"max">> => 70}}]),
     {ok, Unique} = parse(unique()),
@@ -394,6 +398,22 @@ listing_property_formats_test() ->
                  retinue_poe2_trade_item:from_listing(Item)),
     ?assertMatch(#{<<"rarity">> := <<"Unknown">>, <<"item_level">> := null},
                  retinue_poe2_trade_item:from_listing(#{<<"frameType">> => 99, <<"ilvl">> => -1})).
+
+listing_dps_uses_actual_weapon_rolls_test() ->
+    Property = fun(Name, Value) -> #{<<"name">> => Name, <<"values">> => [[Value, 0]]} end,
+    Physical = Property(<<"Physical Damage">>, <<"10-20">>),
+    Speed = Property(<<"Attacks per Second">>, <<"1.50">>),
+    Elemental = Property(<<"Elemental Damage">>, <<"2-4, 1-3">>),
+    Row = #{<<"id">> => <<"weapon">>, <<"listing">> => #{<<"account">> => #{<<"name">> => <<"A">>},
+        <<"price">> => #{<<"amount">> => 1, <<"currency">> => <<"exalted">>}}},
+    Rows = fun(Props) -> retinue_poe2_trade_query:listings(#{<<"result">> => [
+        Row#{<<"item">> => #{<<"properties">> => Props}}]}) end,
+    ?assertMatch({ok, [#{<<"dps">> := 30.0}]}, Rows([Physical, Elemental, Speed])),
+    lists:foreach(fun(Props) ->
+        {ok, [Listing]} = Rows(Props),
+        ?assertNot(maps:is_key(<<"dps">>, Listing))
+    end, [[Physical], [Speed], [Physical, Speed, Physical],
+          [Physical, Speed, Property(<<"Elemental Damage">>, <<"unknown">>)]]).
 
 returned_listing_count_test() ->
     ?assertMatch({ok, #{<<"total">> := 5000, <<"returned">> := 2}, [<<"one">>, <<"two">>]},
@@ -632,12 +652,59 @@ cache_restore_never_fetches_and_keeps_completed_pages_test() ->
         ?assertMatch({ok, #{<<"results">> := Result}}, retinue_poe2_trade:request(Server, SameQuery)),
         ?assertMatch({ok, #{<<"results">> := null}},
             retinue_poe2_trade:request(Server, Restore#{<<"sort">> => <<"desc">>})),
+        ?assertMatch({ok, #{<<"results">> := null}},
+            retinue_poe2_trade:request(Server, Restore#{<<"sort_by">> => <<"quality">>})),
         ?assertEqual(6, atomics:get(Calls, 1)),
         {ok, _} = retinue_poe2_trade:request(Server, (search_request())#{<<"refresh">> => true}),
         ?assertMatch({ok, #{<<"results">> := #{<<"listings">> := [], <<"next_offset">> := 0}}},
             retinue_poe2_trade:request(Server, Restore)),
         ?assertEqual(10, atomics:get(Calls, 1))
     end, fun http/4).
+
+sort_fetches_only_missing_details_and_does_not_renew_their_age_test() ->
+    Parent = self(), Ref = make_ref(),
+    HTTP = fun
+        (get, <<"/api/trade2/data/leagues">>, _, _) ->
+            {ok, 200, #{}, iolist_to_binary(json:encode(#{result =>
+                [#{id => L, text => L} || L <- [<<"Standard">>, <<"Hardcore">>]]}))};
+        (post, _, _, Body) ->
+            #{<<"sort">> := Sort} = json:decode(Body),
+            [{Column, _}] = maps:to_list(Sort),
+            Ids = case Column of
+                <<"price">> -> [<<"a">>, <<"b">>];
+                <<"quality">> -> [<<"b">>, <<"c">>, <<"a">>];
+                _ -> [<<"c">>, <<"a">>]
+            end,
+            {ok, 200, #{}, iolist_to_binary(json:encode(#{id => Column, total => length(Ids), result => Ids}))};
+        (get, <<"/api/trade2/fetch/", Tail/binary>>, _, _) ->
+            [Joined, _] = binary:split(Tail, <<"?">>),
+            Ids = binary:split(Joined, <<",">>, [global]),
+            Parent ! {Ref, Ids},
+            Rows = [#{id => I, item => #{}, listing => #{price => #{amount => 1, currency => <<"exalted">>},
+                    account => #{name => <<"fixture">>}}} || I <- lists:reverse(Ids)],
+            {ok, 200, #{}, iolist_to_binary(json:encode(#{result => Rows}))};
+        (M, P, H, B) -> http(M, P, H, B)
+    end,
+    with_service(fun(Server, _, Clock) ->
+        Check = fun(Column, Refresh, Visible, Requested) ->
+            {ok, _} = retinue_poe2_trade:request(Server,
+                (search_request())#{<<"sort_by">> => Column, <<"refresh">> => Refresh}),
+            {ok, #{<<"listings">> := Rows}} = retinue_poe2_trade:request(Server,
+                (fetch_request(0))#{<<"search_id">> => Column}),
+            ?assertEqual(Visible, [maps:get(<<"id">>, R) || R <- Rows]),
+            ?assertEqual(Requested, receive {Ref, Sent} -> Sent after 0 -> [] end)
+        end,
+        Check(<<"price">>, false, [<<"a">>, <<"b">>], [<<"a">>, <<"b">>]),
+        atomics:add(Clock, 1, 40),
+        Check(<<"quality">>, false, [<<"b">>, <<"c">>, <<"a">>], [<<"c">>]),
+        Check(<<"indexed">>, false, [<<"c">>, <<"a">>], []),
+        atomics:add(Clock, 1, 21),
+        Check(<<"ilvl">>, false, [<<"c">>, <<"a">>], [<<"a">>]),
+        Check(<<"indexed">>, true, [<<"c">>, <<"a">>], [<<"c">>, <<"a">>]),
+        {ok, _} = retinue_poe2_trade:request(Server, (search_request())#{<<"league">> => <<"Hardcore">>}),
+        {ok, _} = retinue_poe2_trade:request(Server, (fetch_request(0))#{<<"search_id">> => <<"price">>}),
+        ?assertEqual([<<"a">>, <<"b">>], receive {Ref, Sent} -> Sent after 0 -> [] end)
+    end, HTTP).
 
 cache_evicts_oldest_completion_not_last_access_test() ->
     with_service(fun(Server, _, _) ->

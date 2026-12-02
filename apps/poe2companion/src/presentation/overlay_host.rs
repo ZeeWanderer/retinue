@@ -296,7 +296,6 @@ impl Overlay {
                     if refresh && !matches!(menu, Menu::Rarity | Menu::League) {
                         self.open_after_search = false;
                         self.model.refresh_results();
-                        self.interaction.scroll = 0;
                         self.restore(true);
                     } else {
                         self.change();
@@ -308,11 +307,9 @@ impl Overlay {
                 }
                 self.interaction.menu = None;
             }
-            Target::Sort => {
-                self.model.descending = !self.model.descending;
+            Target::Sort(column) => {
+                self.model.sort_by(column);
                 self.open_after_search = false;
-                self.model.refresh_results();
-                self.interaction.scroll = 0;
                 self.restore(true);
             }
             Target::Level => {
@@ -355,8 +352,8 @@ impl Overlay {
             }
             Target::Search => self.search(),
             Target::Trade | Target::TradeLink => {
-                if let Some(r) = &self.model.results {
-                    let url = r.url.clone();
+                if let Some(url) = self.model.trade_url() {
+                    let url = url.to_owned();
                     self.model.dismiss();
                     self.send(Job::Open(url));
                 } else {
@@ -427,7 +424,8 @@ impl Application for Overlay {
             deadlines.control(Some(self.next_copy_check));
         }
         if self.visible() {
-            if self.model.loading {
+            deadlines.visual(self.view.reveal_deadline());
+            if self.model.loading || self.model.predicting {
                 deadlines.visual(Some(self.last_animation + Duration::from_millis(70)));
             }
             if self.interaction.hover.is_some() && !self.interaction.tooltip {
@@ -551,6 +549,7 @@ impl Application for Overlay {
         }
         while let Ok(reply) = self.worker.receive.try_recv() {
             dirty = true;
+            let showing_previous_rows = self.model.results_stale;
             match reply {
                 Reply::Currencies(request, icons) => {
                     if request
@@ -612,9 +611,6 @@ impl Application for Overlay {
                         eprintln!("poe2companion: evaluate.results: id={id} total={}", r.total);
                     }
                     self.model.searched(id, r);
-                    if id == self.model.generation {
-                        self.interaction.scroll = 0;
-                    }
                     if id == self.model.generation && self.open_after_search {
                         self.open_after_search = false;
                         self.click(Target::Trade);
@@ -648,6 +644,9 @@ impl Application for Overlay {
                         }
                     }
                 }
+            }
+            if showing_previous_rows && !self.model.results_stale {
+                self.interaction.scroll = 0;
             }
         }
         if self.worker.budget.has_changed().unwrap_or(false) {
@@ -686,6 +685,7 @@ impl Application for Overlay {
             self.presentation.blur();
             self.interaction.focus = None;
             self.interaction.selecting = false;
+            self.interaction.listing_grab = None;
         }
         let window = if self.presentation.keyboard || self.model.copying {
             None
@@ -702,7 +702,7 @@ impl Application for Overlay {
         }
         if drawable
             && self.visible()
-            && self.model.loading
+            && (self.model.loading || self.model.predicting)
             && self.last_animation.elapsed() >= Duration::from_millis(70)
         {
             self.last_animation = Instant::now();
@@ -710,6 +710,18 @@ impl Application for Overlay {
         }
         if self.visible() {
             if drawable {
+                if self
+                    .view
+                    .reveal_deadline()
+                    .is_some_and(|at| at <= Instant::now())
+                {
+                    // Trigger preparation; its placement damage includes the newly exposed pixels.
+                    damage = damage.union(Damage::rect(retinue_ui::Rect {
+                        y: self.view.panel.y + self.view.panel.height.saturating_sub(1),
+                        height: 1,
+                        ..self.view.panel
+                    }));
+                }
                 damage = damage.union(self.view.time_damage(panel::current_time()));
                 dirty |= self.model.tick_cooldown();
                 let now = Instant::now();
@@ -750,6 +762,7 @@ impl Application for Overlay {
                 self.interaction.focus = None;
                 self.interaction.selecting = false;
                 self.interaction.drag = None;
+                self.interaction.listing_grab = None;
                 self.interaction.close_popup();
                 self.interaction.tooltip = false;
             }
@@ -764,6 +777,13 @@ impl Application for Overlay {
                 let previous = self.interaction.hover;
                 let popup = self.interaction.tooltip || self.interaction.menu.is_some();
                 self.interaction.hover = self.view.move_pointer(x, y);
+                if self.interaction.listing_grab.is_some() {
+                    return if self.view.scrub_listings(&mut self.interaction, y) {
+                        self.view.target_damage(Some(Target::Results))
+                    } else {
+                        Damage::None
+                    };
+                }
                 if previous != self.interaction.hover {
                     self.interaction.tooltip = false;
                     self.hover_since = Instant::now();
@@ -814,6 +834,8 @@ impl Application for Overlay {
                 }
                 if hit == Some(Target::Drag) {
                     self.interaction.drag = Some((x, y, self.view.bounds.x, self.view.bounds.y));
+                } else if hit == Some(Target::ResultsScrollbar) {
+                    self.view.grab_listings(&mut self.interaction, y);
                 } else if let Some(
                     target @ (Target::Minimum(_)
                     | Target::Maximum(_)
@@ -838,6 +860,7 @@ impl Application for Overlay {
                 );
                 self.interaction.drag = None;
                 self.interaction.selecting = false;
+                self.interaction.listing_grab = None;
             }
             Input::Scroll {
                 x,
@@ -889,7 +912,13 @@ impl Application for Overlay {
                         }
                         self.change();
                     }
-                    Some(Target::Results | Target::ListingCurrency(_) | Target::Listing(_)) => {
+                    Some(
+                        Target::Results
+                        | Target::ResultsScrollbar
+                        | Target::ListingCurrency(_)
+                        | Target::TradeMethod(_)
+                        | Target::Listing(_),
+                    ) => {
                         let total = self
                             .model
                             .results
@@ -982,7 +1011,7 @@ impl Application for Overlay {
             .as_secs_f32()
             * 0.6)
             % 2.0;
-        self.view.poll_prepare(
+        self.view.poll_prepare_at(
             Frame {
                 size,
                 scale: scale as f32 * self.preferences.scale,
@@ -991,6 +1020,7 @@ impl Application for Overlay {
             },
             &self.model,
             &self.interaction,
+            Some(Instant::now()),
         )
     }
 

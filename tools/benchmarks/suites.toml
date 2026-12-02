@@ -192,6 +192,19 @@ cases = ["warm-repaint-inline", "warm-repaint-queued", "hover-inline", "hover-qu
 workload = 2
 fixtures = ["apps/poe2companion/tests/fixtures/evaluate-reference.json", "apps/poe2companion/assets/Fontin-SmallCaps.ttf", "assets/fonts/roboto/*"]
 
+[suite.poe2-replacement]
+description = "Times settled and interrupted Evaluate replacements at roomy and constrained heights. Simulates 60 Hz animation; measures preparation through native paint, not display latency."
+owner = "poe2companion"
+package = "poe2companion"
+target = ["--lib"]
+test = "presentation::evaluate::panel::results::motion_comparison::evaluate_replacement_benchmark"
+source = "apps/poe2companion/src/presentation/evaluate/panel/results/motion_comparison.rs"
+adapter = "overlay"
+raw = "poe2-replacement.json"
+cases = ["replace", "interrupt"]
+workload = 1
+fixtures = ["apps/poe2companion/tests/fixtures/evaluate-reference.json", "apps/poe2companion/assets/Fontin-SmallCaps.ttf", "assets/fonts/roboto/*"]
+
 [suite.poe2-frozen-replay]
 description = "Separates full-target clearing from replay of a frozen Evaluate packet on mapped memory."
 owner = "poe2companion"
@@ -512,6 +525,14 @@ test = "supplied_real_views_match_erlang_projection"
 purpose = "correctness"
 environment = "prepared-private-capture"
 command = "RETINUE_VIEW_FIXTURES=<working-capture-directory> make test-native NATIVE_TEST='--test views supplied_real_views_match_erlang_projection -- --ignored --test-threads=1'"
+
+[[manual]]
+id = "poe2-evaluate-motion-reference"
+source = "apps/poe2companion/src/presentation/evaluate/panel/results/motion_comparison.rs"
+test = "capture_evaluate_motion"
+purpose = "experiment"
+environment = "headless"
+command = "python3 tools/ui-reference/evaluate-motion.py --output <directory>"
 
 [[manual]]
 id = "poe2-overlay-pointer"

@@ -8,7 +8,7 @@ import test from "node:test";
 import { repositoryRoot } from "../../shared/paths.mjs";
 import { states } from "./states.mjs";
 
-const source = path.join(repositoryRoot, "research/retinue/providers/extracted/app-poe-overlay-ii-1.68.0/dist/renderer/ingame-evaluate.html");
+const source = path.join(repositoryRoot, "research/retinue/providers/extracted/app-poe-overlay-ii-1.70.0/dist/renderer/ingame-evaluate.html");
 
 test("reference listings and estimates use CDN currency icons", {skip: !existsSync(source)}, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "retinue-currencies-"));

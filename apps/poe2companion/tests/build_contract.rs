@@ -11,8 +11,8 @@ fn build_guard_rejects_version_and_protocol_drift() {
     fs::create_dir_all(&manifest).unwrap();
     fs::create_dir_all(&protocol_dir).unwrap();
     for (version, envelope, session, trade, expected_error) in [
-        (env!("CARGO_PKG_VERSION"), 2, 2, 5, None),
-        ("999.0.0", 2, 2, 5, Some("version must match root VERSION")),
+        (env!("CARGO_PKG_VERSION"), 2, 2, 6, None),
+        ("999.0.0", 2, 2, 6, Some("version must match root VERSION")),
         (
             env!("CARGO_PKG_VERSION"),
             3,
@@ -34,7 +34,7 @@ fn build_guard_rejects_version_and_protocol_drift() {
             2,
             Some("supports session 2"),
         ),
-        (env!("CARGO_PKG_VERSION"), 2, 2, 4, Some("supports trade 5")),
+        (env!("CARGO_PKG_VERSION"), 2, 2, 5, Some("supports trade 6")),
     ] {
         fs::write(dir.path().join("VERSION"), format!("{version}\n")).unwrap();
         fs::write(

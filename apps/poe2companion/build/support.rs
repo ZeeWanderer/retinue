@@ -39,7 +39,7 @@ pub fn prepare(manifest: &Path, package_version: &str) {
     );
     assert_eq!(
         protocol_define(&protocol, "INTERFACE_TRADE"),
-        5,
-        "poe2companion supports trade 5; review the client before changing its contract"
+        6,
+        "poe2companion supports trade 6; review the client before changing its contract"
     );
 }

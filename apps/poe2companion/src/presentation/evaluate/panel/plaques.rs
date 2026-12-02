@@ -61,6 +61,7 @@ impl EvaluatePanel {
         rect: Rect,
         model: &EvaluateModel,
         s: f32,
+        phase: f32,
     ) {
         plaque(p, rect, Plaque::Value, s);
         let title_width = text_width(&self.ui, "Estimated Value", 12.0 * s).ceil() as u32;
@@ -102,13 +103,14 @@ impl EvaluatePanel {
             ..rect
         };
         if model.predicting {
+            let skeleton = rgba(49, 48, 42, (255.0 * (1.0 - 0.6 * phase)) as u8);
             p.fill_rounded_rect(
                 value.x + (value.width - px(60, s)) / 2,
                 value.y + px(4, s),
                 px(60, s),
                 px(12, s),
                 px(3, s),
-                rgba(49, 48, 42, 255),
+                skeleton,
             );
             let range_width = text_width(&self.ui, "Range:", 10.0 * s);
             let reliability_width = text_width(&self.ui, "Reliability:", 10.0 * s);
@@ -132,7 +134,7 @@ impl EvaluatePanel {
                     px(placeholder, s),
                     px(7, s),
                     px(3, s),
-                    rgba(49, 48, 42, 255),
+                    skeleton,
                 );
                 x += (placeholder as f32 + 8.0) * s;
             }

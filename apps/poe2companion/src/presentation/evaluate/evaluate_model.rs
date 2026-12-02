@@ -32,10 +32,13 @@ pub struct EvaluateModel {
     pub rarity: Option<String>,
     pub currency: Option<String>,
     pub indexed: Option<String>,
+    pub sort: ListingSort,
     pub descending: bool,
     pub level: Filter,
     pub base: bool,
     pub results: Option<Results>,
+    // New search IDs, kept separate from the visible table until there are rows to publish.
+    replacement: Option<Results>,
     pub results_stale: bool,
     last_auto_attempt: Option<String>,
     pub error: Option<String>,
@@ -138,13 +141,21 @@ impl EvaluateModel {
         self.profile = None;
         self.conditions.clear();
         self.level = Filter::default();
+        self.sort = ListingSort::Price;
+        self.descending = false;
         self.generation
+    }
+    pub fn sort_by(&mut self, column: ListingSort) {
+        self.descending = self.sort != column || !self.descending;
+        self.sort = column;
+        self.refresh_results();
     }
     pub fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.loading = false;
         self.error = None;
         self.results = None;
+        self.replacement = None;
         self.results_stale = false;
         self.fetching = false;
         self.fetch_error = None;
@@ -263,8 +274,20 @@ impl EvaluateModel {
         if id == self.generation {
             self.loading = false;
             self.error = None;
-            self.results = Some(results);
-            self.results_stale = false;
+            if results.listings.is_empty()
+                && results.next_offset.is_some()
+                && self
+                    .results
+                    .as_ref()
+                    .is_some_and(|old| !old.listings.is_empty())
+            {
+                self.replacement = Some(results);
+                self.results_stale = true;
+            } else {
+                self.results = Some(results);
+                self.replacement = None;
+                self.results_stale = false;
+            }
             self.fetch_error = None;
             self.fetching = false;
         }
@@ -298,13 +321,13 @@ impl EvaluateModel {
     pub fn fetch(&mut self, scroll: usize, visible: usize) -> Option<Value> {
         if self.loading
             || self.fetching
-            || self.results_stale
+            || (self.results_stale && self.replacement.is_none())
             || self.retry_after() > 0
             || self.fetch_error.is_some()
         {
             return None;
         }
-        let results = self.results.as_ref()?;
+        let results = self.replacement.as_ref().or(self.results.as_ref())?;
         let offset = results.next_offset?;
         if scroll.saturating_add(visible) < results.listings.len().saturating_sub(2) {
             return None;
@@ -317,7 +340,7 @@ impl EvaluateModel {
         if id != self.generation || !self.fetching {
             return;
         }
-        let Some(results) = self.results.as_mut() else {
+        let Some(results) = self.replacement.as_mut().or(self.results.as_mut()) else {
             return;
         };
         if page.search_id != results.search_id || Some(page.offset) != results.next_offset {
@@ -331,8 +354,20 @@ impl EvaluateModel {
                 .filter(|row| seen.insert(row.id.clone())),
         );
         results.next_offset = page.next_offset;
+        if (!results.listings.is_empty() || results.next_offset.is_none())
+            && let Some(ready) = self.replacement.take()
+        {
+            self.results = Some(ready);
+            self.results_stale = false;
+        }
         self.fetching = false;
         self.fetch_error = None;
+    }
+    pub fn trade_url(&self) -> Option<&str> {
+        self.replacement
+            .as_ref()
+            .or_else(|| self.results.as_ref().filter(|_| !self.results_stale))
+            .map(|results| results.url.as_str())
     }
     pub fn retry_after(&self) -> u64 {
         self.retry_at
@@ -401,6 +436,8 @@ impl EvaluateModel {
         request["refresh"] = json!(true);
         self.generation = self.generation.wrapping_add(1);
         self.loading = true;
+        self.replacement = None;
+        self.results_stale = self.results.is_some();
         self.error = None;
         self.fetching = false;
         self.fetch_error = None;
@@ -443,6 +480,9 @@ impl EvaluateModel {
             "status":self.status, "currency":self.currency, "indexed":self.indexed,
             "sort":if self.descending { "desc" } else { "asc" },
             "base":self.base, "filters":filters});
+        if self.sort != ListingSort::Price {
+            request["sort_by"] = self.sort.key().into();
+        }
         request["conditions"] = json!(
             evaluation
                 .item

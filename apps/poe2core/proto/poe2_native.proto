@@ -283,6 +283,7 @@ message Listing {
   optional string account = 14;
   optional bool online = 15;
   optional string indexed = 16;
+  Number dps = 17;
 }
 message ListingList { repeated Listing values = 1; }
 message TradeResults {
@@ -388,6 +389,7 @@ message CurrencyAssetRequest {
 // All four text operations accept this argument surface in the existing API.
 // Fields stay flat so each request decodes to the existing handler map.
 message TradeItemRequest {
+  optional string sort_by = 16;
   optional string game = 15;
   optional string op = 1;
   optional uint64 id = 2;
@@ -405,6 +407,7 @@ message TradeItemRequest {
   optional bool refresh = 14;
 }
 message TradeSearchRequest {
+  optional string sort_by = 16;
   optional string game = 15;
   optional string op = 1;
   optional uint64 id = 2;
@@ -422,6 +425,7 @@ message TradeSearchRequest {
   optional bool refresh = 14;
 }
 message TradeRestoreRequest {
+  optional string sort_by = 16;
   optional string game = 15;
   optional string op = 1;
   optional uint64 id = 2;
@@ -439,6 +443,7 @@ message TradeRestoreRequest {
   optional bool refresh = 14;
 }
 message TradePredictRequest {
+  optional string sort_by = 16;
   optional string game = 15;
   optional string op = 1;
   optional uint64 id = 2;

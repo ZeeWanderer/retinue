@@ -68,7 +68,11 @@ handle_info({trade_done, Pid, Reply, Next}, State = #{active := #{pid := Pid} = 
         true -> #{};
         false -> maps:get(results, Next)
     end,
-    {noreply, State#{cache => Cache, limits => maps:get(limits, Next),
+    Recent = case maps:get(discard_results, Active, false) of
+        true -> [];
+        false -> maps:get(recent_details, Next, [])
+    end,
+    {noreply, State#{cache => Cache, limits => maps:get(limits, Next), recent_details => Recent,
                     results => Results, active => undefined}};
 handle_info({trade_timeout, Pid}, State = #{active := #{pid := Pid} = Active}) ->
     exit(Pid, kill),
@@ -105,7 +109,7 @@ code_change(_, State0, _) ->
         Worker -> Worker#{discard_stats => true, discard_results => true}
     end,
     State = State0#{cache => maps:remove(stats, maps:get(cache, State0)),
-                    results => #{}, active => Active},
+                    results => #{}, recent_details => [], active => Active},
     case erlang:fun_info(maps:get(clock, State), module) of
         {module, ?MODULE} -> {ok, State#{clock => fun ?MODULE:clock/0}};
         _ -> {ok, State}
@@ -124,7 +128,7 @@ validate(#{<<"op">> := Op, <<"text">> := Text} = Request)
     case retinue_poe2_trade_item:parse(Text, #{}) of
         {ok, _} -> {ok, maps:with([<<"op">>, <<"text">>, <<"league">>, <<"status">>,
                                    <<"rarity">>, <<"currency">>, <<"indexed">>, <<"item_level">>,
-                                   <<"sort">>, <<"base">>, <<"filters">>, <<"conditions">>, <<"refresh">>], Request)};
+                                   <<"sort">>, <<"sort_by">>, <<"base">>, <<"filters">>, <<"conditions">>, <<"refresh">>], Request)};
         {error, Reason} -> retinue_poe2_trade_query:error(Reason)
     end;
 validate(_) -> retinue_poe2_trade_query:error(invalid_trade_request).
@@ -306,7 +310,7 @@ search(League, Query, Refresh, State) ->
                         {ok, Json} ->
                             case retinue_poe2_trade_query:search_result(Json, League) of
                                 {ok, Data, Ids} ->
-                                    Entry = #{data => Data, ids => Ids, pages => #{}},
+                                    Entry = #{data => Data, ids => Ids, pages => #{}, fresh => Refresh =:= true},
                                     {{ok, Data}, cache_result(Key, Entry, Next)};
                                 Error -> {Error, Next}
                             end;
@@ -318,10 +322,11 @@ search(League, Query, Refresh, State) ->
     end.
 
 fetch(Id, Offset, State = #{results := Results}) ->
-    Matches = [{Key, Value} || {Key, #{value := Value}} <- maps:to_list(Results),
+    Matches = [{Order, Key, Value} || {Key, #{order := Order, value := Value}} <- maps:to_list(Results),
         maps:get(<<"search_id">>, maps:get(data, Value)) =:= Id],
     case Matches of
-        [{Key, Entry} | _] ->
+        [_ | _] ->
+            {_, Key, Entry} = lists:max(Matches),
             case maps:get(Offset, maps:get(pages, Entry), undefined) of
                 undefined ->
                     case Offset < length(maps:get(ids, Entry)) of
@@ -333,34 +338,58 @@ fetch(Id, Offset, State = #{results := Results}) ->
         [] -> {retinue_poe2_trade_query:error(search_expired), State}
     end.
 
-fetch_page(Key, Entry = #{data := Data, ids := All, pages := Pages}, Offset, State) ->
+fetch_page(Key = {League, _}, Entry = #{data := Data, ids := All, pages := Pages}, Offset, State) ->
     Ids = lists:sublist(All, Offset + 1, 10),
+    Id = maps:get(<<"search_id">>, Data),
+    Known = case maps:get(fresh, Entry, false) of
+        true -> #{};
+        false -> recent_details(League, Ids, State)
+    end,
+    Missing = [I || I <- Ids, not maps:is_key(I, Known)],
+    case fetch_details(Id, League, Missing, State) of
+        {{ok, Fetched}, Next} ->
+            ById = maps:merge(Known, Fetched),
+            Ordered = [Row || I <- Ids, #{} = Row <- [maps:get(I, ById, missing)]],
+            After = Offset + length(Ids),
+            Result = #{<<"search_id">> => Id, <<"offset">> => Offset, <<"listings">> => Ordered,
+                       <<"next_offset">> => case After < length(All) of true -> After; false -> null end},
+            Bounded = case map_size(Pages) >= 8 of
+                true -> maps:remove(lists:min(maps:keys(Pages) -- [0]), Pages);
+                false -> Pages
+            end,
+            Results = maps:get(results, Next),
+            Cached = maps:get(Key, Results),
+            Updated = Cached#{value => Entry#{pages => Bounded#{Offset => Result}}},
+            {{ok, Result}, Next#{results => Results#{Key => Updated}}};
+        Error -> Error
+    end.
+
+%% Only actual network observations extend reuse. Keep four ten-ID batches for
+%% quick re-sorts, scoped to the league. A missing row supersedes an older quote.
+recent_details(League, Ids, State) ->
+    Now = now(State),
+    Rows = lists:foldr(fun
+        ({L, Time, Batch}, Acc) when L =:= League, Time =< Now, Now - Time < 60 ->
+            maps:merge(Acc, maps:with(Ids, Batch));
+        (_, Acc) -> Acc
+    end, #{}, maps:get(recent_details, State, [])),
+    maps:filter(fun(_, Row) -> is_map(Row) end, Rows).
+
+fetch_details(_, _, [], State) -> {{ok, #{}}, State};
+fetch_details(Id, League, Ids, State) ->
     Joined = iolist_to_binary(lists:join(<<",">>, Ids)),
     Path = <<"/api/trade2/fetch/", Joined/binary, "?query=",
-             (uri_string:quote(maps:get(<<"search_id">>, Data)))/binary, "&realm=poe2">>,
+             (uri_string:quote(Id))/binary, "&realm=poe2">>,
     case http(fetch, get, Path, [], <<>>, State) of
         {ok, 200, _, Body, Next} ->
             case decode(Body) of
                 {ok, Json} ->
                     case retinue_poe2_trade_query:listings(Json) of
                         {ok, Rows} ->
-                            ById = maps:from_list([{maps:get(<<"id">>, Row), Row} || Row <- Rows]),
-                            Ordered = [maps:get(Id, ById) || Id <- Ids, maps:is_key(Id, ById)],
-                            After = Offset + length(Ids),
-                            Result = #{<<"search_id">> => maps:get(<<"search_id">>, Data),
-                                       <<"offset">> => Offset, <<"listings">> => Ordered,
-                                       <<"next_offset">> => case After < length(All) of
-                                           true -> After;
-                                           false -> null
-                                       end},
-                            Bounded = case map_size(Pages) >= 8 of
-                                true -> maps:remove(lists:min(maps:keys(Pages) -- [0]), Pages);
-                                false -> Pages
-                            end,
-                            Results = maps:get(results, Next),
-                            Cached = maps:get(Key, Results),
-                            Updated = Cached#{value => Entry#{pages => Bounded#{Offset => Result}}},
-                            {{ok, Result}, Next#{results => Results#{Key => Updated}}};
+                            Returned = maps:from_list([{maps:get(<<"id">>, R), R} || R <- Rows]),
+                            Batch = maps:from_list([{I, maps:get(I, Returned, missing)} || I <- Ids]),
+                            Recent = [{League, now(Next), Batch} | lists:sublist(maps:get(recent_details, Next, []), 3)],
+                            {{ok, Batch}, Next#{recent_details => Recent}};
                         Error -> {Error, Next}
                     end;
                 Error -> {Error, Next}

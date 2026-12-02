@@ -24,5 +24,40 @@ export default async function exercise(page) {
   const asset = await readFile(path.join(repositoryRoot, "apps/poe2companion/assets/frames/refresh.svg"), "utf8");
   assert.deepEqual(result.icon.paths, [...asset.matchAll(/\bd="([^"]+)"/g)].map(match => match[1]));
   assert.equal(result.icon.bounds.width, 16);
+  const methods = page.locator('.MuiDataGrid-row [data-field="type"] svg');
+  assert.equal(await methods.count(), 0);
+  await page.evaluate(() => {
+    const {store, actions} = window.reference;
+    const fetch = structuredClone(actions.findLast(a => a.type === "webTrade/fetch/fulfilled"));
+    fetch.payload.fetches[0].listing.type = "whisper";
+    store.dispatch(fetch);
+  });
+  await methods.first().waitFor();
+  assert.equal(await methods.count(), 3);
+  const headers = await page.locator('[role="columnheader"].MuiDataGrid-columnHeader--sortable')
+    .evaluateAll(nodes => nodes.map(n => n.dataset.field));
+  assert.deepEqual(headers, ["price", "ilvl", "quality", "indexed"]);
+  await page.locator('[role="columnheader"][data-field="ilvl"]').click();
+  await page.waitForFunction(() => window.reference.actions.filter(a => a.meta?.trigger === "webTrade/search").length === 2);
+  result.sort = await page.evaluate(() => window.reference.actions
+    .findLast(a => a.meta?.trigger === "webTrade/search").payload[0].request.sort);
+  assert.deepEqual(result.sort, {ilvl: "desc"});
+  result.whileSorting = await page.locator(".MuiDataGrid-row").count();
+  await page.evaluate(() => {
+    const {store, actions, require} = window.reference;
+    const old = actions.findLast(a => a.type === "webTrade/search/fulfilled").payload.search;
+    const request = actions.findLast(a => a.meta?.trigger === "webTrade/search").payload[0];
+    store.dispatch({type: "webTrade/search/fulfilled", payload: {
+      key: require(98185).Yj(request), search: {...old, id: "sorted-query",
+        hits: [old.hits[2], "new-listing", old.hits[0]]},
+    }});
+  });
+  await page.waitForFunction(() => window.reference.actions.some(a =>
+    a.meta?.trigger === "webTrade/fetch" && a.payload[0].request.query === "sorted-query"));
+  result.afterSortedIds = await page.evaluate(() => ({
+    rows: document.querySelectorAll(".MuiDataGrid-row").length,
+    fetchedIds: window.reference.actions.findLast(a => a.meta?.trigger === "webTrade/fetch").payload[0].request.hits,
+  }));
+  assert.deepEqual(result.afterSortedIds, {rows: 2, fetchedIds: ["new-listing"]});
   return result;
 }

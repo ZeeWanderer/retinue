@@ -335,7 +335,7 @@ mod tests {
                     let mut channel = Channel::new(socket, 128 * 1024);
                     channel.receive_request().await.unwrap();
                     let hello = json!({"id":1,"ok":true,"compatible":true,"envelope":2,
-                        "game":"poe2","transport":"protobuf","interfaces":{"session":2,"trade":5,"native":1}});
+                        "game":"poe2","transport":"protobuf","interfaces":{"session":2,"trade":6,"native":1}});
                     channel.send(&hello).await.unwrap();
                     channel.enable_protobuf("poe2").unwrap();
                     let request = channel.receive_request().await.unwrap();

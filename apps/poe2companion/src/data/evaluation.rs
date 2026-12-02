@@ -120,6 +120,7 @@ pub struct Listing {
     pub gem_level: Option<u32>,
     pub required_level: Option<u32>,
     pub gem_sockets: Option<u32>,
+    pub dps: Option<f64>,
     pub item: Option<Item>,
     #[serde(default, rename = "type")]
     pub trade_type: String,
@@ -143,6 +144,34 @@ pub struct Results {
     pub listings: Vec<Listing>,
     #[serde(default)]
     pub next_offset: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ListingSort {
+    #[default]
+    Price,
+    ItemLevel,
+    RequiredLevel,
+    GemLevel,
+    Sockets,
+    Dps,
+    Quality,
+    Listed,
+}
+
+impl ListingSort {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Price => "price",
+            Self::ItemLevel => "ilvl",
+            Self::RequiredLevel => "lvl",
+            Self::GemLevel => "gem_level",
+            Self::Sockets => "gem_sockets",
+            Self::Dps => "dps",
+            Self::Quality => "quality",
+            Self::Listed => "indexed",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

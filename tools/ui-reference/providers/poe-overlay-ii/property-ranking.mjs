@@ -8,7 +8,7 @@ export default async function exercise(page) {
     const {require, store} = window.reference;
     require(46443).O.instance.set(require(42712).Bj, {});
     const types = require(29924).lr;
-    const build = require(71116).gQ, pathFor = require(71116).u2;
+    const build = require(64012).gQ, pathFor = require(64012).u2;
     const results = [];
     for (const test of cases) {
       const item = structuredClone(store.getState().evaluate.item);
@@ -25,7 +25,7 @@ export default async function exercise(page) {
           magnitudes: [{hash, id: row.internal_ids.join(" "), value: 10, min: 10, max: 10}],
           enriched: {tags: row.decorator?.tags ?? [], roll: {value: 10, min: 10, max: 10, percentage: 1}}});
       }
-      await require(37687).rU(item, {types: {quality: true, damage: true, modRanking: true, pseudoMods: true}});
+      await require(61465).rU(item, {types: {quality: true, damage: true, modRanking: true, pseudoMods: true}});
       const summary = {};
       for (const [profile, margin] of [["nomods", 0], ["allmods", 0], ["fuzzy", .1]]) {
         const request = build(item, {mods: {minRange: margin, selectRanked: profile !== "allmods", selectAll: profile === "allmods"},

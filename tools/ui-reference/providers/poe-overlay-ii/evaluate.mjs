@@ -10,7 +10,7 @@ import { states, exerciseState } from "./states.mjs";
 import { prepareCurrencies } from "./currencies.mjs";
 
 const { values } = parseArgs({ options: {
-  source: { type: "string", default: path.join(root, "research/retinue/providers/extracted/app-poe-overlay-ii-1.68.0/dist") },
+  source: { type: "string", default: path.join(root, "research/retinue/providers/extracted/app-poe-overlay-ii-1.70.0/dist") },
   output: { type: "string" },
   scale: { type: "string", default: "1" },
   width: { type: "string", default: "1920" },
@@ -53,9 +53,9 @@ try {
     let push = Array.prototype.push;
     Object.defineProperty(chunks, "push", {
       get: () => { const forward = push; return chunk => {
-        if (chunk[1]?.[94846]) {
-          const initialize = chunk[1][94846];
-          chunk[1][94846] = (module, exports, require) => {
+        if (chunk[1]?.[92740]) {
+          const initialize = chunk[1][92740];
+          chunk[1][92740] = (module, exports, require) => {
             initialize(module, exports, require);
             const render = exports.C;
             module.exports = { C: async (...args) => {
@@ -65,8 +65,8 @@ try {
             } };
           };
         }
-        if (chunk[1]?.[2133]) {
-          chunk[1][2133] = (module, exports, require) => {
+        if (chunk[1]?.[36154]) {
+          chunk[1][36154] = (module, exports, require) => {
             exports.bootstrap = async options => {
               const reducer = options.redux.reducer;
               let state = structuredClone(reducer(undefined, { type: "@@init" }));

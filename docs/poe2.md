@@ -45,10 +45,16 @@ for Search. League detection does not require an account login.
 Alt+E is bound to the focused game window, not registered as a global desktop
 shortcut. KDE may separately ask permission to send Ctrl+C for item copying.
 
-The panel fetches asking-price listings in batches of ten; scrolling loads more.
-Search and listing fetch have separate progress states. Refresh keeps existing
-rows visible while searching; fetch failures keep the table and show an error
-beside its count. Rate-limit countdowns disable requests until they can resume.
+The panel fetches asking-price listings in batches of ten. Scroll with the wheel
+or drag the results scrollbar; approaching the end loads more.
+Click **Price**, **Listed**, or an item-stat heading to sort the full trade search.
+Weapon listings show DPS; gem listings show level, sockets and quality. When
+buyout and in-person listings appear together, hover the icon beside a price
+to see the trade method.
+Sorting keeps the previous rows visible until updated listings arrive. Recent
+listing details can be reused within the same league; **Refresh** asks for fresh
+prices. A failed update keeps the table and shows an error beside its count.
+Rate-limit countdowns disable requests until they can resume.
 
 The scales icon opens the full
 search on the trade website. Search defaults to **Instant Buyout**, matching the

@@ -127,7 +127,7 @@ class Peer:
         require(reply.get("id") == 1 and reply.get("ok") is True
                 and reply.get("compatible") is True and reply.get("game") == "poe2"
                 and reply.get("envelope") == 2
-                and reply.get("interfaces") == {"session": 2, "trade": 5, "checks": 1,
+                and reply.get("interfaces") == {"session": 2, "trade": 6, "checks": 1,
                                                 "native": 1},
                 f"real daemon contract mismatch: {reply}")
         self.native = True

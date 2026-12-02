@@ -80,9 +80,9 @@ node tools/ui-reference/render.mjs poe-overlay-ii evaluate --state results \
 make previews-poe2 PREVIEW_MEDIA=image PREVIEW_SCALE=1.25
 ```
 
-The adapter runs the original 1.68.0 components, styles and assets; only application
-services and data are mocked. It defaults to the extracted `dist` directory under
-`research/retinue/providers/extracted/app-poe-overlay-ii-1.68.0/`. Use `--source` for
+The adapter runs the original 1.70.0 components, styles and assets; only application
+services and data are mocked. Unzip the [official 1.70.0 package](https://appsdl.overwolf.com/prod/apps/pieipbjakjgegggfdahpmlifmenkeiaobikdldin/1.70.0/app.opk) locally. The adapter defaults to its `dist` directory under
+`research/retinue/providers/extracted/app-poe-overlay-ii-1.70.0/`. Use `--source` for
 another location. Version-specific module IDs fail visibly on incompatible bundles.
 
 `--fixture` accepts JSON Redux slice overrides; `--selector` adds a component
@@ -123,10 +123,42 @@ defaults in the original UI. `property-ranking.mjs` verifies quality normalizati
 DPS, property scoring and selection against shared daemon fixtures. `motion.mjs`
 records computed transitions and animation keyframes without adding animations
 to Retinue. Run these with the same `--exercise` option.
+
+Run `python3 tools/ui-reference/evaluate-motion.py --output <directory>` with Pillow
+to compare opening Results with reversing the same transition at 128 ms. A second
+pair starts with settled Results and returns to Search: the left column is the
+companion frame, and the right changes only which branch paints on top. Both
+pairs play at real time and quarter speed. The JSON records panel height, branch
+positions, opacities and paint order. Use `--height 640` to exercise a replacement
+that also resizes the item area above it. Neither a game nor a connection is
+required once dependencies are installed.
+
+The [native SwiftUI stack reference](swiftui/StackTransitions.swift) compares removal above a persistent row (column 0) with replacement by another view (column 1). Neither declares a custom transition. On macOS with the Swift toolchain, run `swift tools/ui-reference/swiftui/StackTransitions.swift` and click **Toggle both**. For an automatic capture on macOS 13 or later:
+
+```sh
+mkdir -p research/retinue/swiftui
+swift tools/ui-reference/swiftui/StackTransitions.swift --capture research/retinue/swiftui/default.csv
+swift tools/ui-reference/swiftui/StackTransitions.swift --overlap --capture research/retinue/swiftui/replace.csv
+swift tools/ui-reference/swiftui/StackTransitions.swift --slow --capture research/retinue/swiftui/linear.csv
+swift tools/ui-reference/swiftui/StackTransitions.swift --between --capture research/retinue/swiftui/between.csv
+```
+
+Capture requires Screen Recording permission and samples only the fixture window. CSV timestamps come from presented frames. Channels 0/1/2 mark Search, the following row, and the replacement header respectively. Compare Search's peak color with its resting peak and the following row's top edge; blank bounds mean no marker passed the visibility threshold. Color strength measures visible ink, not SwiftUI's internal opacity. The adjacent JSON records OS, timing and Reduce Motion. The slow run uses a linear 800 ms curve to help distinguish a phase boundary from easing; it is not the system default played more slowly.
+
+Use `--overlap` separately from `--between` to test paint order on the replacement.
+It adds pure red (Search) and blue (Results) swatches at the same position plus
+one isolated swatch per branch. In `replace.overlap.csv`, compare each shared
+channel with its same-frame isolated control. A preserved red and attenuated
+blue would support Search painting above Results; the converse would support
+Results above Search. Only frames with both controls visible are sampled. Treat
+other patterns as inconclusive, not as a particular layer order.
+
+With `--between`, the first change inserts a keyed row between two persistent neighbors in a centered stack. The left stack uses the SwiftUI default; the right uses `.move(edge: .top)`. Channels 0/1/2 now mark the inserted, following and preceding rows. The tool prints the resting gaps and the gaps at the last invisible and first visible samples. A gap near its final size at first visibility supports staged entry; a partial gap means visible entry and reflow overlap in time, not necessarily that their pixels collide. The CSV also includes removal and interruption. Event timestamps in the adjacent JSON identify direction without inferring it from color.
+
 `parser-oracle.mjs` runs the original clipboard parser and query builder against
 shared modifier fixtures. `evaluation-behavior.mjs` checks prediction independence
-and automatic-search categories; `results-controls.mjs` checks the trade link and
-refresh glyph. `results-refresh.mjs` verifies that refresh leaves existing rows
+and automatic-search categories; `results-controls.mjs` checks the trade link,
+refresh glyph, header sorting and reuse of known listing IDs. `results-refresh.mjs` verifies that refresh leaves existing rows
 visible while the new search is pending. `search-cache.mjs` (with `--state results`)
 checks revisits, canonical query identity, retention, eviction and automatic retry
 behavior. These require the extracted provider, not live trade requests.

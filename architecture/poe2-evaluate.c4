@@ -22,7 +22,7 @@ model {
     }
     session = service 'Observed session' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_service.erl' } }
     trade = service 'Evaluate and trade requests' {
-      description 'Admits one active trade worker. Matching callers can share work; a different concurrent request can get a busy response. Cache-only restore bypasses worker admission.'
+      description 'Admits one active trade worker. Matching callers can share work; a different concurrent request can get a busy response. Exact-query restore bypasses worker admission. For a new sort, recently fetched listing details in the same league can satisfy some or all of a page; explicit refresh bypasses this reuse.'
       metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade.erl' tests 'apps/retinue_daemon/test/retinue_poe2_trade_eunit.erl' }
     }
     catalog = service 'Trade catalog' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_catalog.erl' } }
@@ -37,7 +37,7 @@ model {
   daemon.poe2.handler -> daemon.poe2.assets 'Resolves currency images independently of trade'
   daemon.poe2.trade -> daemon.poe2.catalog 'Enriches item data; uses cached metadata on restore'
   daemon.poe2.trade -> daemon.poe2.prediction 'Delegates eligible normalized items without holding the trade worker'
-  daemon.poe2.trade -> poeProviders.trade 'Search, listings and metadata subject to rate budgets'
+  daemon.poe2.trade -> poeProviders.trade 'Requests sorted IDs, missing listing details and metadata subject to rate budgets'
   daemon.poe2.catalog -> poeProviders.repo 'Populates catalog on demand'
   daemon.poe2.prediction -> poeProviders.estimate 'Requests an estimate for eligible items'
   daemon.poe2.assets -> poeProviders.trade 'Resolves currency identifiers from static trade data'
@@ -64,6 +64,6 @@ views {
     daemon.poe2.trade -> daemon.poe2.handler 'Return cached result or cache miss'
     daemon.poe2.handler -> client.wire 'Reply on the connection with the request ID'
     client.wire -> poe.jobs 'Deliver the correlated reply'
-    poe.jobs -> poe.evaluate 'Wake the host; apply only to the current item'
+    poe.jobs -> poe.evaluate 'Wake the host; publish current-generation rows when drawable or definitively empty'
   }
 }

@@ -6,7 +6,7 @@ export default async function exercise(page) {
     "../../../../test/fixtures/poe2_trade_profiles.json", import.meta.url), "utf8"));
   const actual = await page.evaluate(cases => {
     const {require, store} = window.reference;
-    const build = require(71116).gQ;
+    const build = require(64012).gQ;
     const properties = require(29924).lr;
     const propertyTypes = {
       "property.gem_level": properties.GemLevel,
@@ -29,7 +29,7 @@ export default async function exercise(page) {
       const ranges = {};
       for (const [profile, minRange] of [["allmods", 0], ["fuzzy", .1]]) {
         const request = build(item, {mods: {minRange, selectAll: true}, props: {minRange}});
-        const field = require(71116).u2(request)(section === "property"
+        const field = require(64012).u2(request)(section === "property"
           ? {property: propertyTypes[id]} : {stat: id}, false);
         const filter = field.split(/[.[\]]/).filter(Boolean).reduce((node, key) => node[key], request);
         const range = section === "property" ? filter : filter.value;
@@ -42,5 +42,5 @@ export default async function exercise(page) {
   for (const [index, test] of cases.entries()) {
     assert.deepEqual(actual[index].ranges, test.expected, test.name);
   }
-  return {source: "PoE Overlay II 1.68.0 query builder", cases: actual};
+  return {source: "PoE Overlay II 1.70.0 query builder", cases: actual};
 }

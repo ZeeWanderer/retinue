@@ -1,7 +1,7 @@
 use super::artwork::Artwork;
 use super::evaluate_model::{EvaluateModel, number};
 use super::evaluate_view::EvaluateView;
-use crate::data::evaluation::{Evaluation, Item, Profile};
+use crate::data::evaluation::{Evaluation, Item, ListingSort, Profile};
 use retinue_render::{
     CacheHint, Key, LayerPolicy,
     damage::Damage,
@@ -27,6 +27,7 @@ mod prices;
 #[cfg(test)]
 mod replay_benchmark;
 mod results;
+mod reveal;
 #[cfg(test)]
 mod scheduling_benchmark;
 
@@ -56,7 +57,7 @@ pub enum Target {
     Condition(usize),
     LevelMinimum,
     LevelMaximum,
-    Sort,
+    Sort(ListingSort),
     Base,
     Profile(Profile),
     Clear,
@@ -70,11 +71,13 @@ pub enum Target {
     TradeLink,
     Listing(usize),
     Results,
+    ResultsScrollbar,
     ItemScroll,
     EstimateInfo,
     EstimateAmount,
     RateBudget,
     ListingCurrency(usize),
+    TradeMethod(usize),
     ScaleDown,
     ScaleUp,
 }
@@ -142,6 +145,7 @@ pub struct Interaction {
     pub menu_anchor: Option<Rect>,
     pub menu_scroll: usize,
     pub scroll: usize,
+    pub listing_grab: Option<f64>,
     pub item_scroll: usize,
     pub position: Option<(u32, u32)>,
     pub drag: Option<(f64, f64, u32, u32)>,
@@ -167,6 +171,8 @@ pub(super) enum Node {
     Listings,
     Footer,
     RateBudget,
+    SearchBranch,
+    ResultsBranch,
 }
 
 impl From<Node> for Key {
@@ -192,24 +198,35 @@ impl From<Node> for Key {
             Node::Listings => 14,
             Node::Footer => 15,
             Node::RateBudget => 16,
+            Node::SearchBranch => 17,
+            Node::ResultsBranch => 18,
             Node::Row(_) => unreachable!(),
         };
         Self::new("evaluate.layout", id)
     }
 }
 
-struct Layout(Vec<(Key, Rect)>);
+struct Layout(Vec<retinue_ui::motion::Presented>, (u32, u32));
 
 impl Layout {
     fn find_bounds(&self, node: Node) -> Option<Rect> {
         let key = Key::from(node);
         self.0
             .iter()
-            .find_map(|(id, rect)| (*id == key).then_some(*rect))
+            .find(|node| node.live && node.key == key)
+            .map(|node| node.recording_bounds(1.))
     }
 
     fn bounds(&self, node: Node) -> Rect {
         self.find_bounds(node).expect("Evaluate layout node")
+    }
+
+    fn visible_bounds(&self, node: Node) -> Rect {
+        self.bounds(node).intersection(Rect {
+            width: self.1.0,
+            height: self.1.1,
+            ..Rect::default()
+        })
     }
 }
 
@@ -249,6 +266,7 @@ impl Interaction {
         self.hover = None;
         self.focus = None;
         self.selecting = false;
+        self.listing_grab = None;
         self.tooltip = false;
     }
 }
@@ -262,6 +280,7 @@ pub struct EvaluatePanel {
     wrapped: Option<WrappedRows>,
     composition: Surface,
     layout_scene: RefCell<InstanceGraph>,
+    presentation: retinue_ui::motion::PresentationScope,
     layout_inputs: State<EvaluateView>,
     layout_execution: Option<retinue_ui::runtime::LayoutExecution>,
     editor_bounds: Option<Rect>,
@@ -277,6 +296,7 @@ pub struct EvaluatePanel {
     pub panel: Rect,
     pub item_rows: usize,
     pub visible_listings: usize,
+    listing_bar: Option<results::ListingBar>,
     pub visible_options: usize,
     pub editor: LineEdit,
     pub preview_time: Option<u64>,
@@ -287,6 +307,8 @@ pub struct EvaluatePanel {
     paint_profile: [u64; 2],
     scale: f32,
     animation: Damage,
+    reveal: reveal::Reveal,
+    prediction_since: Option<std::time::Instant>,
     budget_fill: (f32, bool),
     time: u64,
     age_deadline: Option<u64>,
@@ -331,7 +353,18 @@ impl EvaluatePanel {
         let layout_inputs = State::<EvaluateView>::default();
         let inputs = layout_inputs.clone();
         let mut layout_scene = InstanceGraph::with_host_routed_input();
-        let root = layout_scene.mount_body(move |cx| inputs.read().body(cx), Default::default())?;
+        let presentation = retinue_ui::motion::PresentationScope::new([
+            Node::SearchBranch.into(),
+            Node::ResultsBranch.into(),
+        ]);
+        let scope = presentation.clone();
+        let root = layout_scene.mount_body(
+            move |cx| {
+                scope.capture(cx);
+                inputs.read().body(cx)
+            },
+            Default::default(),
+        )?;
         layout_scene.set_root(Some(root))?;
         Ok(Self {
             currencies: Default::default(),
@@ -366,6 +399,7 @@ impl EvaluatePanel {
             composition,
             wrapped: None,
             layout_scene: RefCell::new(layout_scene),
+            presentation,
             layout_inputs,
             layout_execution: None,
             editor_bounds: None,
@@ -396,11 +430,14 @@ impl EvaluatePanel {
             },
             item_rows: 0,
             visible_listings: 0,
+            listing_bar: None,
             visible_options: 0,
             editor,
             preview_time: None,
             scale: 1.0,
             animation: Damage::None,
+            reveal: Default::default(),
+            prediction_since: None,
             budget_fill: (0.0, false),
             time: current_time(),
             age_deadline: None,
@@ -441,7 +478,21 @@ impl EvaluatePanel {
     }
 
     pub fn release_layers(&mut self) {
-        self.composition.clear_cache();
+        self.composition.unmount();
+        self.prepared = None;
+        self.reveal = Default::default();
+        self.layout_scene.borrow_mut().set_motion_enabled(false);
+        self.presentation.reset();
+        self.prediction_since = None;
+    }
+
+    pub fn reveal_deadline(&self) -> Option<std::time::Instant> {
+        self.reveal
+            .next
+            .into_iter()
+            .chain(self.layout_scene.borrow().next_deadline())
+            .chain(self.presentation.next_deadline())
+            .min()
     }
 
     pub fn field_rect(&self, target: Target) -> Option<Rect> {
@@ -611,6 +662,16 @@ impl EvaluatePanel {
         model: &EvaluateModel,
         interaction: &Interaction,
     ) -> Result<std::task::Poll<Damage>, String> {
+        self.poll_prepare_at(render, model, interaction, None)
+    }
+
+    pub fn poll_prepare_at(
+        &mut self,
+        render: Frame,
+        model: &EvaluateModel,
+        interaction: &Interaction,
+        now: Option<std::time::Instant>,
+    ) -> Result<std::task::Poll<Damage>, String> {
         #[cfg(test)]
         let profile_start = std::time::Instant::now();
         let Frame {
@@ -643,6 +704,7 @@ impl EvaluatePanel {
             interaction.item_scroll,
             two_titles,
             model,
+            now,
         )?
         else {
             return Ok(std::task::Poll::Pending);
@@ -651,15 +713,16 @@ impl EvaluatePanel {
         let previous_scale = self.scale;
         std::mem::swap(&mut self.hits, &mut self.previous_hits);
         self.hits.clear();
+        self.listing_bar = None;
         self.animation = Damage::None;
         self.age_deadline = None;
         self.editor_bounds = None;
         self.scale = s;
         self.item_rows = rows.len();
         let mut p = Recording::new(size);
-        let main = layout.bounds(Node::Main);
+        let main = layout.visible_bounds(Node::Main);
         self.panel = main;
-        self.bounds = layout.bounds(Node::Root);
+        self.bounds = layout.visible_bounds(Node::Root);
         p.section(Key::new("evaluate.backdrop", 0), main);
         fill(&mut p, main, rgba(0, 0, 0, 217));
         let bar = layout.bounds(Node::Bar);
@@ -1033,12 +1096,26 @@ impl EvaluatePanel {
                 rgba(35, 34, 29, 255),
             );
         }
+        let prediction_phase = match (model.predicting, now) {
+            (true, Some(now)) => {
+                let start = *self.prediction_since.get_or_insert(now);
+                reveal::pulse(now.saturating_duration_since(start))
+            }
+            _ => {
+                self.prediction_since = None;
+                phase
+            }
+        };
         if let Some(rect) = layout.find_bounds(Node::Estimate) {
             p.section(Key::new("evaluate.estimate", 0), rect);
-            self.paint_estimate(&mut p, rect, model, s);
+            self.paint_estimate(&mut p, rect, model, s, prediction_phase);
+            if model.predicting {
+                self.animation = self.animation.clone().union(Damage::rect(rect));
+            }
         }
         p.section(Key::new("evaluate.search", 0), layout.bounds(Node::Content));
-        self.paint_search(&mut p, &layout, model, interaction, s, phase);
+        self.paint_search_accessories(&mut p, &layout, model, s);
+        self.paint_trade_disclosure(&mut p, &layout, model, interaction, s, phase);
         p.section(Key::new("evaluate.popups", 0), self.bounds);
         if interaction.tooltip && interaction.menu.is_none() {
             self.paint_listing_preview(&mut p, &layout, model, interaction, size, s);
@@ -1080,6 +1157,15 @@ impl EvaluatePanel {
                                 .get(&row.currency)
                                 .map_or(row.currency.as_str(), |icon| icon.source.text.as_str())
                         }),
+                    Target::TradeMethod(index) => model
+                        .results
+                        .as_ref()
+                        .and_then(|r| r.listings.get(index))
+                        .and_then(|row| match row.trade_type.as_str() {
+                            "secure" => Some("Instant Buyout"),
+                            "whisper" => Some("In Person Trade"),
+                            _ => None,
+                        }),
                     Target::Menu(Menu::Settings) => Some("Settings"),
                     Target::Profile(Profile::Base) => {
                         Some("Match base, item level and fixed modifiers")
@@ -1114,10 +1200,33 @@ impl EvaluatePanel {
                 }
             }
         }
+        let clip = now.and_then(|now| {
+            let stage = (
+                model.evaluation.is_some(),
+                model.predicting || model.estimate.is_some(),
+                model.error.is_some(),
+            );
+            let height = self.reveal.sample(main.height, size, s, stage, now);
+            if height >= main.height {
+                return None;
+            }
+            self.panel.height = height;
+            self.bounds.height = height;
+            let clip = Rect {
+                width: size.0,
+                height: main.y + height,
+                ..Rect::default()
+            };
+            self.hits.retain_mut(|hit| {
+                hit.rect = hit.rect.intersection(clip);
+                hit.rect.height != 0 && hit.rect.width != 0
+            });
+            Some(clip)
+        });
         if self.hits != self.previous_hits || s != previous_scale {
             self.publish_hits(s);
         }
-        let drawing = p.finish();
+        let drawing = p.finish().with_clip(clip);
         #[cfg(test)]
         {
             self.paint_profile[0] += profile_start.elapsed().as_nanos() as u64;
@@ -1251,16 +1360,13 @@ impl EvaluatePanel {
         Ok(())
     }
 
-    fn paint_search(
+    fn paint_search_accessories(
         &mut self,
         p: &mut Canvas,
         layout: &Layout,
         model: &EvaluateModel,
-        interaction: &Interaction,
         s: f32,
-        phase: f32,
     ) {
-        let cooldown = model.retry_after();
         self.budget_fill = model.budget.fill(std::time::Instant::now());
         if let Some(rect) = layout.find_bounds(Node::RateBudget) {
             p.fill_rounded_rect(
@@ -1292,6 +1398,54 @@ impl EvaluatePanel {
                 rect,
             });
         }
+        if let Some(rect) = layout.find_bounds(Node::Error) {
+            self.paint_error(p, rect, model.error.as_deref().unwrap_or_default(), s);
+        }
+        if let Some(footer) = layout.find_bounds(Node::Footer) {
+            self.paint_unlisted_footer(p, footer, s);
+        }
+    }
+
+    fn paint_trade_disclosure(
+        &mut self,
+        p: &mut Recording,
+        layout: &Layout,
+        model: &EvaluateModel,
+        interaction: &Interaction,
+        s: f32,
+        phase: f32,
+    ) {
+        for &node in &layout.0 {
+            let ink = if node.key == Node::SearchBranch.into() {
+                Key::new("evaluate.search-button", 0)
+            } else if node.key == Node::ResultsBranch.into() {
+                Key::new("evaluate.results", 0)
+            } else {
+                continue;
+            };
+            p.presented_section(ink, node, 1., |p, _, clip| {
+                let first_hit = self.hits.len();
+                self.paint_search(p, layout, model, interaction, s, phase);
+                self.hits
+                    .extract_if(first_hit.., |hit| {
+                        hit.rect = hit.rect.intersection(clip);
+                        hit.rect.is_empty()
+                    })
+                    .for_each(drop);
+            });
+        }
+    }
+
+    fn paint_search(
+        &mut self,
+        p: &mut Canvas,
+        layout: &Layout,
+        model: &EvaluateModel,
+        interaction: &Interaction,
+        s: f32,
+        phase: f32,
+    ) {
+        let cooldown = model.retry_after();
         let unavailable = model
             .evaluation
             .as_ref()
@@ -1383,7 +1537,7 @@ impl EvaluatePanel {
                 },
             );
             if model.loading {
-                self.animation = Damage::rect(search);
+                self.animation = self.animation.clone().union(Damage::rect(search));
                 fill(
                     p,
                     Rect {
@@ -1413,12 +1567,14 @@ impl EvaluatePanel {
             );
             if model.loading || model.fetching || model.fetch_error.is_some() || model.results_stale
             {
-                let message = if model.loading {
+                let message = if model.results_stale && (model.loading || model.fetching) {
+                    "Updating results...".to_owned()
+                } else if model.loading {
                     "Searching...".to_owned()
                 } else if model.fetching {
                     "Fetching...".to_owned()
                 } else if model.results_stale && model.fetch_error.is_none() {
-                    "Previous results; update pending".to_owned()
+                    "Showing previous results".to_owned()
                 } else if model.results_stale {
                     "Unable to update results".to_owned()
                 } else if cooldown > 0 {
@@ -1507,29 +1663,27 @@ impl EvaluatePanel {
             }
             self.paint_results(p, layout, model, interaction, s);
         }
-        if let Some(rect) = layout.find_bounds(Node::Error) {
-            self.paint_error(p, rect, model.error.as_deref().unwrap_or_default(), s);
-        }
-        if let Some(footer) = layout.find_bounds(Node::Footer) {
-            let message = "Not listed in the trade catalog";
-            for (i, line) in wrap(&self.ui, message, 12.0 * s, footer.width - px(8, s))
-                .iter()
-                .take(2)
-                .enumerate()
-            {
-                self.label(
-                    p,
-                    Rect {
-                        y: footer.y + i as u32 * px(18, s),
-                        height: px(18, s),
-                        ..footer
-                    },
-                    line,
-                    12.0 * s,
-                    MUTED,
-                    false,
-                );
-            }
+    }
+
+    fn paint_unlisted_footer(&self, p: &mut Canvas, footer: Rect, s: f32) {
+        let message = "Not listed in the trade catalog";
+        for (i, line) in wrap(&self.ui, message, 12.0 * s, footer.width - px(8, s))
+            .iter()
+            .take(2)
+            .enumerate()
+        {
+            self.label(
+                p,
+                Rect {
+                    y: footer.y + i as u32 * px(18, s),
+                    height: px(18, s),
+                    ..footer
+                },
+                line,
+                12.0 * s,
+                MUTED,
+                false,
+            );
         }
     }
 
@@ -1922,7 +2076,7 @@ impl EvaluatePanel {
         two_titles: bool,
         model: &EvaluateModel,
     ) -> Result<Layout, String> {
-        match self.poll_layout(size, origin, scale, rows, scroll, two_titles, model)? {
+        match self.poll_layout(size, origin, scale, rows, scroll, two_titles, model, None)? {
             std::task::Poll::Ready(layout) => Ok(layout),
             std::task::Poll::Pending => Err("Evaluate layout pending".into()),
         }
@@ -1937,6 +2091,7 @@ impl EvaluatePanel {
         scroll: usize,
         two_titles: bool,
         model: &EvaluateModel,
+        now: Option<std::time::Instant>,
     ) -> Result<std::task::Poll<Layout>, String> {
         let header_height = if two_titles { 54.0 } else { 34.0 };
         let results = model.results.is_some();
@@ -1951,8 +2106,7 @@ impl EvaluatePanel {
             })
             .unwrap_or(0.0);
         let estimate_height = plaques::estimate_height(model);
-        let extra = if results { 388.0 } else { 56.0 }
-            + if model.budget.visible() { 11.0 } else { 0.0 }
+        let extra = if model.budget.visible() { 11.0 } else { 0.0 }
             + if estimate_height > 0.0 {
                 estimate_height + 8.0
             } else {
@@ -1963,44 +2117,29 @@ impl EvaluatePanel {
             } else {
                 0.0
             };
-        let max_item = (size.1 as f32 - origin.1 as f32 - (96.0 + extra + header_height) * s)
-            .min(390.0 * s)
-            .max(90.0 * s);
-        let viewport = (rows.iter().map(|r| r.height() * s).sum::<f32>() + 6.0 * s)
-            .min(max_item)
-            .max(38.0 * s);
+        let intrinsic = rows.iter().map(|r| r.height() * s).sum::<f32>() + 6.0 * s;
+        let viewport = [56.0, 388.0].map(|reserved| {
+            let available =
+                size.1 as f32 - origin.1 as f32 - (96.0 + extra + reserved + header_height) * s;
+            intrinsic
+                .min(available.clamp(90.0 * s, 390.0 * s))
+                .max(38.0 * s)
+        });
         let mut used = 0.0;
         let mut visible = Vec::new();
         for (index, row) in rows.iter().enumerate().skip(scroll) {
             let height = row.height() * s;
-            if used + height > viewport - 6.0 * s {
+            if used + height > viewport[0] - 6.0 * s {
                 break;
             }
             visible.push((index, height));
             used += height;
         }
-        let mut sections = if results {
-            vec![
-                (Node::Status, 21.0),
-                (Node::ResultFilters, 33.0),
-                (Node::Table, 32.0),
-                (Node::Listings, 268.0),
-            ]
-        } else {
-            vec![(Node::Search, 40.0)]
-        };
-        if model.budget.visible() {
-            sections.push((Node::RateBudget, 3.0));
-        }
-        if model
-            .evaluation
-            .as_ref()
-            .is_some_and(|e| e.item.trade_unavailable.is_some())
-        {
-            sections.push((Node::Footer, 40.0));
-        }
         let mut tree = self.layout_scene.borrow_mut();
-        self.layout_inputs.set(EvaluateView {
+        let enabled =
+            now.is_some() && model.evaluation.is_some() && self.reveal.has_item_on(size, s);
+        tree.set_motion_enabled(enabled);
+        EvaluateView {
             scale: s,
             origin,
             rows: visible,
@@ -2008,18 +2147,34 @@ impl EvaluatePanel {
             header: header_height * s,
             estimate: estimate_height * s,
             error: error_height * s,
-            sections,
-        });
+            expanded: results,
+            budget: model.budget.visible(),
+            unlisted: model
+                .evaluation
+                .as_ref()
+                .is_some_and(|e| e.item.trade_unavailable.is_some()),
+        }
+        .publish(&self.layout_inputs);
         let progress = tree
-            .advance(size, 1.0, self.layout_execution.as_ref())?
+            .advance_at(
+                size,
+                1.0,
+                now.map_or_else(retinue_ui::timeline::FrameTime::now, |instant| {
+                    retinue_ui::timeline::FrameTime::now().at(instant)
+                }),
+                self.layout_execution.as_ref(),
+            )?
             .completion?;
         if progress.is_pending() {
             return Ok(std::task::Poll::Pending);
         }
         Ok(std::task::Poll::Ready(Layout(
-            tree.named_geometry()
-                .map(|node| (node.key, node.hit))
-                .collect(),
+            self.presentation.project(
+                &tree,
+                now.unwrap_or_else(std::time::Instant::now),
+                enabled,
+            )?,
+            size,
         )))
     }
     fn button(
@@ -2742,6 +2897,17 @@ mod tests {
                 let pixel = |x, y| {
                     &pixels[((y * size.0 + x) * 4) as usize..((y * size.0 + x) * 4 + 4) as usize]
                 };
+                for cap in caps {
+                    let outside = (cap.x..cap.x + cap.width)
+                        .filter(|&x| x < button.x || x >= button.x + button.width);
+                    assert!(
+                        outside
+                            .into_iter()
+                            .any(|x| (cap.y..cap.y + cap.height)
+                                .any(|y| pixel(x, y)[..3].iter().any(|&channel| channel > 70))),
+                        "no ornament ink outside the button at {cap:?}, scale {scale}, hover {hovered}"
+                    );
+                }
                 assert_eq!(
                     pixel(button.x + button.width / 2, button.y),
                     rgba(118, 109, 78, 255)

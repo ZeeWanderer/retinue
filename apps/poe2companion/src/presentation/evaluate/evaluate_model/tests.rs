@@ -80,14 +80,70 @@ fn query_refresh_keeps_rows_but_rejects_old_pages_and_searches() {
         Results {
             search_id: "new-order".into(),
             next_offset: Some(0),
+            url: "new-url".into(),
             ..Default::default()
         },
     );
-    assert!(!model.results_stale);
+    assert!(model.results_stale);
+    assert_eq!(model.trade_url(), Some("new-url"));
+    assert_eq!(model.results.as_ref().unwrap().listings.len(), 10);
     assert_eq!(model.fetch(0, 8).unwrap()["search_id"], "new-order");
+    model.fetched(model.generation, page(0, 1, None));
+    assert!(
+        model.fetching,
+        "wrong search ID must not commit the replacement"
+    );
+    model.fetched(
+        model.generation,
+        ListingPage {
+            search_id: "new-order".into(),
+            ..page(0, 0, Some(10))
+        },
+    );
+    assert_eq!(model.results.as_ref().unwrap().listings.len(), 10);
+    assert_eq!(model.fetch(0, 8).unwrap()["offset"], 10);
+    model.fetched(
+        model.generation,
+        ListingPage {
+            search_id: "new-order".into(),
+            ..page(10, 12, None)
+        },
+    );
+    assert!(!model.results_stale);
+    let rows = &model.results.as_ref().unwrap().listings;
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["10", "11"]
+    );
     model.invalidate();
     assert!(model.results.is_none());
     assert!(!model.results_stale);
+}
+
+#[test]
+fn replacement_error_keeps_rows_but_definitive_empty_replaces_them() {
+    let mut model = paged_model();
+    model.fetch(0, 8).unwrap();
+    model.fetched(0, page(0, 4, None));
+    model.refresh_results();
+    model.searched(
+        model.generation,
+        Results {
+            search_id: "replacement".into(),
+            next_offset: Some(0),
+            ..Default::default()
+        },
+    );
+    model.fetch(0, 8).unwrap();
+    model.failed(model.generation, "offline".into());
+    assert_eq!(model.results.as_ref().unwrap().listings.len(), 4);
+    assert!(model.fetch(0, 8).is_none());
+    model.refresh_results();
+    assert!(model.trade_url().is_none());
+    model.searched(model.generation, Results::default());
+    assert!(!model.results_stale);
+    assert!(model.results.as_ref().unwrap().listings.is_empty());
+    assert!(model.fetch(0, 8).is_none());
 }
 
 #[test]
@@ -262,7 +318,7 @@ fn profile_selection_survives_filter_edits_and_searches() {
 }
 
 #[test]
-fn refresh_preserves_rows_until_search_returns_and_clears_them_on_filter_edit() {
+fn refresh_preserves_rows_until_listings_resolve_and_clears_them_on_filter_edit() {
     let mut m = fixture();
     let old = Results {
         search_id: "old".into(),
@@ -284,6 +340,15 @@ fn refresh_preserves_rows_until_search_returns_and_clears_them_on_filter_edit() 
             search_id: "new".into(),
             next_offset: Some(0),
             ..Results::default()
+        },
+    );
+    assert_eq!(m.results.as_ref().unwrap().search_id, "old");
+    assert_eq!(m.fetch(0, 8).unwrap()["search_id"], "new");
+    m.fetched(
+        m.generation,
+        ListingPage {
+            search_id: "new".into(),
+            ..page(0, 0, None)
         },
     );
     assert_eq!(m.results.as_ref().unwrap().search_id, "new");
@@ -453,6 +518,26 @@ fn query_options_match_metadata_and_disabled_fields_stay_out() {
     assert_eq!(query["conditions"], json!([]));
     assert_eq!(query["sort"], "desc");
     assert_eq!(query["item_level"], json!({"min":70,"max":85}));
+}
+
+#[test]
+fn switching_headers_refreshes_the_query_without_losing_visible_results() {
+    let mut model = fixture();
+    model.results = Some(Results::default());
+    for (column, key, order) in [
+        (ListingSort::Quality, "quality", "desc"),
+        (ListingSort::Quality, "quality", "asc"),
+        (ListingSort::Listed, "indexed", "desc"),
+    ] {
+        model.sort_by(column);
+        assert!(model.results.is_some() && model.results_stale);
+        let request = model.search().unwrap();
+        assert_eq!(request["sort_by"], key);
+        assert_eq!(request["sort"], order);
+    }
+    model.copy();
+    assert_eq!(model.sort, ListingSort::Price);
+    assert!(!model.descending);
 }
 
 #[test]
