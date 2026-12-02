@@ -23,6 +23,10 @@ fn block(commands: &[Command], hash: &mut impl Hasher) {
     for command in commands {
         std::mem::discriminant(command).hash(hash);
         match command {
+            Command::Composite { group, alpha } => {
+                group.program.fingerprint().hash(hash);
+                alpha.hash(hash);
+            }
             Command::GlyphRun { origin, run, color } => {
                 floats(&[origin.0, origin.1], hash);
                 run.fingerprint().hash(hash);

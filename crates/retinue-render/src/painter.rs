@@ -413,11 +413,28 @@ impl<'a> Painter<'a> {
         );
     }
 
+    pub(crate) fn text_fonts(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::text::preparation::PreparedFonts>> {
+        self.text_fonts.as_ref()
+    }
+
     pub fn draw_image(&mut self, image: &RasterImage, x: u32, y: u32, width: u32, height: u32) {
+        self.draw_image_alpha(image, x, y, width, height, 255);
+    }
+    pub(crate) fn draw_image_alpha(
+        &mut self,
+        image: &RasterImage,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        alpha: u8,
+    ) {
         if width == 0 || height == 0 {
             return;
         }
-        self.context.blit_scaled_prgb32(
+        self.context.blit_scaled_alpha(
             &image.native,
             self.host_rect(crate::Rect {
                 x,
@@ -425,6 +442,7 @@ impl<'a> Painter<'a> {
                 width,
                 height,
             }),
+            alpha,
         );
     }
 

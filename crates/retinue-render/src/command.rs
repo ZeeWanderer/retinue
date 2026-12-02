@@ -5,6 +5,9 @@ impl PartialEq for Command {
     fn eq(&self, other: &Self) -> bool {
         use Command::*;
         match (self, other) {
+            (Composite { group: a, alpha: x }, Composite { group: b, alpha: y }) => {
+                x == y && a.program.source_eq(&b.program)
+            }
             (
                 GlyphRun {
                     origin: a,

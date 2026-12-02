@@ -92,6 +92,11 @@ impl From<&ImageSource> for ImageSource {
 
 #[derive(Clone)]
 pub enum Command {
+    /// Composite isolated, local ink once, including where its primitives overlap.
+    Composite {
+        group: Arc<crate::OpacityGroup>,
+        alpha: u8,
+    },
     Fragment {
         program: PaintProgram,
         context: OptimizationContext,
@@ -161,7 +166,8 @@ impl Command {
         }
         matches!(
             self,
-            Self::Fill { .. }
+            Self::Composite { .. }
+                | Self::Fill { .. }
                 | Self::GlyphRun { .. }
                 | Self::Image { .. }
                 | Self::InsetShadow { .. }
@@ -172,6 +178,7 @@ impl Command {
 
     pub fn bounds(&self) -> Bounds {
         match self {
+            Self::Composite { group, .. } => group.program.logical_bounds(),
             Self::GlyphRun { origin, run, .. } => {
                 let ink = run.ink_bounds();
                 if ink.width <= 0.0 || ink.height <= 0.0 {
@@ -286,6 +293,10 @@ impl Command {
         }
         stats.replayed_commands += 1;
         match self {
+            Self::Composite { group, alpha } => {
+                group.paint(painter, origin, scale, *alpha, stats);
+                return;
+            }
             Self::GlyphRun {
                 origin: offset,
                 run,

@@ -387,6 +387,7 @@ unsafe extern "C" {
         target_y: c_int,
         target_width: c_int,
         target_height: c_int,
+        alpha: u8,
     ) -> u32;
     fn retinue_bl_fill_circle_prgb32(
         painter: *mut RetinueBlendPainter,
@@ -821,7 +822,11 @@ impl<'a> Context<'a> {
         );
     }
 
+    #[cfg(test)]
     pub(super) fn blit_scaled_prgb32(&mut self, source: &Image, target: Rect) {
+        self.blit_scaled_alpha(source, target, 255);
+    }
+    pub(super) fn blit_scaled_alpha(&mut self, source: &Image, target: Rect, alpha: u8) {
         if self.failed() {
             return;
         }
@@ -857,6 +862,7 @@ impl<'a> Context<'a> {
                     target_y,
                     target_width,
                     target_height,
+                    alpha,
                 )
             },
         );

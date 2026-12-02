@@ -133,6 +133,21 @@ fn analyze(
 ) -> Effects {
     *operations += 1;
     match command {
+        Command::Composite { group, .. } => {
+            let analysis = group.program.analysis();
+            resources.extend(&analysis.resources);
+            for request in &analysis.fonts {
+                fonts
+                    .entry(request.key())
+                    .or_insert_with(|| request.clone());
+            }
+            let writes = group.program.logical_bounds().pixels(scale);
+            Effects {
+                writes,
+                reads: writes,
+                ..Default::default()
+            }
+        }
         Command::Fragment { program, .. } => {
             let analysis = program.analysis();
             resources.extend(&analysis.resources);

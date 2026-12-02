@@ -12,7 +12,7 @@ pub(crate) fn leaf(command: &Command, scale: f32) -> Work {
             edges: if *radius == 0.0 { 0.0 } else { 8.0 },
             ..Work::default()
         },
-        Command::Image { .. } => Work::image(area(bounds)),
+        Command::Image { .. } | Command::Composite { .. } => Work::image(area(bounds)),
         Command::GlyphRun { run, .. } => Work {
             blended: pixels,
             native_glyphs: run.glyphs().len() as f64,

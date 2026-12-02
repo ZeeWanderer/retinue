@@ -260,8 +260,15 @@ BLResult retinue_bl_blit_prgb32(
     int target_x,
     int target_y,
     int target_width,
-    int target_height) {
+    int target_height, uint8_t alpha) {
   BLRectI target = {target_x, target_y, target_width, target_height};
+  if (alpha != 255) {
+    BLResult result = bl_context_set_global_alpha(&painter->context, alpha / 255.0);
+    if (result != BL_SUCCESS) return result;
+    result = bl_context_blit_scaled_image_i(&painter->context, &target, image, NULL);
+    BLResult restored = bl_context_set_global_alpha(&painter->context, 1.0);
+    return result == BL_SUCCESS ? restored : result;
+  }
   return bl_context_blit_scaled_image_i(&painter->context, &target, image, NULL);
 }
 

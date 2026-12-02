@@ -68,6 +68,8 @@ pub use paint::{
     RasterMode, TextAlignment,
 };
 pub use program::{PaintProgram, ProgramId, ProgramStore};
+mod opacity;
+pub use opacity::OpacityGroup;
 pub use properties::{
     Clip, ClipId, PropertyBinding, PropertyChange, PropertyDefinitions, PropertyRevision,
     PropertyStats, TransformId, Translation,
