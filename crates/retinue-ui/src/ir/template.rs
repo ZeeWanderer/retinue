@@ -530,7 +530,7 @@ impl<P> Template<P> {
         out: &mut Vec<scene::layout::Subtree>,
     ) {
         for &part in parts {
-            if self.structure.nodes[part.0 as usize].kind == Kind::Slot {
+            if self.structure.nodes[part.0 as usize].kind.splices_roots() {
                 out.extend(dynamic.remove(&part.0).unwrap_or_default());
             } else {
                 out.push(lowered[part.0 as usize].take().unwrap());

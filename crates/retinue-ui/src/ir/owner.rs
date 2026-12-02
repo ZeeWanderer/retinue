@@ -61,19 +61,18 @@ impl Reader {
             read: Box::new(move |graph, handle, cause, clock| {
                 let clock = clock.expect("contextual owner requires a frame clock");
                 let mut deadlines = Deadlines::default();
-                let value = read(
-                    &mut ViewContext {
-                        id,
-                        environment: &environment,
-                        owned: &mut owned,
-                        mutation: cause,
-                        time: clock.time,
-                        deadlines: &mut deadlines,
-                        frame_interval: clock.interval,
-                        motion_enabled: clock.motion,
-                    },
-                    graph,
-                )?;
+                let mut context = ViewContext {
+                    id,
+                    environment: &environment,
+                    owned: &mut owned,
+                    mutation: cause,
+                    time: clock.time,
+                    deadlines: &mut deadlines,
+                    frame_interval: clock.interval,
+                    motion_enabled: clock.motion,
+                };
+                graph.capture_presentation(&context);
+                let value = read(&mut context, graph)?;
                 graph.stage(handle, value)?;
                 Ok(deadlines)
             }),

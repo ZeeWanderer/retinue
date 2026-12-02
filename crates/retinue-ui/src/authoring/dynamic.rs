@@ -36,7 +36,7 @@ pub enum Conditional<A, B> {
 impl<A: Body, B: Body> Body for Conditional<A, B> {
     type Values = ();
     const SCHEMA: NodeSchema = NodeSchema {
-        kind: Kind::Slot,
+        kind: Kind::Replacement,
         children: &[],
     };
     const NODES: usize = 1;
@@ -50,12 +50,18 @@ impl<A: Body, B: Body> Body for Conditional<A, B> {
         resolution: &mut Resolution<'_>,
     ) -> Result<()> {
         match self {
-            Self::Then(body) => {
-                resolution.children(context, id, vec![(Key::new("ui.branch", 0), body)])
-            }
-            Self::Else(body) => {
-                resolution.children(context, id, vec![(Key::new("ui.branch", 1), body)])
-            }
+            Self::Then(body) => resolution.reconcile(
+                context,
+                id,
+                vec![(Key::new("ui.branch", 0), body)],
+                A::TRANSITIONING || B::TRANSITIONING,
+            ),
+            Self::Else(body) => resolution.reconcile(
+                context,
+                id,
+                vec![(Key::new("ui.branch", 1), body)],
+                A::TRANSITIONING || B::TRANSITIONING,
+            ),
         }
     }
 }
@@ -76,10 +82,14 @@ impl<B: Body> Body for Option<B> {
         id: ViewId,
         resolution: &mut Resolution<'_>,
     ) -> Result<()> {
-        match self {
-            Some(body) => resolution.children(context, id, vec![(Key::new("ui.branch", 0), body)]),
-            None => resolution.clear(id),
-        }
+        resolution.reconcile(
+            context,
+            id,
+            self.into_iter()
+                .map(|body| (Key::new("ui.branch", 0), body))
+                .collect(),
+            B::TRANSITIONING,
+        )
     }
 }
 
@@ -118,6 +128,6 @@ impl<B: Body> Body for ForEach<B> {
         id: ViewId,
         resolution: &mut Resolution<'_>,
     ) -> Result<()> {
-        resolution.children(context, id, self.children)
+        resolution.reconcile(context, id, self.children, B::TRANSITIONING)
     }
 }

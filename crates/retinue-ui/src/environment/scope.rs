@@ -1,5 +1,5 @@
 use super::{EnvironmentKey, MissingModel, key::Model};
-use crate::state::{State, untracked};
+use crate::state::{State, Transaction, untracked};
 use std::{
     any::{Any, TypeId},
     cell::RefCell,
@@ -9,6 +9,7 @@ use std::{
 };
 
 type Entries = RefCell<HashMap<TypeId, Box<dyn Any>>>;
+type TransactionRule = Rc<dyn Fn(&mut Transaction)>;
 
 #[derive(Clone)]
 pub struct Environment(Rc<Scope>);
@@ -17,6 +18,7 @@ struct Scope {
     parent: Option<Environment>,
     values: Entries,
     defaults: Rc<Entries>,
+    rule: Option<TransactionRule>,
 }
 
 impl Default for Environment {
@@ -25,6 +27,7 @@ impl Default for Environment {
             parent: None,
             values: Entries::default(),
             defaults: Rc::default(),
+            rule: None,
         }))
     }
 }
@@ -45,10 +48,34 @@ impl fmt::Debug for Environment {
 
 impl Environment {
     pub fn child(&self) -> Self {
+        self.child_with_rule(self.0.rule.clone())
+    }
+
+    pub(crate) fn transaction_scope(&self, edit: impl Fn(&mut Transaction) + 'static) -> Self {
+        let outer = self.0.rule.clone();
+        self.child_with_rule(Some(Rc::new(move |transaction| {
+            if let Some(outer) = &outer {
+                outer(transaction);
+            }
+            edit(transaction);
+        })))
+    }
+
+    pub(crate) fn apply_transaction(&self, mut transaction: Transaction) -> Transaction {
+        if let Some(edit) = &self.0.rule {
+            let disabled = transaction.disables_animations;
+            edit(&mut transaction);
+            transaction.disables_animations |= disabled;
+        }
+        transaction
+    }
+
+    fn child_with_rule(&self, rule: Option<TransactionRule>) -> Self {
         Self(Rc::new(Scope {
             parent: Some(self.clone()),
             values: Entries::default(),
             defaults: self.0.defaults.clone(),
+            rule,
         }))
     }
 

@@ -40,6 +40,51 @@ pub(super) fn group() -> Rc<Template<()>> {
 }
 
 #[test]
+fn replacement_ownership_includes_roots_hidden_from_scene_geometry() {
+    let one = |kind, recipe| {
+        Rc::new(
+            Template::<()>::compile(
+                Arc::new(Structure::compile(&[Declaration { parent: None, kind }]).unwrap()),
+                vec![recipe],
+                vec![],
+                vec![],
+            )
+            .unwrap(),
+        )
+    };
+    let mut g = InstanceGraph::default();
+    let outlet = g.mount(one(Kind::Replacement, Recipe::default()), ());
+    let leaf = g.mount(
+        one(
+            Kind::Content,
+            Recipe {
+                style: taffy::Style {
+                    display: taffy::Display::None,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ),
+        (),
+    );
+    g.set_root(Some(outlet)).unwrap();
+    g.children(outlet, Local(0), vec![(1.into(), leaf)])
+        .unwrap();
+    assert!(
+        g.advance((100, 100), 1., None)
+            .unwrap()
+            .completion
+            .unwrap()
+            .is_ready()
+    );
+    let key = g.key(leaf, Local(0)).unwrap();
+    assert!(g.scene().bounds(key).is_none());
+    let mut origins = Default::default();
+    g.replacement_origins(&mut origins).unwrap();
+    assert_eq!(origins.get(&key), Some(&g.key(outlet, Local(0)).unwrap()));
+}
+
+#[test]
 fn transparent_groups_splice_keyed_roots_without_changing_layout_or_pixels() {
     for scale in [1.0_f32, 1.2, 1.5] {
         let size = ((430.0 * scale) as u32, (500.0 * scale) as u32);

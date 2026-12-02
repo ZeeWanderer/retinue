@@ -8,7 +8,7 @@ use crate::{
 
 const fn roots(schema: NodeSchema) -> usize {
     match schema.kind {
-        Kind::Slot => 2, // The selected branch can have zero or multiple roots.
+        kind if kind.splices_roots() => 2, // The selected branch can have zero or multiple roots.
         Kind::Group => {
             let mut count = 0;
             let mut index = 0;

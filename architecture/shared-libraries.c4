@@ -9,6 +9,10 @@ model {
   }
   extend ui {
     authoring = component 'View authoring and lowering' { metadata { source 'crates/retinue-ui/src/authoring/compiler.rs' macros 'crates/retinue-ui-macros/src/lib.rs' } }
+    presentation = component 'Structural presentation' {
+      description 'Reconciles accepted, keyed placements in a common local coordinate space. Surviving geometry retargets from its presentation. Exits retain ink, not layout or input.'
+      metadata { source 'crates/retinue-ui/src/motion/structural.rs' authored 'crates/retinue-ui/src/ir/graph/presentation.rs' recording 'crates/retinue-ui/src/drawing/layers/frame.rs' isolate 'crates/retinue-render/src/opacity.rs' }
+    }
   }
   backends = library 'Text and raster backends' {
     shaping = library 'Parley text shaping and layout' { metadata { source 'crates/retinue-ui/src/drawing/text/paragraph.rs' } }
@@ -23,6 +27,10 @@ model {
   adapters.warframeAdapter -> adapters.native 'Uses shared readers'
   adapters.poeAdapter -> adapters.native 'Uses shared readers'
   ui.authoring -> ui.graph 'Instantiates compiled layout descriptions'
+  ui.authoring -> ui.scene 'Independent owners sample the mutation transaction through inherited subtree rules. Keyed reveal and translation share a track; removal retains published ink and extent. The scene projects placement and axis clip for paint and input'
+  ui.scene -> ui.presentation 'Publish accepted targets, never provisional solver results'
+  ui.graph -> ui.presentation 'Supply published conditional identities; presentation derives their common origin from branch roots without adding a layout box'
+  ui.presentation -> render.frame 'Project live hit geometry and assemble isolated, fading recordings in painter order'
   ui.text -> backends.shaping 'Resolves text layout before recording runs'
   render.painter -> backends.native 'Submits native drawing and finishes the target'
   backends.native -> backends.jit 'Builds raster pipelines on supported targets'
@@ -34,6 +42,6 @@ views {
   }
   view viewToPixels of ui {
     title 'From view declarations to raster execution'
-    include ui.authoring, ui.graph, ui.scene, taffy, ui.text, render.frame, render.repair, render.packet, render.painter, backends.*
+    include ui.authoring, ui.graph, ui.scene, ui.presentation, taffy, ui.text, render.frame, render.repair, render.packet, render.painter, backends.*
   }
 }

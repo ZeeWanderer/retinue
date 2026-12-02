@@ -1,12 +1,15 @@
-use super::{Body, Compiler, NodeSchema, Resolution, Select, View, ViewContext, resolve::Scoped};
+use super::{
+    Body, Compiler, NodeSchema, Resolution, Select, Transition, View, ViewContext, resolve::Scoped,
+};
 use crate::{
     Key,
     environment::Environment,
-    ir::{Kind, Local, Result},
+    ir::{Handle, Kind, Local, Result},
     runtime::ViewId,
     state::{Items, KeyedOrder, State},
     view::Owned,
 };
+use rustc_hash::FxHashMap;
 use std::{cell::RefCell, rc::Rc};
 
 /// A keyed child whose input and lifetime can be tracked independently of the collection.
@@ -24,6 +27,7 @@ struct Window<T: 'static> {
     environment: Environment,
     hit_testing: Option<bool>,
     discard: u64,
+    policies: Option<FxHashMap<Key, (Handle, State<Option<Transition>>)>>,
 }
 
 impl<V: ItemView> Body for ItemViews<V> {
@@ -66,21 +70,16 @@ impl<V: ItemView> ItemViews<V> {
                 && w.hit_testing == r.hit_testing
                 && w.discard == r.graph.discard_revision
         });
-        if retained.is_some_and(|w| w.order == order) {
+        if !B::TRANSITIONING && retained.is_some_and(|w| w.order == order) {
             return Ok(());
         }
         let program = r.graph.body_template::<Scoped<B>>()?;
-        let handles = r.graph.instances(
-            r.owner,
-            Local((id.0 - r.base.0) as u32),
-            order.keys(),
-            program,
-            || None,
-        )?;
-        for (&key, handle) in order.keys().iter().zip(handles) {
-            if retained.is_some_and(|w| w.order.index(key).is_some()) {
-                continue;
-            }
+        let bind = |r: &mut Resolution<'_>,
+                    c: &mut ViewContext<'_>,
+                    key,
+                    handle,
+                    policy: Option<State<Option<Transition>>>|
+         -> Result<()> {
             let item = self.0.item(key).ok_or("missing keyed row")?;
             let hit_testing = r.hit_testing;
             let mut initial_mutation = c.mutation;
@@ -99,6 +98,9 @@ impl<V: ItemView> ItemViews<V> {
                                 crate::profiling::Scope::enter(crate::profiling::Phase::Body);
                             body(&V::from_item(key, item.clone()), &mut c)
                         };
+                        if let Some(policy) = &policy {
+                            policy.set(content.branch_transition());
+                        }
                         Scoped {
                             hit_testing,
                             body: content,
@@ -115,14 +117,60 @@ impl<V: ItemView> ItemViews<V> {
                         )
                         .map(Some)
                     })
-                })?;
-        }
+                })
+        };
+        let policies = if B::TRANSITIONING {
+            let reuse = retained.is_some();
+            let mut policies = previous
+                .as_mut()
+                .and_then(|w| w.policies.take())
+                .filter(|_| reuse)
+                .unwrap_or_default();
+            policies.retain(|key, _| order.index(*key).is_some());
+            r.present(
+                c,
+                id,
+                order.keys().iter().map(|&k| (k, ())).collect(),
+                |r, c, port, key, ()| {
+                    let handle = r.graph.instances(
+                        r.owner,
+                        Local((port.0 - r.base.0) as u32),
+                        &[key],
+                        program.clone(),
+                        || None,
+                    )?[0];
+                    if !policies.get(&key).is_some_and(|(old, _)| *old == handle) {
+                        let policy = State::new(None);
+                        bind(r, c, key, handle, Some(policy.clone()))?;
+                        policies.insert(key, (handle, policy));
+                    }
+                    Ok(policies[&key].1.get())
+                },
+            )?;
+            Some(policies)
+        } else {
+            let handles = r.graph.instances(
+                r.owner,
+                Local((id.0 - r.base.0) as u32),
+                order.keys(),
+                program,
+                || None,
+            )?;
+            for (&key, handle) in order.keys().iter().zip(handles) {
+                if retained.is_some_and(|w| w.order.index(key).is_some()) {
+                    continue;
+                }
+                bind(r, c, key, handle, None)?;
+            }
+            None
+        };
         *previous = Some(Window {
             items: self.0,
             order,
             environment: c.environment.clone(),
             hit_testing: r.hit_testing,
             discard: r.graph.discard_revision,
+            policies,
         });
         Ok(())
     }

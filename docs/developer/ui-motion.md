@@ -14,5 +14,13 @@ another frame only when work remains. Moving content and fading content have
 different repair requirements. Moving a cached image can reuse its pixels;
 a translucent layer still depends on the background it covers.
 
+Structural motion runs **after** a complete target layout is published. Parent-local
+placement prevents a moving parent and its children from applying the same offset
+twice. The graph projects its input regions alongside its ink. A removed branch
+has no input target; its retained drawing can outlive it until its fade completes.
+The renderer isolates a partially transparent group once per distinct drawing and
+applies alpha on compositing, rather than fading each primitive separately.
+Explicit disclosure is different: its animated extent participates in layout.
+
 See [animation and clocks](../ui/animation.md) for authoring and the
 [render pipeline](render-pipeline.md) for execution.

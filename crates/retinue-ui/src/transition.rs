@@ -8,6 +8,8 @@ pub enum Easing {
     InCubic,
     OutCubic,
     InOutCubic,
+    /// Critically damped; duration is the finite settling window (ten time constants).
+    Spring,
 }
 
 impl Easing {
@@ -16,6 +18,8 @@ impl Easing {
         match self {
             Self::Linear => progress,
             Self::Standard => standard_easing(progress),
+            Self::Spring if progress == 1.0 => 1.0,
+            Self::Spring => 1.0 - (1.0 + 10.0 * progress) * (-10.0 * progress).exp(),
             Self::InCubic => progress.powi(3),
             Self::OutCubic => 1.0 - (1.0 - progress).powi(3),
             Self::InOutCubic if progress < 0.5 => 4.0 * progress.powi(3),
@@ -78,6 +82,13 @@ pub struct Animation {
 }
 
 impl Animation {
+    /// Response is the undamped period, not a delay before layout can settle.
+    pub fn spring(response: Duration) -> Self {
+        let window =
+            Duration::try_from_secs_f64(response.as_secs_f64() * (10.0 / std::f64::consts::TAU))
+                .unwrap_or(Duration::MAX);
+        Self::new(window).easing(Easing::Spring)
+    }
     pub fn new(duration: Duration) -> Self {
         Self {
             duration,
@@ -93,6 +104,14 @@ impl Animation {
 
 pub trait Interpolate: Clone + PartialEq + 'static {
     fn interpolate(from: &Self, to: &Self, progress: f32) -> Self;
+}
+
+/// Select only the data that varies continuously in a custom drawing or layout.
+/// Other fields come from the new target even on the first presentation sample.
+pub trait Animatable {
+    type Data: Interpolate;
+    fn animatable_data(&self) -> Self::Data;
+    fn set_animatable_data(&mut self, data: Self::Data);
 }
 
 impl Interpolate for f32 {

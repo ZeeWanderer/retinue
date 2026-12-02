@@ -75,6 +75,15 @@ pub struct Padded<C> {
 }
 
 pub trait ViewExt: Body + Sized {
+    /// Edit the animation transaction seen by this subtree. Put the modifier on
+    /// the container to affect a conditional or collection it reconciles.
+    fn transaction(self, edit: impl Fn(&mut crate::state::Transaction) + 'static) -> impl Body {
+        super::scopes::transaction(self, edit)
+    }
+    /// Animate insertion/removal of this conditional branch or keyed collection child.
+    fn transition(self, transition: super::Transition) -> super::Transitioned<Self> {
+        super::Transitioned(self, transition)
+    }
     fn overlay<O: Body>(self, overlay: O) -> super::overlay::Overlay<Self, O> {
         self.overlay_aligned(AnchorPoint::CENTER, overlay)
     }
@@ -185,6 +194,7 @@ pub trait ViewExt: Body + Sized {
 impl<B: Body> ViewExt for B {}
 
 impl<C: Body> Body for Padded<C> {
+    super::presence::forward_transition!(C, content);
     type Values = (crate::layout::Insets, C::Values);
     const SCHEMA: NodeSchema = NodeSchema {
         kind: Kind::Layout,
@@ -249,6 +259,7 @@ pub(super) fn frame_style(frame: &Frame) -> Style {
 }
 
 impl<C: Body> Body for Framed<C> {
+    super::presence::forward_transition!(C, content);
     type Values = (Frame, C::Values);
     const SCHEMA: NodeSchema = NodeSchema {
         kind: Kind::Layout,
@@ -280,6 +291,7 @@ impl<C: Body> Body for Framed<C> {
 }
 
 impl<C: Body, B: Body> Body for Background<C, B> {
+    super::presence::forward_transition!(C, content);
     type Values = (B::Values, C::Values);
     const SCHEMA: NodeSchema = if C::BACKGROUND_TARGET.is_some() && B::BOUNDS_BACKGROUND {
         NodeSchema {
@@ -364,6 +376,7 @@ impl<C: Body, B: Body> Body for Background<C, B> {
 }
 
 impl<C: Body> Body for Offset<C> {
+    super::presence::forward_transition!(C, content);
     type Values = ((f32, f32), C::Values);
     const SCHEMA: NodeSchema = NodeSchema {
         kind: Kind::Layout,
@@ -401,6 +414,7 @@ impl<C: Body> Body for Offset<C> {
 }
 
 impl<C: Body> Body for HitTesting<C> {
+    super::presence::forward_transition!(C, content);
     type Values = (bool, C::Values);
     const SCHEMA: NodeSchema = C::SCHEMA;
     const NODES: usize = C::NODES;

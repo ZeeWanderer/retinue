@@ -93,6 +93,14 @@ impl ViewSurface {
     pub fn clear_cache(&mut self) {
         self.renderer.borrow_mut().clear_cache();
     }
+    /// The host dismissed this surface. Its last frame, including any departing
+    /// sections, must not be a source of presentation on the next mount.
+    pub fn unmount(&mut self) {
+        if self.frame().generation() != 0 {
+            self.layers = PixelFrame::default();
+            self.clear_cache();
+        }
+    }
     pub fn residency_stats(&self) -> retinue_render::ResidencyStats {
         self.renderer.borrow().residency_stats()
     }

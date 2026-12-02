@@ -24,6 +24,7 @@ static NEXT_GRAPH: AtomicU64 = AtomicU64::new(1);
 mod input;
 mod names;
 mod observation;
+mod presentation;
 mod state;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -83,6 +84,7 @@ pub struct InstanceGraph {
     timing: Timing<Handle>,
     inputs: input::Inputs,
     host_routes_input: bool,
+    presentation: Option<Box<presentation::Presentation>>,
     names: names::Names,
     root: Option<Handle>,
     pending_root: Option<Option<Handle>>,
@@ -97,6 +99,7 @@ pub struct InstanceGraph {
     retired: Set<Handle>,
     generation: u64,
     published: u64,
+    published_topology: u64,
     topology_unpublished: bool,
     failed: bool,
     pub(crate) discard_revision: u64,
@@ -130,6 +133,7 @@ impl Default for InstanceGraph {
             timing: Timing::default(),
             inputs: input::Inputs::default(),
             host_routes_input: false,
+            presentation: None,
             names: names::Names::default(),
             root: None,
             pending_root: None,
@@ -144,6 +148,7 @@ impl Default for InstanceGraph {
             retired: Set::default(),
             generation: 0,
             published: 0,
+            published_topology: 0,
             topology_unpublished: false,
             failed: false,
             discard_revision: 0,
@@ -410,7 +415,10 @@ impl InstanceGraph {
         &self.scene
     }
     pub fn frame(&self) -> &retinue_render::PaintFrame {
-        self.scene.frame()
+        self.presentation
+            .as_ref()
+            .and_then(|p| p.frame())
+            .unwrap_or_else(|| self.scene.frame())
     }
 
     pub fn named_geometry(&self) -> impl Iterator<Item = scene::Geometry> + '_ {
@@ -624,7 +632,7 @@ impl InstanceGraph {
         if !plan.affected.contains(&handle) {
             let structure = pool.structure(handle)?;
             for &local in structure.roots() {
-                if structure.nodes[local.0 as usize].kind == Kind::Slot {
+                if structure.nodes[local.0 as usize].kind.splices_roots() {
                     for child in self.children_at(Port {
                         owner: handle,
                         local,
@@ -708,6 +716,7 @@ impl InstanceGraph {
         self.published = self.generation;
         self.names.publish(&self.scene, self.topology_unpublished);
         if self.topology_unpublished {
+            self.published_topology = self.published;
             self.inputs.topology_changed();
             for (handle, parent) in self.unpublished_parents.drain(..) {
                 if let Some(parent) = parent {
@@ -757,7 +766,7 @@ impl InstanceGraph {
         execution: Option<&LayoutExecution>,
     ) -> Result<Update> {
         let time = self.clock.as_ref().map(|_| FrameTime::now());
-        self.advance_inner(size, scale, time, execution)
+        self.advance_presented(size, scale, time, execution)
     }
 
     pub fn advance_at(
@@ -767,7 +776,7 @@ impl InstanceGraph {
         time: FrameTime,
         execution: Option<&LayoutExecution>,
     ) -> Result<Update> {
-        self.advance_inner(size, scale, Some(time), execution)
+        self.advance_presented(size, scale, Some(time), execution)
     }
 
     fn advance_inner(

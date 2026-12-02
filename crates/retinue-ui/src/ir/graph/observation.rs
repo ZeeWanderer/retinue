@@ -156,11 +156,23 @@ impl InstanceGraph {
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.timing.deadline()
+        self.timing
+            .deadline()
+            .into_iter()
+            .chain(
+                self.presentation
+                    .as_ref()
+                    .and_then(|p| p.scope.next_deadline()),
+            )
+            .min()
     }
 
     pub fn motion_active(&self) -> bool {
         self.timing.moving().next().is_some()
+            || self
+                .presentation
+                .as_ref()
+                .is_some_and(|p| p.scope.next_deadline().is_some())
     }
 
     pub fn set_frame_interval(&mut self, interval: Duration) {

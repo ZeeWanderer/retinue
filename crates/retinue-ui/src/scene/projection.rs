@@ -1,5 +1,25 @@
 use super::*;
+use crate::layout::clip::{Axis, ClipAxis};
 use std::ops::Range;
+
+pub(super) fn clip_bounds(
+    parent: Bounds,
+    mut child: Bounds,
+    values: &crate::layout::values::LayoutValues,
+) -> Bounds {
+    match values.get::<ClipAxis>() {
+        Some(Axis::Vertical) => {
+            child.x = parent.x;
+            child.width = parent.width;
+        }
+        Some(Axis::Horizontal) => {
+            child.y = parent.y;
+            child.height = parent.height;
+        }
+        None => {}
+    }
+    child
+}
 
 #[derive(Clone)]
 pub(super) struct Placement {
@@ -21,6 +41,57 @@ pub(super) struct Placement {
 }
 
 impl Scene {
+    pub(crate) fn clip_axes(&self, key: Key) -> (bool, bool) {
+        let p = &self.projection[self.geometry_index[&key]];
+        if !p.clipper {
+            return (false, false);
+        }
+        match self.tree.inputs[p.node]
+            .as_ref()
+            .unwrap()
+            .layout_values
+            .get::<ClipAxis>()
+        {
+            None => (true, true),
+            Some(Axis::Vertical) => (false, true),
+            Some(Axis::Horizontal) => (true, false),
+        }
+    }
+    /// Capture at the live -> removed edge, before reconciliation unmounts the subtree.
+    /// Projection already supplies painter order, inherited clips and pixel origins.
+    pub(crate) fn departing_ink(
+        &self,
+        key: Key,
+    ) -> Option<(Option<crate::drawing::DrawList>, crate::layout::LayoutSize)> {
+        use retinue_render::Command;
+        let index = *self.geometry_index.get(&key)?;
+        let extent = self.geometry[index].layout;
+        let scale = self.frame.scale();
+        let base = extent.pixels(scale);
+        let local = |x: i32, y: i32| ((x - base.x) as f32 / scale, (y - base.y) as f32 / scale);
+        let mut commands = Vec::new();
+        for instance in &self.frame.instances()[self.projection[index].instances.clone()] {
+            if instance.program.analysis().effects.barrier || instance.visible_bounds().is_empty() {
+                continue;
+            }
+            let clip = instance.clip();
+            let (x, y) = local(clip.x as i32, clip.y as i32);
+            let origin = instance.origin();
+            commands.push(Command::Clip {
+                bounds: Bounds::new(x, y, clip.width as f32 / scale, clip.height as f32 / scale),
+                commands: vec![Command::Translate {
+                    offset: local(origin.0, origin.1),
+                    commands: instance.program.commands().clone(),
+                }]
+                .into(),
+            });
+        }
+        Some((
+            (!commands.is_empty()).then(|| commands.into()),
+            crate::layout::LayoutSize::new(extent.width, extent.height),
+        ))
+    }
+
     pub(super) fn project(&mut self, mode: RecordingMode, size: (u32, u32), scale: f32) -> Damage {
         #[cfg(feature = "profiling")]
         let _scope = crate::profiling::Scope::enter(crate::profiling::Phase::Projection);
@@ -313,17 +384,23 @@ impl Scene {
             },
             |parent| self.geometry[parent].clip,
         );
-        let input_clip = if placement.clipper {
-            input_clip.intersection(bounds)
-        } else {
-            input_clip
-        };
         let pixels = bounds.pixels(self.frame.scale());
         let hit = layout_pixels(bounds, self.frame.scale()).visible((0, 0), clip);
-        let clip = if placement.clipper {
-            clip.intersection(hit)
+        let (input_clip, clip) = if placement.clipper {
+            let area = clip_bounds(
+                input_clip,
+                bounds,
+                &self.tree.inputs[placement.node]
+                    .as_ref()
+                    .unwrap()
+                    .layout_values,
+            );
+            (
+                input_clip.intersection(area),
+                layout_pixels(area, self.frame.scale()).visible((0, 0), clip),
+            )
         } else {
-            clip
+            (input_clip, clip)
         };
         let paint = paint.map_or(Rect::default(), |paint| {
             paint.visible((pixels.x, pixels.y), clip)
@@ -353,7 +430,7 @@ impl Scene {
     }
 }
 
-pub(super) fn layout_pixels(bounds: Bounds, scale: f32) -> retinue_render::PaintExtent {
+pub(crate) fn layout_pixels(bounds: Bounds, scale: f32) -> retinue_render::PaintExtent {
     let x = Bounds::pixel_position(bounds.x, scale);
     let y = Bounds::pixel_position(bounds.y, scale);
     // Shared edges must convert identically; rounding width separately can overlap neighbors.

@@ -121,6 +121,7 @@ struct Attached<C, M: Metadata> {
     marker: PhantomData<M>,
 }
 impl<C: Body, M: Metadata> Body for Attached<C, M> {
+    super::presence::forward_transition!(C, content);
     type Values = (M::Value, C::Values);
     const SCHEMA: NodeSchema = LayoutRoot::<C>::SCHEMA;
     const NODES: usize = LayoutRoot::<C>::NODES;

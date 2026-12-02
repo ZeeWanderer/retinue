@@ -114,6 +114,29 @@ impl Inputs {
 }
 
 impl InstanceGraph {
+    pub(crate) fn presentation_consumers(&self) -> Set<Key> {
+        let geometry = self.scene.geometry();
+        self.inputs
+            .placements
+            .sources
+            .iter()
+            .map(|&i| geometry[i].key)
+            .chain(self.scene.frame().instances().iter().map(|i| i.key))
+            .collect()
+    }
+    pub(super) fn present_input(&mut self, geometry: &[HitRegion], slots: &[usize]) -> bool {
+        let plan = &self.inputs.placements;
+        self.inputs
+            .router
+            .place_targets(plan.targets.iter().enumerate().map(|(i, range)| {
+                (
+                    i,
+                    plan.sources[range.clone()]
+                        .iter()
+                        .map(|&index| geometry[slots[index]]),
+                )
+            }))
+    }
     /// Stage an input owner independently of its layout boxes. The compiler can
     /// bind a Group or Slot without inventing a layout node or duplicate focus IDs.
     /// Explicit edits override evaluated bindings for this admission only.
@@ -174,7 +197,7 @@ impl InstanceGraph {
                     self.input_sources(Address { local, ..address }, sources, order);
                 }
             }
-            Kind::Slot => {
+            kind if kind.splices_roots() => {
                 let port = Port {
                     owner: address.instance,
                     local: address.local,

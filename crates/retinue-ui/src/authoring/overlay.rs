@@ -17,6 +17,7 @@ pub struct Overlay<C, O> {
 }
 
 impl<C: Body, O: Body> Body for Overlay<C, O> {
+    super::presence::forward_transition!(C, content);
     type Values = (AnchorPoint, (C::Values, O::Values));
     const SCHEMA: NodeSchema = NodeSchema {
         kind: Kind::Layout,

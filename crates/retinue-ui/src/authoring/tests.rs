@@ -8,6 +8,7 @@ use retinue_render::Color;
 use std::{cell::Cell, rc::Rc};
 
 mod composition;
+mod disclosure;
 mod dynamic;
 mod invalidation;
 mod layout;

@@ -8,6 +8,7 @@
 mod children;
 pub mod compiler;
 mod composite;
+mod disclosure;
 mod dynamic;
 mod item_views;
 mod layout_root;
@@ -16,6 +17,7 @@ mod modifiers;
 mod named;
 mod overlay;
 mod positioned;
+mod presence;
 mod primitives;
 mod resolve;
 mod scopes;
@@ -29,11 +31,13 @@ pub use crate::view::{Canvas, Distribution, Image, Rectangle, Text, ViewContext}
 pub use children::Children;
 pub use compiler::{Compiler, Select};
 pub use composite::compose;
+pub use disclosure::Disclosure;
 pub use dynamic::{Conditional, ForEach, Group};
 pub use item_views::{ItemView, ItemViews};
 pub use modifiers::{Frame, Framed, ViewExt};
 pub use named::Named;
 pub use positioned::PositionedStack;
+pub use presence::{Transition, Transitioned};
 pub use resolve::Resolution;
 pub use retinue_ui_macros::{compiled_ui as ui, compiled_view as view};
 pub use scopes::InputScope;
@@ -54,6 +58,11 @@ pub struct NodeSchema {
 
 /// Structural authoring value. Custom drawing belongs in Canvas, not this trait.
 pub trait Body: 'static {
+    /// Opt-in at a structural child boundary. Unmodified slots use ordinary reconciliation.
+    const TRANSITIONING: bool = false;
+    fn branch_transition(&self) -> Option<Transition> {
+        None
+    }
     type Values: PartialEq + 'static;
     const SCHEMA: NodeSchema;
     const NODES: usize;

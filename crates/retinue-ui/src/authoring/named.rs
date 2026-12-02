@@ -16,6 +16,7 @@ pub struct Named<C> {
 }
 
 impl<C: Body> Body for Named<C> {
+    super::presence::forward_transition!(C, content);
     type Values = (Key, C::Values);
     const SCHEMA: NodeSchema = LayoutRoot::<C>::SCHEMA;
     const NODES: usize = LayoutRoot::<C>::NODES;
@@ -36,6 +37,9 @@ impl<C: Body> Body for Named<C> {
         id: ViewId,
         resolution: &mut Resolution<'_>,
     ) -> Result<Self::Values> {
+        resolution
+            .graph
+            .capture_presentation_name(self.name, context);
         Ok((
             self.name,
             LayoutRoot(self.content).resolve(context, id, resolution)?,

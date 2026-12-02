@@ -6,7 +6,7 @@ use std::{
 use crate::{
     environment::Environment,
     runtime::ViewId,
-    state::{Mutation, State, untracked},
+    state::{Mutation, State, Transaction, untracked},
     timeline::{Deadlines, FrameTime, TimelineSchedule},
     transition::{Animation, Interpolate, Tween},
 };
@@ -78,9 +78,7 @@ impl ViewContext<'_> {
     ) -> P::Value {
         let enabled = self.motion_enabled
             && !self.environment.get::<crate::motion::ReduceMotion>()
-            && !self
-                .mutation
-                .is_some_and(|cause| cause.transaction.disables_animations);
+            && !self.transaction().disables_animations;
         let (value, next) = playback.sample(self.time.instant, self.frame_interval, enabled);
         self.deadlines.motion |= next.is_some();
         self.deadlines.request(self.time.instant, next);
@@ -101,8 +99,16 @@ impl ViewContext<'_> {
 
     /// Retained presentation value; model state already contains the final target.
     pub fn animated<T: Interpolate>(&mut self, name: &'static str, target: T) -> T {
-        let animation = self.mutation.and_then(|cause| cause.transaction.animation);
-        self.sample(name, target, animation)
+        self.sample(name, target, None)
+    }
+
+    pub fn presented<T: crate::transition::Animatable>(
+        &mut self,
+        name: &'static str,
+        mut target: T,
+    ) -> T {
+        target.set_animatable_data(self.animated(name, target.animatable_data()));
+        target
     }
 
     pub fn animated_with<T: Interpolate>(
@@ -121,16 +127,25 @@ impl ViewContext<'_> {
         animation: Option<Animation>,
     ) -> T {
         let track = self.owned(name, || Rc::new(RefCell::new(Tween::new(target.clone()))));
+        self.sample_track(&mut track.borrow_mut(), target, |inherited| {
+            animation.or(inherited)
+        })
+    }
+
+    pub(crate) fn sample_track<T: Interpolate>(
+        &mut self,
+        track: &mut Tween<T>,
+        target: T,
+        timing: impl FnOnce(Option<Animation>) -> Option<Animation>,
+    ) -> T {
+        let transaction = self.transaction();
         let reduced = !self.motion_enabled
             || self.environment.get::<crate::motion::ReduceMotion>()
-            || self
-                .mutation
-                .is_some_and(|cause| cause.transaction.disables_animations);
-        let mut track = track.borrow_mut();
+            || transaction.disables_animations;
         if reduced {
             track.snap(target);
         } else if track.target() != &target {
-            match animation {
+            match timing(transaction.animation) {
                 Some(animation) => track.set(target, self.time.instant, animation),
                 None => track.snap(target),
             }
@@ -162,6 +177,14 @@ impl ViewContext<'_> {
 
     pub fn mutation(&self) -> Option<Mutation> {
         self.mutation
+    }
+
+    /// The update transaction after inherited view modifiers. A clock tick by
+    /// itself has no mutation and does not create a new animation.
+    pub fn transaction(&self) -> Transaction {
+        self.mutation.map_or_else(Transaction::default, |m| {
+            self.environment.apply_transaction(m.transaction)
+        })
     }
 
     /// Initialize once per retained view identity. Return a cheap model handle.

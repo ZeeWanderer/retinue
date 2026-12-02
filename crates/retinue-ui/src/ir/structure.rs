@@ -15,6 +15,8 @@ pub enum Kind {
     Group,
     /// Dynamic instance roots spliced into the arranging parent's children.
     Slot,
+    /// Like a slot for layout; its two alternatives share a presentation origin.
+    Replacement,
 }
 
 impl Kind {
@@ -23,7 +25,11 @@ impl Kind {
     }
 
     pub(super) fn dynamic(self) -> bool {
-        matches!(self, Self::DynamicLayout | Self::Slot)
+        self == Self::DynamicLayout || self.splices_roots()
+    }
+
+    pub(crate) const fn splices_roots(self) -> bool {
+        matches!(self, Self::Slot | Self::Replacement)
     }
 }
 

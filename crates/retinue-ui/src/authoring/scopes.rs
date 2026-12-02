@@ -9,11 +9,43 @@ use crate::{
     runtime::ViewId,
 };
 
-pub(super) fn environment<C: Body>(
+pub(super) fn environment<C: Body, F: FnOnce(&Environment) + 'static>(
     content: C,
-    provide: impl FnOnce(&Environment) + 'static,
+    provide: F,
 ) -> impl Body {
-    EnvironmentScope { content, provide }
+    EnvironmentScope {
+        content,
+        provide: move |cx: &mut ViewContext<'_>| {
+            let parent = cx.environment;
+            let scope = cx.owned_property::<F, _>("environment", || parent.child());
+            provide(&scope);
+            scope
+        },
+    }
+}
+
+pub(super) fn transaction<C: Body, F: Fn(&mut crate::state::Transaction) + 'static>(
+    content: C,
+    edit: F,
+) -> impl Body {
+    use std::{cell::RefCell, rc::Rc};
+    EnvironmentScope {
+        content,
+        provide: move |cx: &mut ViewContext<'_>| {
+            let parent = cx.environment;
+            let mut edit = Some(edit);
+            // Independent row owners retain this scope. Refresh the capture, not its identity.
+            let (scope, rule) = cx.owned_property::<F, _>("transaction", || {
+                let rule = Rc::new(RefCell::new(edit.take().unwrap()));
+                let reader = rule.clone();
+                (parent.transaction_scope(move |t| reader.borrow()(t)), rule)
+            });
+            if let Some(edit) = edit {
+                rule.replace(edit);
+            }
+            scope
+        },
+    }
 }
 
 struct EnvironmentScope<C, F> {
@@ -21,7 +53,10 @@ struct EnvironmentScope<C, F> {
     provide: F,
 }
 
-impl<C: Body, F: FnOnce(&Environment) + 'static> Body for EnvironmentScope<C, F> {
+impl<C: Body, F: FnOnce(&mut ViewContext<'_>) -> Environment + 'static> Body
+    for EnvironmentScope<C, F>
+{
+    super::presence::forward_transition!(C, content);
     type Values = C::Values;
     const SCHEMA: NodeSchema = NodeSchema {
         kind: Kind::Group,
@@ -45,9 +80,7 @@ impl<C: Body, F: FnOnce(&Environment) + 'static> Body for EnvironmentScope<C, F>
         resolution: &mut Resolution<'_>,
     ) -> Result<Self::Values> {
         context.scoped(id, |context| {
-            let parent = context.environment;
-            let environment = context.owned_property::<Self, _>("environment", || parent.child());
-            (self.provide)(&environment);
+            let environment = (self.provide)(context);
             context.with_scope(id, &environment, |context| {
                 self.content.resolve(context, ViewId(id.0 + 1), resolution)
             })
@@ -77,6 +110,7 @@ impl<C> InputScope<C> {
 }
 
 impl<C: Body> Body for InputScope<C> {
+    super::presence::forward_transition!(C, content);
     type Values = ((bool, InputOptions), C::Values);
     const SCHEMA: NodeSchema = NodeSchema {
         kind: Kind::Group,

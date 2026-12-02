@@ -1,6 +1,7 @@
 mod algorithm;
 pub mod alignment;
 pub mod anchors;
+pub(crate) mod clip;
 pub mod grid;
 mod insets;
 pub(crate) mod layered;

@@ -183,6 +183,23 @@ pub struct Geometry {
     pub role: Role,
     pub window_action: Option<WindowAction>,
 }
+pub(crate) use projection::layout_pixels as presentation_pixels;
+
+impl Geometry {
+    /// Natural placement and inherited presentation clip. A hit rectangle is
+    /// their intersection, not a substitute for the placement when drawing.
+    pub fn pixel_placement(self, size: (u32, u32), scale: f32) -> (Rect, Rect) {
+        let surface = Rect {
+            width: size.0,
+            height: size.1,
+            ..Default::default()
+        };
+        (
+            projection::layout_pixels(self.layout, scale).visible((0, 0), surface),
+            projection::layout_pixels(self.clip, scale).visible((0, 0), surface),
+        )
+    }
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum RecordingMode {
@@ -542,16 +559,15 @@ impl Scene {
         );
         let bounds = Bounds::new(origin.0, origin.1, layout.size.width, layout.size.height);
         let pixels = bounds.pixels(draft.scale);
-        let input_clip = if node.clip {
-            input_clip.intersection(bounds)
-        } else {
-            input_clip
-        };
         let hit = projection::layout_pixels(bounds, draft.scale).visible((0, 0), clip);
-        let clip = if node.clip {
-            clip.intersection(hit)
+        let (input_clip, clip) = if node.clip {
+            let area = projection::clip_bounds(input_clip, bounds, &input.layout_values);
+            (
+                input_clip.intersection(area),
+                projection::layout_pixels(area, draft.scale).visible((0, 0), clip),
+            )
         } else {
-            clip
+            (input_clip, clip)
         };
         let mut paint_bounds = Rect::default();
         let mut chunk_index = None;

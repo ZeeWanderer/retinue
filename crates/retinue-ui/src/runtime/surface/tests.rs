@@ -49,6 +49,39 @@ fn reference(recording: PixelLayers) -> Vec<u8> {
 }
 
 #[test]
+fn isolated_opacity_applies_once_and_departure_does_not_fade_an_already_faded_source() {
+    let mut surface = ViewSurface::default();
+    let key = Key::from("compound");
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 16,
+        height: 8,
+    };
+    let record = |live, alpha| {
+        let mut p = PixelLayers::new((16, 8));
+        if live {
+            p.clipped_section(key, rect, rect);
+            p.section_alpha(alpha);
+            p.fill_rounded_rect(0, 0, 8, 8, 0, [255; 4]);
+            p.fill_rounded_rect(4, 0, 8, 8, 0, [255; 4]);
+        } else {
+            p.departing_section_alpha(key, (0, 0), rect, alpha);
+        }
+        p.section(Key::from("foreground"), rect);
+        p.fill_rounded_rect(14, 0, 2, 8, 0, [255; 4]);
+        p
+    };
+    for (live, alpha) in [(true, 128), (false, 64), (true, 200), (true, 255)] {
+        let (bytes, _) = render(&mut surface, record(live, alpha));
+        for x in [2, 6, 10] {
+            assert!(bytes[(3 * 16 + x) * 4 + 3].abs_diff(alpha) <= 1);
+        }
+        assert_eq!(bytes[(3 * 16 + 15) * 4 + 3], 255);
+    }
+}
+
+#[test]
 fn retained_layers_match_fresh_views_through_move_reorder_resize_and_removal() {
     let mut retained = ViewSurface::default();
     let mut pixels = Vec::new();
@@ -209,6 +242,114 @@ fn adding_popup_does_not_rerecord_background() {
             assert_eq!(id, previous);
         }
     }
+}
+
+#[test]
+fn disclosure_reuses_published_program_in_order_and_releases_it_at_rest() {
+    let mut surface = ViewSurface::default();
+    let big = Key::new("expanded", 0);
+    let small = Key::new("collapsed", 0);
+    let overlay = Key::new("overlay", 0);
+    let record = |expanded, height, retain: bool| {
+        let mut p = PixelLayers::new((80, 80));
+        let viewport = Rect {
+            x: 4,
+            y: 4,
+            width: 50,
+            height,
+        };
+        let natural: u32 = if expanded { 40 } else { 10 };
+        if retain && !expanded {
+            p.departing_section(
+                big,
+                (4, 4),
+                Rect {
+                    y: 14,
+                    height: height.saturating_sub(10),
+                    ..viewport
+                },
+            );
+        }
+        p.clipped_section(
+            if expanded { big } else { small },
+            Rect {
+                height: natural,
+                ..viewport
+            },
+            viewport,
+        );
+        p.fill_rounded_rect(4, 4, 50, natural, 0, [50, 0, 0, 255]);
+        p.section(overlay, viewport);
+        p.fill_rounded_rect(4, 4, 5, 5, 0, [0, 80, 0, 255]);
+        p.finish()
+    };
+    surface.update(record(true, 40, false), (80, 80)).unwrap();
+    let id = surface.frame().instances()[0].program.id();
+    for height in [40, 30, 20] {
+        surface
+            .update(record(false, height, true), (80, 80))
+            .unwrap();
+        let layers = surface.frame().instances();
+        assert_eq!(
+            layers.iter().map(|l| l.key).collect::<Vec<_>>(),
+            [big, small, overlay]
+        );
+        assert_eq!(layers[0].program.id(), id);
+        assert_eq!(
+            layers[0].clip(),
+            Rect {
+                x: 4,
+                y: 14,
+                width: 50,
+                height: height - 10
+            }
+        );
+    }
+    surface.update(record(true, 20, false), (80, 80)).unwrap();
+    assert_eq!(surface.frame().instances()[0].program.id(), id);
+    for (height, retain) in [(20, false), (10, true), (30, true)] {
+        surface
+            .update(record(false, height, retain), (80, 80))
+            .unwrap();
+        assert_eq!(
+            surface
+                .frame()
+                .instances()
+                .iter()
+                .map(|l| l.key)
+                .collect::<Vec<_>>(),
+            [small, overlay]
+        );
+    }
+    surface.update(record(true, 40, false), (80, 80)).unwrap();
+    surface.update(record(false, 30, true), (80, 80)).unwrap();
+    surface.unmount();
+    surface.update(record(false, 30, true), (80, 80)).unwrap();
+    assert_eq!(surface.frame().instances().len(), 2);
+}
+
+#[test]
+fn disclosure_does_not_replay_external_host_callbacks_after_removal() {
+    let size = (80, 80);
+    let viewport = Rect {
+        width: 60,
+        height: 40,
+        ..Default::default()
+    };
+    let old = Key::new("live-host-slot", 0);
+    let mut surface = ViewSurface::default();
+    let mut live = PixelLayers::new(size);
+    live.section(old, viewport);
+    live.commands.push(retinue_render::Command::External {
+        key: old,
+        bounds: crate::Bounds::new(0.0, 0.0, 60.0, 40.0),
+    });
+    surface.update(live.finish(), size).unwrap();
+    assert!(surface.frame().has_external_paint());
+    let mut closed = PixelLayers::new(size);
+    closed.departing_section(old, (0, 0), viewport);
+    surface.update(closed.finish(), size).unwrap();
+    assert!(surface.frame().instances().is_empty());
 }
 
 #[test]
