@@ -33,6 +33,7 @@ pub struct Address {
     pub local: Local,
 }
 
+mod removal;
 #[cfg(test)]
 mod tests;
 
@@ -53,6 +54,7 @@ struct Topology {
     active: Set<Handle>,
     affected: Set<Handle>,
     parent_changes: Vec<(Handle, Option<Address>)>,
+    visited: usize,
 }
 
 pub struct Update {
@@ -562,9 +564,27 @@ impl InstanceGraph {
             })
     }
 
-    fn topology(&self) -> Result<Topology> {
+    fn topology(&mut self) -> Result<Topology> {
         #[cfg(feature = "ir-profiling")]
         let _detail = crate::profiling::Scope::ir(crate::profiling::IrPart::Topology);
+        if let Some(plan) = self.removal_topology()? {
+            #[cfg(feature = "profiling")]
+            {
+                self.profile.removal_plans += 1;
+                self.profile.topology_visits += plan.visited;
+            }
+            return Ok(plan);
+        }
+        let plan = self.full_topology()?;
+        #[cfg(feature = "profiling")]
+        {
+            self.profile.full_plans += 1;
+            self.profile.topology_visits += plan.visited;
+        }
+        Ok(plan)
+    }
+
+    fn full_topology(&self) -> Result<Topology> {
         fn visit(
             graph: &InstanceGraph,
             handle: Handle,
@@ -608,10 +628,12 @@ impl InstanceGraph {
             active: Set::default(),
             affected: Set::default(),
             parent_changes: Vec::new(),
+            visited: 0,
         };
         if let Some(root) = plan.root {
             visit(self, root, None, &mut plan)?;
         }
+        plan.visited = plan.active.len();
         for handle in self.parents.keys() {
             if !plan.active.contains(handle) {
                 plan.parent_changes.push((*handle, None));
@@ -912,7 +934,7 @@ impl InstanceGraph {
         }
         let mut roots = Vec::new();
         if let Some(plan) = &topology {
-            work.topology_visited = plan.active.len();
+            work.topology_visited = plan.visited;
             #[cfg(feature = "profiling")]
             let started = std::time::Instant::now();
             let mut children = Vec::new();

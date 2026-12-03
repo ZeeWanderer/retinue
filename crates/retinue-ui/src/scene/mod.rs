@@ -171,6 +171,7 @@ pub struct UpdateProfile {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Geometry {
     pub key: Key,
     pub parent: Option<Key>,

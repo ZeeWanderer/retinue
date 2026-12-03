@@ -818,8 +818,8 @@ fn scoped_updates_skip_clean_geometry_and_reject_cross_scope_keys() {
         .unwrap();
     let clean = scene.bounds(3.into()).unwrap().layout;
     let replacement = describe(30).children.remove(0).children.remove(0);
-    scene.update_subtree(replacement).unwrap();
-    assert_eq!(scene.stats.nodes, 1);
+    assert_ne!(scene.update_subtree(replacement).unwrap(), Damage::None);
+    assert_eq!(scene.stats.nodes, 0);
     assert_eq!(scene.stats.layout_computations, 0);
     assert_eq!(scene.stats.recordings, 1);
     assert_eq!(scene.bounds(3.into()).unwrap().layout, clean);
@@ -882,6 +882,105 @@ fn scoped_layout_and_topology_changes_match_full_reconciliation() {
                 assert_eq!(actual.paint, expected.paint);
             }
         }
+    }
+}
+
+#[test]
+fn clipped_ink_edits_match_full_repaint_when_ancestor_moves_or_stops_clipping() {
+    let size = (120, 60);
+    let draw = |wide: u32, color| {
+        Paint::new(wide as u64 * 256 + color as u64, move |_| {
+            vec![Command::Fill {
+                bounds: Bounds::new(0., 0., wide as f32, 16.),
+                radius: 0.,
+                color: Color::rgba(color, 110, 15, 255),
+            }]
+        })
+    };
+    let tree = |clip, offset, hits, paint| {
+        let mut child = Element::at(2, Bounds::new(2., 3., 24., 18.));
+        child.interactive = true;
+        child.paint = Some(paint);
+        let mut group = Element::at(1, Bounds::new(4., 2., 32., 20.)).with_children([child]);
+        group.clip = clip;
+        group.offset = (offset, 0.);
+        group.hit_testing = hits;
+        Element::at(0, Bounds::new(0., 0., 120., 60.)).with_children([group])
+    };
+    let mut scene = Scene::default();
+    let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+    let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
+    for (i, (width, clip, offset, hits)) in [
+        (50, true, 0., true),
+        (68, true, 0., true),
+        (68, true, 8., false),
+        (68, false, 8., true),
+        (12, false, 8., true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let paint = draw(width, 40 + i as u8 * 13);
+        let mut fresh = Scene::default();
+        fresh
+            .update(
+                tree(clip, offset, hits, paint.clone()),
+                size,
+                1.,
+                RecordingMode::Always,
+            )
+            .unwrap();
+        let damage = if i == 0 {
+            scene
+                .update(
+                    tree(clip, offset, hits, paint),
+                    size,
+                    1.,
+                    RecordingMode::Retained,
+                )
+                .unwrap();
+            Damage::Full
+        } else {
+            scene
+                .patch([
+                    Change::Paint(2.into(), Some(paint)),
+                    Change::Offset(1.into(), (offset, 0.)),
+                    Change::HitTesting(1.into(), hits),
+                    Change::Clip(1.into(), clip),
+                ])
+                .unwrap()
+        };
+        if i == 1 {
+            // Wider program, identical visible ink inside the parent's clip.
+            assert_eq!(scene.stats.nodes, 0);
+        }
+        assert_ne!(damage, Damage::None);
+        for g in fresh.geometry() {
+            assert_eq!(scene.bounds(g.key), Some(*g));
+        }
+        assert_eq!(
+            scene.hit_test((18., 12.)),
+            if hits { Some(2.into()) } else { None }
+        );
+        renderer.prepare(scene.frame(), RasterMode::Replay);
+        render(
+            &scene,
+            &mut renderer,
+            &mut pixels,
+            size,
+            damage.regions(size),
+        );
+        let mut direct = Renderer::new(ResidencyPolicy::desktop(0));
+        direct.prepare(fresh.frame(), RasterMode::Replay);
+        let mut expected = vec![0; pixels.len()];
+        render(
+            &fresh,
+            &mut direct,
+            &mut expected,
+            size,
+            Damage::Full.regions(size),
+        );
+        assert!(pixels == expected, "repair differs at edit {i}");
     }
 }
 
@@ -1654,7 +1753,10 @@ fn half_pixel_ties_keep_the_same_edge_across_the_origin() {
         let origin = 45. - offset as f32 / scale;
         let moved = Bounds::new(origin, origin, 20., 18.);
         let delta = (-offset, -offset);
-        assert_eq!(positive.pixels(scale).translated(delta), moved.pixels(scale));
+        assert_eq!(
+            positive.pixels(scale).translated(delta),
+            moved.pixels(scale)
+        );
         assert_eq!(snap(positive, scale).translated(delta), snap(moved, scale));
     }
 }

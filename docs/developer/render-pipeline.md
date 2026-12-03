@@ -72,7 +72,7 @@ included in geometry time. Compare whole frames before changing ownership.
 | --- | --- | --- |
 | Idle desktop, no damage or ready work | Last presentation and active views | The [desktop host](../../crates/retinue-ui/src/desktop.rs) can return before preparing a scene or leasing a buffer. A timer deadline is an input, not an unconditional redraw. |
 | Scroll, same mounted cards | Keyed membership, local paint programs and unaffected local layout | [Incremental projection](../../crates/retinue-ui/src/scene/projection.rs) walks a moved ancestor's descendant range to resolve absolute placement and clip. No structural restore is necessary. The input owner still needs current hit geometry. |
-| Row leaves or enters | Surviving keys and local programs | The graph validates the active topology. Scene publication restores clean subtrees into new dense order; the paint frame reindexes and compares instances. Admission also has to lay out and record new content; retirement does not. |
+| Row leaves or enters | Surviving keys and local programs | A [small ordered removal](../../crates/retinue-ui/src/ir/graph/removal.rs) validates one outlet, visits detached branches and their ancestors, and keeps surviving branches. Bulk removals, insertions and mixed edits validate the active topology. Both paths publish dense scene order. |
 | New target buffer, same logical content | Layout and paint descriptions | The target may contain older pixels. The surface planner uses buffer history, not scene dirtiness alone, to determine repair. A new or incompatible history can require a full repaint. |
 
 The [listing grid](../../apps/wfgui/src/presentation/listing/grid_view.rs)
@@ -104,6 +104,7 @@ These are the reader contracts, independent of the storage scheme:
 
 | Edit | Geometry and input | Paint and presentation |
 | --- | --- | --- |
+| Recolor | Unchanged clipped ink bounds need no geometry update. A change in visible bounds propagates to ancestors. | A changed program still damages pixels. |
 | Translate | Keep identities and precedence. Update world bounds and inherited clips, including for a stationary pointer. | Reuse local programs; place them at the new origin. Account for both old and new coverage. |
 | Insert | Publish new keys and their hit precedence. Existing siblings need new world geometry only if the layout or an inherited property changed. | Insert programs at the correct painter positions and update containing group ranges. |
 | Remove | Retired keys stop resolving in the new publication. Previous positional references cannot silently retarget another control. | Stop replaying the removed instance. Its old pixels still belong to surface history until repaired. |

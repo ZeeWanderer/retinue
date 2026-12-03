@@ -203,17 +203,17 @@ impl Scene {
             placement.hit_testing = node.hit_testing;
             self.geometry[index].role = node.role;
             self.geometry[index].window_action = node.window_action;
-            let mut painted = false;
+            let mut ink_changed = false;
             if work.intersects(Work::PAINT | Work::GEOMETRY | Work::STRUCTURE)
                 && let (Some(paint), Some(chunk)) = (&node.paint, placement.chunk)
             {
                 let size = (local.width, local.height);
                 let revision = self.tree.state.nodes[slot].as_ref().unwrap().revision;
-                if paint.uses_layout && node.recorded_layout != revision
+                let rerecord = paint.uses_layout && node.recorded_layout != revision
                     || node.recorded.as_ref().is_none_or(|recorded| {
                         !recorded.matches(paint.key, size, self.frame.scale())
-                    })
-                {
+                    });
+                if rerecord {
                     let result = self.tree.state.nodes[slot]
                         .as_ref()
                         .unwrap()
@@ -234,18 +234,23 @@ impl Scene {
                     self.stats.recordings += 1;
                     #[cfg(feature = "geometry-census")]
                     census::count(|c| c.recordings += 1);
-                    painted = true;
                 }
-                painted |= self.frame.instances()[chunk].cache != paint.cache;
-                if painted {
+                let instance = &self.frame.instances()[chunk];
+                if rerecord || instance.cache != paint.cache {
+                    let program = node.recorded.as_ref().unwrap();
+                    // A new program damages pixels even if its visible bounds stay unchanged.
+                    ink_changed = rerecord
+                        && !moved
+                        && program.bounds().visible(instance.origin(), placement.clip)
+                            != placement.own_paint;
                     updates.push(PaintUpdate {
                         index: chunk,
-                        program: node.recorded.as_ref().unwrap().clone(),
+                        program: program.clone(),
                         cache: paint.cache,
                     });
                 }
             }
-            if moved || painted {
+            if moved || ink_changed {
                 ranges.push(index..if moved { placement.end } else { index + 1 });
             }
         }
@@ -268,7 +273,7 @@ impl Scene {
             return self
                 .frame
                 .patch_resolved(
-                    [],
+                    updates,
                     [],
                     groups
                         .into_iter()

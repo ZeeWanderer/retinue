@@ -5,6 +5,9 @@ pub struct UpdateProfile {
     pub bodies: std::time::Duration,
     pub lowering: std::time::Duration,
     pub existing_nodes_materialized: usize,
+    pub removal_plans: usize,
+    pub full_plans: usize,
+    pub topology_visits: usize,
     pub scene: std::time::Duration,
     pub input: std::time::Duration,
 }

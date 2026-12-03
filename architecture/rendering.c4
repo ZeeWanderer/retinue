@@ -1,7 +1,10 @@
 model {
   ui = library 'Retinue UI' {
     metadata { source 'crates/retinue-ui' guide 'docs/developer/render-pipeline.md' }
-    graph = component 'Compiled views and instance graph' { metadata { source 'crates/retinue-ui/src/ir/graph.rs' } }
+    graph = component 'Compiled views and instance graph' {
+      description 'Owns accepted and published view membership. Small removals from one published outlet preserve surviving branches; bulk and other structural edits validate the proposed hierarchy.'
+      metadata { source 'crates/retinue-ui/src/ir/graph.rs' removal 'crates/retinue-ui/src/ir/graph/removal.rs' }
+    }
     scene = component 'Layout and scene projection' {
       description 'Owns layout inputs, retained geometry and invalidation. Independent placements can run in disjoint worker batches; negotiated child measurements return synchronously.'
       metadata { source 'crates/retinue-ui/src/scene/projection.rs' solver 'crates/retinue-ui/src/scene/layout/solver.rs' batches 'crates/retinue-ui/src/scene/layout/solver/batch.rs' }
@@ -52,7 +55,7 @@ model {
   ui.text -> ui.scene 'Supply intrinsic metrics to layout and placed glyph runs to recording'
   ui.scene -> render.executor 'Submit an eligible layout tree; owner-only and small trees stay local'
   render.budget -> render.executor 'Bound participants across submitted jobs'
-  ui.scene -> render.frame 'Recorded programs, clips and placements'
+  ui.scene -> render.frame 'Publish program replacements independently of placements. Unchanged visible ink needs no geometry repair; the frame still damages changed pixels.'
   desktop.page -> ui.input 'Registers controls in painter order'
   desktop.mount -> ui.input 'Supplies local geometry and placement, not interaction state'
   render.frame -> render.repair 'Visible scene and paint identity'
@@ -60,6 +63,8 @@ model {
   render.repair -> render.packet 'Required repair in local coordinates'
   render.frame -> render.packet 'Ordered source draws'
   render.raster -> render.packet 'Available resource leases'
+  render.raster -> render.repair 'The repair estimate queries resident coverage against current frame placements before raster preparation'
+  render.packet -> render.raster 'Non-retained packet assembly credits selected layers, images and fragment replays before native drawing'
   render.budget -> render.raster 'Host memory and worker limits'
   render.packet -> render.painter 'Immutable drawing inputs; child jobs compose in slot order'
   render.painter -> render.evidence 'Successful native finish credits visible retained-packet uses'
