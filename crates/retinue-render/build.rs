@@ -7,7 +7,7 @@ const ASMJIT_SOURCE: &str = "vendor/asmjit";
 
 fn main() {
     println!("cargo:rerun-if-changed=native");
-    println!("cargo:rerun-if-changed={BLEND2D_SOURCE}");
+    println!("cargo:rerun-if-env-changed=RETINUE_BLEND2D_SOURCE");
     println!("cargo:rerun-if-changed={ASMJIT_SOURCE}");
     println!("cargo:rerun-if-env-changed=RETINUE_CPU_BASELINE");
     for variable in [
@@ -35,7 +35,27 @@ fn main() {
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
 
-    let blend2d_dir = manifest_dir.join(BLEND2D_SOURCE);
+    let blend2d_dir = match env::var_os("RETINUE_BLEND2D_SOURCE") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            assert!(
+                path.is_absolute(),
+                "RETINUE_BLEND2D_SOURCE must be an absolute source directory"
+            );
+            assert!(
+                path.join("CMakeLists.txt").is_file(),
+                "RETINUE_BLEND2D_SOURCE has no CMakeLists.txt"
+            );
+            path
+        }
+        None => manifest_dir.join(BLEND2D_SOURCE),
+    };
+    for input in ["CMakeLists.txt", "blend2d", "blend2d-config.cmake.in"] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            blend2d_dir.join(input).display()
+        );
+    }
     let asmjit_dir = manifest_dir.join(ASMJIT_SOURCE);
     require_submodule(&blend2d_dir, "Blend2D");
     require_submodule(&asmjit_dir, "AsmJit");

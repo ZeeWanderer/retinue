@@ -1,0 +1,85 @@
+diff cpuFrameLab 'Experiment: compile UI into a CPU frame program' {
+  description 'Independent candidate, not an extension of the shipping scene, packet or scheduler. Preserve observed behavior as the oracle, not its intermediates.'
+  add {
+    frameLab = library 'Experimental CPU frame runtime' {
+      authored = component 'Authored views and canvas descriptions'
+      compiler = component 'Template and resource compiler' {
+        description 'Lower authored views into typed runtime inputs, local measurement and placement kernels, paint recipes, hit semantics and edges from each input to its consumers. Calls may inline across views; isolate keyed repetition, true measure dependencies, effects and opaque canvas work.'
+      }
+      changes = component 'Input transaction and active instances' {
+        description 'A sole host writer accepts changed slots, membership edits and resource completions. Generational IDs survive reorder but never alias a retired instance. Input queries the last published geometry, never a speculative layout.'
+      }
+      program = component 'Frame program: typed ports, producers and read sets' {
+        description 'Reusable compile output, not a per-frame DAG rebuild. Stable template IDs bind instance data. A kernel names input versions, exclusive outputs, predecessor constraints, bounds proofs and opaque effects. Branches instantiate active spans only; an unknown dependency widens affected work rather than guessing.'
+      }
+      resolve = component 'Demand-driven geometry and content' {
+        description 'Instantiate kernels only for demanded outputs. Local placement references its parent transform and clip. Width-dependent text precedes consumers of its metrics, not unrelated siblings. Unknown custom output invalidates conservatively. Jobs have disjoint outputs; publish only complete epochs.'
+      }
+      scene = component 'Published drawing and input epoch' {
+        description 'One lease couples visual order, hit order, local coverage and resource versions. No mandatory world-coordinate copy for every descendant. A keyed edit changes order at its parent. Old readers retain valid storage; collapse local chunks only where ordering and effects allow it.'
+      }
+      demand = component 'Surface demand and issue compiler' {
+        description 'For the acquired target, combine the last successful submission, target age, old/new coverage and invalidations. Demand visible ordered draws, backdrop reads and mandatory intermediate surfaces. Unknown correspondence takes direct replay. No journal advance on dropped or failed work.'
+      }
+      executor = component 'Bounded CPU executor' {
+        description 'Ready tasks, not named worker threads. Run very small work inline; prerequisites release successors. A caller counts against the budget. Desktop and overlays may use different budgets. Owner-only publication and presentation run at explicit pump points; never wait inside the owner for its own pump.'
+      }
+      native = component 'Geometry jobs and ordered raster bands' {
+        metadata { contract 'crates/retinue-render/vendor/blend2d/blend2d/retinue_executor.h' test 'crates/retinue-render/vendor/blend2d/blend2d-testing/retinue/worker_contract.cpp' }
+        description 'One mutable context per issuing task. For each native batch, prepare independent geometry; after producer completion, paint disjoint bands in painter order. Lease per-lane scratch through the last band. Permit serialized lanes; no blocking barrier inside an admitted lane. Join before source release, native return or presentation.'
+      }
+      host = component 'Surface lease and presentation owner' {
+        description 'Supplies acquired buffer and age. Owns success/failure, submitted epochs and input dispatch. A full repair of an old buffer does not imply full current presentation damage.'
+      }
+      advice = component 'Optional analysis and artifact publication' {
+        description 'Use compile-time facts and versioned observations of demand, issue, native completion and actual presentation. No traversal just to collect every fact. Queue only budgeted work; never make optional preparation a prerequisite if a direct equivalent exists.'
+      }
+      ready = component 'Compatible ready alternatives' {
+        description 'Publish an index, raster, copy candidate or compiled replay by applicability key. Check clip, scale, resource version, order and compositing before issue. Leases protect in-flight artifacts; late answers can serve a following frame, never replace issued work. Evict speculative bytes before required resources.'
+      }
+    }
+    frameLab.authored -> frameLab.compiler 'Compile at build time; no runtime view tree is an input to the compiler'
+    frameLab.compiler -> frameLab.program 'Build typed dependencies and reusable recipes once'
+    frameLab.program -> frameLab.changes 'Typed slots and consumers'
+    frameLab.program -> frameLab.resolve 'Measure, place, paint and hit recipes'
+    frameLab.program -> frameLab.advice 'Declared dependencies, conservative bounds and reusable local expressions'
+    frameLab.host -> frameLab.changes 'Inputs, ticks and newly available resources'
+    frameLab.changes -> frameLab.resolve 'Dirty slots, insertions, removals and proposed versions'
+    frameLab.resolve -> frameLab.executor 'Only runnable kernels large enough to schedule'
+    frameLab.resolve -> frameLab.scene 'Commit consistent ordered outputs and local property edits'
+    frameLab.scene -> frameLab.host 'Published input index, transform and clip ancestry'
+    frameLab.host -> frameLab.demand 'Target lease, age, last submitted epoch and exposure'
+    frameLab.scene -> frameLab.demand 'Readable ordered local programs and changed ink'
+    frameLab.demand -> frameLab.executor 'Required reads, writes, barriers and dependency-ready work'
+    frameLab.executor -> frameLab.native 'Run native phases with borrowed capacity, including the caller'
+    frameLab.native -> frameLab.host 'Complete pixels or failure; retire scratch only after join'
+    frameLab.demand -> frameLab.advice 'Observed issue distinct from estimated demand'
+    frameLab.native -> frameLab.advice 'Completed work and actual resource use'
+    frameLab.host -> frameLab.advice 'Presentation outcome and input pressure'
+    frameLab.advice -> frameLab.executor 'Discardable work only at spare CPU, bandwidth and memory budget'
+    frameLab.advice -> frameLab.ready 'Publish only complete, version-compatible artifacts'
+    frameLab.ready -> frameLab.demand 'Nonblocking alternative lookup; a miss leaves the direct path intact'
+  }
+  views {
+    dynamic view cpuFrameRequired {
+      title 'Required path: from edit to presented pixels'
+      frameLab.host -> frameLab.changes 'Accept events against published hit geometry'
+      frameLab.changes -> frameLab.resolve 'Propagate only changed dependencies'
+      frameLab.resolve -> frameLab.scene 'Publish validated epoch'
+      frameLab.host -> frameLab.demand 'Acquire target and its history'
+      frameLab.scene -> frameLab.demand 'Resolve ordered work for this target'
+      frameLab.demand -> frameLab.executor 'Admit required work'
+      frameLab.executor -> frameLab.native 'Complete producers, then bands; caller participates'
+      frameLab.native -> frameLab.host 'On success present and record submission'
+    }
+    dynamic view cpuFrameAdvice {
+      title 'Optional path: a cache that is not ready never holds this frame'
+      frameLab.program -> frameLab.advice 'Supply static facts once'
+      frameLab.demand -> frameLab.advice 'Observe actual issue'
+      frameLab.native -> frameLab.advice 'Credit completed work'
+      frameLab.advice -> frameLab.executor 'Schedule speculative build if budget permits'
+      frameLab.advice -> frameLab.ready 'Publish complete result, or drop it if stale'
+      frameLab.ready -> frameLab.demand 'Choose before a later issue only if requirements still match'
+    }
+  }
+}
