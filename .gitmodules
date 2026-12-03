@@ -1,7 +1,7 @@
 [submodule "apps/wfcompanion/vendor/blend2d"]
 	path = crates/retinue-render/vendor/blend2d
-	url = https://github.com/blend2d/blend2d.git
-	branch = dev
+	url = https://github.com/ZeeWanderer/retinue-blend2d.git
+	branch = retinue-blend2d
 [submodule "apps/wfcompanion/vendor/asmjit"]
 	path = crates/retinue-render/vendor/asmjit
 	url = https://github.com/asmjit/asmjit.git
