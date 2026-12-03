@@ -15,6 +15,18 @@ pub fn selected(name: &str) -> bool {
     )
 }
 
+/// Compare scripted output from two builds without hashing inside a timed frame.
+pub fn pixel_fingerprint(pixels: &[u8]) -> Option<String> {
+    std::env::var_os("RETINUE_BENCH_VERIFY_PIXELS").map(|_| hash_pixels(pixels))
+}
+
+pub fn hash_pixels(pixels: &[u8]) -> String {
+    use std::hash::Hasher;
+    let mut hash = std::hash::DefaultHasher::new();
+    hash.write(pixels);
+    format!("{:016x}", hash.finish())
+}
+
 fn matches_case(name: &str, selection: &str) -> bool {
     selection.trim().is_empty() || selection.split(',').any(|case| case.trim() == name)
 }

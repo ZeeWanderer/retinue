@@ -67,6 +67,11 @@ comparing latency. Use `GUI_BENCH_CHECK_PIXELS=1` in separate verification runs
 to hash the rendered page after every measured frame; this deliberately excludes
 the rails, which can show changing world-state data.
 
+For overlay output comparisons, set `RETINUE_BENCH_VERIFY_PIXELS=1` and
+compare `final_pixels` for the same case, size, and toolchain. Warframe's
+`suggestion-scroll` changes the visible relic suggestions; `scene-change`
+changes the frame key on the same reward image.
+
 To inspect layout work, add `GUI_BENCH_FEATURES=geometry-census` and set
 `GUI_BENCH_SOLVER=counts` or `timed`. Supported cases: `shell_catalog_drag`,
 `listing_phase_regression`, and `shell_execution_benchmark`. Each `solver`

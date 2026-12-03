@@ -1594,6 +1594,7 @@ mod tests {
                 ("static-frame-copy", false),
                 ("static-frame-copy-cpu", false),
                 ("scene-change", true),
+                ("suggestion-scroll", true),
             ];
             if std::env::var_os("RETINUE_BENCH_REVERSE").is_some() {
                 policies.reverse();
@@ -1612,7 +1613,11 @@ mod tests {
                         (
                             renderer,
                             vec![0; (size.0 * size.1 * 4) as usize],
-                            mock_relic_scene(),
+                            if name == "suggestion-scroll" {
+                                crate::relic::suggestion_fixture().unwrap()
+                            } else {
+                                mock_relic_scene()
+                            },
                         )
                     },
                     |(renderer, pixels, content), index| {
@@ -1624,7 +1629,13 @@ mod tests {
                                 scene: Scene::Relic {
                                     content: content.clone(),
                                     view: RelicViewState {
-                                        suggestion_offset: if changing { index % 4 } else { 0 },
+                                        suggestion_offset: if name == "suggestion-scroll" {
+                                            (index % 2) * 2
+                                        } else if changing {
+                                            index % 4
+                                        } else {
+                                            0
+                                        },
                                         interaction_active: false,
                                     },
                                 },
@@ -1662,6 +1673,7 @@ mod tests {
                     |(renderer, pixels, _)| {
                         serde_json::json!({
                             "canvas_bytes": pixels.len(),
+                            "final_pixels": crate::render_bench::pixel_fingerprint(pixels),
                             "render_threads": if name == "static-frame-copy-cpu" { 1 } else { renderer.frame().unwrap().render_threads },
                             "static_frame_bytes": renderer.frame().unwrap().image().byte_len(),
                             "content_bounds": format!("{:?}", renderer.frame().unwrap().content),

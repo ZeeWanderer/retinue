@@ -3602,6 +3602,7 @@ mod tests {
                             let chrome = view.artwork.cache_stats();
                             serde_json::json!({
                                 "canvas_bytes": pixels.len(),
+                                "final_pixels": crate::render_bench::pixel_fingerprint(pixels),
                                 "layout_waits": waits,
                                 "repair_pixels": if scenario == "hover-partial" {
                                     view.target_damage(Some(Target::Search)).bounds(size)
