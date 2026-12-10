@@ -470,8 +470,10 @@ its own run or become a baseline.
 In the history chart, session order separates runs made seconds apart; elapsed
 time shows their actual spacing. The source link identifies the measured commit,
 the binary hash identifies what ran, and the data link identifies one session.
-Repeated measurements of the same binary are useful controls. Vertical bars show the
-middle 50% of independent runs; they are not confidence intervals. Use **Compare against**
+Repeated measurements of the same binary are useful controls. Candles open at the
+previous session median and close at the current median; wicks include the open
+and all observed run values. A missing measurement breaks the sequence. The table
+retains the middle 50% of independent runs, not a confidence interval. Use **Compare against**
 to see absolute and relative changes from the previous session or a specific run.
 Leave **Configuration** on **All** to see end-to-end trends; narrow it to isolate recorded
 conditions. Only the regression test requires an exact configuration match.

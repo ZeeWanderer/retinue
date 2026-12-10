@@ -30,7 +30,7 @@ class TimelineTests(unittest.TestCase):
     def test_spread_describes_independent_runs_not_frames(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for i, samples in enumerate(([2], [4, 1, 3, 2], [0, 0, 0, 0])):
+            for i, samples in enumerate(([2], [4, 1, 3, 2], [0, 0, 0, 0], [3, 0, 9])):
                 r = measurement()
                 r.update(id=str(i) * 32, created_at=f"2026-11-0{i + 1}T00:00:00+00:00",
                          expected_runs=len(samples), runs=[copy.deepcopy(r["runs"][0]) for _ in samples])
@@ -43,7 +43,9 @@ class TimelineTests(unittest.TestCase):
             [s] = read_json(root / "site/index.json")
             chart = read_json(root / "site" / (s["series"] + ".json"))
             self.assertEqual(chart["spreads"]["scroll"]["frame_p95_ms"], {"1": [1.75, 3.25], "2": [0, 0]})
-            self.assertEqual(chart["values"]["scroll"]["frame_p95_ms"], {"0": 2, "1": 2.5, "2": 0})
+            self.assertEqual(chart["values"]["scroll"]["frame_p95_ms"], {"0": 2, "1": 2.5, "2": 0, "3": 3})
+            self.assertEqual(chart["ranges"]["scroll"]["frame_p95_ms"],
+                             {"0": [2, 2], "1": [1, 4], "2": [0, 0], "3": [0, 9]})
 
     def test_archive_contains_only_machine_readable_records(self):
         self.assertEqual([p for p in DEFAULT_ROOT.rglob("*") if p.is_file() and p.suffix != ".json"], [])

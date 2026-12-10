@@ -1,4 +1,4 @@
-import {plot, line, dot, text, tip, pointerX, ruleX} from '@observablehq/plot';
+import {plot, dot, text, tip, pointerX, ruleX} from '@observablehq/plot';
 import {rowsFor, timeline, trendsFor} from './history-series.mjs';
 import {sessionRows} from './history-table.js';
 
@@ -39,17 +39,18 @@ let index,
   chartRows,
   chartWidth;
 const pretty = (n) => format.format(n) + (unit(metric.value) ? ' ' + unit(metric.value) : '');
-const middle = (d) => d.spread ? d.spread.map(pretty).join(' – ') : 'Not available';
+const interval = (pair) => pair ? pair.map(pretty).join(' – ') : 'Not available';
+const quote = ({open, high, low, close}) =>
+  'Open ' + pretty(open) + ' · High ' + pretty(high) + ' · Low ' + pretty(low) + ' · Close ' + pretty(close);
 const detail = (d) =>
   'Session ' +
   d.ordinal +
-  ' · ' +
-  pretty(d.value) +
+  ' · ' + quote(d.candle) +
   ' · ' +
   utc(d.date) +
   ' UTC · ' +
   d.runs +
-  ' runs · middle 50%: ' + middle(d) + ' · ' +
+  ' runs · min–max: ' + interval(d.range) + ' · middle 50%: ' + interval(d.spread) + ' · ' +
   d.revision.slice(0, 8) +
   ' · binary ' +
   (d.binary?.slice(0, 8) ?? 'unknown') + (d.change ? ' · Changed: ' + d.change : '');
@@ -77,6 +78,13 @@ function graph(rows) {
       };
   const stride = Math.max(1, Math.ceil(valid.length / Math.max(1, Math.floor((width - 85) / 100))));
   const labels = timed ? [] : valid.filter((_, i) => (valid.length - 1 - i) % stride === 0);
+  const bodyWidth = Math.max(2, Math.min(16, (width - 85) / rows.length * 0.6));
+  const closeTick = {draw(path) {
+    path.moveTo(-bodyWidth / 2 - 2, 0);
+    path.lineTo(bodyWidth / 2 + 2, 0);
+  }};
+  const direction = {value: ({candle: c}) => c.close > c.open ? 'var(--sl-color-green-high)'
+    : c.close < c.open ? 'var(--sl-color-red-high)' : 'currentColor', scale: null};
   const svg = plot({
     width,
     height: 230,
@@ -91,18 +99,21 @@ function graph(rows) {
     marks: [
       ruleX(valid.filter((d) => d.change), {x, stroke: 'var(--sl-color-gray-3)',
         strokeDasharray: '3,5', ariaLabel: (d) => 'Session ' + d.ordinal + ': changed ' + d.change}),
-      line(rows, {...mark, stroke: 'var(--sl-color-text-accent)'}),
-      ruleX(valid.filter((d) => d.spread), {x, y1: (d) => d.spread[0], y2: (d) => d.spread[1],
-        stroke: 'var(--sl-color-text)', strokeWidth: 2, ariaLabel: (d) => 'Middle 50%: ' + middle(d)}),
-      dot(valid, {...mark, r: 4, fill: 'var(--sl-color-text-accent)'}),
-      text(labels, {...mark, text: (d) => pretty(d.value), dy: -13,
+      ruleX(valid.filter(({candle: c}) => c.high > c.low), {x, y1: d => d.candle.low, y2: d => d.candle.high,
+        stroke: direction, className: 'candle-wicks'}),
+      ruleX(valid.filter(({candle: c}) => c.open !== c.close), {x, y1: d => d.candle.open, y2: d => d.candle.close,
+        stroke: direction, strokeWidth: bodyWidth, className: 'candle-bodies'}),
+      dot(valid, {...mark, symbol: closeTick, stroke: direction, strokeWidth: 2, className: 'candle-closes'}),
+      text(labels, {x, y: d => d.candle.high, text: (d) => pretty(d.value), dy: -10,
         fill: 'currentColor', stroke: 'var(--sl-color-bg)', strokeWidth: 5, paintOrder: 'stroke',
       }),
+      dot(valid, {...mark, r: Math.max(8, bodyWidth / 2), fill: 'transparent', className: 'candle-controls'}),
       tip(
         valid,
         pointerX({
           ...mark,
-          title: d=>'Session '+d.ordinal+' · '+pretty(d.value)+'\n'+utc(d.date)+' UTC · '+d.runs+' runs\n'+
+          title: d=>'Session '+d.ordinal+'\n'+quote(d.candle).replaceAll(' · ', '\n')+
+            '\n'+utc(d.date)+' UTC · '+d.runs+' runs\n'+
             d.revision.slice(0,8)+'\nBinary '+(d.binary?.slice(0,8)??'unknown'),
           fill: 'var(--sl-color-bg)',
           stroke: 'currentColor',
@@ -112,7 +123,7 @@ function graph(rows) {
     ],
   });
   chart.replaceChildren(svg);
-  const dots = [...svg.querySelectorAll('circle')];
+  const dots = [...svg.querySelectorAll('.candle-controls circle')];
   const show = (d) => {
     chosen = d.id;
     reading.textContent = detail(d);
@@ -169,7 +180,7 @@ function draw() {
         percent = (pct > 0 ? '+' : '') + pct.toFixed(1) + '%';
       }
     }
-    rendered.push(sessionRows(d, {median: pretty(d.value), spread: middle(d), change, percent,
+    rendered.push(sessionRows(d, {median: pretty(d.value), spread: interval(d.spread), range: interval(d.range), change, percent,
       timestamp: utc(d.date), commitURL: panel.dataset.repository + '/commit/' + d.revision,
       recordURL: new URL('records/' + d.id + '.json', base)}));
     previous = d;

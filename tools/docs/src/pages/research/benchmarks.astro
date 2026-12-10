@@ -4,7 +4,7 @@ import {repository,url} from '../../../paths.mjs';
 ---
 <StarlightPage frontmatter={{title: 'Performance history', tableOfContents:false}}>
   <p class="intro">Track the same workload on the same machine across code, compiler and system updates.
-    Each point is a session measured from a clean, linked commit. A commit can have more than one session.</p>
+    Each candle is a session measured from a clean, linked commit. A commit can have more than one session.</p>
   <section id="history" data-index={url('metrics/index.json')} data-repository={repository} aria-label="Benchmark explorer">
     <div class="controls">
       <label>Suite <select name="suite"></select></label>
@@ -20,15 +20,15 @@ import {repository,url} from '../../../paths.mjs';
       <label>Compare against <select name="reference"></select></label>
     </div>
     <div class="plot" aria-labelledby="metric-heading"></div>
-    <p class="legend">Dot: session median. Solid bar: middle 50% of runs. Dashed line: configuration changed.</p>
+    <p class="legend">Body: previous median to current median. Green: value rose. Red: value fell. Wick: low to high. Label: closing value. Dashed line: configuration changed.</p>
     <p class="reading" aria-live="polite" aria-atomic="true"></p>
     <div class="measurements not-content" role="region" aria-label="Measurement details" tabindex="0">
       <table><thead><tr><th>Session (UTC)</th><th>Median</th><th class="spread">Middle 50%</th><th>Change</th><th class="runs">Runs</th><th class="source">Source</th><th class="record">Data</th></tr></thead><tbody></tbody></table>
     </div>
   </section>
   <details><summary>How to read the measurements</summary>
-    <p><strong>p50</strong> is the median frame time within one run. <strong>p95</strong> is the time at or below which about 95% of frames finished; it describes slower frames. For both, lower is faster. A point is the median of those run-level numbers, not a percentile of all frames pooled together.</p>
-    <p>The bar shows variation across independent processes, not a confidence interval for a change. Fewer than four runs have no bar; identical quartiles have no visible height. The table gives the bounds and the JSON contains each run.</p>
+    <p><strong>p50</strong> is the median frame time within one run. <strong>p95</strong> is the time at or below which about 95% of frames finished; it describes slower frames. For both, lower is faster. The tick is the median of those run-level numbers, not a percentile of all frames pooled together.</p>
+    <p>Each candle opens at the previous session’s median and closes at this session’s median. Its wick spans the opening value and all runs in this session. The first candle, or the first after a missing value, opens at its own close. Colors indicate direction, not whether performance improved. The table shows the middle 50% for sessions with four or more runs; that spread is not a confidence interval.</p>
     <p>Test setup holds the machine, workload version, requested threads and cadence fixed. The timeline spans compiler and system updates. Select one configuration to also match toolchain, CPU affinity, fixtures and other recorded conditions. A gap means the metric was not measured.</p>
     <p>Change is an observed difference, not its cause. Different sessions can run the same binary; a clean checkout is not automatically an accepted baseline. To test a suspected regression, use the <a href={url('developer/benchmarks/')}>comparison procedure</a>, which checks a confidence interval against a practical tolerance.</p>
   </details>

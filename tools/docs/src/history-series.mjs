@@ -25,7 +25,7 @@ export function timeline(parts) {
 }
 
 export function rowsFor(points, workload, metric) {
-  let previous;
+  let previous, previousValue;
   return points.map(({index, config, data, ...p}, i) => {
     const value = data.values[workload]?.[metric]?.[index];
     let change;
@@ -37,7 +37,13 @@ export function rowsFor(points, workload, metric) {
         .map(([, label]) => label).join(', ') || 'other recorded settings';
     }
     if (value != null) previous = config;
+    const range = data.ranges?.[workload]?.[metric]?.[index];
+    const open = previousValue ?? value;
+    const candle = value == null ? null : {
+      open, close: value, low: Math.min(open, range?.[0] ?? value), high: Math.max(open, range?.[1] ?? value),
+    };
+    previousValue = value;
     return {...p, config, change, ordinal: i + 1, at: new Date(p.date), value,
-      spread: data.spreads?.[workload]?.[metric]?.[index]};
+      spread: data.spreads?.[workload]?.[metric]?.[index], range, candle};
   });
 }

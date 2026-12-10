@@ -9,6 +9,20 @@ test('measurement summaries fit the pane and session details survive resizing', 
     await page.goto(new URL('research/benchmarks/', process.env.DOCS_URL ?? 'http://127.0.0.1:4321/retinue/').href);
     const toggle = page.getByRole('button', {name: /^Details for session /}).first();
     await toggle.waitFor();
+    for (const axis of ['time', 'session']) {
+      await page.locator('select[name="axis"]').selectOption(axis);
+      const plot = page.locator('.plot');
+      const controls = plot.getByRole('button');
+      assert.ok(await controls.count() > 0);
+      assert.ok(await plot.locator('.candle-wicks line').count() > 0);
+      assert.equal(await plot.locator('.candle-closes path').count(), await controls.count());
+      assert.ok(await plot.locator('.candle-bodies line').count() > 0);
+      await controls.first().focus();
+      assert.equal(await page.locator('.reading').textContent(), await controls.first().getAttribute('aria-label'));
+      await page.keyboard.press('End');
+      assert.equal(await page.locator('.reading').textContent(), await controls.last().getAttribute('aria-label'));
+      assert.match(await page.locator('.reading').textContent(), /Open .*High .*Low .*Close /);
+    }
     const detail = page.locator('#' + await toggle.getAttribute('aria-controls'));
     await toggle.focus();
     await page.keyboard.press('Enter');
@@ -22,6 +36,7 @@ test('measurement summaries fit the pane and session details survive resizing', 
       assert.ok(await detail.isVisible());
       assert.equal(await detail.getByRole('link').count(), 2);
       assert.ok(await detail.getByText('Middle 50%', {exact: true}).isVisible());
+      assert.ok(await detail.getByText('Min–max', {exact: true}).isVisible());
       const dimensions = await page.evaluate(() => {
         const pane = document.querySelector('.main-pane');
         const scroll = document.querySelector('.measurements');

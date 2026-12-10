@@ -49,7 +49,7 @@ def export(root, dest):
     index = []
     for (suite, key), reports in sorted(groups.items()):
         reports.sort(key=lambda r: (r["created_at"], r["id"]))
-        points, values, spreads = [], defaultdict(dict), defaultdict(dict)
+        points, values, spreads, ranges = [], defaultdict(dict), defaultdict(dict), defaultdict(dict)
         for i, r in enumerate(reports):
             points.append({"id": r["id"], "date": r["created_at"], "revision": r["provenance"]["revision"],
                            "binary": r["provenance"].get("binary_sha256"),
@@ -57,6 +57,7 @@ def export(root, dest):
             sample_values = defaultdict(dict)
             for case, metric, samples in measurements(r):
                 values[case].setdefault(metric, {})[i] = median(samples)
+                ranges[case].setdefault(metric, {})[i] = [min(samples), max(samples)]
                 if len(samples) >= 4:
                     q1, _, q3 = quantiles(samples, n=4, method="inclusive")
                     spreads[case].setdefault(metric, {})[i] = [q1, q3]
@@ -64,7 +65,7 @@ def export(root, dest):
             public = {**points[-1], "suite": suite, "series": key, "metrics": sample_values}
             (dest / "records" / (r["id"] + ".json")).write_text(json.dumps(public, separators=(",", ":"), allow_nan=False))
         baseline = accepted.get(key, {}).get("record")
-        (dest / (key + ".json")).write_text(json.dumps({"points": points, "values": values, "spreads": spreads},
+        (dest / (key + ".json")).write_text(json.dumps({"points": points, "values": values, "spreads": spreads, "ranges": ranges},
                                                        separators=(",", ":"), allow_nan=False))
         compatibility = reports[0]["compatibility"]
         config = compatibility.get("config", {})

@@ -11,7 +11,7 @@ function link(url, text) {
   return a;
 }
 
-export function sessionRows(d, {median, spread, change, percent, timestamp, commitURL, recordURL}) {
+export function sessionRows(d, {median, spread, range, change, percent, timestamp, commitURL, recordURL}) {
   const config = d.config;
   const source = link(commitURL, d.revision.slice(0, 8));
   const record = link(recordURL, d.id.slice(0, 8));
@@ -48,7 +48,7 @@ export function sessionRows(d, {median, spread, change, percent, timestamp, comm
   });
   const facts = element('dl', null, 'session-facts');
   const fields = [
-    ['Middle 50%', spread], ['Runs', d.runs],
+    ['Middle 50%', spread], ['Min–max', range], ['Runs', d.runs],
     ['Source', source.cloneNode(true)],
     ['Data', [record.cloneNode(true), baseline ? ' · Baseline' : '']],
     ['Binary', d.binary], ['Changed', d.change], ['Rust', config.compiler],
