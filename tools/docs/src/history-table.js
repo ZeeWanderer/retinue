@@ -34,6 +34,7 @@ export function sessionRows(d, {median, spread, range, change, percent, timestam
   if (percent) row.lastElementChild.append(element('span', percent, 'secondary'));
   cell('runs', d.runs);
   cell('source', source);
+  if (d.version) row.lastElementChild.append(element('span', 'v' + d.version, 'secondary'));
   cell('record', record);
   if (baseline) row.lastElementChild.append(element('span', 'Baseline', 'secondary'));
 

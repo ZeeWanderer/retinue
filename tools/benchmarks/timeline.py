@@ -54,6 +54,8 @@ def export(root, dest):
             points.append({"id": r["id"], "date": r["created_at"], "revision": r["provenance"]["revision"],
                            "binary": r["provenance"].get("binary_sha256"),
                            "dirty": r["provenance"]["dirty"], "runs": len(r["runs"])})
+            if version := r["provenance"].get("version"):
+                points[-1]["version"] = version
             sample_values = defaultdict(dict)
             for case, metric, samples in measurements(r):
                 values[case].setdefault(metric, {})[i] = median(samples)

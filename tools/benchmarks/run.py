@@ -87,6 +87,7 @@ def prepare(suite_id, destination, features=""):
     untracked = output(["git", "ls-files", "-z", "--others", "--exclude-standard"]).split("\0")
     source = {p: digest(ROOT / p) for p in untracked if (ROOT / p).is_file()}
     provenance = {
+        "version": (ROOT / "VERSION").read_text().strip(),
         "revision": output(["git", "rev-parse", "HEAD"]),
         "patch_sha256": hashlib.sha256(patch).hexdigest(), "untracked": source,
         "submodules": output(["git", "submodule", "status"]),

@@ -42,6 +42,7 @@ const pretty = (n) => format.format(n) + (unit(metric.value) ? ' ' + unit(metric
 const interval = (pair) => pair ? pair.map(pretty).join(' – ') : 'Not available';
 const quote = ({open, high, low, close}) =>
   'Open ' + pretty(open) + ' · High ' + pretty(high) + ' · Low ' + pretty(low) + ' · Close ' + pretty(close);
+const sourceLabel = d => (d.version ? 'v' + d.version + ' · ' : '') + d.revision.slice(0, 8);
 const detail = (d) =>
   'Session ' +
   d.ordinal +
@@ -51,7 +52,7 @@ const detail = (d) =>
   ' UTC · ' +
   d.runs +
   ' runs · min–max: ' + interval(d.range) + ' · middle 50%: ' + interval(d.spread) + ' · ' +
-  d.revision.slice(0, 8) +
+  sourceLabel(d) +
   ' · binary ' +
   (d.binary?.slice(0, 8) ?? 'unknown') + (d.change ? ' · Changed: ' + d.change : '');
 function graph(rows) {
@@ -114,7 +115,7 @@ function graph(rows) {
           ...mark,
           title: d=>'Session '+d.ordinal+'\n'+quote(d.candle).replaceAll(' · ', '\n')+
             '\n'+utc(d.date)+' UTC · '+d.runs+' runs\n'+
-            d.revision.slice(0,8)+'\nBinary '+(d.binary?.slice(0,8)??'unknown'),
+            sourceLabel(d)+'\nBinary '+(d.binary?.slice(0,8)??'unknown'),
           fill: 'var(--sl-color-bg)',
           stroke: 'currentColor',
           maxRadius: Infinity,
@@ -231,7 +232,7 @@ async function loadSeries(requested) {
     series = s;
     ({points, metrics: values} = timeline(parts));
     options(reference, [['previous', 'Previous session'], ...points.map((p, i) =>
-      [p.id, '#' + (i + 1) + ' · ' + p.revision.slice(0, 8) +
+      [p.id, '#' + (i + 1) + ' · ' + sourceLabel(p) +
         (p.id === p.config.baseline ? ' · accepted baseline' : '')])]);
     const preferred = requested?.get('reference') ?? 'previous';
     if ([...reference.options].some(o => o.value === preferred)) reference.value = preferred;

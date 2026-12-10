@@ -80,6 +80,8 @@ class TimelineTests(unittest.TestCase):
                 report = measurement()
                 report["id"] = str(i) * 32
                 report["provenance"].update(binary_sha256=binary * 64)
+                if i == 2:
+                    report["provenance"]["version"] = "1.2.3"
                 path = root / (str(i) + ".json")
                 write_json(path, report)
                 archive(root, path)
@@ -89,6 +91,7 @@ class TimelineTests(unittest.TestCase):
             self.assertEqual(len({p["id"] for p in points}), 3)
             self.assertEqual(len({p["binary"] for p in points}), 2)
             self.assertEqual(len({p["revision"] for p in points}), 1)
+            self.assertEqual([p.get("version") for p in points], [None, None, "1.2.3"])
 
     def test_publication_rechecks_provenance_even_for_existing_files(self):
         with tempfile.TemporaryDirectory() as temp:
