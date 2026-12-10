@@ -5,12 +5,12 @@
 - Keep changes scoped; commit only when requested, with title-only messages.
 - Prefer clear code; comment only non-obvious reasoning.
 - Save large outputs to files. Inspect selected fields or bounded excerpts.
-- Keep retained evidence under ignored `research/`, not `/tmp`.
+- Keep captures, logs and third-party references under ignored `research/`. Keep lasting findings out of scratch journals.
+- When Apollo is available, look up the optional `agent-workflow` tag.
 
 ## Architecture
-- When ownership, dependencies or execution order change, edit the affected `architecture/*.c4` view and read it back with Schematic. Verify it against source and tests.
-- Keep decisions, measurements and handoffs in DotContext.
-- Human-facing guides are curated views of that knowledge. Link guides from the model and refresh affected guides before publishing; readers must not need private project notes.
+- When ownership, dependencies or execution order change, update the affected `architecture/*.c4` views. Verify them against source and tests.
+- Update guides when behavior changes. Readers must not need private tools or notes.
 - Follow [project structure](docs/developer/structure.md). Share mechanisms, not game-specific policy.
 - Keep fetching, canonical data and domain computation in the daemon; presentation and input in clients.
 - Update affected apps and tests in lockstep; follow [compatibility policy](docs/developer/daemon.md#build-identity).
