@@ -2,6 +2,7 @@ use super::layout_protocol as lp;
 use super::*;
 use crate::drawing::PixelCanvas as Canvas;
 use crate::drawing::text::{LabelAlignment, label_commands};
+use crate::lowering::recorded::RecordedSurface;
 use retinue_render::{damage::AgeRepaintTracker, painter::Painter};
 use std::time::{Duration, Instant};
 use taffy::Dimension;
@@ -53,116 +54,6 @@ fn changing_only_a_hint_updates_frame_groups_without_rerecording() {
         } else {
             assert_eq!(scene.frame().groups()[0].cache_hint(), hint);
             assert_eq!(scene.frame().groups()[0].instances, 0..1);
-        }
-    }
-}
-
-#[test]
-fn local_draw_reductions_match_full_replay_at_fractional_scale() {
-    use retinue_render::painter::load_overlay_font;
-    use std::rc::Rc;
-    let font = Rc::new(load_overlay_font().unwrap());
-    let commands = std::sync::Arc::new(vec![
-        Command::Fill {
-            bounds: Bounds::new(0.0, 0.0, 120.0, 80.0),
-            radius: 8.0,
-            color: Color::rgb(0x192838),
-        },
-        Command::Fill {
-            bounds: Bounds::new(0.0, 0.0, 120.0, 80.0),
-            radius: 8.0,
-            color: Color::rgba(255, 0, 0, 0),
-        },
-        Command::Clip {
-            bounds: Bounds::new(95.0, 55.0, 20.0, 20.0),
-            commands: std::sync::Arc::new(vec![label(
-                &font,
-                Bounds::new(95.0, 55.0, 100.0, 20.0),
-                13.0,
-                "Clipped",
-                Color::rgb(0xffffff),
-                LabelAlignment::Top,
-            )]),
-        },
-        Command::Translate {
-            offset: (0.35, 0.35),
-            commands: std::sync::Arc::new(vec![Command::Translate {
-                offset: (0.35, 0.35),
-                commands: std::sync::Arc::new(vec![
-                    label(
-                        &font,
-                        Bounds::new(-3.0, 2.0, 90.0, 18.0),
-                        13.0,
-                        "Partial redraw",
-                        Color::rgba(190, 210, 240, 190),
-                        LabelAlignment::Center,
-                    ),
-                    Command::Outline {
-                        bounds: Bounds::new(2.0, 2.0, 32.0, 24.0),
-                        radius: 4.0,
-                        thickness: 3.0,
-                        color: Color::rgb(0xffffff),
-                    },
-                    Command::Line {
-                        from: (-1.3, 12.2),
-                        to: (89.7, 13.0),
-                        thickness: 1.5,
-                        color: Color::rgb(0xffffff),
-                    },
-                    Command::Ring {
-                        center: (30.5, 25.7),
-                        radius: 12.0,
-                        thickness: 2.5,
-                        color: Color::rgba(255, 0, 0, 180),
-                    },
-                ]),
-            }]),
-        },
-    ]);
-    for scale in [1.0, 1.2, 1.25, 2.0] {
-        let mut scene = Scene::default();
-        let mut root = Element::new(0, fixed(120.0, 80.0));
-        root.paint = Some(Paint::commands(0, commands.clone()));
-        scene
-            .update(root, (260, 180), scale, RecordingMode::Retained)
-            .unwrap();
-        assert!(std::sync::Arc::ptr_eq(
-            scene.frame.instances()[0].program.commands(),
-            &commands
-        ));
-        for repair in [
-            Rect {
-                x: 0,
-                y: 0,
-                width: 260,
-                height: 180,
-            },
-            Rect {
-                x: 0,
-                y: 0,
-                width: 60,
-                height: 42,
-            },
-            Rect {
-                x: 14,
-                y: 8,
-                width: 1,
-                height: 20,
-            },
-        ] {
-            let mut outputs = Vec::new();
-            for optimized in [false, true] {
-                let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
-                renderer.set_optimizations(optimized);
-                renderer.prepare(scene.frame(), RasterMode::Replay);
-                let mut pixels = vec![71; 260 * 180 * 4];
-                render(&scene, &mut renderer, &mut pixels, (260, 180), repair);
-                if optimized && repair.width < 260 {
-                    assert!(renderer.stats.culled_commands > 0);
-                }
-                outputs.push(pixels);
-            }
-            assert_eq!(outputs[0], outputs[1], "scale {scale}, repair {repair:?}");
         }
     }
 }
@@ -223,9 +114,7 @@ fn scoped_keys_separate_instances_and_cached_content() {
             RecordingMode::Retained,
         )
         .unwrap();
-    let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(16 * 1024));
-    renderer.prepare(scene.frame(), RasterMode::Explicit);
-    assert_eq!(renderer.stats.prepared_rasters, 2);
+    let mut renderer = RecordedSurface::default();
     let mut pixels = vec![0; 40 * 20 * 4];
     render(
         &scene,
@@ -269,30 +158,46 @@ fn custom_paint_is_live_clipped_and_invalidates_local_physical_pixels() {
                 height: 5
             })
         );
-        let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(128 * 1024));
-        renderer.prepare(scene.frame(), RasterMode::Explicit);
-        assert_eq!(renderer.stats.prepared_rasters, 0);
-        let mut pixels = vec![0; 100 * 100 * 4];
         for color in [Color::rgb(0xff0000), Color::rgb(0x00ff00)] {
-            let mut painter = Painter::new(&mut pixels, 100, 100).unwrap();
-            renderer.paint_with(
-                scene.frame(),
-                &mut painter,
-                Rect {
-                    width: 100,
-                    height: 100,
-                    ..Rect::default()
-                },
-                Color::rgb(0),
-                |id, p| {
-                    assert_eq!(id, key);
-                    p.fill_rounded_rect(0, 0, 100, 100, 0, color.bgra());
-                },
-            );
-            painter.finish().unwrap();
-            let pixel = ((bounds.y * 100 + bounds.x) * 4) as usize;
-            assert_eq!(&pixels[pixel..pixel + 4], &color.bgra());
-            let outside = ((bounds.y * 100 + bounds.x + bounds.width) * 4) as usize;
+            use retinue_frame::sections::Sections;
+            let mut db = crate::lowering::programs::Programs::default();
+            let output = db
+                .root(|db| {
+                    db.frame(scene.frame(), |_, id| {
+                        assert_eq!(id, key);
+                        let rect = Rect {
+                            width: 100,
+                            height: 100,
+                            ..Default::default()
+                        };
+                        Ok((
+                            std::sync::Arc::new(Sections::native(rect, move |p| {
+                                p.fill_rounded_rect(0, 0, 100, 100, 0, color.bgra());
+                                Ok(())
+                            })),
+                            (0, 0),
+                        ))
+                    })
+                })
+                .unwrap();
+            let host = RenderHost::new(HostPolicy::overlay());
+            let target = retinue_frame::surface::offscreen::Offscreen {
+                size: (100, 100),
+                background: Color::rgb(0).bgra(),
+                products: Default::default(),
+            };
+            let pixels = target
+                .draw(
+                    &output,
+                    vec![0; 40000],
+                    None,
+                    &host.executor(),
+                    std::num::NonZeroUsize::MIN,
+                )
+                .unwrap();
+            let i = ((bounds.y * 100 + bounds.x) * 4) as usize;
+            assert_eq!(&pixels[i..i + 4], &color.bgra());
+            let outside = i + (bounds.width * 4) as usize;
             assert_eq!(&pixels[outside..outside + 4], &[0, 0, 0, 255]);
         }
     }
@@ -374,7 +279,7 @@ fn scene(frame: usize) -> Element {
 
 fn render(
     scene: &Scene,
-    renderer: &mut Renderer,
+    renderer: &mut RecordedSurface,
     pixels: &mut [u8],
     size: (u32, u32),
     repair: impl Into<retinue_render::damage::Region>,
@@ -400,8 +305,8 @@ fn rotating_buffers_match_full_paint_after_scroll_reorder_removal_and_updates() 
         let mut oracle = vec![0; length];
         let mut retained = Scene::default();
         let mut full = Scene::default();
-        let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(64 * 1024));
-        let mut direct = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
+        let mut direct = RecordedSurface::default();
         let mut tracker = AgeRepaintTracker::default();
         for frame in 0..12 {
             let damage = retained
@@ -411,8 +316,6 @@ fn rotating_buffers_match_full_paint_after_scroll_reorder_removal_and_updates() 
                 .unwrap();
             tracker.invalidate(damage);
             let repair = tracker.plan(if frame < 3 { 0 } else { 3 }, size).unwrap();
-            renderer.prepare(retained.frame(), RasterMode::Replay);
-            direct.prepare(full.frame(), RasterMode::Replay);
             render(
                 &retained,
                 &mut renderer,
@@ -428,125 +331,6 @@ fn rotating_buffers_match_full_paint_after_scroll_reorder_removal_and_updates() 
                 Damage::Full.bounds(size).unwrap(),
             );
             assert_eq!(buffers[frame % 3], oracle, "scale={scale}, frame={frame}");
-            tracker.submitted(repair.ticket);
-        }
-    }
-}
-
-#[test]
-fn raster_cache_eviction_and_fractional_scale_keep_pixels_equivalent() {
-    for scale in [1.0, 1.25, 2.0] {
-        let size = ((140.0 * scale) as u32, (170.0 * scale) as u32);
-        let mut retained = Scene::default();
-        let mut cached = Renderer::new(retinue_render::ResidencyPolicy::desktop(16 * 1024));
-        let mut direct = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
-        for frame in 0..12 {
-            retained
-                .update(scene(frame), size, scale, RecordingMode::Retained)
-                .unwrap();
-            if frame == 5 {
-                cached.clear_cache();
-            }
-            cached.prepare(retained.frame(), RasterMode::Explicit);
-            direct.prepare(retained.frame(), RasterMode::Replay);
-            let mut a = vec![0; size.0 as usize * size.1 as usize * 4];
-            let mut b = a.clone();
-            let repair = Damage::Full.bounds(size).unwrap();
-            render(&retained, &mut cached, &mut a, size, repair);
-            render(&retained, &mut direct, &mut b, size, repair);
-            let max = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-            assert!(
-                max <= 1,
-                "source-over rounding: scale={scale}, frame={frame}, max={max}"
-            );
-        }
-    }
-}
-
-#[test]
-fn scrolling_cached_items_repairs_only_changed_regions_and_survives_reorder() {
-    for scale in [1.0, 1.25, 2.0] {
-        let size = ((180.0 * scale) as u32, (150.0 * scale) as u32);
-        let mut scene = Scene::default();
-        let mut cached = Renderer::new(retinue_render::ResidencyPolicy::desktop(2 * 1024 * 1024));
-        let mut direct = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
-        let mut tracker = AgeRepaintTracker::default();
-        let mut buffers = vec![vec![0; size.0 as usize * size.1 as usize * 4]; 3];
-        for frame in 0..14 {
-            let mut root = Element::new(0, fixed(180.0, 150.0));
-            root.clip = true;
-            for id in 1..=4 {
-                let position = if frame >= 7 { 5 - id } else { id };
-                let mut item = Element::at(
-                    id,
-                    Bounds::new(8.0, (position - 1) as f32 * 68.0, 155.0, 60.0),
-                );
-                item.offset.1 = -((frame * 11) as f32);
-                let revision = if id == 2 && frame >= 3 { 1 } else { 0 };
-                item.paint = Some(Paint::new(PaintKey::new(id.into(), revision), move |_| {
-                    vec![
-                        Command::Fill {
-                            bounds: Bounds::new(0.0, 0.0, 155.0, 60.0),
-                            radius: 7.0,
-                            color: Color::rgba(30, 60, 90, 140),
-                        },
-                        Command::Fill {
-                            bounds: Bounds::new(12.0, 10.0, 18.0, 16.0),
-                            radius: 5.0,
-                            color: Color::rgba(if revision == 0 { 220 } else { 50 }, 60, 90, 180),
-                        },
-                        Command::Fill {
-                            bounds: Bounds::new(20.0, 18.0, 18.0, 16.0),
-                            radius: 5.0,
-                            color: Color::rgba(40, 190, 90, 180),
-                        },
-                    ]
-                }));
-                item.paint.as_mut().unwrap().cache = CachePolicy::Prefer;
-                root.children.push(item);
-            }
-            let damage = scene
-                .update(root, size, scale, RecordingMode::Retained)
-                .unwrap();
-            if frame == 9 {
-                cached.clear_cache();
-            }
-            cached.prepare(scene.frame(), RasterMode::Explicit);
-            if frame == 1 {
-                assert_eq!(cached.stats.prepared_rasters, 0, "scroll must reuse items");
-            }
-            if frame == 3 {
-                assert!(cached.stats.copied_pixels > 0);
-                assert!(cached.stats.repaired_pixels < cached.stats.copied_pixels / 4);
-            }
-            direct.prepare(scene.frame(), RasterMode::Replay);
-            tracker.invalidate(damage);
-            let repair = tracker.plan(if frame < 3 { 0 } else { 3 }, size).unwrap();
-            render(
-                &scene,
-                &mut cached,
-                &mut buffers[frame % 3],
-                size,
-                repair.repair,
-            );
-            let mut oracle = vec![0; buffers[0].len()];
-            render(
-                &scene,
-                &mut direct,
-                &mut oracle,
-                size,
-                Damage::Full.bounds(size).unwrap(),
-            );
-            let max = buffers[frame % 3]
-                .iter()
-                .zip(&oracle)
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap();
-            assert!(max <= 2, "frame={frame}, scale={scale}, max={max}");
-            assert!(
-                cached.residency_stats().warm_bytes <= cached.residency_stats().warm_limit_bytes
-            );
             tracker.submitted(repair.ticket);
         }
     }
@@ -570,9 +354,11 @@ fn nested_live_paint_is_not_raster_cached() {
     scene
         .update(item, (100, 100), 1.0, RecordingMode::Retained)
         .unwrap();
-    let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(4096));
-    renderer.prepare(scene.frame(), RasterMode::Explicit);
-    assert_eq!(renderer.stats.prepared_rasters, 0);
+    assert!(
+        crate::lowering::programs::Programs::default()
+            .leaf(scene.frame())
+            .is_err()
+    );
 }
 
 #[test]
@@ -637,13 +423,16 @@ fn command_canvas_matches_native_nested_clips_and_resource_images() {
         scene
             .update(element, size, scale, RecordingMode::Retained)
             .unwrap();
-        let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
-        renderer.prepare(scene.frame(), RasterMode::Replay);
+        let mut renderer = RecordedSurface::default();
         let mut actual = vec![0; 320 * 240 * 4];
         let mut expected = actual.clone();
         let frame = Damage::Full.bounds(size).unwrap();
         let mut p = Painter::new(&mut actual, 320, 240).unwrap();
-        renderer.draw_with(scene.frame(), &mut p, frame, |_, _| unreachable!());
+        renderer
+            .bind(scene.frame(), &frame.into())
+            .unwrap()
+            .unwrap()
+            .composite(&mut p);
         p.finish().unwrap();
         let mut p = Painter::new(&mut expected, 320, 240).unwrap();
         let shaped = crate::drawing::text::font::TextFace::for_font(&font)
@@ -908,7 +697,7 @@ fn clipped_ink_edits_match_full_repaint_when_ancestor_moves_or_stops_clipping() 
         Element::at(0, Bounds::new(0., 0., 120., 60.)).with_children([group])
     };
     let mut scene = Scene::default();
-    let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+    let mut renderer = RecordedSurface::default();
     let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
     for (i, (width, clip, offset, hits)) in [
         (50, true, 0., true),
@@ -962,7 +751,6 @@ fn clipped_ink_edits_match_full_repaint_when_ancestor_moves_or_stops_clipping() 
             scene.hit_test((18., 12.)),
             if hits { Some(2.into()) } else { None }
         );
-        renderer.prepare(scene.frame(), RasterMode::Replay);
         render(
             &scene,
             &mut renderer,
@@ -970,8 +758,7 @@ fn clipped_ink_edits_match_full_repaint_when_ancestor_moves_or_stops_clipping() 
             size,
             damage.regions(size),
         );
-        let mut direct = Renderer::new(ResidencyPolicy::desktop(0));
-        direct.prepare(fresh.frame(), RasterMode::Replay);
+        let mut direct = RecordedSurface::default();
         let mut expected = vec![0; pixels.len()];
         render(
             &fresh,
@@ -1098,8 +885,8 @@ fn presentation_patches_match_relayout_with_recycled_buffers() {
         let size = ((140.0 * scale) as u32, (170.0 * scale) as u32);
         let mut retained = Scene::default();
         let mut oracle = Scene::default();
-        let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
-        let mut direct = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
+        let mut direct = RecordedSurface::default();
         let length = size.0 as usize * size.1 as usize * 4;
         let mut buffers = [vec![0; length], vec![0; length], vec![0; length]];
         let mut expected = vec![0; length];
@@ -1132,8 +919,6 @@ fn presentation_patches_match_relayout_with_recycled_buffers() {
             }
             tracker.invalidate(damage);
             let repair = tracker.plan(if frame < 3 { 0 } else { 3 }, size).unwrap();
-            renderer.prepare(retained.frame(), RasterMode::Replay);
-            direct.prepare(oracle.frame(), RasterMode::Replay);
             let repair_region = repair.repair.clone();
             render(
                 &retained,
@@ -1527,27 +1312,6 @@ fn fixed_leaf_measurement_and_anchoring_match_painted_geometry() {
 }
 
 #[test]
-#[should_panic(expected = "prepare this frame generation")]
-fn outdated_preparation_cannot_paint_new_scene_even_with_identical_chunk_counts() {
-    let mut scene = Scene::default();
-    let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(4096));
-    scene
-        .update(child(1), (100, 100), 1.0, RecordingMode::Retained)
-        .unwrap();
-    renderer.prepare(scene.frame(), RasterMode::Explicit);
-    scene
-        .update(child(2), (100, 100), 1.0, RecordingMode::Retained)
-        .unwrap();
-    render(
-        &scene,
-        &mut renderer,
-        &mut vec![0; 40000],
-        (100, 100),
-        Damage::Full.bounds((100, 100)).unwrap(),
-    );
-}
-
-#[test]
 fn z_stack_uses_one_grid_cell_and_painter_order_for_hits() {
     let mut scene = Scene::default();
     let root = Element::stack(10, fixed(100.0, 100.0), vec![child(1), child(2)]);
@@ -1566,88 +1330,6 @@ fn z_stack_uses_one_grid_cell_and_painter_order_for_hits() {
         .find(|node| node.key == 2.into())
         .unwrap();
     assert_eq!(a.layout, b.layout);
-}
-
-#[test]
-fn zero_warm_budget_keeps_selected_rasters() {
-    let mut scene = Scene::default();
-    let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
-    let mut element = child(1);
-    element.paint.as_mut().unwrap().cache = CachePolicy::Prefer;
-    scene
-        .update(element, (100, 100), 1.0, RecordingMode::Retained)
-        .unwrap();
-    renderer.prepare(scene.frame(), RasterMode::Explicit);
-    assert_eq!(renderer.stats.prepared_rasters, 1);
-    assert!(renderer.residency_stats().selected_bytes > 0);
-    assert_eq!(renderer.residency_stats().warm_bytes, 0);
-    renderer.prepare(scene.frame(), RasterMode::Explicit);
-    assert_eq!(renderer.stats.prepared_rasters, 0);
-}
-
-#[test]
-fn visible_rasters_survive_placement_updates_above_retention_budget() {
-    for scale in [1.0, 1.25, 2.0] {
-        let mut root = Element::row(
-            0,
-            0.0,
-            (1..=4)
-                .map(|id| {
-                    let mut item = child(id);
-                    item.paint.as_mut().unwrap().cache = CachePolicy::Prefer;
-                    item
-                })
-                .collect(),
-        );
-        root.clip = true;
-        let mut scene = Scene::default();
-        scene
-            .update(root, (600, 400), scale, RecordingMode::Retained)
-            .unwrap();
-        let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(1));
-        renderer.prepare(scene.frame(), RasterMode::Explicit);
-        assert_eq!(renderer.stats.prepared_rasters, 4);
-        assert!(renderer.residency_stats().live_bytes > 1);
-        assert_eq!(renderer.residency_stats().warm_bytes, 0);
-        for step in 1..5 {
-            scene
-                .patch([Change::Offset(0.into(), (0.0, step as f32))])
-                .unwrap();
-            renderer.prepare(scene.frame(), RasterMode::Explicit);
-            assert_eq!(renderer.stats.prepared_rasters, 0);
-        }
-        renderer.clear_cache();
-        assert_eq!(renderer.residency_stats().live_bytes, 0);
-    }
-}
-
-#[test]
-fn raster_identity_does_not_leak_across_scenes() {
-    let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(4096));
-    for color in [[255, 0, 0, 255], [0, 255, 0, 255]] {
-        let mut item = Element::new(1, fixed(10.0, 10.0));
-        item.paint = Some(fill(1, color));
-        item.paint.as_mut().unwrap().cache = CachePolicy::Prefer;
-        let mut scene = Scene::default();
-        scene
-            .update(item, (10, 10), 1.0, RecordingMode::Retained)
-            .unwrap();
-        renderer.prepare(scene.frame(), RasterMode::Explicit);
-        assert_eq!(renderer.stats.prepared_rasters, 1);
-        let mut pixels = vec![0; 400];
-        render(
-            &scene,
-            &mut renderer,
-            &mut pixels,
-            (10, 10),
-            Rect {
-                width: 10,
-                height: 10,
-                ..Rect::default()
-            },
-        );
-        assert_eq!(&pixels[220..224], &[color[2], color[1], color[0], color[3]]);
-    }
 }
 
 #[test]
@@ -1709,16 +1391,14 @@ fn image_arrival_and_clipped_glyphs_match_full_replay_during_scroll() {
             root
         };
         let mut scene = Scene::default();
-        let mut renderer = Renderer::new(retinue_render::ResidencyPolicy::desktop(4096 * 16));
-        let mut replay = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
+        let mut replay = RecordedSurface::default();
         let mut cached = vec![0; size.0 as usize * size.1 as usize * 4];
         let mut full = cached.clone();
         for frame in 0..8 {
             let damage = scene
                 .update(make(frame), size, scale, RecordingMode::Retained)
                 .unwrap();
-            renderer.prepare(scene.frame(), RasterMode::Explicit);
-            replay.prepare(scene.frame(), RasterMode::Replay);
             render(
                 &scene,
                 &mut renderer,

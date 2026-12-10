@@ -1,17 +1,4 @@
 # Bump workload when scripted input, timing boundaries or case semantics change.
-[suite.promotion-cost]
-description = "Compares building a cached raster, replaying the original draw commands and blitting the raster for the same element."
-owner = "retinue-render"
-package = "retinue-render"
-target = ["--lib", "--features", "benchmark"]
-test = "cost::tests::promotion_benchmark::promotion_cost_benchmark"
-source = "crates/retinue-render/src/cost/tests/promotion_benchmark.rs"
-adapter = "overlay"
-raw = "promotion.json"
-cases = ["solid-build", "solid-replay", "solid-blit", "rounded-build", "rounded-replay", "rounded-blit", "rounded-outline-build", "rounded-outline-replay", "rounded-outline-blit", "ring-build", "ring-replay", "ring-blit", "glow-build", "glow-replay", "glow-blit", "text-build", "text-replay", "text-blit", "mixed-build", "mixed-replay", "mixed-blit"]
-workload = 3
-fixtures = ["assets/fonts/roboto/*"]
-
 [suite.text-pipeline]
 description = "Measures shaping, resolving and painting glyph runs, including retained text that changes between frames."
 owner = "retinue-ui"
@@ -22,7 +9,7 @@ source = "crates/retinue-ui/tests/text_pipeline.rs"
 adapter = "overlay"
 raw = "text.json"
 cases = ["shape-and-resolve", "native-repaint", "retained-replay", "retained-reuse", "retained-changing-replay", "retained-changing-reuse", "desktop-reuse", "overlay-reuse", "desktop-changing-reuse", "overlay-changing-reuse"]
-workload = 3
+workload = 4
 fixtures = ["assets/fonts/roboto/*"]
 
 [suite.text-layout]
@@ -37,19 +24,6 @@ raw = "native-text-layout.json"
 cases = ["paragraph-reshape", "paragraph-reflow"]
 workload = 1
 fixtures = ["assets/fonts/roboto/*", "crates/retinue-ui/tests/text_layout.rs"]
-
-[suite.render-quality]
-description = "Compares renderer optimization policies on scripted scenes, including their frame costs and cache use."
-owner = "retinue-render"
-package = "retinue-render"
-target = ["--lib"]
-test = "quality::benchmark::optimizer_quality_benchmark"
-source = "crates/retinue-render/src/quality/benchmark.rs"
-adapter = "quality"
-raw = "quality.json"
-cases = ["decorated-scroll", "stable-rows", "solid-scroll", "few-columns", "larger-pixels", "translucent-overlap", "sparse-updates", "short-lived", "cache-pressure"]
-workload = 1
-fixtures = ["crates/retinue-render/src/quality/scenarios.rs", "assets/fonts/roboto/*"]
 
 [suite.text-view]
 description = "Measures layout and command recording for new or updated Text views, without rasterization."
@@ -162,7 +136,7 @@ test = "presentation::renderer::tests::overlay_benchmark"
 source = "apps/wfcompanion/src/presentation/renderer.rs"
 adapter = "overlay"
 raw = "warframe.json"
-cases = ["loading-buffer-cycle", "static-frame-copy", "static-frame-copy-cpu", "scene-change"]
+cases = ["loading-buffer-cycle", "static-full-repaint", "scene-change", "suggestion-scroll"]
 workload = 2
 fixtures = ["apps/wfcompanion/src/presentation/relic/fixture.rs", "assets/fonts/roboto/*"]
 
@@ -188,8 +162,8 @@ test = "presentation::evaluate::panel::tests::overlay_benchmark"
 source = "apps/poe2companion/src/presentation/evaluate/panel.rs"
 adapter = "overlay"
 raw = "poe2.json"
-cases = ["warm-repaint-inline", "warm-repaint-queued", "hover-inline", "hover-queued", "hover-partial-inline", "hover-partial-queued", "listing-scroll-inline", "listing-scroll-queued", "scale-change-inline", "scale-change-queued"]
-workload = 2
+cases = ["warm-repaint", "hover", "hover-partial", "listing-scroll", "scale-change"]
+workload = 3
 fixtures = ["apps/poe2companion/tests/fixtures/evaluate-reference.json", "apps/poe2companion/assets/Fontin-SmallCaps.ttf", "assets/fonts/roboto/*"]
 
 [suite.poe2-replacement]
@@ -205,19 +179,6 @@ cases = ["replace", "interrupt"]
 workload = 1
 fixtures = ["apps/poe2companion/tests/fixtures/evaluate-reference.json", "apps/poe2companion/assets/Fontin-SmallCaps.ttf", "assets/fonts/roboto/*"]
 
-[suite.poe2-frozen-replay]
-description = "Separates full-target clearing from replay of a frozen Evaluate packet on mapped memory."
-owner = "poe2companion"
-package = "poe2companion"
-target = ["--lib"]
-test = "presentation::evaluate::panel::replay_benchmark::frozen_replay_benchmark"
-source = "apps/poe2companion/src/presentation/evaluate/panel/replay_benchmark.rs"
-adapter = "overlay"
-raw = "poe2-frozen-replay.json"
-cases = ["clear", "panel", "combined"]
-workload = 1
-fixtures = ["apps/poe2companion/tests/fixtures/evaluate-reference.json", "apps/poe2companion/assets/Fontin-SmallCaps.ttf", "assets/fonts/roboto/*"]
-
 [suite.gui-execution]
 description = "Compares execution paths for painting, reflowing and scrolling GUI fixtures, through native paint completion."
 owner = "wfgui"
@@ -230,32 +191,6 @@ raw = "gui-execution.json"
 cases = ["foundry-repaint-owner", "foundry-repaint-packet", "foundry-repaint-dag", "foundry-repaint-layout", "foundry-repaint-desktop", "foundry-reflow-owner", "foundry-reflow-packet", "foundry-reflow-dag", "foundry-reflow-layout", "foundry-reflow-desktop", "foundry-scroll-owner", "foundry-scroll-packet", "foundry-scroll-dag", "foundry-scroll-layout", "foundry-scroll-desktop", "relic-scroll-owner", "relic-scroll-packet", "relic-scroll-dag", "relic-scroll-layout", "relic-scroll-desktop"]
 workload = 3
 fixtures = ["apps/wfgui/src/data/storage.rs", "apps/wfgui/src/data/foundry.rs", "apps/wfgui/src/presentation/fixtures.rs", "assets/fonts/roboto/*"]
-
-[suite.layer-repair]
-description = "Measures copying a previous layer plus a small repair against full replay for identical output and bounded edit size."
-owner = "retinue-render"
-package = "retinue-render"
-target = ["--lib"]
-test = "execution::tests::layer_repair::layer_repair_benchmark"
-source = "crates/retinue-render/src/execution/tests/layer_repair.rs"
-adapter = "overlay"
-raw = "layer-repair.json"
-cases = ["flat-replay","flat-seed","decorated-replay","decorated-seed"]
-workload = 1
-fixtures = ["crates/retinue-render/src/execution/tests/layer_repair.rs"]
-
-[suite.packet-work]
-description = "Freezes a one-pixel repair from increasing retained plans and compares native packet clip queries."
-owner = "retinue-render"
-package = "retinue-render"
-target = ["--lib"]
-test = "renderer::packet::benchmark::packet_work_benchmark"
-source = "crates/retinue-render/src/renderer/packet/benchmark.rs"
-adapter = "overlay"
-raw = "packet-work.json"
-cases = ["freeze-32", "freeze-128", "freeze-512", "clip-region-1", "clip-count-1", "clip-region-8", "clip-count-8"]
-workload = 1
-fixtures = ["crates/retinue-render/src/renderer/packet/benchmark.rs"]
 
 [suite.gui-semantics]
 description = "Measures the cost of constructing accessibility updates for one or eight Relic card pointer transitions, without platform transport."
@@ -318,21 +253,8 @@ source = "apps/wfgui/src/presentation/right_rail/benchmark.rs"
 adapter = "overlay"
 raw = "gui-rail-updates.json"
 cases = ["idle-inline", "idle-queued", "one-timer-inline", "one-timer-queued", "visible-timers-inline", "visible-timers-queued", "repaint-inline", "repaint-queued"]
-workload = 1
+workload = 2
 fixtures = ["apps/wfgui/src/presentation/right_rail/benchmark.rs", "assets/fonts/roboto/*"]
-
-[suite.poe2-drag]
-description = "Moves the Evaluate window using different copy and repaint strategies. Excludes compositor and game frame time."
-owner = "poe2companion"
-package = "poe2companion"
-target = ["--lib"]
-test = "presentation::evaluate::panel::movement_benchmark::window_drag_benchmark"
-source = "apps/poe2companion/src/presentation/evaluate/panel/movement_benchmark.rs"
-adapter = "overlay"
-raw = "poe2-drag.json"
-cases = ["window-drag-full", "window-drag", "window-drag-relocate", "window-drag-native", "window-drag-regions", "window-drag-cpu", "window-drag-cpu-parallel"]
-workload = 4
-fixtures = ["apps/poe2companion/tests/fixtures/evaluate-reference.json", "apps/poe2companion/assets/Fontin-SmallCaps.ttf", "assets/fonts/roboto/*"]
 
 [suite.gui-foundry]
 description = "Scrolls a populated Foundry fixture at fixed window sizes and UI scales. Compares painting the full window with repairing only the viewport. Excludes desktop presentation."
@@ -355,7 +277,7 @@ test = "presentation::benchmark::relic_scroll_benchmark"
 source = "apps/wfgui/src/presentation/benchmark/mod.rs"
 adapter = "gui"
 raw = "gui.json"
-workload = 1
+workload = 2
 fixtures = ["apps/wfgui/src/data/storage.rs", "apps/wfgui/src/data/foundry.rs", "apps/wfgui/src/presentation/fixtures.rs", "assets/fonts/roboto/*"]
 
 [suite.gui-drag]
@@ -368,18 +290,6 @@ source = "apps/wfgui/src/presentation/shell/benchmark/drag.rs"
 adapter = "gui"
 raw = "gui.json"
 workload = 3
-fixtures = ["apps/wfgui/src/data/storage.rs", "apps/wfgui/src/data/foundry.rs", "apps/wfgui/src/presentation/fixtures.rs", "assets/fonts/roboto/*"]
-
-[suite.gui-transfer]
-description = "Compares strategies for copying and repainting translated content during GUI scrolling."
-owner = "wfgui"
-package = "wfgui"
-target = ["--bin", "wfgui"]
-test = "presentation::shell::benchmark::transfer::independent_source_benchmark"
-source = "apps/wfgui/src/presentation/shell/benchmark/transfer.rs"
-adapter = "gui"
-raw = "gui.json"
-workload = 7
 fixtures = ["apps/wfgui/src/data/storage.rs", "apps/wfgui/src/data/foundry.rs", "apps/wfgui/src/presentation/fixtures.rs", "assets/fonts/roboto/*"]
 
 [[manual]]
@@ -447,22 +357,6 @@ environment = "headless"
 command = "make bench-gui GUI_BENCH_FEATURES=geometry-census GUI_BENCH_CASE=listing_geometry_census GUI_BENCH_OUTPUT=<report.json>"
 
 [[manual]]
-id = "listing-viewport-placement"
-source = "apps/wfgui/src/presentation/listing/tests/viewport_placement.rs"
-test = "scroll_viewport_trial"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_CASE=scroll_viewport_trial GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
-id = "shell-viewport-placement"
-source = "apps/wfgui/src/presentation/listing/tests/viewport_placement/shell_trial.rs"
-test = "shell_viewport_trial"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_CASE=shell_viewport_trial GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
 id = "relic-scroll-eager-control"
 source = "apps/wfgui/src/presentation/benchmark/mod.rs"
 test = "relic_scroll_eager_control"
@@ -501,14 +395,6 @@ test = "listing_entry_and_first_scroll"
 purpose = "experiment"
 environment = "headless"
 command = "make bench-gui GUI_BENCH_CASE=listing_entry_and_first_scroll GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
-id = "shell-viewport-census"
-source = "apps/wfgui/src/presentation/listing/tests/viewport_placement/shell_trial/census.rs"
-test = "shell_viewport_census"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_FEATURES=geometry-census GUI_BENCH_CASE=shell_viewport_census GUI_BENCH_OUTPUT=<report.json>"
 
 [[manual]]
 id = "gui-resource-dispatch"
@@ -551,30 +437,6 @@ environment = "headless"
 command = "INPUT_BENCH_OUTPUT=<report.json> make test-ui-sdk UI_TEST='--release --test input_benchmark -- --ignored --test-threads=1'"
 
 [[manual]]
-id = "automatic-reuse"
-source = "crates/retinue-render/src/frame/tests/fragments/discovery/benchmark.rs"
-test = "automatic_reuse_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-reuse REUSE_REPORT=<report.jsonl>"
-
-[[manual]]
-id = "repair-strategies"
-source = "crates/retinue-render/src/frame/tests/repair.rs"
-test = "repair_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-repair REPAIR_REPORT=<report.jsonl>"
-
-[[manual]]
-id = "native-cost"
-source = "crates/retinue-render/src/renderer/cost/tests/benchmark.rs"
-test = "native_cost_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-cost COST_REPORT=<report.csv>"
-
-[[manual]]
 id = "overlay-scheduling"
 source = "apps/poe2companion/src/presentation/evaluate/panel/scheduling_benchmark.rs"
 test = "overlay_scheduling_benchmark"
@@ -615,22 +477,6 @@ environment = "cached-player-assets"
 command = "make bench-gui GUI_BENCH_CASE=foundry_image_benchmark GUI_BENCH_OUTPUT=<report.json>"
 
 [[manual]]
-id = "gui-replay"
-source = "apps/wfgui/src/presentation/benchmark/replay.rs"
-test = "paint_replay_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_CASE=paint_replay_benchmark GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
-id = "gui-publication"
-source = "apps/wfgui/src/presentation/benchmark/replay/publication.rs"
-test = "publication_trial"
-purpose = "experiment"
-environment = "headless"
-command = "RETINUE_BENCH_PUBLICATION=<current|dense|edits|edits-fragments|edits-items> make bench-gui GUI_BENCH_CASE=publication_trial GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
 id = "view-ir-allocations"
 source = "crates/retinue-ui/src/ir/collection_benchmark.rs"
 test = "allocation_profile"
@@ -645,46 +491,6 @@ test = "allocation_profile"
 purpose = "experiment"
 environment = "headless"
 command = "make test-ui-sdk UI_TEST='--lib ir::observation_benchmark::allocation_profile -- --ignored --exact' (see allocation profiling in tools/benchmarks/README.md)"
-
-[[manual]]
-id = "gui-subtree-motion"
-source = "apps/wfgui/src/presentation/benchmark/mod.rs"
-test = "subtree_motion_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_CASE=subtree_motion_benchmark GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
-id = "gui-target-reuse"
-source = "apps/wfgui/src/presentation/benchmark/replay/reuse.rs"
-test = "target_reuse_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_CASE=target_reuse_benchmark GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
-id = "gui-target-materialization"
-source = "apps/wfgui/src/presentation/benchmark/replay/reuse/materialized.rs"
-test = "target_materialization_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_CASE=target_materialization_benchmark GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
-id = "gui-adaptive-motion"
-source = "apps/wfgui/src/presentation/benchmark/mod.rs"
-test = "adaptive_motion_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_CASE=adaptive_motion_benchmark GUI_BENCH_OUTPUT=<report.json>"
-
-[[manual]]
-id = "gui-settings"
-source = "apps/wfgui/src/presentation/settings/mod.rs"
-test = "settings_phase_benchmark"
-purpose = "experiment"
-environment = "headless"
-command = "make bench-gui GUI_BENCH_CASE=settings_phase_benchmark GUI_BENCH_OUTPUT=<report.json>"
 
 [[manual]]
 id = "gui-payload"
@@ -741,3 +547,251 @@ test = "offline_pe_report"
 purpose = "correctness"
 environment = "WF_COMBAT_PE-executable"
 command = "make test-native NATIVE_TEST='offline_pe_report -- --ignored --nocapture' (set WF_COMBAT_PE and WF_COMBAT_REPORT)"
+
+[[manual]]
+id = "desktop-foundry-candidate-block"
+source = "apps/wfgui/src/presentation/foundry/tests/direct_page/transfer.rs"
+test = "desktop_foundry_candidate_block"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-desktop BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "desktop-foundry-output-phases"
+source = "apps/wfgui/src/presentation/foundry/tests/direct_page/transfer/phases.rs"
+test = "desktop_foundry_output_phases"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-foundry-output BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "desktop-settings-candidate-block"
+source = "apps/wfgui/src/presentation/settings/frame/benchmark/target.rs"
+test = "desktop_settings_candidate_block"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-desktop BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-authored-benchmark"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_authored_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-evaluate BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-exposure-phases"
+source = "apps/poe2companion/src/presentation/evaluate/panel/results/motion_comparison/exposure.rs"
+test = "evaluate_exposure_phases"
+purpose = "experiment"
+environment = "headless"
+command = "FRAME_EXPOSURE=changes cargo test --release -p poe2companion --features issue-census --lib evaluate_exposure_phases -- --ignored --nocapture"
+
+[[manual]]
+id = "evaluate-issue-census"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_issue_census"
+purpose = "experiment"
+environment = "headless"
+command = "make frame-lab-issue-census BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-issue-owner-benchmark"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_issue_owner_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-issue-owner BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-issue-width-benchmark"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_issue_width_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-issue-width BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-opportunity-index"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_opportunity_index"
+purpose = "experiment"
+environment = "headless"
+command = "make frame-lab-opportunity-index BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-physical-phases"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_physical_phases"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-physical BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-product-pressure"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_product_pressure"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-products BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-required-products"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_required_products"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-products BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-rotated-benchmark"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_rotated_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-output BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-source-attribution"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/coverage.rs"
+test = "frame_lab_evaluate_source_attribution"
+purpose = "experiment"
+environment = "headless"
+command = "make frame-lab-attribution BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "evaluate-source-benchmark"
+source = "apps/poe2companion/src/presentation/evaluate/panel/direct/tests/benchmark.rs"
+test = "frame_lab_evaluate_source_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-evaluate-source BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "foundry-asset-cost"
+source = "apps/wfgui/src/presentation/foundry/tests/direct_page/transfer.rs"
+test = "frame_lab_foundry_asset_cost"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-output BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "foundry-authored-benchmark"
+source = "apps/wfgui/src/presentation/foundry/tests/direct_page/benchmark.rs"
+test = "frame_lab_foundry_authored_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-foundry BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "foundry-motion-attribution"
+source = "apps/wfgui/src/presentation/foundry/tests/frame_oracle.rs"
+test = "frame_lab_foundry_motion_attribution"
+purpose = "experiment"
+environment = "headless"
+command = "make frame-lab-attribution BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "foundry-opportunity-index"
+source = "apps/wfgui/src/presentation/foundry/tests/direct_page/transfer.rs"
+test = "frame_lab_foundry_opportunity_index"
+purpose = "experiment"
+environment = "headless"
+command = "make frame-lab-opportunity-index BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "foundry-rotated-benchmark"
+source = "apps/wfgui/src/presentation/foundry/tests/direct_page/transfer.rs"
+test = "frame_lab_foundry_rotated_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-output BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "foundry-source-benchmark"
+source = "apps/wfgui/src/presentation/foundry/tests/direct_page/benchmark.rs"
+test = "frame_lab_foundry_source_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-foundry-source BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "foundry-window-burst"
+source = "apps/wfgui/tests/support/scroll.rs"
+test = "foundry_window_burst"
+purpose = "experiment"
+environment = "headless-compositor"
+command = "make bench-frame-desktop-burst FRAME_CONTROL=<frozen-executable> BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "foundry-window-scroll"
+source = "apps/wfgui/tests/support/scroll.rs"
+test = "foundry_window_scroll"
+purpose = "experiment"
+environment = "headless-compositor"
+command = "make bench-frame-desktop-scroll FRAME_CONTROL=<frozen-executable> BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "settings-authored-benchmark"
+source = "apps/wfgui/src/presentation/settings/frame/benchmark.rs"
+test = "frame_lab_settings_authored_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-settings BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "settings-leaf-edits"
+source = "apps/wfgui/src/presentation/settings/frame/benchmark/target.rs"
+test = "frame_lab_settings_leaf_edits"
+purpose = "experiment"
+environment = "headless"
+command = "make frame-lab-paint-edits BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "settings-mapped-window"
+source = "apps/wfgui/src/presentation/settings/frame/window_control.rs"
+test = "frame_lab_settings_mapped_window"
+purpose = "correctness"
+environment = "headless-compositor"
+command = "make test-frame-lab-window"
+
+[[manual]]
+id = "settings-normal-window"
+source = "apps/wfgui/tests/settings_window.rs"
+test = "settings_normal_window"
+purpose = "correctness"
+environment = "headless-compositor"
+command = "make test-frame-desktop"
+
+[[manual]]
+id = "settings-opportunity-index"
+source = "apps/wfgui/src/presentation/settings/frame/benchmark/target.rs"
+test = "frame_lab_settings_opportunity_index"
+purpose = "experiment"
+environment = "headless"
+command = "make frame-lab-opportunity-index BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "settings-outline-block"
+source = "apps/wfgui/src/presentation/settings/frame/benchmark/target.rs"
+test = "frame_lab_settings_outline_block"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-outlines BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "settings-target-benchmark"
+source = "apps/wfgui/src/presentation/settings/frame/benchmark/target.rs"
+test = "frame_lab_settings_target_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-frame-lab-settings-target BENCH_OUTPUT=<output-directory>"
+
+[[manual]]
+id = "settings-window-benchmark"
+source = "apps/wfgui/tests/settings_window.rs"
+test = "settings_window_benchmark"
+purpose = "experiment"
+environment = "headless-compositor"
+command = "make bench-frame-desktop FRAME_CONTROL=<frozen-executable> BENCH_OUTPUT=<output-directory>"

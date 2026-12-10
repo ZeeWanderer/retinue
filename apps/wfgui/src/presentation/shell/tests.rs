@@ -1,7 +1,235 @@
 use super::*;
 
 #[test]
-fn frozen_pages_match_owner_paint_after_the_shell_changes() {
+fn mounted_scroll_reads_match_the_accepted_window() {
+    use retinue_frame::{
+        sections::{Sections, SurfaceProducts},
+        surface::repair::RepairSurface,
+    };
+    use retinue_render::work::{Executor, Limits};
+    let size = (1280, 720);
+    let screen = Rect {
+        width: size.0,
+        height: size.1,
+        ..Rect::default()
+    };
+    let lanes = std::num::NonZeroUsize::MIN;
+    let pool = Executor::new(Limits {
+        participants: lanes,
+        tasks: 1,
+    });
+    let paint = |scene: &std::sync::Arc<Sections>,
+                 buf: &mut [u8],
+                 region: &retinue_render::damage::Region| {
+        if let Some(ink) = scene
+            .borrowed_target(size, region, &SurfaceProducts::default(), &pool, lanes)
+            .unwrap()
+        {
+            let mut p = Painter::new(buf, size.0, size.1).unwrap();
+            p.repair(region);
+            ink.paint_on(&mut p, BACKGROUND);
+            p.finish().unwrap();
+        }
+    };
+    for scale in [1., 1.2] {
+        let mut shell = view(scale, size);
+        shell.pages.fixture();
+        shell.set_page(Page::Foundry);
+        shell.foundry.update(crate::data::foundry::fixture());
+        let mut db = retinue_ui::lowering::programs::Programs::default();
+        let mut surface = RepairSurface::new(3);
+        let mut targets = [Some(surface.target(())), Some(surface.target(()))];
+        let mut previous = vec![0; (size.0 * size.1 * 4) as usize];
+        let mut backings = [vec![0xa5; previous.len()], vec![0x5a; previous.len()]];
+        let mut used = 0;
+        for (i, offset) in [0., 13., 41., 98., 43., 0.].into_iter().enumerate() {
+            shell.foundry.jump(offset);
+            let c = shell.geometry.center;
+            shell.pointer_move(((c.x + 115) as f64, (c.y + 190) as f64));
+            shell.prepare_paint();
+            let scene = db.root(|db| shell.program(db)).unwrap();
+            let mut full = vec![0; previous.len()];
+            paint(&scene, &mut full, &screen.into());
+            let f = surface.frame(scene, size, |a, b| a.changes(b));
+            let offer = surface.offer(&f, |a, b| a.translated(b, BACKGROUND, BACKGROUND));
+            let plan = surface.plan(targets[i % 2].take().unwrap(), f);
+            // Start with the real contents of this alternating target.
+            let actual = &mut backings[i % 2];
+            let source = surface.accepted_stamp().map(|s| (s, previous.as_slice()));
+            let done = plan
+                .issue_output(source, offer.as_ref(), |s, out, _| {
+                    if out.translated_pixels() > 0 {
+                        used += 1;
+                    }
+                    out.execute(actual, |buf, r| {
+                        paint(s, buf, r);
+                        Ok::<_, ()>(())
+                    })
+                })
+                .ok()
+                .unwrap();
+            assert!(
+                actual.iter().zip(&full).all(|(a, b)| a.abs_diff(*b) <= 1),
+                "incorrect output at offset {offset}, scale {scale}"
+            );
+            let (target, result) = surface.submit(done, |_, _, _| Ok::<_, ()>(()));
+            result.unwrap();
+            targets[i % 2] = Some(target);
+            previous.copy_from_slice(actual);
+        }
+        assert!(
+            used >= 3,
+            "no effective production viewport transfers at {scale}: {used}"
+        );
+    }
+}
+#[test]
+fn mounted_window_repairs_navigation_against_its_own_full_output() {
+    use retinue_frame::sections::{Sections, SurfaceProducts};
+    use retinue_render::{
+        damage::Region,
+        work::{Executor, Limits},
+    };
+    let size = (1280, 800);
+    let screen = Rect {
+        width: size.0,
+        height: size.1,
+        ..Default::default()
+    };
+    let mut shell = view(1.2, size);
+    shell.pages.fixture();
+    shell.foundry.update(crate::data::foundry::fixture());
+    let mut db = retinue_ui::lowering::programs::Programs::default();
+    let lanes = std::num::NonZeroUsize::MIN;
+    let pool = Executor::new(Limits {
+        participants: lanes,
+        tasks: 1,
+    });
+    let bank = SurfaceProducts::default();
+    let paint = |scene: &std::sync::Arc<Sections>, buf: &mut [u8], repair: &Region| {
+        if let Some(ink) = scene
+            .borrowed_target(size, repair, &bank, &pool, lanes)
+            .unwrap()
+        {
+            let mut p = Painter::new(buf, size.0, size.1).unwrap();
+            ink.paint_on(&mut p, BACKGROUND);
+            p.finish().unwrap();
+        }
+    };
+    let mut previous: Option<std::sync::Arc<Sections>> = None;
+    let mut actual = vec![0x52; size.0 as usize * size.1 as usize * 4];
+    let mut last_full: Option<Vec<u8>> = None;
+    for page in [
+        Page::Inventory,
+        Page::Foundry,
+        Page::Relics,
+        Page::Market,
+        Page::Builds,
+        Page::Mastery,
+        Page::Settings,
+        Page::Inventory,
+    ] {
+        shell.set_page(page);
+        shell.prepare_paint();
+        let program = db.root(|db| shell.program(db)).unwrap();
+        let damage = previous.as_ref().map_or_else(
+            || Region::from(screen),
+            |p| p.changes(&program).regions(size),
+        );
+        assert!(
+            !damage.is_empty(),
+            "page switch publishes no changed ink: {page:?}"
+        );
+        let before = actual.clone();
+        paint(&program, &mut actual, &damage);
+        let mut full = vec![0xca; actual.len()];
+        paint(&program, &mut full, &screen.into());
+        let mut touched = vec![false; full.len() / 4];
+        for r in damage.rects() {
+            for y in r.y..r.y + r.height {
+                let start = (y * size.0 + r.x) as usize;
+                touched[start..start + r.width as usize].fill(true);
+            }
+        }
+        for (n, (&a, &b)) in full.iter().zip(&actual).enumerate() {
+            if touched[n / 4] {
+                // Clipping native geometry at a repair edge can round coverage by one level.
+                assert!(
+                    a.abs_diff(b) <= 1,
+                    "{page:?} repaired channel {n}: {a} vs {b}"
+                );
+            } else {
+                assert_eq!(b, before[n], "{page:?} wrote outside repair at byte {n}");
+                assert_eq!(
+                    a,
+                    last_full.as_ref().unwrap()[n],
+                    "{page:?} missed changed ink at byte {n}"
+                );
+            }
+        }
+        let center = shell.geometry.center;
+        let colors: std::collections::HashSet<_> = (center.y..center.y + center.height)
+            .step_by(4)
+            .flat_map(|y| {
+                (center.x..center.x + center.width)
+                    .step_by(4)
+                    .map(move |x| ((y * size.0 + x) * 4) as usize)
+            })
+            .map(|n| &full[n..n + 4])
+            .collect();
+        assert!(colors.len() > 10, "missing page ink: {page:?}");
+        last_full = Some(full);
+        previous = Some(program);
+    }
+}
+
+struct WindowInk {
+    size: (u32, u32),
+    products: retinue_frame::sections::SurfaceProducts,
+    pool: retinue_render::work::Executor,
+}
+impl WindowInk {
+    fn new(size: (u32, u32)) -> Self {
+        Self {
+            size,
+            products: Default::default(),
+            pool: retinue_render::work::Executor::new(retinue_render::work::Limits {
+                participants: std::num::NonZeroUsize::MIN,
+                tasks: 1,
+            }),
+        }
+    }
+    fn bind(
+        &self,
+        scene: &std::sync::Arc<retinue_frame::sections::Sections>,
+        repair: &retinue_render::damage::Region,
+    ) -> Option<retinue_frame::sections::TargetInk> {
+        scene
+            .borrowed_target(
+                self.size,
+                repair,
+                &self.products,
+                &self.pool,
+                std::num::NonZeroUsize::MIN,
+            )
+            .unwrap()
+    }
+    fn paint(
+        &self,
+        scene: &std::sync::Arc<retinue_frame::sections::Sections>,
+        buf: &mut [u8],
+        repair: &retinue_render::damage::Region,
+    ) {
+        if let Some(ink) = self.bind(scene, repair) {
+            let mut p = Painter::new(buf, self.size.0, self.size.1).unwrap();
+            ink.paint_on(&mut p, BACKGROUND);
+            p.finish().unwrap();
+        }
+    }
+}
+
+#[test]
+fn bound_page_ink_survives_resize_and_owner_drop() {
     use retinue_render::damage::Region;
     for scale in [1.0, 1.2] {
         for page in [
@@ -42,32 +270,15 @@ fn frozen_pages_match_owner_paint_after_the_shell_changes() {
                         ..Rect::default()
                     })
                 };
-                let (wake, wakes) = std::sync::mpsc::channel();
-                let mut job = shell
-                    .prepare_packet(
-                        &repair,
-                        std::sync::Arc::new(move || {
-                            let _ = wake.send(());
-                        }),
-                    )
+                let scene = retinue_ui::lowering::programs::Programs::default()
+                    .root(|db| shell.program(db))
                     .unwrap();
-                let deadline = Instant::now() + Duration::from_secs(10);
-                let packet = loop {
-                    if let Some(packet) = job.poll() {
-                        break packet.unwrap();
-                    }
-                    wakes
-                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                        .unwrap();
-                };
+                let target = WindowInk::new(size);
+                let ink = target.bind(&scene, &repair).unwrap();
                 let mut expected = vec![0x57; (size.0 * size.1 * 4) as usize];
-                let mut painter =
-                    Painter::with_threads(&mut expected, size.0, size.1, std::num::NonZeroU32::MIN)
-                        .unwrap();
-                painter.repair(&repair);
-                painter.fill_rounded_rect(0, 0, size.0, size.1, 0, BACKGROUND);
-                shell.draw_prepared(&mut painter);
-                painter.finish().unwrap();
+                target.paint(&scene, &mut expected, &repair);
+                drop(scene);
+                drop(target);
                 shell.set_page(Page::Foundry);
                 shell.resize((960, 600), 1.0).unwrap();
                 drop(shell);
@@ -80,9 +291,7 @@ fn frozen_pages_match_owner_paint_after_the_shell_changes() {
                         std::num::NonZeroU32::MIN,
                     )
                     .unwrap();
-                    painter.repair(&repair);
-                    painter.fill_rounded_rect(0, 0, size.0, size.1, 0, BACKGROUND);
-                    packet.draw(&mut painter);
+                    ink.paint_on(&mut painter, BACKGROUND);
                     painter.finish().unwrap();
                     pixels
                 })
@@ -96,25 +305,13 @@ fn frozen_pages_match_owner_paint_after_the_shell_changes() {
 }
 
 #[test]
-fn acquired_surface_nested_page_scroll_matches_full_paint() {
-    check_nested_page_scroll(None);
-}
-
-#[test]
-fn independent_source_nested_page_scroll_matches_full_paint() {
-    use retinue_render::surface::experiment::Transfer;
-    for transfer in [
-        Transfer::Previous,
-        Transfer::PreviousRegions,
-        Transfer::PreviousCpu,
-        Transfer::PreviousCpuParallel,
-        Transfer::SnapshotRegions,
-    ] {
-        check_nested_page_scroll(Some(transfer));
+fn nested_page_scroll_matches_full_draw_on_three_backings() {
+    for transfer in [false, true] {
+        check_nested_page_scroll(transfer);
     }
 }
 
-fn check_nested_page_scroll(transfer: Option<retinue_render::surface::experiment::Transfer>) {
+fn check_nested_page_scroll(transfer: bool) {
     for scale in [1.0, 1.25] {
         for page in [Page::Foundry, Page::Inventory, Page::Mastery, Page::Relics] {
             let mut shell = view(scale, (1920, 1080));
@@ -142,16 +339,17 @@ fn check_nested_page_scroll(transfer: Option<retinue_render::surface::experiment
             }
             shell.set_page(page);
             shell.foundry.update(crate::data::foundry::fixture());
-            render_settled(&shell);
             let size = shell.size;
-            let mut buffers = vec![vec![0; (size.0 * size.1 * 4) as usize]; 3];
-            let mut surface = retinue_render::surface::Buffered::default();
-            for _ in &buffers {
-                surface.add_buffer();
-            }
-            let mut trial =
-                transfer.map(|mode| retinue_render::surface::experiment::Trial::new(size, 3, mode));
+            let count = (size.0 * size.1 * 4) as usize;
+            let mut buffers = [0x57, 0xa5, 0x91].map(|tag| vec![tag; count]);
+            let mut db = retinue_ui::lowering::programs::Programs::default();
+            let mut surface = retinue_frame::surface::repair::RepairSurface::new(3);
+            let target = WindowInk::new(size);
+            let mut slots = std::array::from_fn::<_, 3, _>(|_| Some(surface.target(())));
+            let mut expected = vec![0; count];
+            let screen = Damage::Full.regions(size);
             let mut reduced = false;
+            let mut moved = false;
             for step in 0..12 {
                 if page == Page::Foundry {
                     shell.foundry.jump(step as f32 * 9.0);
@@ -163,6 +361,15 @@ fn check_nested_page_scroll(transfer: Option<retinue_render::surface::experiment
                         _ => unreachable!(),
                     };
                     let now = Instant::now();
+                    if page == Page::Inventory && step == 5 {
+                        let mut rows = serde_json::to_value(&listing.items).unwrap();
+                        let title = rows[3]["name"].as_str().unwrap();
+                        rows[3]["name"] = serde_json::json!(format!("{title} revised"));
+                        listing.replace_fixture(
+                            serde_json::json!({"items":rows}),
+                            &shell.pages.quotes,
+                        );
+                    }
                     listing.scroll.to(step as f32 * 9.0, false, now);
                     listing.tick(now);
                     shell.pages.dirty = true;
@@ -170,82 +377,62 @@ fn check_nested_page_scroll(transfer: Option<retinue_render::surface::experiment
                 }
                 let center = shell.geometry.center;
                 shell.pointer_move(((center.x + 130) as f64, (center.y + 180) as f64));
-                // Compare relocation, not a cold raster changing during the oracle paint.
-                render_settled(&shell);
                 shell.prepare_paint();
-                surface.invalidate(Damage::Full);
-                let slot = step % 3;
-                let submission = if let Some(trial) = &mut trial {
-                    trial.invalidate(Damage::Full);
-                    let frame = shell
-                        .render_host
-                        .begin_frame(std::num::NonZeroU32::new(4).unwrap());
-                    let sample = trial
-                        .paint(
-                            slot,
-                            shell.paint_scene(),
-                            frame.threads(),
-                            |painter, repair| {
-                                shell.prepare_rasters(repair);
-                                reduced |= repair.area() < u64::from(size.0) * u64::from(size.1);
-                                painter.fill_rounded_rect(0, 0, size.0, size.1, 0, BACKGROUND);
-                                shell.draw_prepared(painter);
-                                Ok(())
-                            },
-                        )
-                        .unwrap()
-                        .unwrap();
-                    assert!(sample.repaired_pixels > 0);
-                    None
-                } else {
-                    let submission = surface
-                        .render(
-                            slot,
-                            size,
-                            Some(shell.paint_scene()),
-                            &mut buffers[slot],
-                            |pixels, repair| {
-                                shell.prepare_rasters(repair);
-                                reduced |= repair.area() < u64::from(size.0) * u64::from(size.1);
-                                let frame =
-                                    shell.render_host.begin_frame(std::num::NonZeroU32::MIN);
-                                let mut painter =
-                                    Painter::with_threads(pixels, size.0, size.1, frame.threads())
-                                        .unwrap();
-                                painter.repair(repair);
-                                let r = repair.bounds();
-                                painter
-                                    .fill_rounded_rect(r.x, r.y, r.width, r.height, 0, BACKGROUND);
-                                shell.draw_prepared(&mut painter);
-                                painter.finish().map_err(|e| e.to_string())
-                            },
-                        )
-                        .unwrap()
-                        .unwrap();
-                    Some(submission)
-                };
-                let actual = trial
-                    .as_ref()
-                    .map_or(buffers[slot].as_slice(), |trial| trial.pixels(slot));
-                let expected = render(&shell);
+                let program = db.root(|db| shell.program(db)).unwrap();
+                target.paint(&program, &mut expected, &screen);
+                let epoch = surface.frame(program, size, |a, b| a.changes(b));
+                let offer = surface.offer(&epoch, |a, b| a.translated(b, BACKGROUND, BACKGROUND));
+                let slot = step % slots.len();
+                let plan = surface.plan(slots[slot].take().unwrap(), epoch);
+                let [actual, prior] = buffers.get_disjoint_mut([slot, (slot + 2) % 3]).unwrap();
+                let source = surface
+                    .accepted_stamp()
+                    .filter(|_| transfer)
+                    .map(|s| (s, prior.as_slice()));
+                let mut residual = None;
+                let drawn = plan
+                    .issue_output(source, offer.as_ref(), |scene, out, _| {
+                        residual = Some(out.repair().clone());
+                        moved |= out.translated_pixels() != 0;
+                        out.execute(actual, |buf, repair| {
+                            reduced |= repair.area() < u64::from(size.0) * u64::from(size.1);
+                            target.paint(scene, buf, repair);
+                            Ok::<_, ()>(())
+                        })
+                    })
+                    .ok()
+                    .unwrap();
                 if let Some(n) = actual
                     .iter()
                     .zip(&expected)
                     .position(|(a, b)| a.abs_diff(*b) > 1)
                 {
+                    let x = (n / 4) as u32 % size.0;
+                    let y = (n / 4) as u32 / size.0;
+                    let max_error = actual
+                        .iter()
+                        .zip(&expected)
+                        .map(|(a, b)| a.abs_diff(*b))
+                        .max()
+                        .unwrap();
                     panic!(
-                        "transfer={transfer:?}, page={page:?}, scale={scale}, step={step}, pixel {},{}: {} != {}",
-                        (n / 4) % size.0 as usize,
-                        (n / 4) / size.0 as usize,
+                        "transfer={transfer}, page={page:?}, scale={scale}, step={step}, pixel ({x},{y}): {} != {}, max error {max_error}, repair: {:?}",
                         actual[n],
-                        expected[n]
+                        expected[n],
+                        residual.as_ref().map(|r| r.rects())
                     );
                 }
-                if let Some(submission) = submission {
-                    surface.submitted(submission);
-                }
+                let (slot_target, result) = surface.submit(drawn, |_, _, _| Ok::<_, ()>(()));
+                result.unwrap();
+                slots[slot] = Some(slot_target);
             }
             assert!(reduced, "nested page must participate without app hints");
+            if page == Page::Foundry {
+                assert_eq!(
+                    moved, transfer,
+                    "clipped cells must not disable viewport transfer"
+                );
+            }
         }
     }
 }
@@ -349,10 +536,12 @@ fn modal_interrupts_a_rail_press_without_activating_it() {
     shell.pointer_button(true, Instant::now());
     assert_eq!(shell.press, Some(PressOwner::Rail));
     shell.settings.activate(settings::Action::ClearRendered);
+    present_settings(&shell);
     shell.pointer_button(false, Instant::now());
     assert_eq!(shell.press, None);
     assert!(!shell.pages.rail_tab);
     shell.settings.activate(settings::Action::Cancel);
+    present_settings(&shell);
     shell.pages.button(true, false);
     assert!(
         !shell.pages.rail_tab,
@@ -457,11 +646,7 @@ fn page_drag_release_over_right_rail_reaches_its_owner() {
 #[test]
 fn rail_animation_does_not_dirty_unchanged_title_paint() {
     let mut shell = Shell::new(Some(Snapshot::fixture()), 1.0).unwrap();
-    let (width, height) = shell.size;
-    let mut pixels = vec![0; width as usize * height as usize * 4];
-    let mut painter = Painter::new(&mut pixels, width, height).unwrap();
-    shell.paint(&mut painter);
-    painter.finish().unwrap();
+    render(&shell);
     let now = Instant::now();
     shell.activate(Control::Left, now);
     let damage = shell
@@ -473,7 +658,6 @@ fn rail_animation_does_not_dirty_unchanged_title_paint() {
         "unexpected damage: {damage:?}"
     );
 }
-use retinue_render::damage::AgeRepaintTracker;
 
 #[test]
 fn composition_geometry_drives_chrome_and_local_damage() {
@@ -572,67 +756,14 @@ fn wheel_step_scales_but_touchpad_pixels_do_not() {
 }
 
 fn render(shell: &Shell) -> Vec<u8> {
-    let (width, height) = shell.size;
-    let mut pixels = vec![0; width as usize * height as usize * 4];
-    let frame = shell.render_host.begin_frame(std::num::NonZeroU32::MIN);
-    let mut painter = Painter::with_threads(&mut pixels, width, height, frame.threads()).unwrap();
-    painter.fill_rounded_rect(0, 0, width, height, 0, BACKGROUND);
-    shell.paint(&mut painter);
-    painter.finish().unwrap();
+    let size = shell.size;
+    shell.prepare_paint();
+    let program = retinue_ui::lowering::programs::Programs::default()
+        .root(|db| shell.program(db))
+        .unwrap();
+    let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
+    WindowInk::new(size).paint(&program, &mut pixels, &Damage::Full.regions(size));
     pixels
-}
-
-fn render_settled(shell: &Shell) -> Vec<u8> {
-    for _ in 0..128 {
-        let pixels = render(shell);
-        if !shell.render_host.has_deferred() {
-            return pixels;
-        }
-    }
-    panic!("optional preparation did not settle");
-}
-
-#[test]
-fn deferred_preparation_requests_paced_passes_then_stops() {
-    let mut shell = view(1.0, (1920, 1080));
-    shell.set_page(Page::Foundry);
-    shell.foundry.update(crate::data::foundry::fixture());
-    shell.foundry.set_render_host(shell.render_host.clone());
-    render(&shell);
-    assert!(shell.render_host.has_deferred());
-    let deadline = shell.preparation_deadline.get().unwrap();
-    assert_ne!(shell.tick(deadline), Damage::None);
-    render_settled(&shell);
-    assert!(shell.preparation_deadline.get().is_none());
-    assert_eq!(shell.render_host.stats().pending_bytes, 0);
-}
-
-#[test]
-fn idle_expiry_releases_scrolled_pixels_without_repainting_selected_content() {
-    let mut shell = view(1.0, (1920, 1080));
-    shell.set_collapsed(false, true);
-    shell.set_page(Page::Foundry);
-    shell.foundry.update(crate::data::foundry::fixture());
-    render_settled(&shell);
-    shell.foundry.jump(900.0);
-    shell.tick(Instant::now());
-    render_settled(&shell);
-
-    let host = &shell.render_host;
-    let before = host.stats();
-    assert!(before.warm_bytes > 0);
-    assert!(before.selected_bytes > 0);
-    let deadline = host.maintenance_deadline().unwrap();
-    assert_eq!(shell.maintenance_deadline(), Some(deadline));
-    shell.maintain(deadline + Duration::from_secs(1));
-    assert_eq!(shell.tick(deadline + Duration::from_secs(1)), Damage::None);
-    let after = shell.render_host.stats();
-    assert_eq!(after.warm_bytes, 0);
-    assert_eq!(after.warm_entries, 0);
-    assert!(after.expired_entries > before.expired_entries);
-    assert_eq!(after.selected_bytes, before.selected_bytes);
-    assert_eq!(after.live_bytes, before.live_bytes - before.warm_bytes);
-    assert_eq!(shell.render_host.maintenance_deadline(), None);
 }
 
 #[test]
@@ -790,44 +921,17 @@ fn navigation_hover_damage_includes_the_trailing_indicator_immediately() {
                 r.y + r.height / 2,
             );
             assert!(repair.contains(edge.0 as f64, edge.1 as f64));
-            let mut painter = Painter::new(&mut pixels, shell.size.0, shell.size.1).unwrap();
-            painter.clip_to_rect(repair);
-            painter.fill_rounded_rect(
-                repair.x,
-                repair.y,
-                repair.width,
-                repair.height,
-                0,
-                BACKGROUND,
-            );
-            shell.paint(&mut painter);
-            painter.finish().unwrap();
+            shell.prepare_paint();
+            let program = retinue_ui::lowering::programs::Programs::default()
+                .root(|db| shell.program(db))
+                .unwrap();
+            WindowInk::new(shell.size).paint(&program, &mut pixels, &repair.into());
             let expected = render(&shell);
-            let bounds = Rect {
-                width: shell.size.0,
-                height: shell.size.1,
-                ..Rect::default()
-            };
-            let mut ink = crate::presentation::pixel_tests::text_ink(
-                shell.composition.tree.borrow().frame(),
-                (0, 0),
-                bounds,
-            );
-            let rail = shell.geometry.right;
-            ink.extend(shell.pages.rail.text_ink((rail.x, rail.y), rail));
-            let center = shell.geometry.center;
-            ink.extend(shell.foundry.text_ink((center.x, center.y), center));
-            assert_eq!(
-                crate::presentation::pixel_tests::mismatch(
-                    &pixels,
-                    &expected,
-                    shell.size.0,
-                    bounds,
-                    &ink
-                ),
-                None,
-                "hover {control:?} at {scale}"
-            );
+            let mismatch = pixels
+                .iter()
+                .zip(expected)
+                .position(|(a, b)| a.abs_diff(b) > 1);
+            assert_eq!(mismatch, None, "hover {control:?} at {scale}");
             let damage = shell.pointer_move((-1.0, -1.0));
             assert!(
                 damage
@@ -892,7 +996,7 @@ fn pointer_focus_is_invisible_and_keyboard_rings_are_shared_across_pages() {
                 shell.set_page(Page::Foundry);
                 shell.foundry.update(crate::data::foundry::fixture());
             }
-            let baseline = render_settled(&shell);
+            let baseline = render(&shell);
             shell.focus_visible.pointer_down();
             shell.set_focus(Some(focus));
             let pointer = render(&shell);
@@ -909,7 +1013,6 @@ fn pointer_focus_is_invisible_and_keyboard_rings_are_shared_across_pages() {
                 _ => shell.geometry.center,
             };
             let ink = match name {
-                "settings" => shell.settings.text_ink((check.x, check.y), check),
                 "foundry" => shell
                     .foundry
                     .text_ink((shell.geometry.center.x, shell.geometry.center.y), check),
@@ -978,6 +1081,7 @@ fn keyboard_modality_survives_hover_and_focus_transfer_but_ignores_shortcuts() {
     shell.settings.activate(settings::Action::ClearRendered);
     assert_eq!(shell.settings.focus, Some(settings::Action::Cancel));
     assert!(shell.focus_visible.shows(true, false));
+    present_settings(&shell);
     shell.settings.activate(settings::Action::Cancel);
     assert_eq!(shell.settings.focus, Some(settings::Action::ClearRendered));
     assert!(shell.focus_visible.shows(true, false));
@@ -1047,156 +1151,77 @@ fn rail_and_window_buttons_have_matching_highlight_bounds() {
 }
 
 #[test]
-fn rail_materialization_preserves_pixels_outside_native_text_ink() {
-    use retinue_render::{AnalysisPolicy, HostPolicy, RenderHost};
-    let size = (1440, 900);
-    let mut shell = view(1.25, size);
-    shell.pages.activity = serde_json::json!({});
-    shell.pages.dirty = true;
-    shell.tick(Instant::now());
-    shell
-        .pages
-        .rail
-        .set_render_host(RenderHost::new(HostPolicy {
-            preparation_tasks: 0,
-            analysis: AnalysisPolicy::disabled(),
-            ..HostPolicy::desktop()
-        }));
-    shell.prepare_paint();
-    let rect = shell.geometry.right;
-    let region = retinue_render::damage::Region::from(Rect {
-        width: rect.width,
-        height: rect.height,
-        ..Rect::default()
-    });
-    let paint = |shell: &Shell| {
-        let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
-        shell.pages.prepare_rail_rasters(&region);
-        let mut painter = Painter::new(&mut pixels, size.0, size.1).unwrap();
-        painter.fill_rounded_rect(0, 0, size.0, size.1, 0, settings::BACKGROUND);
-        painter.viewport(rect, (rect.x as i32, rect.y as i32), |p| {
-            shell.pages.rail.draw_prepared(p);
-        });
-        painter.finish().unwrap();
-        pixels
-    };
-    let direct = paint(&shell);
-    assert_eq!(shell.pages.rail.raster_memory().0, 0);
-    shell
-        .pages
-        .rail
-        .set_render_host(RenderHost::new(HostPolicy {
-            preparation_tasks: usize::MAX,
-            preparation_pixels: usize::MAX,
-            preparation_time: Duration::MAX,
-            analysis: AnalysisPolicy::disabled(),
-            ..HostPolicy::desktop()
-        }));
-    let mut cached = paint(&shell);
-    for _ in 0..3 {
-        cached = paint(&shell);
-    }
-    let ink = shell.pages.rail.text_ink((rect.x, rect.y), rect);
-    assert!(!ink.is_empty());
-    assert!(shell.pages.rail.raster_memory().0 > 0);
-    assert_eq!(
-        crate::presentation::pixel_tests::mismatch(&cached, &direct, size.0, rect, &ink),
-        None,
-    );
-}
-
-#[test]
 fn rail_damage_repairs_alternating_buffers_like_a_full_repaint() {
+    use retinue_frame::surface::mapped::ByAge;
+    use retinue_ui::presentation_buffers::mapped::SurfaceInk;
     let size = (1440, 900);
+    let full = Damage::Full.regions(size);
     for scale in [1.0, 1.25] {
         let mut shell = view(scale, size);
-        let mut buffers = [
-            vec![0_u32; (size.0 * size.1) as usize],
-            vec![0_u32; (size.0 * size.1) as usize],
-        ];
-        let mut expected = buffers[0].clone();
-        let mut damage = AgeRepaintTracker::default();
+        let mut buffers = [0xa5, 0x5a].map(|p| vec![p; (size.0 * size.1 * 4) as usize]);
+        let mut history = ByAge::default();
+        let mut programs = retinue_ui::lowering::programs::Programs::default();
+        let window = WindowInk::new(size);
         let origin = Instant::now();
+        let mut presents = 0;
+        let mut partial = false;
         for (cycle, control) in [Control::Left, Control::Right, Control::Left, Control::Right]
             .into_iter()
             .enumerate()
         {
             let now = origin + Duration::from_secs(cycle as u64);
             shell.activate(control, now);
-            damage.invalidate(Damage::Full);
             for frame in 0..=5 {
-                damage.invalidate(shell.tick(now + MOTION.mul_f32(frame as f32 / 5.0)));
-                let age = if cycle == 0 && frame < 2 { 0 } else { 2 };
-                let Some(plan) = damage.plan(age, size) else {
+                shell.tick(now + MOTION.mul_f32(frame as f32 / 5.0));
+                shell.prepare_paint();
+                let scene = programs.root(|db| shell.program(db)).unwrap();
+                let ink = SurfaceInk(scene.clone(), BACKGROUND);
+                let Some(bind) = history.resolve(size, ink, SurfaceInk::changes) else {
                     continue;
                 };
-                shell.prepare_paint();
-                let pixels = &mut buffers[frame % 2];
-                let paint = |pixels: &mut [u32], region: retinue_render::damage::Region| {
-                    let mut painter =
-                        Painter::new(bytemuck::cast_slice_mut(pixels), size.0, size.1).unwrap();
-                    painter.repair(&region);
-                    let clip = region.bounds();
-                    painter.fill_rounded_rect(
-                        clip.x,
-                        clip.y,
-                        clip.width,
-                        clip.height,
-                        0,
-                        BACKGROUND,
-                    );
-                    shell.prepare_rasters(&painter.visible_regions());
-                    shell.draw_prepared(&mut painter);
-                    painter.finish().unwrap();
-                };
-                paint(pixels, plan.repair.clone());
-                paint(&mut expected, Damage::Full.regions(size));
-                let center = shell.geometry.center;
-                let bounds = Rect {
-                    width: size.0,
-                    height: size.1,
-                    ..Rect::default()
-                };
-                let mut ink = crate::presentation::pixel_tests::text_ink(
-                    shell.composition.tree.borrow().frame(),
-                    (0, 0),
-                    bounds,
+                let plan = bind(if presents < 2 { 0 } else { 2 });
+                let repair = plan.repair().clone();
+                partial |= repair.area() < full.area();
+                let actual = &mut buffers[presents % 2];
+                let done = plan
+                    .issue(|_, _, _| {
+                        window.paint(&scene, actual, &repair);
+                        Ok::<_, ()>(())
+                    })
+                    .ok()
+                    .unwrap();
+                let mut expected = vec![0; actual.len()];
+                window.paint(&scene, &mut expected, &full);
+                let mismatch = actual
+                    .iter()
+                    .zip(expected)
+                    .position(|(a, b)| a.abs_diff(b) > 1);
+                assert_eq!(
+                    mismatch, None,
+                    "scale={scale}, cycle={cycle}, frame={frame}"
                 );
-                ink.extend(shell.settings.text_ink((center.x, center.y), center));
-                let right = shell.geometry.right;
-                ink.extend(shell.pages.rail.text_ink((right.x, right.y), right));
-                let mismatch = crate::presentation::pixel_tests::mismatch(
-                    bytemuck::cast_slice(pixels),
-                    bytemuck::cast_slice(&expected),
-                    size.0,
-                    Rect {
-                        width: size.0,
-                        height: size.1,
-                        ..Rect::default()
-                    },
-                    &ink,
-                );
-                assert!(pixels.iter().all(|pixel| pixel >> 24 == 255));
-                assert!(
-                    mismatch.is_none(),
-                    "scale {scale}, cycle {cycle}, frame {frame}: {:?}, BGRA {:?}, repair {:?}",
-                    mismatch,
-                    mismatch.map(|(x, y)| {
-                        let index = (y * size.0 + x) as usize;
-                        (pixels[index].to_le_bytes(), expected[index].to_le_bytes())
-                    }),
-                    plan.repair
-                );
-                damage.submitted(plan.ticket);
+                history.present(done, |_| Ok::<_, ()>(())).unwrap();
+                presents += 1;
             }
         }
+        assert!(
+            presents > 2 && partial,
+            "exercise buffer-age repair at {scale}"
+        );
     }
 }
 
 fn view(scale: f32, size: (u32, u32)) -> Shell {
     let mut view = Shell::new(Some(Snapshot::fixture()), scale).unwrap();
     view.resize(size, 1.0).unwrap();
+    present_settings(&view);
     view
+}
+fn present_settings(shell: &Shell) {
+    shell.prepare_paint();
+    if let Some(accept) = shell.presentation_receipt() {
+        accept();
+    }
 }
 
 #[test]
@@ -1321,6 +1346,7 @@ fn scaled_chrome_does_not_overlap_and_edges_survive_restore() {
 fn shell_accessibility_uses_window_coordinates_and_modal_focus_is_isolated() {
     let mut shell = view(1.25, (1920, 1080));
     shell.set_focus(Some(Focus::Page(settings::Action::ClearRendered)));
+    present_settings(&shell);
     let tree = shell.accessibility();
     assert_eq!(tree.tree.unwrap().root, NodeId(1));
     let node = tree
@@ -1332,6 +1358,7 @@ fn shell_accessibility_uses_window_coordinates_and_modal_focus_is_isolated() {
     shell.settings.activate(settings::Action::ClearRendered);
     shell.activate(Control::Left, Instant::now());
     assert!(!shell.left_collapsed);
+    present_settings(&shell);
     let tree = shell.accessibility();
     assert!(!tree.nodes.iter().any(|(id, _)| *id == Control::Left.id()));
     assert_eq!(tree.focus, settings::Action::Cancel.id());
@@ -1368,11 +1395,7 @@ fn shell_renders_all_rail_states_at_fractional_scales() {
         shell.activate(Control::Right, now);
         for elapsed in [Duration::ZERO, MOTION / 2, MOTION] {
             shell.tick(now + elapsed);
-            let mut pixels = vec![0_u8; 1920 * 1080 * 4];
-            let mut painter = Painter::new(&mut pixels, 1920, 1080).unwrap();
-            painter.fill_rounded_rect(0, 0, 1920, 1080, 0, BACKGROUND);
-            shell.paint(&mut painter);
-            painter.finish().unwrap();
+            let pixels = render(&shell);
             assert!(pixels.chunks_exact(4).all(|p| p[3] == 255));
         }
     }

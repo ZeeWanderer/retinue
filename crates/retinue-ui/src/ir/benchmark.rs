@@ -4,13 +4,12 @@ use super::{
     graph::InstanceGraph,
     store::Handle,
 };
+use crate::lowering::recorded::RecordedSurface;
 use crate::{
     runtime::ViewTree,
     scene::{RecordingMode, Scene},
 };
-use retinue_render::{
-    Color, RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter,
-};
+use retinue_render::{Color, damage::Damage, painter::Painter};
 use serde_json::{Value, json};
 use std::{hint::black_box, task::Poll};
 
@@ -176,7 +175,7 @@ impl Backend {
 
 struct Run {
     backend: Backend,
-    renderer: Option<Renderer>,
+    renderer: Option<RecordedSurface>,
     pixels: Vec<u8>,
     choices: [CycleInputs; 2],
 }
@@ -191,7 +190,6 @@ impl Run {
         let Some(bounds) = damage.bounds(size) else {
             return;
         };
-        renderer.prepare(scene.frame(), RasterMode::Replay);
         let mut painter =
             Painter::with_threads(&mut self.pixels, size.0, size.1, bench::render_threads())
                 .unwrap();
@@ -243,8 +241,7 @@ fn view_ir_benchmark() {
                             }
                             let mut run = Run {
                                 backend: Backend::new(mode, size, scale),
-                                renderer: painting
-                                    .then(|| Renderer::new(ResidencyPolicy::desktop(0))),
+                                renderer: painting.then(|| RecordedSurface::default()),
                                 pixels: if painting {
                                     vec![0; size.0 as usize * size.1 as usize * 4]
                                 } else {

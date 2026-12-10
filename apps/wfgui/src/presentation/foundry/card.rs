@@ -62,6 +62,39 @@ impl CardLayout {
     }
 }
 
+/// Actions carry row numbers, but an accepted frame can predate a data update.
+/// A repeated component ID is distinguished by its occurrence within the item.
+pub(super) fn bind_action(
+    items: &[Card],
+    old: &Card,
+    index: usize,
+    action: Action,
+) -> Option<Action> {
+    let row = if items.get(index).is_some_and(|c| c.id == old.id) {
+        index
+    } else {
+        items.iter().position(|c| c.id == old.id)?
+    };
+    let current = &items[row];
+    let part = |i: usize| {
+        let id = &old.components.get(i)?.id;
+        let occurrence = old.components[..i].iter().filter(|p| &p.id == id).count();
+        current
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| &p.id == id)
+            .nth(occurrence)
+            .map(|(i, _)| i)
+    };
+    Some(match action {
+        Action::Favorite(_) => Action::Favorite(row),
+        Action::Component(_, i) => Action::Component(row, part(i)?),
+        Action::ComponentRelic(_, i) => Action::ComponentRelic(row, part(i)?),
+        _ => return None,
+    })
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) struct Content {
     pub frame: Bounds,

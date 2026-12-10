@@ -1,14 +1,14 @@
 use crate::Rect;
+use crate::presentation_buffers::mapped::{MappedIssue, SurfaceInk};
 use crate::schedule::{Deadlines, PingSource};
-use retinue_render::{
-    damage::Damage,
-    surface::{Buffered, Snapshot},
-};
+use retinue_frame::surface::{Rejection, mapped::Mapped};
+use retinue_render::damage::Damage;
 #[cfg(feature = "benchmark")]
 pub mod benchmark;
 mod clipboard;
 mod cursor;
 use crate::layer::OverlayLayerState;
+pub use crate::schedule::SceneRequest;
 pub use cursor::PublishedCursor;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
@@ -97,29 +97,18 @@ pub trait Application {
         Ok(Vec::new())
     }
     fn deadlines(&self, now: Instant) -> Deadlines;
-    fn tick(&mut self, drawable: bool) -> Damage;
-    fn input(&mut self, event: Input) -> Damage;
-    /// Publish geometry and include damage discovered by layout or scene diffing.
-    fn prepare(&mut self, _size: (u32, u32), _scale: u32) -> Result<Damage, String> {
-        Ok(Damage::None)
-    }
-    fn poll_prepare(
-        &mut self,
-        size: (u32, u32),
-        scale: u32,
-    ) -> Result<std::task::Poll<Damage>, String> {
-        self.prepare(size, scale).map(std::task::Poll::Ready)
-    }
-    fn paint_scene(&self) -> Option<Snapshot> {
-        None
-    }
+    fn tick(&mut self, drawable: bool) -> SceneRequest;
+    fn input(&mut self, event: Input) -> SceneRequest;
+    /// Prepare candidate ink and input together. Input becomes actionable only on acceptance.
+    fn poll_prepare(&mut self, size: (u32, u32), scale: u32)
+    -> Result<std::task::Poll<()>, String>;
+    fn frame_program(&self) -> Result<Arc<retinue_frame::sections::Sections>, String>;
     fn presented(&mut self) {}
-    fn relocation(&self) -> retinue_render::surface::Relocation {
-        retinue_render::surface::Relocation::Auto
+    /// A prepared input change may accompany pixels already on screen.
+    fn has_pending_effects(&self) -> bool {
+        false
     }
-    fn render_host(&self) -> Option<retinue_render::RenderHost> {
-        None
-    }
+    fn render_host(&self) -> retinue_render::RenderHost;
     #[cfg(feature = "benchmark")]
     fn full_reference(&mut self, _size: (u32, u32)) -> Result<Vec<u8>, String> {
         Err("fixture does not provide an independent reference".into())
@@ -127,24 +116,6 @@ pub trait Application {
     fn render_threads(&self) -> std::num::NonZeroU32 {
         std::num::NonZeroU32::MIN
     }
-    fn prepare_rasters(&mut self, _repair: &retinue_render::damage::Region) -> Result<(), String> {
-        Ok(())
-    }
-    fn prepare_packet(
-        &mut self,
-        _repair: &retinue_render::damage::Region,
-        _wake: retinue_render::Wake,
-    ) -> Result<Option<retinue_render::PacketJob>, String> {
-        Ok(None)
-    }
-    /// Clear and repaint every layer within repair, preserving pixels outside it.
-    fn paint(
-        &mut self,
-        painter: &mut retinue_render::painter::Painter<'_>,
-        size: (u32, u32),
-        scale: u32,
-        repair: &retinue_render::damage::Region,
-    ) -> Result<(), String>;
 }
 
 fn surface_rect(rect: Rect, scale: u32) -> Rect {
@@ -228,9 +199,7 @@ fn run_inner(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let connection = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&connection)?;
-    if let Some(host) = app.render_host() {
-        crate::drawing::text::prepare_host_fonts(&host);
-    }
+    crate::drawing::text::prepare_host_fonts(&app.render_host());
     let qh = queue.handle();
     let mut events: EventLoop<Surface> = EventLoop::try_new()?;
     let (render_wake, render_source) = crate::schedule::make_ping()?;
@@ -302,11 +271,12 @@ fn run_inner(
         frame_pending: false,
         preparation: Default::default(),
         rendering: None,
+        products: Default::default(),
         render_regions: Vec::new(),
         #[cfg(feature = "benchmark")]
         render_started: None,
         render_wake,
-        repaint: Buffered::default(),
+        repaint: Mapped::default(),
         closed: false,
         app,
         clipboard: clipboard::Clipboard::new(&globals, &qh),
@@ -316,9 +286,11 @@ fn run_inner(
             .map(|(capture, policy)| benchmark::Measurement::bind(&globals, &qh, capture, policy))
             .transpose()?,
     };
+    #[cfg(feature = "benchmark")]
+    state.reset_products();
     while !stopping.load(Ordering::Acquire) && !state.closed {
         let drawable = (!state.mapped || state.drawable()) && state.preparation.can_sample();
-        state.repaint.invalidate(state.app.tick(drawable));
+        state.preparation.request(state.app.tick(drawable));
         if !state.app.keyboard_interactive() || state.clipboard.expired() {
             state.cancel_paste();
         }
@@ -344,6 +316,7 @@ fn run_inner(
                 state.layer.wl_surface().attach(None, 0, 0);
                 state.layer.commit();
                 state.buffers.clear();
+                state.reset_products();
                 state.repaint.reset();
             }
             state.repaint.invalidate(Damage::Full);
@@ -361,7 +334,7 @@ fn run_inner(
             && (state.repaint.is_dirty() || state.preparation.ready())
             && !state.frame_pending
         {
-            state.draw(&qh)?;
+            state.draw()?;
         }
         if stopping.load(Ordering::Acquire) || state.closed {
             break;
@@ -415,11 +388,12 @@ struct Surface {
     frame_pending: bool,
     preparation: crate::schedule::FramePreparation,
     rendering: Option<crate::presentation_buffers::render::RenderJob>,
+    products: retinue_frame::sections::SurfaceProducts,
     render_regions: Vec<Rect>,
     #[cfg(feature = "benchmark")]
     render_started: Option<Instant>,
     render_wake: crate::schedule::Ping,
-    repaint: Buffered,
+    repaint: Mapped<SurfaceInk>,
     closed: bool,
     app: Box<dyn Application>,
     clipboard: clipboard::Clipboard,
@@ -429,6 +403,15 @@ struct Surface {
 }
 
 impl Surface {
+    fn reset_products(&mut self) {
+        #[cfg(feature = "benchmark")]
+        if self.measurement.as_ref().is_some_and(|m| m.verify_direct) {
+            self.products =
+                retinue_frame::sections::SurfaceProducts::new(0, std::num::NonZeroUsize::MIN);
+            return;
+        }
+        self.products = Default::default();
+    }
     fn drawable(&mut self) -> bool {
         self.mapped
             && self.configured
@@ -446,13 +429,20 @@ impl Surface {
         }
     }
 
-    fn draw(&mut self, qh: &QueueHandle<Self>) -> Result<(), Box<dyn std::error::Error>> {
+    fn draw(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if self.rendering.is_some() || self.preparation.waiting() {
             return Ok(());
         }
-        let (width, height) = crate::presentation_buffers::buffer_size(self.size, self.scale)?;
-        let count = self.buffers.len();
-        let relocation = self.app.relocation();
+        let size = crate::presentation_buffers::buffer_size(self.size, self.scale)?;
+        #[cfg(feature = "benchmark")]
+        let paint_start = Instant::now();
+        self.preparation.start();
+        if self.app.poll_prepare(size, self.scale)?.is_pending() {
+            self.preparation.pending();
+            return Ok(());
+        }
+        self.preparation.finish();
+        let program = self.app.frame_program()?;
         #[cfg(feature = "benchmark")]
         let transfer = self
             .measurement
@@ -460,163 +450,79 @@ impl Surface {
             .map(|m| m.transfer)
             .unwrap_or_default();
         #[cfg(feature = "benchmark")]
-        let relocation = match transfer {
-            benchmark::Transfer::Full | benchmark::Transfer::Repair => {
-                retinue_render::surface::Relocation::Disabled
-            }
-            _ => relocation,
-        };
-        #[cfg(feature = "benchmark")]
-        let latest = (transfer == benchmark::Transfer::ReleasedLatest)
-            .then(|| {
-                self.buffers
-                    .latest_writable((width, height), wl_shm::Format::Argb8888)
-            })
-            .flatten();
-        #[cfg(not(feature = "benchmark"))]
-        let latest = None;
-        let Some(index) = (match latest {
-            Some(index) => Some(index),
-            None => self.buffers.acquire(
-                &self.shm,
-                (width, height),
-                wl_shm::Format::Argb8888,
-                relocation != retinue_render::surface::Relocation::Disabled,
-            )?,
-        }) else {
-            return Ok(());
-        };
-        if self.buffers.len() > count {
-            self.repaint.add_buffer();
-        }
-        #[cfg(feature = "benchmark")]
-        if let Some(m) = &self.measurement {
-            m.storage(self.buffers.allocated_bytes(), latest.is_some());
-        }
-        #[cfg(feature = "benchmark")]
-        let paint_start = Instant::now();
-        // Keep actionable geometry on the displayed frame while buffers are busy.
-        match self.app.poll_prepare((width, height), self.scale)? {
-            std::task::Poll::Ready(damage) => self.repaint.invalidate(damage),
-            std::task::Poll::Pending => {
-                self.preparation.pending();
-                return Ok(());
-            }
-        }
-        let scene = self.app.paint_scene();
-        self.preparation.finish();
-        self.repaint.set_relocation(relocation);
-        #[cfg(feature = "benchmark")]
         if transfer == benchmark::Transfer::Full {
             self.repaint.invalidate(Damage::Full);
         }
-        let host = self.app.render_host();
-        let _pass = host.as_ref().map(|host| host.begin_pass(0));
-        let threads = self.app.render_threads();
-        let pixels = self
-            .buffers
-            .pixels(index)
-            .ok_or("overlay buffer unavailable")?;
-        let Some(planned) = self.repaint.plan_queued(
-            index,
-            (width, height),
-            scene,
-            pixels.target,
-            pixels.source,
-            threads,
-        )?
-        else {
-            return Ok(());
-        };
-        let planned = planned.into_work();
-        #[cfg(feature = "benchmark")]
-        if let Some(measurement) = &self.measurement {
-            measurement.prepared();
-        }
-        let ping = self.render_wake.clone();
-        let wake: retinue_render::Wake = std::sync::Arc::new(move || ping.ping());
-        if let Some(host) = &host
-            && let Some(packet) = self.app.prepare_packet(planned.repair(), wake.clone())?
-        {
-            self.render_regions = self
-                .app
+        let ink = SurfaceInk(program, [0; 4]);
+        let regions = || -> Vec<Rect> {
+            self.app
                 .pointer_regions()
                 .into_iter()
-                .map(|rect| surface_rect(rect, self.scale))
-                .collect();
-            let lease = self
-                .buffers
-                .detach(index)
-                .ok_or("overlay buffer lease unavailable")?;
-            self.rendering = Some(crate::presentation_buffers::render::RenderJob::submit(
-                host, threads, lease, planned, packet, [0; 4], wake,
-            )?);
-            #[cfg(feature = "benchmark")]
-            {
-                self.render_started = Some(paint_start);
+                .map(|r| surface_rect(r, self.scale))
+                .collect()
+        };
+        let Some(bind) = self.repaint.resolve(size, ink, SurfaceInk::changes) else {
+            if self.app.has_pending_effects() {
+                let regions = regions();
+                if let Some(region) =
+                    pointer_region(&self.compositor, &self.pointer_regions, &regions)?
+                {
+                    self.layer
+                        .wl_surface()
+                        .set_input_region(Some(region.wl_region()));
+                    self.layer.commit();
+                    self.pointer_regions = regions;
+                }
+                self.app.presented();
             }
             return Ok(());
-        }
-        self.app.prepare_rasters(planned.repair())?;
-        let frame = host.as_ref().map(|host| host.begin_frame(threads));
-        let threads = frame
-            .as_ref()
-            .map_or(threads, retinue_render::RenderPass::threads);
-        let pixels = self
+        };
+        #[cfg(feature = "benchmark")]
+        let latest = (transfer == benchmark::Transfer::ReleasedLatest)
+            .then(|| self.buffers.latest_writable(size, wl_shm::Format::Argb8888))
+            .flatten();
+        #[cfg(not(feature = "benchmark"))]
+        let latest = None;
+        let slot = match latest {
+            Some(slot) => Some(slot),
+            None => self
+                .buffers
+                .acquire(&self.shm, size, wl_shm::Format::Argb8888, false)?,
+        };
+        let Some(slot) = slot else {
+            self.preparation.request(SceneRequest::Resolve);
+            return Ok(());
+        };
+        #[cfg(feature = "benchmark")]
+        let source = !matches!(
+            transfer,
+            benchmark::Transfer::Full | benchmark::Transfer::Repair
+        );
+        #[cfg(not(feature = "benchmark"))]
+        let source = true;
+        let lease = self
             .buffers
-            .pixels(index)
-            .ok_or("overlay buffer unavailable")?;
-        let plan = planned.execute(
-            pixels.target,
-            pixels.source.map(|(_, source)| source),
-            threads,
-            |painter, repair| self.app.paint(painter, (width, height), self.scale, repair),
-        )?;
-        if !self.repaint.can_submit(&plan) {
-            return Err("presentation plan is obsolete".into());
-        }
-        #[cfg(feature = "benchmark")]
-        let paint_end = Instant::now();
-        let regions: Vec<_> = self
-            .app
-            .pointer_regions()
-            .into_iter()
-            .map(|rect| surface_rect(rect, self.scale))
-            .collect();
-        if regions != self.pointer_regions {
-            let region = Region::new(&self.compositor)?;
-            for rect in &regions {
-                region.add(
-                    rect.x as i32,
-                    rect.y as i32,
-                    rect.width as i32,
-                    rect.height as i32,
-                );
-            }
-            self.layer
-                .wl_surface()
-                .set_input_region(Some(region.wl_region()));
-            self.pointer_regions = regions;
-        }
-        #[cfg(feature = "benchmark")]
-        self.prepare_commit_reference()?;
-        self.buffers
-            .present(index, self.layer.wl_surface(), &plan.damage, || {
-                self.layer
-                    .wl_surface()
-                    .frame(qh, self.layer.wl_surface().clone());
-                #[cfg(feature = "benchmark")]
-                if let Some(measurement) = &mut self.measurement {
-                    measurement.submit(self.layer.wl_surface(), qh, paint_start, paint_end);
-                }
-            })?;
-        self.frame_pending = true;
+            .detach_with_source(slot, source)
+            .ok_or("overlay buffer lease unavailable")?;
+        let plan = bind(slot);
+        let host = self.app.render_host();
+        self.render_regions = regions();
+        let wake = self.render_wake.clone();
         #[cfg(feature = "benchmark")]
         if let Some(m) = &self.measurement {
-            m.work(&plan);
+            m.storage(self.buffers.allocated_bytes(), latest.is_some());
+            m.prepared();
+            self.render_started = Some(paint_start);
         }
-        self.repaint.submitted(plan);
-        self.app.presented();
+        self.rendering = Some(MappedIssue::submit(
+            &self.repaint,
+            plan,
+            lease,
+            &host,
+            self.app.render_threads(),
+            &self.products,
+            Arc::new(move || wake.ping()),
+        )?);
         Ok(())
     }
 
@@ -625,60 +531,67 @@ impl Surface {
             return Ok(());
         };
         self.rendering.take();
-        let Some(rendered) = result? else {
-            return Ok(());
-        };
+        let rendered = result?;
         let Some(index) = self.buffers.restore(rendered.lease) else {
             return Ok(());
         };
-        if !self.mapped || !self.configured || !self.repaint.can_submit(&rendered.submission) {
+        if !self.mapped || !self.configured {
             return Ok(());
         }
-        if self.render_regions != self.pointer_regions {
-            let region = Region::new(&self.compositor)?;
-            for rect in &self.render_regions {
-                region.add(
-                    rect.x as i32,
-                    rect.y as i32,
-                    rect.width as i32,
-                    rect.height as i32,
-                );
-            }
-            self.layer
-                .wl_surface()
-                .set_input_region(Some(region.wl_region()));
-            self.pointer_regions = std::mem::take(&mut self.render_regions);
-        }
+        let regions = std::mem::take(&mut self.render_regions);
+        let region = pointer_region(&self.compositor, &self.pointer_regions, &regions)?;
         #[cfg(feature = "benchmark")]
         self.prepare_commit_reference()?;
-        self.buffers.present(
-            index,
-            self.layer.wl_surface(),
-            &rendered.submission.damage,
-            || {
-                self.layer
-                    .wl_surface()
-                    .frame(qh, self.layer.wl_surface().clone());
+        let size = crate::presentation_buffers::buffer_size(self.size, self.scale)?;
+        let surface = self.layer.wl_surface();
+        match self.repaint.present(rendered.submission.frame, |change| {
+            let damage = change.regions(size);
+            self.buffers.present(index, surface, &damage, || {
+                if let Some(region) = region.as_ref() {
+                    surface.set_input_region(Some(region.wl_region()));
+                }
+                surface.frame(qh, surface.clone());
                 #[cfg(feature = "benchmark")]
-                if let Some(measurement) = &mut self.measurement {
-                    measurement.submit(
-                        self.layer.wl_surface(),
+                if let Some(m) = &mut self.measurement {
+                    m.submit(
+                        surface,
                         qh,
                         self.render_started.take().unwrap(),
                         rendered.finished,
                     );
                 }
-            },
-        )?;
-        self.frame_pending = true;
-        #[cfg(feature = "benchmark")]
-        if let Some(m) = &self.measurement {
-            m.work(&rendered.submission);
+            })?;
+            #[cfg(feature = "benchmark")]
+            if let Some(m) = &self.measurement {
+                m.work(&rendered.submission.work, damage.area());
+            }
+            Ok::<_, String>(())
+        }) {
+            Ok(()) => {
+                self.pointer_regions = regions;
+                self.frame_pending = true;
+                self.app.presented();
+            }
+            Err(Rejection::Obsolete) => (),
+            Err(Rejection::Host(e)) => return Err(e.into()),
         }
-        self.repaint.submitted(rendered.submission);
-        self.app.presented();
         Ok(())
     }
+}
+
+fn pointer_region(
+    compositor: &CompositorState,
+    displayed: &[Rect],
+    next: &[Rect],
+) -> Result<Option<Region>, Box<dyn std::error::Error>> {
+    if next == displayed {
+        return Ok(None);
+    }
+    let region = Region::new(compositor)?;
+    for r in next {
+        region.add(r.x as i32, r.y as i32, r.width as i32, r.height as i32);
+    }
+    Ok(Some(region))
 }
 
 impl CompositorHandler for Surface {
@@ -875,7 +788,7 @@ impl PointerHandler for Surface {
             if matches!(input, Input::Press { .. } | Input::PointerLeave) {
                 self.cancel_paste();
             }
-            self.repaint.invalidate(self.app.input(input));
+            self.preparation.request(self.app.input(input));
             if !matches!(event.kind, PointerEventKind::Leave { .. })
                 && let Some(p) = &self.pointer
             {
@@ -913,7 +826,7 @@ impl KeyboardHandler for Surface {
     ) {
         if self.mapped {
             self.cancel_paste();
-            self.repaint.invalidate(self.app.input(Input::FocusLost));
+            self.preparation.request(self.app.input(Input::FocusLost));
         }
     }
     fn press_key(

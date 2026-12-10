@@ -30,24 +30,6 @@ fn render(pages: &Pages) -> Vec<u8> {
     pixels
 }
 
-fn assert_cached_pixels(pages: &Pages, actual: &[u8], expected: &[u8]) {
-    let bounds = Rect {
-        width: pages.rail.size.0,
-        height: pages.rail.size.1,
-        ..Rect::default()
-    };
-    assert_eq!(
-        crate::presentation::pixel_tests::mismatch(
-            actual,
-            expected,
-            bounds.width,
-            bounds,
-            &pages.rail.text_ink((0, 0), bounds)
-        ),
-        None
-    );
-}
-
 #[test]
 fn declared_market_filters_and_posting_preserve_geometry_and_input() {
     for scale in [1.0, 1.25, 2.0] {
@@ -79,10 +61,7 @@ fn declared_market_filters_and_posting_preserve_geometry_and_input() {
         let signal = pages.rail.signals.pop().unwrap();
         assert_eq!(signal.key, "market:price");
         assert_eq!(signal.value.as_deref(), Some("2"));
-        let cached = render(&pages);
-        pages
-            .rail
-            .with_full_replay(|| assert_cached_pixels(&pages, &render(&pages), &cached));
+        crate::presentation::tests::assert_control_repair(&pages.rail, &pages.media, "market rail");
         pages.market.account = json!({"authenticated":false});
         pages.market.description = json!({"name":"Plain item"});
         pages.layout_rail();
@@ -109,13 +88,6 @@ fn market_rows_keep_identity_across_quotes_and_reorder_but_only_bind_visible_row
     assert!(pages.rail.bounds("market:whisper:0").is_some());
     assert!(pages.rail.bounds("market:whisper:49").is_none());
     let before = render(&pages);
-    for _ in 0..10 {
-        render(&pages);
-    }
-    assert!(
-        pages.rail.paint_stats().blits > 0,
-        "listing viewport should remain eligible for raster reuse"
-    );
     pages.market.quote["sell_orders"][0]["platinum"] = json!(999);
     pages.layout_rail();
     assert_eq!(pages.market_rail_view.orders.order().keys()[0], first);
@@ -142,10 +114,7 @@ fn market_rows_keep_identity_across_quotes_and_reorder_but_only_bind_visible_row
     pages.rail.pointer_button(true);
     pages.rail.pointer_button(false);
     assert_eq!(pages.rail.signals.pop().unwrap().key, "market:whisper:49");
-    let cached = render(&pages);
-    pages
-        .rail
-        .with_full_replay(|| assert_cached_pixels(&pages, &render(&pages), &cached));
+    crate::presentation::tests::assert_control_repair(&pages.rail, &pages.media, "market rail");
     pages.rail_tab = false;
     pages.layout_rail();
     assert!(pages.rail.view_bounds(currency).is_none());
@@ -221,10 +190,7 @@ fn market_suggestions_paint_and_hit_above_item_and_filters() {
     pages.rail.pointer_button(true);
     pages.rail.pointer_button(false);
     assert_eq!(pages.rail.signals.pop().unwrap().key, "market:match:3");
-    let cached = render(&pages);
-    pages
-        .rail
-        .with_full_replay(|| assert_cached_pixels(&pages, &render(&pages), &cached));
+    crate::presentation::tests::assert_control_repair(&pages.rail, &pages.media, "market rail");
     pages.market.suggestions = false;
     pages.layout_rail();
     assert!(pages.rail.bounds("market:match:3").is_none());

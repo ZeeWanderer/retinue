@@ -5,6 +5,66 @@ content and interactions in Rust. The UI SDK lays them out and records paint;
 the renderer prepares resources, repairs the target, and executes Blend2D
 commands. Only the host presents the finished buffer.
 
+## Renderer Compatibility
+
+**Pixel-perfect reproduction of the previous renderer has never been a
+requirement of the replacement architecture.** The reference is the authored
+screen: its content, visual hierarchy, interaction, accessibility and motion.
+The old renderer's rounding, antialiasing and cache-dependent edge colors are
+implementation choices, not specifications. Compare captures to find missing
+content or visible regressions; do not design a layout, clip or replay path
+solely to make those captures byte-identical.
+
+For example, nesting two translations must not move a card differently from
+applying their sum. Compose authored placement before sampling and test hits in
+layout coordinates. A raster copy requires an integer displacement; that is a
+condition for using the optimization, not a reason to snap the layout.
+
+Check incremental rendering against the **new renderer's own** fresh output.
+A stale label, accumulating blend, visible seam, or hit target from a rejected
+frame is a bug, regardless of what the previous renderer did. Use exact
+assertions where the operation promises exactness, such as a byte copy or
+preserving pixels outside a write region. Judge performance on complete
+screens and interactions, not on each intermediate architectural change.
+
+## Replacement Architecture
+
+The reference is the render dependency graph used by Unreal's 3D renderer.
+The useful analogy is its preparation of expensive rendering work, not how
+Slate draws a widget on a GPU. The GUI and overlay renderer separates two questions.
+**What changed?** A retained
+program tracks which measurements, placements, drawing and hit regions depend
+on an input. **What must run?** For each surface update, a separate plan starts
+from the required outputs and follows their reads back to their producers.
+Changing a hit region can require a host update without drawing a pixel.
+Conversely, acquiring an old buffer can require repainting pixels even though
+no view changed.
+
+For example, overlapping controls fading as a group need an isolated image so
+opacity is applied once. The plan may read an equivalent image that's already
+ready; otherwise it must produce one. It need not wait for a cache entry that
+is still being built. Readers keep the image alive until their work completes.
+Completing that work does not mean the host accepted the frame.
+
+A pass, a resource version, a memory allocation, and a scheduled task are
+different things. A single pass can produce several versions; importing one
+does not make the others available. Two independent passes may become
+dependent if both write the same bytes. The compiler can assign them distinct
+storage or order those accesses. Scratch reuse needs proof that the *actual
+readers* finished, not just that their pass comes earlier in a list. Displayed
+buffers remain subject to the compositor's separate release event.
+
+The desktop shell and both overlays use the same
+[pass planner](../../crates/retinue-frame/src/physical.rs). A repeated desktop
+child gets one request covering its visible placements. Two fading groups
+with the same source and local crop read one image, even on a cold frame.
+The shell mounts the page and rails as child programs; a placement change does
+not require recording their ink again. Queued hosts submit the resulting [physical passes](../../crates/retinue-frame/src/physical/schedule.rs)
+to one bounded CPU pool. Independent images can finish concurrently. The
+destination starts after its required images finish, holding their storage
+through the native fence. The Wayland host publishes candidate hit targets
+only after accepting the corresponding frame or committing an input-only change.
+
 ## From A View To Pixels
 
 1. An observed change invalidates the affected view. The retained instance graph
@@ -12,9 +72,8 @@ commands. Only the host presents the finished buffer.
 2. A paint program records commands in local coordinates. Its instances bind
    placement and clips. Translating an instance need not rebuild its commands.
 3. The acquired target's history and any pixel relocation determine the repair.
-   Packet preparation resolves images, fonts and optional raster materializations
-   for that demand. Source commands remain available if an optional cache cannot
-   be prepared.
+   The frame runtime binds images for the remaining repair. An isolated group
+   requires its image before composition; an optional cache miss draws inline.
 4. Intersecting commands replay in painter order; current-frame damage is submitted to the
    compositor separately. Another buffer's valid pixels cannot be assumed.
 
@@ -29,24 +88,35 @@ half shows the queued, leased-buffer path. Two distinctions matter:
 - **Local identity is not world placement.** A card can keep its key, local
   layout and paint program while its screen position, effective clip and order
   change. Input needs hit bounds and order; it does not need paint commands.
-- **A surface snapshot is not a draw packet or a pixel copy.** The
-  [snapshot recorder](../../crates/retinue-render/src/surface/snapshot.rs)
-  walks frame instances, including nested surfaces, to collect visible bounds,
-  identities, content signatures and cost evidence. The
-  [surface planner](../../crates/retinue-render/src/surface.rs) compares it to
-  the latest submission and consults the acquired buffer's history. Packet
-  preparation uses the source frame and resources, **not** the snapshot, to
-  produce commands for the chosen repair. If surviving paints change relative
-  order, the snapshot comparison conservatively reports full damage. Removing
-  or inserting a row need not reorder the survivors.
+- **Accepted content is not an allocation.** The [mapped surface](../../crates/retinue-frame/src/surface/mapped.rs)
+  remembers the last accepted scene. The [repair journal](../../crates/retinue-frame/src/surface/repair.rs)
+  determines what is missing from this particular target. Its repair can be
+  larger than the damage reported to the compositor. A completed but rejected
+  submission establishes neither a displayed scene nor valid input.
 
 The front end is not identical across hosts. The [desktop shell](../../apps/wfgui/src/presentation/shell/mod.rs)
 composes chrome, the active page and the right rail; Foundry and Settings supply
 their own page frames. [Evaluate](../../apps/poe2companion/src/presentation/evaluate/panel.rs)
 uses panel layout to record paint sections and populate its own hit targets.
 The [Warframe overlay](../../apps/wfcompanion/src/presentation/renderer.rs)
-composes relic or kiosk content with transient paint. They meet at surface
-evidence, repair and rendering; they do not all pay for a desktop grid update.
+places relic or kiosk artwork below transient content using
+[mounted programs](../../crates/retinue-frame/src/sections/mounts.rs).
+The base stays a drawing program, not a screen-sized image. A child can be
+placed twice without copying its commands or clearing the target twice.
+Optional raster caching is a runtime decision; an image required for group
+opacity is a compositing requirement, not a cache choice.
+
+Both overlay hosts can reuse a finished isolation image with the same source
+version and local crop. The [surface index](../../crates/retinue-frame/src/sections/products.rs)
+is scoped to the mapped surface. Separately, a repeated repair covering a
+bounded drawing can nominate an [optional image](../../crates/retinue-frame/src/sections/equivalents.rs).
+Only a demanded pass considers these alternatives. It binds an already finished
+image with the same ink version and local crop, or draws the original commands.
+An optional producer uses spare capacity and has no edge to the current frame.
+An unrelated nomination cannot evict an image selected by a live program.
+After that program retires, the pixel allocation stays charged until its
+last native reader releases it.
+This applies to recorded ink, not arbitrary native callbacks or whole screens.
 
 ## Following A Row Crossing
 
@@ -95,8 +165,8 @@ The representation boundary to watch is **keyed local state versus ordered
 screen-space output**. A single row edit becomes a viewport-wide operation
 because preorder indices, parent and subtree ranges, paint ranges, and resolved
 world geometry are published together. The paint frame then builds its own
-key-to-position index. Further downstream the shell composes a surface-wide
-snapshot even when individual page frames are retained. These are separate
+key-to-position index. Further downstream the shell mounts those page programs and the surface
+compares the resulting ordered scene with the last accepted one. These are separate
 operations with different validity rules; reducing one traversal does not
 remove the others.
 
@@ -123,141 +193,33 @@ stale positional references, not just make insertion cheaper.
 To investigate a change, trace one stable frame, one move and one structural
 edit through the same readers. Count identities created, solves, existing
 records visited and commands replayed separately. Check both the page trace
-and the whole-host path: a page paint benchmark cannot observe the shell
-snapshot, buffer history or compositor. Preserve painter order, hit order,
+and the whole-host path: a page paint benchmark cannot observe the mounted window, buffer history or compositor. Preserve painter order, hit order,
 old and new damage, and target validity when comparing alternate designs.
 
 ## Optimizer Ownership
 
-Treat the optimizer as cooperating passes throughout the pipeline, not a
-mandatory stage between recording and Blend2D. Separate **validity** (would
-this plan produce the same result?) from **admission** (is it worth doing?).
-IR carries semantic facts used to prove validity: keys, dependencies, placement,
-order, clip and resource identity. Buffer contents and native bindings have
-their own validity checks downstream. Views can supply facts or hints, not a
-prediction that caching will pay off. Optimizer passes may operate *on* the IR
-without encoding their decisions *in* it.
+A view declares painter order, clip, placement and group opacity. It does not
+choose between repainting, copying and sampling. Each decision belongs to the
+stage that can prove both its validity and its cost:
 
-| Decision point | Evidence available there | What it decides |
+| Decision | Evidence | Result |
 | --- | --- | --- |
-| Scene projection | Changed inputs and layout revisions | Which existing programs and placements are still valid. |
-| [Packet preparation](../../crates/retinue-render/src/renderer/packet/leaf.rs) | Published plan, font bindings, repeated local repair requests | Build once for reuse, reuse a covered packet, or issue ordinary draws. |
-| [Raster planning](../../crates/retinue-render/src/fragments.rs) | Repeated programs, cost, coverage and completed packet use | Promote or release a raster. A packet hit alone is not a fragment draw. |
-| [Surface repair](../../crates/retinue-render/src/surface.rs) | Committed scene history and which buffer was acquired | Which pixels can be relocated and what still needs painting. |
-
-Coordination does not require sending every event to a global observer.
-Pass bounded evidence directly to its consumer. For example, actual repair
-flows from the surface to packet preparation; successful native replay feeds
-use counts back to the current publication. Late completion of a superseded
-packet cannot train the new one. Sibling renderers already share resource and
-execution limits through the [render host](../../crates/retinue-render/src/host.rs).
-Scheduling owns worker availability, not paint validity; only the surface
-owner can establish whether a particular buffer contains reusable pixels.
-
-**Sharing evidence.** Make a fact available by subject and lifetime, not by
-copying a frame's worth of counters into each pass. For example, a packet
-request belongs to a renderer and publication; a visible fragment draw belongs
-to the program that actually ran. A renderer can remember that recent packets
-rarely paid off without treating an expired packet as valid. Keep these
-observations out of [`OptimizationContext`](../../crates/retinue-render/src/context.rs):
-that type carries comparable, authored annotations. A cache hit must not make
-two otherwise identical recordings compare unequal.
-
-For retained packets, [completed-paint evidence](../../crates/retinue-render/src/renderer/evidence.rs)
-has one publication owner. Each paint job gathers its own observations; a
-successful completion credits each visible subject once. Fragment, layer and
-residency planning consume that evidence without fetching it again from the
-draw tree. This is one shared interface, not a general frame event log.
-
-The [background replay-index pass](../../crates/retinue-render/src/background.rs)
-already shows how to share data across jobs: it reads the immutable program
-in place, builds a private index, and [publishes it once](../../crates/retinue-render/src/program.rs)
-if the target identity still matches. Follow the same rule for new parallel
-passes: borrow existing evidence or share its backing storage, write disjoint
-results, and merge at job completion. Only decisions that compete for a shared
-budget need host-level arbitration. A pass that cannot see an observation
-yet can use the last completed one for cost estimates, never as proof that a
-buffer or resource is still valid.
-
-An element can identify a viewport, a repeated item or a reuse opportunity
-without promising that caching will be faster. The renderer still checks
-coverage, resource identity, clipping and paint order. A hint changes which
-plans are considered; it must not change the image.
-
-Optimization already runs on both sides of the paint frame. The
-[scene projection](../../crates/retinue-ui/src/scene/projection.rs) can keep a
-recorded program when its paint key, size, scale and relevant layout revision
-match. Moving an ancestor may still require publishing descendant geometry.
-The renderer can separately reuse a raster or a prepared packet; its choice
-depends on the acquired buffer's repair and completed paint, neither of which
-is known to the view. Pass identity, structure and placement across this
-boundary; keep execution feedback with the renderer. To attribute a win, count
-recordings, placement updates and packet builds separately for the same edit.
+| [Lower recorded ink](../../crates/retinue-ui/src/lowering/programs.rs) | Source revision, local recording and child slots | Keep unchanged ink; remount children where their placement changed. |
+| [Plan backing reads](../../crates/retinue-frame/src/surface/repair/output.rs) | Target history, a distinct accepted source, matching paint order and coverage | Copy proven pixels and send the residual repair to drawing. Without a valid source, repair the target directly. |
+| [Bind required images](../../crates/retinue-frame/src/sections/issue.rs) | Repair intersects a group with an isolation requirement | Read a matching finished image or schedule its producer before the destination. |
+| [Select optional rasters](../../crates/retinue-frame/src/sections/equivalents.rs) | Repeated demand for bounded ink, its version and local crop, available space | Read a finished equivalent or draw inline. Building the equivalent is never a prerequisite of the current frame. |
 
 ## Raster Planning
 
-Moving already-valid pixels and caching an expensive paint are separate
-decisions. A scroll may relocate most of a viewport and repaint an exposed
-strip using cached fragments. A small hover change inside the moved region
-still needs repair. Transparent overlays and intervening paint can rule out
-relocation. See [relocation and repair](render-relocate.md),
-[residency](render-residency.md), and [invalidation](ui-invalidation.md).
-
-### Retaining A Viewport Packet
-
-The Relic Planner and Mastery Helper [mount scrollable grids](../../apps/wfgui/src/presentation/listing/retained_grid.rs)
-with two distinct lifetimes. Their local layout
-and ordered [paint frame](../../crates/retinue-render/src/frame.rs) survive
-scrolling while the same cards are mounted. A [draw packet](../../crates/retinue-render/src/renderer/packet.rs)
-is a particular way to execute that frame: it leases the fonts and images
-selected during preparation and covers a particular repair region. Moving the
-viewport invalidates neither the local layout nor the source programs by
-itself. It does change which source pixels the acquired buffer needs.
-
-Caching a packet must not hide reuse of its [fragments](../../crates/retinue-render/src/fragments.rs)
-and [layers](../../crates/retinue-render/src/layers.rs). If a replay paints an
-expensive fragment, it earns the same use credit as an uncached submission.
-Counting packet preparations instead would undercount often-replayed content.
-
-The [packet optimizer](../../crates/retinue-render/src/renderer/packet/leaf.rs)
-observes nonempty requests on the same publication. A cold request takes the
-ordinary path. Initially two successive compatible repeats admit a packet.
-When packets expire unused, admission waits longer (at most eight repeats);
-multiple hits lower the wait. Replacing the draw plan resets validity and
-the current repetition count, not the renderer's history of useful hits.
-The page chooses whether to mount a scrollable grid. The renderer, not the
-page, decides whether to retain a packet.
-
-1. Express the acquired buffer's repair in viewport-local coordinates. With
-   unchanged plan and font bindings, identical demand can reuse the ordered
-   draws. Two overlapping, equal-sized rectangles moving on one axis can
-   also prepare a span covering the previous, current and one projected
-   position. This widens command selection, not raster preparation, the
-   parent clip or the area the returned packet is allowed to paint. Changed
-   sizes, sparse repairs and frames containing external children do not widen.
-2. Account for work that actually runs, equally on packet hits and misses.
-   A toolbar-only repair should not warm a card; blitting a cached row is
-   not a replay of each fragment inside it. Identical repairs can reuse the
-   same usage summary; a smaller or shifted repair cannot simply inherit
-   every use in the cached packet. Apply feedback once on successful native
-   completion, not additionally during freezing or on compositor presentation.
-   Idle, discarded and relocation-only work earns no fragment replay credit.
-   The [painter](../../crates/retinue-render/src/painter.rs) records completion
-   only after Blend2D finishes. Counts accumulate per subject in that plan;
-   the owner consumes them during preparation.
-3. A newly worthwhile raster is an optimization, not changed content. The old
-   packet can still draw while optional preparation runs. When new bindings
-   are published, subsequent submissions can use a replacement; packets
-   already in flight keep their leases. Actual content changes must not wait
-   for promotion. Neither event requires relayout just to replace a packet.
-
-Recorded programs can still be reused when packet selection misses. Neither
-optimization requires an offscreen bitmap or a second input router. Use the
-[viewport workloads](../../tools/benchmarks/README.md#shared-ui-workloads)
-to distinguish saved layout work, saved packet assembly and native drawing.
+Moving pixels and caching drawing are independent. During a scroll, copied
+content can contain an expensive decoration without losing its reusable image:
+the [product store](../../crates/retinue-frame/src/sections/products.rs) tracks
+consumers and readers, not just blits in the latest frame. An exposed strip can
+still use that image. A successful native finish releases a reader; only the
+host can accept the new surface contents. See [relocation and repair](render-relocate.md).
 
 The [input placement API](../../crates/retinue-ui/src/input/placement.rs)
-is independent of the page and of packet caching. A retained subtree publishes
+is independent of the page and of raster caching. A retained subtree publishes
 named hit geometry in its own coordinates. Its parent binds actions at the
 subtree's position in paint order, using its translation and clip. A move
 shares the local geometry table; it does not transfer focus or pointer capture.
@@ -283,20 +245,56 @@ Measuring a child during both measurement and placement does not mean it was
 laid out twice. The [solver census](../../tools/benchmarks/README.md#shared-ui-workloads)
 distinguishes repeated proposals from actual cache misses, including on workers.
 
-Layout and preparation can run off the platform thread. One submitted native
-batch uses Blend2D's own participants, including the caller. The platform
+Layout and preparation can run off the platform thread. For queued window
+and overlay draws, Blend2D borrows the admitted Retinue workers, including
+the caller. It does not start another pool. The platform
 owner continues handling input and publishes completed work. Do not add worker
 time, owner occupancy and completion waits as if they were serial frame phases.
 
 On the queued desktop path, pending layout yields to the event loop. After a
 buffer is leased and repair is planned, [the render job](../../crates/retinue-ui/src/presentation_buffers/render.rs)
-owns the target while the packet is prepared and the native pass runs. A wake
-lets the host poll completion. An invalidated packet is discarded, not
-presented as a successful frame. The [overlay surface host](../../crates/retinue-ui/src/surface.rs)
-checks buffer availability before polling application preparation so actionable
-geometry is not advanced while all buffers are busy. The desktop path polls
-application preparation before it tries to lease the target. A page-only timing
-does not include either host's backpressure.
+owns the target while required image producers and the destination pass run.
+A wake lets the host poll completion. A stale lease cannot publish a window
+update. The [overlay surface host](../../crates/retinue-ui/src/surface.rs)
+and desktop both compare candidate ink with displayed ink before requesting a
+writable mapping. If pixels need to change and all slots are busy, input stays
+on the displayed frame. Identical ink can publish changed controls without a
+writable slot. A page-only timing does not include host backpressure.
+
+Input, timers and model updates request a scene comparison, not a repaint.
+Only changed ink or actual surface exposure invalidates pixels. When the new
+ink matches what is already displayed, input or accessibility changes can
+take effect without drawing or advancing buffer history.
+
+The [shared mapped-frame owner](../../crates/retinue-ui/src/presentation_buffers/mapped.rs)
+tracks the last frame actually committed to each Wayland buffer. When the
+writable buffer is stale and a distinct existing mapping holds the accepted
+frame, unchanged pixels can be copied from it. Stationary reads exclude pixels
+that will be repainted; if that difference is too fragmented, the target is
+repaired directly. The graph selects draw dependencies for the remaining repair
+before the worker maps the bytes. It does not allocate a second buffer to make
+a copy possible. The [translation planner](../../crates/retinue-frame/src/sections/viewport.rs)
+can recognize either a scrolling viewport or a local drawing that moved intact,
+such as a panel backdrop. Neither is sufficient on its own: a copy is valid
+where the backdrop and paint order agree after translation. A stationary popup,
+a replaced image, or a reordered card can require repainting both where the
+old pixels would land and where the new content belongs.
+X11 uses compositor-reported buffer age
+against the same accepted-frame history. An unknown age requires full backing
+repair; it does not imply that the entire window changed for presentation.
+
+Settings resolves one [page projection](../../apps/wfgui/src/presentation/settings/frame.rs) for layout, ink and controls on both Wayland and X11. Button bounds and accessibility become current only after the window accepts the matching frame; a late completion cannot restore controls from a previous visit. Text draws directly until optional coverage is ready.
+The [desktop projection](../../crates/retinue-ui/src/lowering/programs.rs) binds
+chrome, active page, right rail and their slots in authored paint order. An
+unchanged parent can mount a changed child without recording its own ink
+again. Ordinary mounts paint directly into the window. A translucent group
+declares an image read, including when it contains another translucent group.
+The [frame runtime](../../crates/retinue-frame/src/sections/issue.rs) resolves
+only the image dependencies needed for repair. The target restores its own
+opaque background; mounted children do not clear it. Optional image reuse is
+a runtime decision, independent of the need for group opacity.
+The [window test](../../apps/wfgui/tests/settings_window.rs) exercises dialog
+input and navigation without a renderer switch.
 
 Use the [workload matrix](../../tools/benchmarks/README.md#shared-ui-workloads) to compare
 representative frames, and [profiling](profiling.md) to attribute a measured cost.

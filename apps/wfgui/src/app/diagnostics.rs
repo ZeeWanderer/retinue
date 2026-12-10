@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 pub fn snapshot(view: &Shell) -> Value {
     let (sources, thumbnails) = view.foundry.cache_stats;
     let images = retinue_render::painter::image_memory();
-    let rasters = view.render_memory();
+    let (products, limit) = view.products.pixel_budget();
     json!({
         "process": process(), "glibc_heap": glibc_heap(),
         "blend2d": blend2d(),
@@ -12,26 +12,9 @@ pub fn snapshot(view: &Shell) -> Value {
         "decoded_source_bytes": sources.live_bytes, "thumbnail_bytes": thumbnails.live_bytes,
         "active_thumbnail_bytes": thumbnails.retained_bytes,
         "foundry_resource_bytes": view.foundry.memory().0,
-        "page_raster_bytes": view.pages.ui.raster_memory().0,
-        "rail_raster_bytes": view.pages.rail.raster_memory().0,
-        "render_rasters": {
-            "selected_bytes": rasters.selected_bytes,
-            "warm_bytes": rasters.warm_bytes,
-            "retired_bytes": rasters.retired_bytes,
-            "pending_bytes": rasters.pending_bytes,
-            "live_bytes": rasters.live_bytes,
-            "peak_limit_bytes": rasters.peak_limit_bytes,
-            "warm_entries": rasters.warm_entries,
-            "expired_entries": rasters.expired_entries,
-        },
-        "render_analysis": {
-            "jobs": rasters.analysis.jobs,
-            "reserved_bytes": rasters.analysis.reserved_bytes,
-            "running": rasters.analysis.running,
-            "submitted": rasters.analysis.submitted,
-            "published": rasters.analysis.published,
-            "discarded": rasters.analysis.discarded,
-            "failures": rasters.analysis.failures,
+        "render_products": {
+            "charged_bytes": products, "budget_bytes": limit,
+            "optional_pixel_bytes": view.products.optional_pixel_bytes(),
         },
     })
 }

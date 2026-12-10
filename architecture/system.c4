@@ -32,7 +32,7 @@ model {
   wf = application 'Warframe companion' {
     metadata { source 'apps/wfcompanion' guide 'docs/developer/companion.md' }
     surface = component 'Warframe input gate' { metadata { source 'apps/wfcompanion/src/presentation/overlay_host.rs' } }
-    relic = component 'Relic interaction and static frame' { metadata { source 'apps/wfcompanion/src/presentation/renderer.rs' } }
+    relic = component 'Relic artwork and interaction' { metadata { source 'apps/wfcompanion/src/presentation/renderer.rs' } }
     media = component 'Relic scene image loader' { metadata { source 'apps/wfcompanion/src/domain/media.rs' } }
   }
   poe = application 'Path of Exile 2 companion' {

@@ -55,10 +55,20 @@ impl Shell {
             .find(|control| composition::control_key(*control) == key)
     }
 
+    pub(super) fn page_input_center(&self) -> retinue_render::Rect {
+        if self.page == Page::Settings
+            && let Some(center) = self.settings.presented_center()
+        {
+            return center;
+        }
+        self.geometry.center
+    }
+
     fn page_position(&self) -> (f64, f64) {
+        let center = self.page_input_center();
         (
-            self.pointer.0 - self.geometry.center.x as f64,
-            self.pointer.1 - self.geometry.center.y as f64,
+            self.pointer.0 - center.x as f64,
+            self.pointer.1 - center.y as f64,
         )
     }
 

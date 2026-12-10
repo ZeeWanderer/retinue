@@ -1,13 +1,11 @@
+use super::super::surface::Backings;
 use super::*;
-use retinue_render::surface::Aged;
 use retinue_ui::desktop::winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 
 mod catalog_drag;
 
 struct Buffers {
-    aged: Aged,
-    pixels: [Vec<u8>; 3],
-    count: usize,
+    backings: Backings,
     #[cfg(all(feature = "geometry-census", feature = "profiling"))]
     last_update: Option<(
         crate::app::benchmark::entry_cost::recurring::Sample,
@@ -18,11 +16,9 @@ struct Buffers {
 impl Buffers {
     fn new() -> Self {
         Self {
-            aged: Aged::default(),
-            count: 0,
+            backings: Backings::new(SIZE),
             #[cfg(all(feature = "geometry-census", feature = "profiling"))]
             last_update: None,
-            pixels: std::array::from_fn(|_| vec![0; (SIZE.0 * SIZE.1 * 4) as usize]),
         }
     }
     fn frame(&mut self, run: &mut Run, input: impl FnOnce(&mut Shell) -> Damage) -> [u64; 6] {
@@ -46,73 +42,15 @@ impl Buffers {
             self.last_update = recurring::sampling().then(recurring::finish);
         }
         shell.prepare_paint();
-        let scene = shell.paint_scene();
-        self.aged.invalidate(damage);
-        let slot = self.count % 3;
-        let [dst, src] = self
-            .pixels
-            .get_disjoint_mut([slot, (slot + 2) % 3])
-            .unwrap();
-        let threads = bench::render_threads();
-        let Some(frame) = self
-            .aged
-            .plan_queued(
-                if self.count < 3 { 0 } else { 3 },
-                SIZE,
-                Some(scene),
-                dst,
-                (self.count != 0).then_some(&src[..]),
-                threads,
-            )
-            .unwrap()
-        else {
-            let end = Instant::now();
-            return [
-                (end - start).as_nanos() as u64,
-                (layout - start).as_nanos() as u64,
-                (end - layout).as_nanos() as u64,
-                0,
-                0,
-                0,
-            ];
-        };
-        let repair_px = frame.repair().area();
-        let (tx, rx) = mpsc::channel();
-        let mut packet = shell
-            .prepare_packet(
-                frame.repair(),
-                Arc::new(move || {
-                    let _ = tx.send(());
-                }),
-            )
-            .unwrap();
-        let packet = loop {
-            if let Some(result) = packet.poll() {
-                break result.unwrap();
-            }
-            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap();
-        };
-        shell.prepared();
-        let native = Instant::now();
-        let submission = frame
-            .execute(threads, |p, _| {
-                p.fill_rounded_rect(0, 0, SIZE.0, SIZE.1, 0, BACKGROUND);
-                packet.draw(p);
-                Ok(())
-            })
-            .unwrap();
-        let end = Instant::now();
-        let present_px = submission.damage.area();
-        assert!(self.aged.submitted(submission));
-        self.count += 1;
+        let recorded = Instant::now();
+        let cost = self.backings.issue(shell, damage, bench::render_threads());
         [
-            (end - start).as_nanos() as u64,
+            start.elapsed().as_nanos() as u64,
             (layout - start).as_nanos() as u64,
-            (native - layout).as_nanos() as u64,
-            (end - native).as_nanos() as u64,
-            repair_px,
-            present_px,
+            ((recorded - layout) + cost.resolve + cost.plan).as_nanos() as u64,
+            cost.issue.as_nanos() as u64,
+            cost.repaired,
+            cost.presented,
         ]
     }
 }
@@ -287,7 +225,7 @@ fn listing_phase_regression() {
             reports.push(json!({"page":format!("{page:?}"),"scale":scale,"size":SIZE,
                 "grid_host":if eager {"eager-control"} else {"production"},
                 "grid":[grid.columns,grid.height,grid.gap],"targets":targets,
-                "columns":["total_ns","input_layout_ns","prepare_packet_ns","native_ns","repair_px","present_px"],
+                "columns":["total_ns","input_layout_ns","prepare_output_ns","issue_through_fence_ns","repair_px","present_px"],
                 "samples":samples}));
             #[cfg(feature = "geometry-census")]
             run.solver.attach(reports.last_mut().unwrap(), 0);

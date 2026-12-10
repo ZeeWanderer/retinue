@@ -4,6 +4,7 @@ use retinue_ui::authoring::*;
 #[derive(PartialEq)]
 pub(super) struct ComponentsView(pub Vec<ComponentView>);
 
+#[cfg_attr(test, retinue_frame::lower_with(retinue_ui::lowering::fixed))]
 #[retinue_ui::authoring::view]
 impl View for ComponentsView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {

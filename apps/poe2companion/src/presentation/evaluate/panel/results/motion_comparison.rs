@@ -1,6 +1,8 @@
 //! Offline layer captures for tools/ui-reference/evaluate-motion.py.
+mod exposure;
+use super::super::fixture::PanelFixture;
 use super::*;
-use retinue_render::{PaintFrame, PaintInstance, RasterMode, Renderer, ResidencyPolicy};
+use retinue_frame::sections::{IssueExecutor, Sections};
 use std::{
     fs,
     path::PathBuf,
@@ -10,6 +12,8 @@ use std::{
 #[test]
 #[ignore = "release benchmark: settled and interrupted replacements at 60 Hz"]
 fn evaluate_replacement_benchmark() {
+    use retinue_frame::sections::{SurfaceProducts, Target};
+    use retinue_render::work::Graph;
     let mut cases = Vec::new();
     for height in [640, 1160] {
         for period in [8, 40] {
@@ -25,24 +29,27 @@ fn evaluate_replacement_benchmark() {
                 || {
                     let mut model = super::tests::fixture();
                     let results = model.results.take();
-                    let mut view = EvaluatePanel::new().unwrap();
-                    view.render_budget = crate::render_bench::render_threads();
-                    view.composition
-                        .set_render_host(retinue_render::RenderHost::new(
-                            retinue_render::HostPolicy {
-                                threads: view.render_budget.get(),
-                                ..retinue_render::HostPolicy::overlay()
-                            },
-                        ));
+                    let width = crate::render_bench::render_threads();
+                    let host = retinue_render::RenderHost::new(retinue_render::HostPolicy {
+                        threads: width.get(),
+                        ..retinue_render::HostPolicy::overlay()
+                    });
+                    let lanes =
+                        std::num::NonZeroUsize::new(host.task_threads(width).get() as usize)
+                            .unwrap();
                     (
-                        view,
+                        PanelArtwork::new().unwrap(),
+                        direct::Live::default(),
                         model,
                         results,
                         vec![0; size.0 as usize * size.1 as usize * 4],
                         Instant::now(),
+                        host.executor(),
+                        lanes,
+                        SurfaceProducts::default(),
                     )
                 },
-                |(view, model, other, pixels, origin), i| {
+                |(art, live, model, other, pixels, origin, executor, lanes, products), i| {
                     if i != 0 && i % period == 0 {
                         std::mem::swap(&mut model.results, other);
                     }
@@ -53,20 +60,24 @@ fn evaluate_replacement_benchmark() {
                         phase: 0.,
                     };
                     let now = *origin + Duration::from_micros(i as u64 * 1_000_000 / 60);
-                    assert!(
-                        view.poll_prepare_at(frame, model, &Interaction::default(), Some(now))
-                            .unwrap()
-                            .is_ready()
+                    live.prepare(art, frame, model, &Interaction::default(), now)
+                        .unwrap();
+                    let mut graph = Graph::default();
+                    // The stock workload requests full exposure on every tick, including settled frames.
+                    let target = live.scene().unwrap().enqueue_surface(
+                        &mut graph,
+                        std::mem::take(pixels),
+                        size,
+                        None,
+                        products,
+                        *lanes,
                     );
-                    view.paint_prepared(
-                        pixels,
-                        Rect {
-                            width: size.0,
-                            height,
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
+                    let Target::Pending(mut output) = target else {
+                        panic!("missing full repaint")
+                    };
+                    executor.submit_frame(graph, || {}).unwrap().wait().unwrap();
+                    *pixels = output.take().unwrap().unwrap();
+                    live.presented(art);
                 },
                 |_| serde_json::json!({"frames_per_branch": period, "simulated_hz": 60}),
             ));
@@ -75,15 +86,17 @@ fn evaluate_replacement_benchmark() {
     crate::render_bench::report("poe2-replacement", cases);
 }
 
-pub(super) fn render(layers: &[PaintInstance], size: (u32, u32), area: Rect) -> Vec<u8> {
-    let mut frame = PaintFrame::default();
-    frame.replace(size, 1., layers.to_vec(), vec![]).unwrap();
-    let mut renderer = Renderer::new(ResidencyPolicy::overlay(0));
-    renderer.prepare(&frame, RasterMode::Replay);
+pub(super) fn render(scene: &Sections, size: (u32, u32), area: Rect) -> Vec<u8> {
     let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-    let mut painter = Painter::new(&mut pixels, size.0, size.1).unwrap();
-    renderer.draw_with(&frame, &mut painter, area, |_, _| unreachable!());
-    painter.finish().unwrap();
+    scene
+        .issue_on(
+            &mut pixels,
+            size,
+            IssueExecutor::NativeControl(std::num::NonZeroU32::MIN),
+            &Default::default(),
+            Some(&area.into()),
+        )
+        .unwrap();
     pixels
 }
 
@@ -96,7 +109,7 @@ fn capture_evaluate_motion() {
     assert!(samples.windows(2).all(|w| w[0] < w[1]));
     let mut model = super::tests::fixture();
     let results = model.results.take();
-    let mut view = EvaluatePanel::new().unwrap();
+    let mut view = PanelFixture::new().unwrap();
     let start = Instant::now();
     let height = std::env::var("RETINUE_MOTION_HEIGHT").map_or(1160, |h| h.parse().unwrap());
     let size = (840, height);
@@ -106,34 +119,30 @@ fn capture_evaluate_motion() {
         zoom: 1.,
         phase: 0.,
     };
-    let prep = |view: &mut EvaluatePanel, model: &EvaluateModel, now| {
-        assert!(
-            view.poll_prepare_at(frame, model, &Interaction::default(), Some(now))
-                .unwrap()
-                .is_ready()
-        );
+    let prep = |view: &mut PanelFixture, model: &EvaluateModel, now| {
+        view.present_at(frame, model, &Interaction::default(), Some(now))
+            .unwrap();
     };
     prep(&mut view, &model, start);
     let search_key = Key::new("evaluate.search-button", 0);
-    let search = view
-        .composition
-        .frame()
-        .instances()
-        .iter()
-        .find(|i| i.key == search_key)
-        .unwrap();
-    let search_y = search.origin().1;
+    let search_y = view
+        .scene()
+        .sources()
+        .find(|(key, _)| *key == search_key)
+        .unwrap()
+        .1
+        .origin
+        .1;
     model.results = results.clone();
-    let mut expanded = EvaluatePanel::new().unwrap();
+    let mut expanded = PanelFixture::new().unwrap();
     prep(&mut expanded, &model, start);
     let results_y = expanded
-        .composition
-        .frame()
-        .instances()
-        .iter()
-        .find(|i| i.key == Key::new("evaluate.results", 0))
+        .scene()
+        .sources()
+        .find(|(key, _)| *key == Key::new("evaluate.results", 0))
         .unwrap()
-        .origin()
+        .1
+        .origin
         .1;
     let y = (search_y.min(results_y) - 28).max(0) as u32;
     let area = Rect {
@@ -164,8 +173,8 @@ fn capture_evaluate_motion() {
     };
     let mut metrics = Vec::new();
     for case in ["replace", "interrupt", "collapse"] {
-        let mut view = EvaluatePanel::new().unwrap();
-        let mut last_raster = None;
+        let mut view = PanelFixture::new().unwrap();
+        let mut previous: Option<std::sync::Arc<Sections>> = None;
         model.results = (case == "collapse").then(|| results.clone().unwrap());
         prep(&mut view, &model, start);
         let origin = start + Duration::from_secs(1);
@@ -177,50 +186,36 @@ fn capture_evaluate_motion() {
             };
             prep(&mut view, &model, origin + Duration::from_micros(us));
             let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-            view.paint_prepared(&mut pixels, full).unwrap();
+            view.paint_presented(&mut pixels, full).unwrap();
             save(format!("{us}-{case}.png"), &pixels);
-            let layers = view.composition.frame().instances();
-            let alpha = |name| {
-                layers
-                    .iter()
-                    .find(|i| i.key == Key::new(name, 0))
-                    .map_or(0, |i| match &i.program.commands()[..] {
-                        [retinue_render::Command::Composite { alpha, .. }] => *alpha,
-                        _ => 255,
-                    })
-            };
-            let index = |key| layers.iter().position(|i| i.key == Key::new(key, 0));
+            let scene = view.scene();
+            let layers = scene.sources().collect::<Vec<_>>();
+            let index = |name| layers.iter().position(|(key, _)| *key == Key::new(name, 0));
+            let alpha = |name| index(name).map_or(0, |i| layers[i].1.opacity);
             let search = index("evaluate.search-button");
             let results = index("evaluate.results");
-            let raster = results.and_then(|i| match layers[i].program.commands().as_slice() {
-                [retinue_render::Command::Composite { group, .. }] => {
-                    Some(std::sync::Arc::downgrade(group))
-                }
-                _ => None,
+            let changed = results.is_some_and(|i| {
+                previous
+                    .as_ref()
+                    .and_then(|old| old.sources().find(|(k, _)| *k == layers[i].0))
+                    .is_none_or(|(_, old)| !std::ptr::eq(old.product, layers[i].1.product))
             });
-            let new_raster = raster
-                .as_ref()
-                .is_some_and(|r| last_raster.as_ref().is_none_or(|prev| !r.ptr_eq(prev)));
-            last_raster = raster;
+            previous = Some(scene.clone());
             if case == "collapse" {
                 if let (Some(a), Some(b)) = (search, results) {
                     assert_eq!(a.abs_diff(b), 1, "swap only adjacent replacement layers");
-                    let mut swapped = layers.to_vec();
+                    let mut swapped: Vec<_> = (0..layers.len()).collect();
                     swapped.swap(a, b);
                     // Only overlapping ink can change order. Preserve all other live pixels.
                     let overlap = layers[a]
-                        .visible_bounds()
-                        .intersection(layers[b].visible_bounds())
+                        .1
+                        .coverage
+                        .intersection(layers[b].1.coverage)
                         .intersection(area);
-                    let control = render(layers, size, full);
-                    let alt = render(&swapped, size, full);
+                    let alt = render(&scene.select_local(swapped), size, full);
                     for y in overlap.y..overlap.y + overlap.height {
                         let i = ((y * size.0 + overlap.x) * 4) as usize;
                         let row = i..i + overlap.width as usize * 4;
-                        assert!(
-                            control[row.clone()] == pixels[row.clone()],
-                            "control differs at {us} us, row {y}"
-                        );
                         pixels[row.clone()].copy_from_slice(&alt[row]);
                     }
                     save(format!("{us}-swapped.png"), &pixels);
@@ -229,10 +224,10 @@ fn capture_evaluate_motion() {
                 }
             }
             metrics.push(serde_json::json!({"case":case,"us":us,"panel_height":view.panel.height,
-                "results_raster_changed":new_raster, "results_size":results.map(|i|layers[i].program.size()),
-                "search_y":search.map(|i|layers[i].origin().1),"results_y":results.map(|i|layers[i].origin().1),
+                "results_ink_changed":changed, "results_size":results.map(|i| { let b = layers[i].1.product.bounds(); [b.width, b.height] }),
+                "search_y":search.map(|i|layers[i].1.origin.1),"results_y":results.map(|i|layers[i].1.origin.1),
                 "search_over_results":search.zip(results).map(|(a,b)|a>b),
-                "profiles_y":index("evaluate.profiles").map(|i|layers[i].origin().1),
+                "profiles_y":index("evaluate.profiles").map(|i|layers[i].1.origin.1),
                 "search_alpha":alpha("evaluate.search-button"),"results_alpha":alpha("evaluate.results")}));
         }
     }

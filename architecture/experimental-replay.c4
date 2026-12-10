@@ -1,0 +1,37 @@
+diff cpuFrameReplayLab 'Alternative: compile visible UI to a direct per-frame traversal' {
+  description 'Counterdesign for the same CPU surfaces, including a window with virtual rows and a translucent overlay. No retained dependency graph: compile once, then regenerate visible placement, paint and hits for each changed frame. Not shipping behavior.'
+  add {
+    replayLab = library 'Visible replay candidate' {
+      program = component 'Compiled structural traversal' {
+        description 'Compiler specializes stacks, text and placement. A keyed list supplies its visible range, not every model item. Custom content supplies its local paint operations.'
+      }
+      edit = component 'Event and model owner' {
+        description 'Skip a frame if there is neither an observable edit nor surface demand. Keep focus and pointer capture by identity across traversals.'
+      }
+      build = component 'Frame-local visible arena' {
+        description 'Read application state, run direct layout, emit painter order and a hit index into a short-lived arena. Admit independent text and row work to bounded lanes. Replace the arena as a unit. Memoize expensive immutable shaping by key; no dirty-edge maintenance for cheap nodes.'
+      }
+      native = component 'Issue and raster' {
+        description 'Use the acquired target and ordered output. A full direct redraw is always legal. Dirty-region replay or a ready artifact is optional. Native work joins on the same bounded budget.'
+      }
+      accept = component 'Surface owner and accepted interaction snapshot' {
+        description 'Own target identity and content validity. Accept the hit snapshot only on successful submission; discard a failed candidate, retain the previously accepted hit snapshot and retire unfinished readers correctly.'
+      }
+    }
+    replayLab.program -> replayLab.build 'Defines visible traversal, local measurement and order'
+    replayLab.accept -> replayLab.edit 'Route against accepted hits and live capture'
+    replayLab.edit -> replayLab.build 'Provide a stable input revision for the next needed frame'
+    replayLab.build -> replayLab.native 'Pin ordered output through native completion'
+    replayLab.native -> replayLab.accept 'Join, then propose target and matching semantics'
+  }
+  views {
+    dynamic view cpuFrameVisibleReplay {
+      title 'Visible replay: an edit retraverses visible content, not the entire data set'
+      replayLab.accept -> replayLab.edit 'Query the last accepted frame'
+      replayLab.edit -> replayLab.build 'Observable edit demands new output'
+      replayLab.program -> replayLab.build 'Compile-time traversal; compute and emit visible content'
+      replayLab.build -> replayLab.native 'Issue direct unless a compatible alternative is already ready'
+      replayLab.native -> replayLab.accept 'Successful submission publishes the new hit snapshot'
+    }
+  }
+}

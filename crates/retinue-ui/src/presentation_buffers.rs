@@ -1,6 +1,7 @@
 //! Wayland presentation storage with disjoint read-only source and writable target leases.
 
 mod lease;
+pub mod mapped;
 #[cfg(feature = "desktop")]
 pub mod readiness;
 pub mod render;
@@ -70,7 +71,8 @@ pub struct Pixels<'a> {
 
 impl Buffers {
     #[cfg(feature = "benchmark")]
-    pub(crate) fn reference(&mut self, image: Vec<u8>) {
+    pub(crate) fn reference(&mut self, image: Vec<u8>, tolerance: u8) {
+        self.oracle.tolerance = tolerance;
         self.oracle.pending = Some(image);
     }
 

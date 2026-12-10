@@ -8,8 +8,7 @@ make view-demo
 make view-demo VIEW_ARGS='--scale 1.25'
 ```
 
-Scroll the grid or change tabs. Space changes an amount, R replaces artwork,
-and C evicts composed rasters. These interactions exercise different updates:
+Scroll the grid or change tabs. Space changes an amount and R replaces artwork. These interactions exercise different updates:
 a translation changes placement, while replacing artwork changes the pixels
 the renderer may reuse.
 

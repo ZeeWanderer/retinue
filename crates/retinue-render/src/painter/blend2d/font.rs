@@ -1,6 +1,8 @@
 use super::{Context, Error, RetinueBlendPainter};
 use crate::text::{Blob, Font, Glyph, GlyphRun};
 use std::{ffi::c_void, ptr::NonNull};
+pub(crate) mod outline;
+pub(crate) mod sample;
 
 #[repr(C)]
 struct NativeFont {
@@ -118,8 +120,10 @@ impl Context<'_> {
             self.fail(Error::invalid("glyph run transformed bounds"));
             return;
         }
+        #[cfg(feature = "issue-census")]
+        let issued = std::cell::Cell::new(false);
         self.draw("glyph run", Some(bounds), |raw| unsafe {
-            retinue_bl_fill_glyph_run(
+            let result = retinue_bl_fill_glyph_run(
                 raw,
                 font.handle.as_ptr(),
                 run.glyphs().as_ptr(),
@@ -128,8 +132,18 @@ impl Context<'_> {
                 origin.1,
                 scale,
                 color,
-            )
+            );
+            #[cfg(feature = "issue-census")]
+            if result == super::BL_SUCCESS {
+                issued.set(true);
+            }
+            result
         });
+        // Multiple repair clips are one logical demand, not extra consumers.
+        #[cfg(feature = "issue-census")]
+        if issued.get() {
+            crate::ink::census::opportunities::observe(run, scale, origin);
+        }
     }
 }
 

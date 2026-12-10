@@ -1,5 +1,6 @@
 use super::*;
 use crate::layout::{Insets, LayoutAlgorithm, LayoutSize, grid::UniformGrid};
+use crate::lowering::recorded::RecordedSurface;
 use crate::state::KeyedOrder;
 use retinue_render::{
     damage::{AgeRepaintTracker, Region},
@@ -81,9 +82,8 @@ fn tree(frame: usize) -> Element {
     root
 }
 
-fn render(scene: &Scene, renderer: &mut Renderer, pixels: &mut [u8], repair: Region) {
+fn render(scene: &Scene, renderer: &mut RecordedSurface, pixels: &mut [u8], repair: Region) {
     let size = scene.frame.size();
-    renderer.prepare(scene.frame(), RasterMode::Replay);
     let mut painter = Painter::new(pixels, size.0, size.1).unwrap();
     painter.repair(&repair);
     renderer.paint(
@@ -100,8 +100,8 @@ fn structural_projection_matches_fresh_geometry_groups_hits_and_aged_pixels() {
     for scale in [1.0, 1.25, 2.0] {
         let size = ((150.0 * scale) as u32, (100.0 * scale) as u32);
         let mut scene = Scene::default();
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(64 * 1024));
-        let mut direct = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
+        let mut direct = RecordedSurface::default();
         let mut tracker = AgeRepaintTracker::default();
         let mut last_keys = Vec::new();
         let mut buffers = [
@@ -214,7 +214,7 @@ fn resizing_matches_fresh_slots_clips_hits_groups_and_pixels() {
     }
 
     let mut scene = Scene::default();
-    let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+    let mut renderer = RecordedSurface::default();
     for (i, (size, scale, structure)) in [
         ((151, 101), 1.0, 0),
         ((118, 81), 1.0, 0),
@@ -285,14 +285,13 @@ fn resizing_matches_fresh_slots_clips_hits_groups_and_pixels() {
                 assert_eq!(scene.hit_test(point), fresh.hit_test(point));
             }
         }
-        let pixels = |s: &Scene, renderer: &mut Renderer| {
+        let pixels = |s: &Scene, renderer: &mut RecordedSurface| {
             let mut buffer = vec![0; (size.0 * size.1 * 4) as usize];
             render(s, renderer, &mut buffer, Damage::Full.regions(size));
             buffer
         };
         assert!(
-            pixels(&scene, &mut renderer)
-                == pixels(&fresh, &mut Renderer::new(ResidencyPolicy::desktop(0))),
+            pixels(&scene, &mut renderer) == pixels(&fresh, &mut RecordedSurface::default()),
             "frame {i}"
         );
     }

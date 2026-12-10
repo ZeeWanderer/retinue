@@ -1,5 +1,6 @@
 use super::*;
-use retinue_render::{RasterMode, Renderer, ResidencyPolicy, painter::Painter};
+use crate::lowering::recorded::RecordedSurface;
+use retinue_render::painter::Painter;
 
 #[test]
 fn collection_edits_keep_unchanged_scene_subtrees() {
@@ -41,7 +42,7 @@ fn collection_edits_keep_unchanged_scene_subtrees() {
         tree.update(size, scale).unwrap();
         let id = tree.unique(3).unwrap().unwrap();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         paint(&tree, &mut renderer, &mut pixels, Damage::Full);
         for order in [
             (0..25).collect(),
@@ -64,7 +65,7 @@ fn collection_edits_keep_unchanged_scene_subtrees() {
             let mut expected = vec![0; pixels.len()];
             paint(
                 &fresh,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut expected,
                 Damage::Full,
             );
@@ -73,9 +74,8 @@ fn collection_edits_keep_unchanged_scene_subtrees() {
     }
 }
 
-fn paint(tree: &ViewTree, renderer: &mut Renderer, pixels: &mut [u8], damage: Damage) {
+fn paint(tree: &ViewTree, renderer: &mut RecordedSurface, pixels: &mut [u8], damage: Damage) {
     let size = tree.frame().size();
-    renderer.prepare(tree.frame(), RasterMode::Replay);
     let mut painter = Painter::with_threads(pixels, size.0, size.1, 2.try_into().unwrap()).unwrap();
     if let Some(bounds) = damage.bounds(size) {
         renderer.paint(tree.frame(), &mut painter, bounds, Color::rgb(0x171717));
@@ -93,7 +93,7 @@ fn several_changed_bodies_commit_once_and_partial_repair_matches_a_fresh_frame()
         let size = ((200.0 * scale) as u32, (120.0 * scale) as u32);
         tree.update(size, scale).unwrap();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         paint(&tree, &mut renderer, &mut pixels, Damage::Full);
         let generation = tree.frame().generation();
         a.value.set(0xaaaa00);
@@ -107,7 +107,7 @@ fn several_changed_bodies_commit_once_and_partial_repair_matches_a_fresh_frame()
         let mut fresh = vec![0; pixels.len()];
         paint(
             &tree,
-            &mut Renderer::new(ResidencyPolicy::desktop(0)),
+            &mut RecordedSurface::default(),
             &mut fresh,
             Damage::Full,
         );
@@ -163,13 +163,13 @@ fn simultaneous_viewport_and_property_changes_lower_only_the_changed_owner() {
         let mut expected = actual.clone();
         paint(
             &tree,
-            &mut Renderer::new(ResidencyPolicy::desktop(0)),
+            &mut RecordedSurface::default(),
             &mut actual,
             Damage::Full,
         );
         paint(
             &fresh,
-            &mut Renderer::new(ResidencyPolicy::desktop(0)),
+            &mut RecordedSurface::default(),
             &mut expected,
             Damage::Full,
         );
@@ -212,13 +212,13 @@ fn simultaneous_resize_and_branch_replacement_matches_a_fresh_tree() {
         let mut expected = actual.clone();
         paint(
             &tree,
-            &mut Renderer::new(ResidencyPolicy::desktop(0)),
+            &mut RecordedSurface::default(),
             &mut actual,
             Damage::Full,
         );
         paint(
             &fresh,
-            &mut Renderer::new(ResidencyPolicy::desktop(0)),
+            &mut RecordedSurface::default(),
             &mut expected,
             Damage::Full,
         );
@@ -287,13 +287,13 @@ fn failed_custom_layout_keeps_the_published_frame_and_retries_corrected_inputs()
     let mut expected = actual.clone();
     paint(
         &tree,
-        &mut Renderer::new(ResidencyPolicy::desktop(0)),
+        &mut RecordedSurface::default(),
         &mut actual,
         Damage::Full,
     );
     paint(
         &fresh,
-        &mut Renderer::new(ResidencyPolicy::desktop(0)),
+        &mut RecordedSurface::default(),
         &mut expected,
         Damage::Full,
     );
@@ -528,7 +528,7 @@ fn mixed_reconciliation_and_repair_match_fresh_trees() {
         };
         let size = ((200.0 * scale) as u32, (140.0 * scale) as u32);
         let mut tree = ViewTree::new(model.clone(), || {});
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         for step in 0..24u32 {
             let mut items: Vec<_> = (0..step % 6)
@@ -546,7 +546,7 @@ fn mixed_reconciliation_and_repair_match_fresh_trees() {
             let mut expected = vec![0; pixels.len()];
             paint(
                 &fresh,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut expected,
                 Damage::Full,
             );

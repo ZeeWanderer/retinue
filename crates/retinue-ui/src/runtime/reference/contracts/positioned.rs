@@ -1,4 +1,5 @@
-use retinue_render::{RasterMode, Renderer, ResidencyPolicy, painter::Painter};
+use crate::lowering::recorded::RecordedSurface;
+use retinue_render::painter::Painter;
 use retinue_ui::{
     Bounds,
     layout::positioned::{Placement, Positioned},
@@ -24,19 +25,13 @@ impl View for Card {
 fn pixels(tree: &ViewTree) -> Vec<u8> {
     let size = tree.frame().size();
     let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-    let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-    renderer.prepare(tree.frame(), RasterMode::Replay);
+    let mut renderer = RecordedSurface::default();
     let mut painter = Painter::new(&mut pixels, size.0, size.1).unwrap();
-    renderer.draw_with(
-        tree.frame(),
-        &mut painter,
-        retinue_ui::Rect {
-            width: size.0,
-            height: size.1,
-            ..Default::default()
-        },
-        |_, _| {},
-    );
+    renderer
+        .bind(tree.frame(), &painter.visible_regions())
+        .unwrap()
+        .unwrap()
+        .composite(&mut painter);
     painter.finish().unwrap();
     pixels
 }

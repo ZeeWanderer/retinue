@@ -7,13 +7,12 @@ pub(super) struct GridContentView {
     pub model: Model,
 }
 
+#[cfg_attr(test,retinue_frame::lower_with(super::frame_candidate::grid => super::frame_candidate::grid::GridContentView))]
 #[retinue_ui::authoring::view]
 impl View for GridContentView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {
         let model = &self.model;
-        #[cfg(test)]
-        model.grid_builds.set(model.grid_builds.get() + 1);
-        let extent = model.extent.get();
+        let extent = model.content_extent();
         ui! {
             LayoutView::new(model.grid.get()) {
                 ItemViews::<CardView>(model.cards.clone())

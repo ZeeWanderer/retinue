@@ -16,6 +16,7 @@ impl ItemView for CardView {
     }
 }
 
+#[cfg_attr(test, retinue_frame::lower_with(retinue_ui::lowering::fixed))]
 #[retinue_ui::authoring::view]
 impl View for CardView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {

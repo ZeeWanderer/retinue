@@ -502,7 +502,7 @@ mod tests {
                 let damage = ui.update_view(time.at(time.instant + Duration::from_secs(seconds)));
                 render(&ui, &media, &mut pixels, damage);
                 let mut full = vec![0; pixels.len()];
-                ui.with_full_replay(|| render(&ui, &media, &mut full, Damage::Full));
+                render(&ui, &media, &mut full, Damage::Full);
                 assert!(
                     pixels == full,
                     "partial timer/image repair at {scale}, {seconds}s"

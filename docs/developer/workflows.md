@@ -121,6 +121,13 @@ executable and matching debug symbols for [external profiling](profiling.md).
 a real Wayland surface using a click-through Evaluate fixture. It does not reload
 companions or interact with the game.
 
+`make test-frame-overlay` checks Evaluate's transparent buffers and declared
+damage during hover, results scrolling and dragging at 100% and 120%. It starts
+a private virtual KWin session (requires `kwin_wayland`, `wayland-info` and
+`dbus-run-session`). Cached translucent ink can differ from fresh direct ink
+by up to two channel levels. Use `RETINUE_VERIFY_DIRECT=1` for the byte-exact
+transfer check without optional rasters. Neither run is a timing benchmark.
+
 The quiet wrapper prints one line on success. On failure it prints a bounded tail and retains the
 full log under `research/retinue/tests/`. Use direct `rebar3` only while debugging a failure.
 

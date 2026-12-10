@@ -33,15 +33,16 @@ use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surfac
 use wayland_client::{Connection, QueueHandle};
 
 use super::overlay_model::Presentation;
-use super::renderer::{LOADING_FRAME_INTERVAL, Renderer, SurfaceScene};
+use super::renderer::{LOADING_FRAME_INTERVAL, Programs, Renderer, SurfaceScene};
 use super::screens::{STATUS_HEIGHT, STATUS_INSET, STATUS_WIDTH, StatusParams};
 use crate::UiEvent;
 use crate::incident;
 use crate::presentation::geometry::HitTarget;
 use crate::runtime::presentation;
-use retinue_render::{damage::Damage, surface::Buffered};
+use retinue_frame::surface::{Rejection, mapped::Mapped};
 use retinue_ui::focus::FocusDetector;
 use retinue_ui::layer::OverlayLayerState;
+use retinue_ui::presentation_buffers::mapped::{MappedIssue, SurfaceInk};
 use retinue_ui::schedule::Deadlines;
 
 const STATUS_SURFACE_WIDTH: u32 = STATUS_WIDTH + STATUS_INSET;
@@ -112,7 +113,8 @@ pub(crate) fn run(
         closed: false,
         configure_pending: true,
         mapped: false,
-        repaint: Buffered::default(),
+        repaint: Mapped::default(),
+        scene_requested: true,
         overlay_enabled: true,
         hud: HudVisibility::for_build(DEBUG_HUD),
         contextual_surface: false,
@@ -129,6 +131,8 @@ pub(crate) fn run(
         last_loading_frame: Instant::now() - LOADING_FRAME_INTERVAL,
         frame_pending: false,
         rendering: None,
+        displayed: Programs::default(),
+        products: Default::default(),
         render_animation: false,
         interaction_active: false,
         reload,
@@ -185,7 +189,8 @@ struct Overlay {
     closed: bool,
     configure_pending: bool,
     mapped: bool,
-    repaint: Buffered,
+    repaint: Mapped<SurfaceInk>,
+    scene_requested: bool,
     overlay_enabled: bool,
     hud: HudVisibility,
     contextual_surface: bool,
@@ -205,7 +210,12 @@ struct Overlay {
     suggestion_dismissed: bool,
     last_loading_frame: Instant,
     frame_pending: bool,
-    rendering: Option<retinue_ui::presentation_buffers::render::RenderJob>,
+    rendering: Option<(
+        retinue_ui::presentation_buffers::render::RenderJob,
+        Programs,
+    )>,
+    displayed: Programs,
+    products: retinue_frame::sections::SurfaceProducts,
     render_animation: bool,
     interaction_active: bool,
     reload: retinue_client::reload::Gate,
@@ -275,7 +285,6 @@ impl Overlay {
 
     fn dispatch_timeout(&mut self) -> Option<Duration> {
         let mut deadlines = Deadlines::default();
-        deadlines.control(self.renderer.maintenance_deadline());
         deadlines.control(Some(self.last_focus_check + FOCUS_INTERVAL));
         deadlines.control(
             self.relic_scene
@@ -306,21 +315,11 @@ impl Overlay {
                 .is_some_and(|(scene, _, _)| matches!(scene, crate::relic::Scene::Reading))
     }
 
-    fn request_full_redraw(&mut self) {
-        self.repaint.invalidate(Damage::Full);
-    }
-
-    fn request_loading_redraw(&mut self) {
-        let damage = self
-            .renderer
-            .frame()
-            .and_then(|frame| frame.output.animation_bounds)
-            .map_or(Damage::Full, Damage::rect);
-        self.repaint.invalidate(damage);
+    fn request_scene(&mut self) {
+        self.scene_requested = true;
     }
 
     fn tick(&mut self, queue_handle: &QueueHandle<Self>, events: &presentation::Receiver) {
-        self.renderer.maintain(Instant::now());
         self.apply_events(events);
         self.expire_scene();
         if self
@@ -331,12 +330,12 @@ impl Overlay {
             })
         {
             self.ducat_scene = None;
-            self.request_full_redraw();
+            self.request_scene();
         }
         if let Some(assets) = self.asset_loader.poll() {
             self.report_asset_issues(assets.issues.clone());
             self.renderer.install_scene_assets(assets);
-            self.request_full_redraw();
+            self.request_scene();
         }
         self.update_focus();
         self.sync_shortcut_scope();
@@ -351,12 +350,12 @@ impl Overlay {
                     self.connected = true;
                     self.connection_error = None;
                     self.daemon_version = version;
-                    self.request_full_redraw();
+                    self.request_scene();
                 }
                 UiEvent::Disconnected(error) => {
                     self.connected = false;
                     self.connection_error = Some(error);
-                    self.request_full_redraw();
+                    self.request_scene();
                 }
                 UiEvent::Player(player) => {
                     if self.hud.observe_phase(player.phase.as_deref()) {
@@ -364,7 +363,7 @@ impl Overlay {
                     }
                     self.warframe_pid = player.pid;
                     self.player = player;
-                    self.request_full_redraw();
+                    self.request_scene();
                 }
                 UiEvent::AssetRefreshed(refresh) => {
                     let applied = self
@@ -376,7 +375,7 @@ impl Overlay {
                             if changed {
                                 let scene = &self.relic_scene.as_ref().unwrap().0;
                                 self.asset_loader.request(scene.clone());
-                                self.request_full_redraw();
+                                self.request_scene();
                             }
                         }
                         None => {
@@ -387,12 +386,12 @@ impl Overlay {
                 UiEvent::OverlayVisible(visible) => {
                     self.overlay_enabled = visible;
                     incident::info("overlay.visibility", format!("enabled={visible}"));
-                    self.request_full_redraw();
+                    self.request_scene();
                 }
                 UiEvent::HudVisible(visible) => {
                     self.hud.set_visible(visible);
                     incident::info("overlay.hud", format!("visible={visible}"));
-                    self.request_full_redraw();
+                    self.request_scene();
                 }
                 UiEvent::DucatScene {
                     session,
@@ -404,7 +403,7 @@ impl Overlay {
                     }
                     let scene = scene.filter(|_| Instant::now() < expires);
                     if self.ducat_scene.as_ref().map(|(scene, _, _)| scene) != scene.as_ref() {
-                        self.request_full_redraw();
+                        self.request_scene();
                     }
                     self.ducat_scene = scene.map(|scene| (scene, expires, session));
                 }
@@ -472,7 +471,7 @@ impl Overlay {
                         self.presentation.reset_suggestions();
                     }
                     self.relic_scene = Some((scene, deadline, started));
-                    self.request_full_redraw();
+                    self.request_scene();
                 }
                 UiEvent::RelicStart(context) => {
                     if !context.is_current() {
@@ -482,7 +481,7 @@ impl Overlay {
                     self.relic_scene = None;
                     self.asset_loader.request(crate::relic::Scene::Reading);
                     self.suggestion_dismissed = false;
-                    self.request_full_redraw();
+                    self.request_scene();
                 }
                 UiEvent::RelicDismiss => {
                     if self
@@ -494,7 +493,7 @@ impl Overlay {
                         self.relic_scene = None;
                         self.relic_context = None;
                         self.asset_loader.request(crate::relic::Scene::Reading);
-                        self.request_full_redraw();
+                        self.request_scene();
                     }
                 }
                 UiEvent::InteractionToggle => {
@@ -518,7 +517,7 @@ impl Overlay {
             incident::info("overlay.scene_expired", "relic");
             self.relic_scene = None;
             self.asset_loader.request(crate::relic::Scene::Reading);
-            self.request_full_redraw();
+            self.request_scene();
         }
     }
 
@@ -530,7 +529,7 @@ impl Overlay {
         if self.animation_drawable() && self.last_loading_frame.elapsed() >= LOADING_FRAME_INTERVAL
         {
             self.last_loading_frame = Instant::now();
-            self.request_loading_redraw();
+            self.request_scene();
         }
     }
 
@@ -546,7 +545,7 @@ impl Overlay {
         if active != self.warframe_active {
             self.warframe_active = active;
             incident::info("overlay.focus", format!("warframe_active={active}"));
-            self.request_full_redraw();
+            self.request_scene();
         }
     }
 
@@ -590,15 +589,13 @@ impl Overlay {
         }));
         self.layer.commit();
         incident::info("overlay.interaction", format!("active={active}"));
-        self.request_full_redraw();
+        self.request_scene();
     }
 
     fn update_pointer(&mut self, connection: &Connection, position: (f64, f64)) {
         let hovered = self.renderer.move_pointer(position) == Some(HitTarget::Close);
         if self.presentation.set_close_hovered(hovered) {
-            if let Some(rect) = self.renderer.frame().and_then(|f| f.output.close_bounds()) {
-                self.repaint.invalidate(Damage::rect(rect));
-            }
+            self.request_scene();
         }
         if let Some(pointer) = self.themed_pointer.as_ref() {
             let icon = if hovered {
@@ -626,7 +623,7 @@ impl Overlay {
             return;
         };
         if self.presentation.scroll_suggestions(item_count, delta) {
-            self.request_full_redraw();
+            self.request_scene();
         }
     }
 
@@ -646,7 +643,7 @@ impl Overlay {
             }
             self.relic_scene = None;
             self.set_interaction(false);
-            self.request_full_redraw();
+            self.request_scene();
         }
     }
 
@@ -675,8 +672,8 @@ impl Overlay {
             return;
         }
         if should_draw {
-            if self.repaint.is_dirty() || !self.mapped {
-                self.draw(queue_handle);
+            if self.scene_requested || self.repaint.is_dirty() || !self.mapped {
+                self.draw();
             }
         } else if self.mapped {
             self.unmap();
@@ -709,38 +706,18 @@ impl Overlay {
             self.configured = false;
             self.configure_pending = false;
             self.mapped = false;
+            self.displayed = Programs::default();
+            self.products = Default::default();
+            self.renderer.publish_controls(None);
             self.frame_pending = false;
-            self.request_full_redraw();
+            self.request_scene();
             incident::info("overlay.unmapped", "surface detached");
         }
     }
 
-    fn acquire_surface_buffer(&mut self, width: u32, height: u32) -> Option<usize> {
-        let count = self.buffers.len();
-        let index =
-            match self
-                .buffers
-                .acquire(&self.shm, (width, height), wl_shm::Format::Argb8888, true)
-            {
-                Ok(index) => index?,
-                Err(error) => {
-                    incident::error("overlay.render_failed", error.to_string());
-                    return None;
-                }
-            };
-        if self.buffers.len() > count {
-            self.repaint.add_buffer();
-        }
-        Some(index)
-    }
-
-    fn draw(&mut self, _queue_handle: &QueueHandle<Self>) {
+    fn draw(&mut self) {
         if self.rendering.is_some() {
             return;
-        }
-        let was_mapped = self.mapped;
-        if !was_mapped {
-            self.request_full_redraw();
         }
         let scale = self.scale.max(1) as u32;
         let Ok((width, height)) = buffer_size((self.width, self.height), scale) else {
@@ -779,7 +756,7 @@ impl Overlay {
                 scene,
                 self.presentation.view(self.interaction_active),
             ) {
-                Ok(true) => self.request_full_redraw(),
+                Ok(true) => self.request_scene(),
                 Ok(false) => {}
                 Err(error) => {
                     incident::error("overlay.render_failed", error);
@@ -787,9 +764,6 @@ impl Overlay {
                 }
             }
         }
-        let Some(buffer_index) = self.acquire_surface_buffer(width, height) else {
-            return;
-        };
         let animation_bounds = if scene_visible {
             self.renderer
                 .frame()
@@ -822,7 +796,7 @@ impl Overlay {
             });
         let recorded = match self
             .renderer
-            .prepare_surface((width, height), scene, status)
+            .programs((width, height), scene, status, &self.displayed)
         {
             Ok(recorded) => recorded,
             Err(error) => {
@@ -830,67 +804,64 @@ impl Overlay {
                 return;
             }
         };
-        let _pass = self.renderer.render_host().begin_pass(0);
-        let Some(pixels) = self.buffers.pixels(buffer_index) else {
+        let size = (width, height);
+        let scene = SurfaceInk(recorded.root.clone(), [0; 4]);
+        let Some(bind) = self.repaint.resolve(size, scene, SurfaceInk::changes) else {
+            self.scene_requested = false;
+            if self.mapped {
+                recorded.accept(&self.displayed, &mut self.renderer);
+                self.displayed = recorded;
+            }
             return;
         };
-        let planned = match self.repaint.plan_queued(
-            buffer_index,
-            (width, height),
-            Some(recorded),
-            pixels.target,
-            pixels.source,
-            self.renderer.render_threads(),
-        ) {
-            Ok(Some(plan)) => plan,
+        let index = match self
+            .buffers
+            .acquire(&self.shm, size, wl_shm::Format::Argb8888, false)
+        {
+            Ok(Some(index)) => index,
             Ok(None) => return,
             Err(error) => {
                 incident::error("overlay.render_failed", error);
                 return;
             }
         };
-        let work = planned.into_work();
-        let signal = self.loop_signal.clone();
-        let wake: retinue_render::Wake = std::sync::Arc::new(move || signal.wakeup());
-        let packet = match self
-            .renderer
-            .prepare_packet(work.repair(), scene, wake.clone())
-        {
-            Ok(packet) => packet,
-            Err(error) => {
-                incident::error("overlay.render_failed", error);
-                return;
-            }
-        };
-        let Some(lease) = self.buffers.detach(buffer_index) else {
+        let Some(lease) = self.buffers.detach(index) else {
             return;
         };
-        match retinue_ui::presentation_buffers::render::RenderJob::submit(
-            &self.renderer.render_host(),
-            self.renderer.render_threads(),
+        let plan = bind(index);
+        self.scene_requested = false;
+        let host = self.renderer.render_host();
+        let signal = self.loop_signal.clone();
+        let wake: retinue_render::Wake = Arc::new(move || signal.wakeup());
+        match MappedIssue::submit(
+            &self.repaint,
+            plan,
             lease,
-            work,
-            packet,
-            [0; 4],
+            &host,
+            self.renderer.render_threads(),
+            &self.products,
             wake,
         ) {
             Ok(job) => {
-                self.rendering = Some(job);
+                self.rendering = Some((job, recorded));
                 self.render_animation = animation_bounds.is_some();
             }
-            Err(error) => incident::error("overlay.render_failed", error),
+            Err(error) => {
+                self.repaint.retry();
+                incident::error("overlay.render_failed", error);
+            }
         }
     }
 
     fn finish_render(&mut self, queue_handle: &QueueHandle<Self>, visible: bool) {
-        let Some(result) = self.rendering.as_mut().and_then(|job| job.poll()) else {
+        let Some(result) = self.rendering.as_mut().and_then(|(job, _)| job.poll()) else {
             return;
         };
-        self.rendering.take();
+        let (_, candidate) = self.rendering.take().unwrap();
         let rendered = match result {
-            Ok(Some(rendered)) => rendered,
-            Ok(None) => return,
+            Ok(rendered) => rendered,
             Err(error) => {
+                self.repaint.retry();
                 incident::error("overlay.render_failed", error);
                 return;
             }
@@ -899,31 +870,42 @@ impl Overlay {
             return;
         };
         let plan = rendered.submission;
-        if !visible || !self.repaint.can_submit(&plan) {
+        if !visible {
+            self.repaint.retry();
             return;
         }
         let was_mapped = self.mapped;
         let frame_callback = self.render_animation && !self.frame_pending;
         let surface = self.layer.wl_surface();
-        if let Err(error) = self
-            .buffers
-            .present(buffer_index, surface, &plan.damage, || {
-                if frame_callback {
-                    surface.frame(queue_handle, surface.clone());
-                }
-                surface.set_input_region(Some(if self.interaction_active {
-                    self.interactive_input_region.wl_region()
-                } else {
-                    self.empty_input_region.wl_region()
-                }));
-            })
-        {
-            incident::error("overlay.render_failed", error.to_string());
+        let Ok(size) = buffer_size((self.width, self.height), self.scale as u32) else {
+            self.repaint.retry();
             return;
+        };
+        let result = self.repaint.present(plan.frame, |change| {
+            self.buffers
+                .present(buffer_index, surface, &change.regions(size), || {
+                    if frame_callback {
+                        surface.frame(queue_handle, surface.clone());
+                    }
+                    surface.set_input_region(Some(if self.interaction_active {
+                        self.interactive_input_region.wl_region()
+                    } else {
+                        self.empty_input_region.wl_region()
+                    }));
+                })
+        });
+        match result {
+            Ok(()) => (),
+            Err(Rejection::Obsolete) => return,
+            Err(Rejection::Host(error)) => {
+                incident::error("overlay.render_failed", error);
+                return;
+            }
         }
         self.frame_pending |= frame_callback;
         self.mapped = true;
-        self.repaint.submitted(plan);
+        candidate.accept(&self.displayed, &mut self.renderer);
+        self.displayed = candidate;
         if !was_mapped {
             incident::info(
                 "overlay.mapped",
@@ -1029,7 +1011,7 @@ impl CompositorHandler for Overlay {
             self.layer.wl_surface().set_buffer_scale(self.scale);
             self.buffers.clear();
             self.repaint.reset();
-            self.request_full_redraw();
+            self.request_scene();
         }
     }
 
@@ -1115,7 +1097,7 @@ impl LayerShellHandler for Overlay {
         self.repaint.reset();
         self.configured = true;
         self.configure_pending = false;
-        self.request_full_redraw();
+        self.request_scene();
     }
 }
 
@@ -1236,7 +1218,7 @@ impl PointerHandler for Overlay {
                     if self.presentation.close_hovered()
                         && self.presentation.set_close_hovered(false)
                     {
-                        self.request_full_redraw();
+                        self.request_scene();
                     }
                     incident::info("overlay.pointer", "left_surface");
                     self.set_interaction(false);

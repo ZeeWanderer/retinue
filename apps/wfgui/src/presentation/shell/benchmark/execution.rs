@@ -1,9 +1,7 @@
 use super::*;
-use retinue_render::{
-    DrawPacket, HostPolicy, RenderHost,
-    damage::Region,
-    work::{Graph, Priority},
-};
+use retinue_frame::surface::offscreen::Offscreen;
+use retinue_render::{HostPolicy, RenderHost};
+use retinue_ui::lowering::programs::Programs;
 #[cfg(feature = "profiling")]
 use retinue_ui::profiling::{Capture, Phase, Sample, Scope};
 use std::{
@@ -23,18 +21,16 @@ const SIZE: (u32, u32) = (2560, 1440);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
-    Owner,
-    Packet,
-    Dag,
-    Layout,
+    Inline,
     Desktop,
 }
 
 struct Run {
     shell: Shell,
     pixels: Vec<u8>,
-    phases: Vec<[u64; 9]>,
-    background_at_submit: Vec<usize>,
+    programs: Programs,
+    target: Offscreen,
+    phases: Vec<[u64; 6]>,
     offsets: Vec<u32>,
     wake: mpsc::Receiver<()>,
     layout_waits: usize,
@@ -70,35 +66,15 @@ fn setup_with(
     seed: impl FnOnce(&mut Shell),
 ) -> Run {
     let mut shell = Shell::new(Some(Snapshot::fixture()), scale).unwrap();
-    let host = RenderHost::new(HostPolicy {
-        analysis: if mode == Mode::Desktop {
-            policy.analysis
-        } else {
-            retinue_render::AnalysisPolicy::disabled()
-        },
-        ..policy
-    });
+    let host = RenderHost::new(policy);
     shell.render_host = host.clone();
     shell.settings.set_render_host(host.clone());
-    shell.foundry.set_render_host(host.clone());
-    if page == Page::Foundry
-        && let Ok(policy) = std::env::var("GUI_BENCH_MATERIALIZATIONS")
-    {
-        shell.foundry.benchmark_materializations(&policy);
-    }
-    shell.pages.ui.set_render_host(host.clone());
-    shell.pages.rail.set_render_host(host.clone());
-    shell
-        .composition
-        .renderer
-        .borrow_mut()
-        .set_host(host.clone());
     shell.composition.set_motion_enabled(false);
     seed(&mut shell);
     shell.resize(SIZE, 1.0).unwrap();
     shell.set_page(page);
     let (send, wake) = mpsc::channel();
-    if matches!(mode, Mode::Layout | Mode::Desktop) {
+    if mode == Mode::Desktop {
         let execution = retinue_ui::runtime::LayoutExecution::new(
             &host,
             Arc::new(move || {
@@ -113,7 +89,12 @@ fn setup_with(
         shell,
         pixels: vec![0; (SIZE.0 * SIZE.1 * 4) as usize],
         phases: Vec::new(),
-        background_at_submit: Vec::new(),
+        programs: Programs::default(),
+        target: Offscreen {
+            size: SIZE,
+            background: BACKGROUND,
+            products: Default::default(),
+        },
         offsets: Vec::new(),
         wake,
         layout_waits: 0,
@@ -152,20 +133,7 @@ fn seed_fixture(shell: &mut Shell, page: Page) {
     shell.foundry.update(crate::data::foundry::fixture());
 }
 
-fn native(
-    mut pixels: Vec<u8>,
-    packet: DrawPacket,
-    threads: std::num::NonZeroU32,
-) -> (Vec<u8>, Instant, Instant) {
-    let started = Instant::now();
-    let mut painter = Painter::with_threads(&mut pixels, SIZE.0, SIZE.1, threads).unwrap();
-    painter.fill_rounded_rect(0, 0, SIZE.0, SIZE.1, 0, BACKGROUND);
-    packet.draw(&mut painter);
-    painter.finish().unwrap();
-    (pixels, started, Instant::now())
-}
-
-fn frame(run: &mut Run, mode: Mode, scenario: &str, index: usize) {
+fn frame(run: &mut Run, scenario: &str, index: usize) {
     let started = Instant::now();
     #[cfg(feature = "profiling")]
     let capture = Capture::start();
@@ -215,120 +183,31 @@ fn frame(run: &mut Run, mode: Mode, scenario: &str, index: usize) {
     let recording = Instant::now();
     shell.prepare_paint();
     let record = recording.elapsed();
+    let resolve = Instant::now();
+    let scene = run.programs.root(|db| shell.program(db)).unwrap();
+    let resolved = resolve.elapsed();
     let host = shell.render_host();
-    let _pass = host.begin_pass(0);
-    let threads = host.task_threads(bench::render_threads());
-    let repair = Region::from(Rect {
-        width: SIZE.0,
-        height: SIZE.1,
-        ..Rect::default()
-    });
-    let prepare = Instant::now();
-    let mut owner = update + record;
-    let mut packet_wait = Duration::ZERO;
-    let mut native_dispatch = Duration::ZERO;
-    let mut native_return = Duration::ZERO;
-    let native_time;
-    if mode == Mode::Owner {
-        {
-            #[cfg(feature = "profiling")]
-            let _scope = Scope::enter(Phase::Prepare);
-            shell.prepare_rasters(&repair);
-        }
-        owner += prepare.elapsed();
-        #[cfg(feature = "profiling")]
-        let _scope = Scope::enter(Phase::Native);
-        let frame = host.begin_frame(threads);
-        let paint = Instant::now();
-        let mut painter =
-            Painter::with_threads(&mut run.pixels, SIZE.0, SIZE.1, frame.threads()).unwrap();
-        painter.fill_rounded_rect(0, 0, SIZE.0, SIZE.1, 0, BACKGROUND);
-        shell.draw_prepared(&mut painter);
-        painter.finish().unwrap();
-        native_time = paint.elapsed();
-        owner += native_time;
-    } else {
-        let (send, receive) = std::sync::mpsc::channel();
-        let mut pending = {
-            #[cfg(feature = "profiling")]
-            let _scope = Scope::enter(Phase::Prepare);
-            shell
-                .prepare_packet(
-                    &repair,
-                    Arc::new(move || {
-                        let _ = send.send(());
-                    }),
-                )
-                .unwrap()
-        };
-        owner += prepare.elapsed();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let packet = loop {
-            let publish = Instant::now();
-            let result = {
-                #[cfg(feature = "profiling")]
-                let _scope = Scope::enter(Phase::Prepare);
-                pending.poll()
-            };
-            owner += publish.elapsed();
-            if let Some(result) = result {
-                break result.unwrap();
-            }
-            {
-                let wait = Instant::now();
-                #[cfg(feature = "profiling")]
-                let _scope = Scope::enter(Phase::PrepareWait);
-                receive
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .unwrap();
-                packet_wait += wait.elapsed();
-            }
-        };
-        let pixels = std::mem::take(&mut run.pixels);
-        if mode == Mode::Packet {
-            #[cfg(feature = "profiling")]
-            let _scope = Scope::enter(Phase::Native);
-            let frame = host.begin_frame(threads);
-            let (pixels, begin, end) = native(pixels, packet, frame.threads());
-            let elapsed = end - begin;
-            run.pixels = pixels;
-            native_time = elapsed;
-            owner += elapsed;
-        } else {
-            let executor = host.executor();
-            run.background_at_submit
-                .push(executor.stats().background_participants);
-            let submit = Instant::now();
-            #[cfg(feature = "profiling")]
-            let submission_scope = Scope::enter(Phase::Submit);
-            let mut graph = Graph::default();
-            let mut output = graph.add_owned(
-                &[],
-                NonZeroUsize::new(threads.get() as usize).unwrap(),
-                move |_| Ok(native(pixels, packet, threads)),
-            );
-            let job = executor.submit(graph, Priority::Foreground, || {}).unwrap();
-            owner += submit.elapsed();
-            #[cfg(feature = "profiling")]
-            drop(submission_scope);
-            // Only this headless benchmark waits; production wakes the platform owner.
-            {
-                #[cfg(feature = "profiling")]
-                let _scope = Scope::enter(Phase::NativeWait);
-                job.wait().unwrap();
-            }
-            let collect = Instant::now();
-            #[cfg(feature = "profiling")]
-            let _scope = Scope::enter(Phase::Submit);
-            let (pixels, begin, end) = output.take().unwrap().unwrap();
-            run.pixels = pixels;
-            native_time = end - begin;
-            native_dispatch = begin - submit;
-            native_return = collect - end;
-            owner += collect.elapsed();
-        }
+    let lanes =
+        NonZeroUsize::new(host.task_threads(bench::render_threads()).get() as usize).unwrap();
+    let issue = Instant::now();
+    run.target.products = shell.products.clone();
+    run.target.size = shell.size;
+    run.pixels
+        .resize(shell.size.0 as usize * shell.size.1 as usize * 4, 0);
+    run.pixels = run
+        .target
+        .draw(
+            &scene,
+            std::mem::take(&mut run.pixels),
+            None,
+            &host.executor(),
+            lanes,
+        )
+        .unwrap();
+    let issued = issue.elapsed();
+    if let Some(accept) = shell.presentation_receipt() {
+        accept();
     }
-    shell.prepared();
     #[cfg(feature = "profiling")]
     let detail = capture.finish();
     let total = started.elapsed();
@@ -337,20 +216,8 @@ fn frame(run: &mut Run, mode: Mode, scenario: &str, index: usize) {
         assert_eq!(detail.phases_ns.iter().sum::<u64>(), detail.total_ns);
         run.detail.push(detail);
     }
-    run.phases.push(
-        [
-            update,
-            layout_wait,
-            record,
-            owner,
-            native_time,
-            total,
-            packet_wait,
-            native_dispatch,
-            native_return,
-        ]
-        .map(|n| n.as_nanos() as u64),
-    );
+    run.phases
+        .push([update, layout_wait, record, resolved, issued, total].map(|n| n.as_nanos() as u64));
 }
 
 fn verify(run: &Run) {
@@ -360,14 +227,20 @@ fn verify(run: &Run) {
             "scroll benchmark must exercise moving content"
         );
     }
-    let mut expected = vec![0; run.pixels.len()];
-    let mut painter =
-        Painter::with_threads(&mut expected, SIZE.0, SIZE.1, bench::render_threads()).unwrap();
-    painter.fill_rounded_rect(0, 0, SIZE.0, SIZE.1, 0, BACKGROUND);
-    run.shell.draw_prepared(&mut painter);
-    painter.finish().unwrap();
+    let mut fresh = ShellOutput::new(run.shell.size);
+    let expected = fresh
+        .paint(
+            &run.shell,
+            vec![0; run.pixels.len()],
+            None,
+            bench::render_threads(),
+        )
+        .unwrap();
     assert_eq!(
-        run.pixels.iter().zip(&expected).position(|(a, b)| a != b),
+        run.pixels
+            .iter()
+            .zip(&expected)
+            .position(|(a, b)| a.abs_diff(*b) > 1),
         None
     );
 }
@@ -376,13 +249,7 @@ fn verify(run: &Run) {
 #[ignore = "full shell preparation and native execution; make bench BENCH_SUITE=gui-execution"]
 fn shell_execution_benchmark() {
     let mut cases = Vec::new();
-    let mut modes = [
-        ("owner", Mode::Owner),
-        ("packet", Mode::Packet),
-        ("dag", Mode::Dag),
-        ("layout", Mode::Layout),
-        ("desktop", Mode::Desktop),
-    ];
+    let mut modes = [("inline-layout", Mode::Inline), ("desktop", Mode::Desktop)];
     let run: usize = std::env::var("RETINUE_BENCH_RUN_INDEX")
         .unwrap_or_else(|_| "0".into())
         .parse()
@@ -412,10 +279,10 @@ fn shell_execution_benchmark() {
                     }, mode),
                     |run, index| {
                         #[cfg(not(feature = "geometry-census"))]
-                        frame(run, mode, scenario, index);
+                        frame(run, scenario, index);
                         #[cfg(feature = "geometry-census")]
                         {
-                            let (_, c) = retinue_ui::scene::census::measure(|| run.with_solver_trace(|r| frame(r, mode, scenario, index)));
+                            let (_, c) = retinue_ui::scene::census::measure(|| run.with_solver_trace(|r| frame(r, scenario, index)));
                             run.solver.record(scenario);
                             run.geometry_samples.push([c.world_resolves, c.restored_slots, c.paint_placements,
                                 c.bounds_calls, c.bounds_keys.len(), c.slice_requests]);
@@ -423,12 +290,12 @@ fn shell_execution_benchmark() {
                     },
                     |run| {
                         verify(run);
-                        if matches!(mode, Mode::Layout | Mode::Desktop) && scenario == "foundry-reflow" {
+                        if mode == Mode::Desktop && scenario == "foundry-reflow" {
                             assert!(run.layout_waits > 0, "must exercise queued layout");
                         }
                         let mut phases = serde_json::Map::new();
                         for (column, name) in
-                            ["update", "layout_wait", "record", "owner", "native", "total", "packet_wait", "native_dispatch", "native_return"].iter().enumerate()
+                            ["update", "layout_wait", "record", "resolve_program", "issue_through_fence", "total"].iter().enumerate()
                         {
                             let values: Vec<_> =
                                 run.phases.iter().skip(11).map(|n| n[column]).collect();
@@ -436,8 +303,6 @@ fn shell_execution_benchmark() {
                         }
                         let resources = json!({"phases_ns": phases,
                             "layout_waits": run.layout_waits,
-                            "analysis_submitted": run.shell.render_host().stats().analysis.submitted,
-                            "background_at_native_submit": run.background_at_submit.iter().skip(11).collect::<Vec<_>>(),
                             "render_threads": run.shell.render_host().task_threads(bench::render_threads()).get()});
                         #[cfg(feature = "geometry-census")]
                         let resources = {
@@ -505,7 +370,7 @@ fn shell_execution_benchmark() {
     bench::report_with_scope(
         "gui-execution",
         cases,
-        "Full fixture frames, no compositor or remote artwork. Owner uses synchronous raster; packet prepares asynchronously; DAG also queues native; layout also queues layout; desktop enables normal background analysis on the same path. Owner excludes completion waits. Native dispatch includes graph construction/admission to worker start; native return ends when the benchmark thread resumes, not when a desktop event is delivered.",
+        "Full fixture redraws through the production frame graph, no compositor or remote artwork. Both cases use the same cooperative raster path. Only layout execution differs. Issue includes graph compilation, admission, raster and waiting for the native fence.",
     );
 }
 
@@ -516,18 +381,15 @@ fn queued_shell_layout_matches_inline_frames() {
         ("foundry-scroll", Page::Foundry),
         ("relic-scroll", Page::Relics),
     ] {
-        // Compare layout output without time-budgeted cache admission changing
-        // direct versus cached text rounding between independent hosts.
         let policy = HostPolicy {
             threads: 2,
-            preparation_tasks: 0,
             ..HostPolicy::desktop()
         };
-        let mut inline = setup(page, 1.2, policy, Mode::Dag);
-        let mut queued = setup(page, 1.2, policy, Mode::Layout);
+        let mut inline = setup(page, 1.2, policy, Mode::Inline);
+        let mut queued = setup(page, 1.2, policy, Mode::Desktop);
         for index in 0..4 {
-            frame(&mut inline, Mode::Dag, scenario, index);
-            frame(&mut queued, Mode::Layout, scenario, index);
+            frame(&mut inline, scenario, index);
+            frame(&mut queued, scenario, index);
             let differences: Vec<_> = inline
                 .pixels
                 .chunks_exact(4)

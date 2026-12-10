@@ -1,5 +1,6 @@
 use super::*;
-use retinue_render::{RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter};
+use retinue_render::{damage::Damage, painter::Painter};
+use retinue_ui::lowering::recorded::RecordedSurface;
 use retinue_ui::{environment::Environment, ir::InstanceGraph, timeline::FrameTime};
 use std::time::Instant;
 
@@ -21,9 +22,8 @@ fn placeholder(environment: Environment) -> InstanceGraph {
     graph
 }
 
-fn paint(tree: &InstanceGraph, renderer: &mut Renderer, pixels: &mut [u8], damage: Damage) {
+fn paint(tree: &InstanceGraph, renderer: &mut RecordedSurface, pixels: &mut [u8], damage: Damage) {
     let size = tree.frame().size();
-    renderer.prepare(tree.frame(), RasterMode::Replay);
     let mut painter = Painter::new(pixels, size.0, size.1).unwrap();
     painter.repair(&damage.regions(size));
     if let Some(bounds) = damage.bounds(size) {
@@ -42,7 +42,7 @@ fn pulse_updates_only_paint_and_repairs_match_a_fresh_frame() {
         let size = ((120.0 * scale) as u32, (60.0 * scale) as u32);
         let mut tree = placeholder(Environment::default());
         tree.advance_at(size, scale, start, None).unwrap();
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         paint(&tree, &mut renderer, &mut pixels, Damage::Full);
         for millis in [16, 350, 700, 1050, 1400] {
@@ -70,7 +70,7 @@ fn pulse_updates_only_paint_and_repairs_match_a_fresh_frame() {
             let mut full = vec![0; pixels.len()];
             paint(
                 &expected,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut full,
                 Damage::Full,
             );

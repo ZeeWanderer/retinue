@@ -2,9 +2,11 @@ use crate::{
     data::foundry::Asset, domain::media, domain::media::Media, presentation::settings::rgb,
 };
 #[cfg(test)]
+use retinue_render::painter::Painter;
+#[cfg(test)]
 use retinue_render::painter::RasterImage;
 use retinue_render::{
-    painter::{CachedFont, Painter, TextLine},
+    painter::{CachedFont, TextLine},
     thumbnails::Request,
 };
 use retinue_ui::drawing::text::text_width;
@@ -149,10 +151,6 @@ pub struct ControlHost {
 }
 
 impl ControlHost {
-    pub fn set_render_host(&mut self, host: retinue_render::RenderHost) {
-        self.composition.get_mut().set_render_host(host);
-    }
-
     #[cfg(test)]
     pub fn new() -> Result<Self, String> {
         Self::with_faces(&Default::default())
@@ -261,9 +259,6 @@ impl ControlHost {
         }
         self.building = true;
         self.composition.get_mut().begin_bindings();
-        if size.0 == 0 || size.1 == 0 {
-            self.clear_rasters();
-        }
         self.size = size;
         self.set_scale(scale);
         self.visuals.clear();
@@ -284,14 +279,6 @@ impl ControlHost {
         self.scale = scale;
     }
 
-    pub fn clear_rasters(&mut self) {
-        self.composition.get_mut().clear_cache();
-    }
-
-    pub fn raster_memory(&self) -> (usize, usize) {
-        let stats = self.composition.borrow().cache_stats();
-        (stats.live_bytes, stats.peak_limit_bytes)
-    }
     pub fn begin_modal(&mut self) {
         self.modal_start = self.buttons.len();
         self.tooltip = false;
@@ -1407,93 +1394,15 @@ impl ControlHost {
     }
     #[cfg(test)]
     pub fn paint(&self, p: &mut Painter<'_>, media: &Media) {
-        self.paint_with_marks(p, media, || {});
-    }
-
-    #[cfg(test)]
-    pub fn paint_with_marks(&self, p: &mut Painter<'_>, media: &Media, mut mark: impl FnMut()) {
         self.prepare_paint(media);
-        mark();
-        self.prepare_rasters(&p.visible_regions());
-        mark();
-        self.draw_prepared(p);
-        mark();
+        let program = retinue_ui::lowering::programs::Programs::default()
+            .root(|db| self.program(db))
+            .unwrap();
+        crate::app::offscreen::paint_borrowed(&program, self.size, p);
     }
 
     pub fn prepare_paint(&self, media: &Media) {
         self.composition.borrow_mut().prepare_paint(self, media);
-    }
-
-    pub fn draw_prepared(&self, p: &mut Painter<'_>) {
-        self.composition.borrow_mut().draw_prepared(self, p);
-    }
-
-    pub fn prepare_rasters(&self, repair: &retinue_render::damage::Region) {
-        self.composition.borrow_mut().prepare_rasters(repair);
-    }
-
-    pub fn prepare_packet(
-        &self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-    ) -> Result<retinue_render::PacketJob, String> {
-        self.prepare_packet_with(repair, wake, |key, repair, wake| {
-            self.composition
-                .borrow()
-                .mounts
-                .get(&key)
-                .ok_or("unresolved control paint")?
-                .borrow()
-                .packet(repair, wake)
-        })
-    }
-
-    pub(super) fn prepare_packet_with(
-        &self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-        child: impl FnMut(
-            retinue_render::Key,
-            &retinue_render::damage::Region,
-            retinue_render::Wake,
-        ) -> Result<retinue_render::PacketJob, String>,
-    ) -> Result<retinue_render::PacketJob, String> {
-        let composition = self.composition.borrow();
-        retinue_render::PacketJob::prepare(
-            composition.renderer.clone(),
-            composition.scene().frame(),
-            retinue_render::RasterMode::Explicit,
-            repair,
-            wake,
-            child,
-        )
-    }
-
-    pub fn record_surface(&self, scene: &mut retinue_render::surface::Snapshot) {
-        self.record_surface_with(scene, |key, scene| {
-            self.composition
-                .borrow()
-                .mounts
-                .get(&key)
-                .is_some_and(|mount| {
-                    mount.borrow().record(scene);
-                    true
-                })
-        });
-    }
-
-    pub(super) fn record_surface_with(
-        &self,
-        scene: &mut retinue_render::surface::Snapshot,
-        child: impl FnMut(retinue_render::Key, &mut retinue_render::surface::Snapshot) -> bool,
-    ) {
-        let composition = self.composition.borrow();
-        scene.record_rendered(
-            composition.scene().frame(),
-            &composition.renderer.borrow(),
-            retinue_render::RasterMode::Explicit,
-            child,
-        );
     }
 
     fn paint_overlays(&self, p: &mut retinue_ui::drawing::PixelCanvas) {
@@ -2591,7 +2500,7 @@ mod tests {
     }
 
     #[test]
-    fn component_glow_reuses_shared_rendering_and_updates_on_scale() {
+    fn ready_components_emit_visible_ink_at_each_scale() {
         let mut ui = ControlHost::new().unwrap();
         for scale in [1.0, 1.25, 2.0] {
             ui.begin((1000, 400), scale);
@@ -2603,8 +2512,11 @@ mod tests {
             let mut painter = Painter::new(&mut pixels, 1000, 400).unwrap();
             ui.paint(&mut painter, &Media::default());
             painter.finish().unwrap();
-            assert_eq!(ui.paint_stats().prepared_fragments, 1);
-            assert!(ui.paint_stats().fragment_blits >= 10);
+            for i in 0..10 {
+                let x = ui.px(i as f32 * 40.0 + 18.0);
+                let y = ui.px(28.0);
+                assert_ne!(pixels[((y * 1000 + x) * 4 + 3) as usize], 0);
+            }
         }
     }
 

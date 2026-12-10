@@ -144,35 +144,14 @@ impl Foundry {
     }
 
     pub(super) fn remap_item_focus(&mut self, old: &Snapshot) {
-        let (row, part) = match self.focus {
-            Some(Action::Favorite(r)) => (r, None),
-            Some(Action::Component(r, p)) => (r, Some(p)),
+        let (row, action) = match self.focus {
+            Some(a @ (Action::Favorite(r) | Action::Component(r, _))) => (r, a),
             _ => return,
         };
-        let action = old.items.get(row).and_then(|previous| {
-            let row = self
-                .snapshot
-                .items
-                .iter()
-                .position(|c| c.id == previous.id)?;
-            match part {
-                None => Some(Action::Favorite(row)),
-                Some(part) => {
-                    let id = &previous.components.get(part)?.id;
-                    let occurrence = previous.components[..part]
-                        .iter()
-                        .filter(|p| &p.id == id)
-                        .count();
-                    self.snapshot.items[row]
-                        .components
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| &p.id == id)
-                        .nth(occurrence)
-                        .map(|(part, _)| Action::Component(row, part))
-                }
-            }
-        });
+        let action = old
+            .items
+            .get(row)
+            .and_then(|previous| card::bind_action(&self.snapshot.items, previous, row, action));
         self.focus_action(
             action.filter(|a| self.item_controls().iter().any(|(item, _)| item == a)),
         );

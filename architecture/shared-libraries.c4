@@ -11,7 +11,7 @@ model {
     authoring = component 'View authoring and lowering' { metadata { source 'crates/retinue-ui/src/authoring/compiler.rs' macros 'crates/retinue-ui-macros/src/lib.rs' } }
     presentation = component 'Structural presentation' {
       description 'Reconciles accepted, keyed placements in a common local coordinate space. Surviving geometry retargets from its presentation. Exits retain ink, not layout or input.'
-      metadata { source 'crates/retinue-ui/src/motion/structural.rs' authored 'crates/retinue-ui/src/ir/graph/presentation.rs' recording 'crates/retinue-ui/src/drawing/layers/frame.rs' isolate 'crates/retinue-render/src/opacity.rs' }
+      metadata { source 'crates/retinue-ui/src/motion/structural.rs' authored 'crates/retinue-ui/src/ir/graph/presentation.rs' recording 'crates/retinue-ui/src/drawing/layers.rs' isolate 'crates/retinue-frame/src/sections/issue.rs' }
     }
   }
   backends = library 'Text and raster backends' {
@@ -42,6 +42,6 @@ views {
   }
   view viewToPixels of ui {
     title 'From view declarations to raster execution'
-    include ui.authoring, ui.graph, ui.scene, ui.presentation, taffy, ui.text, render.frame, render.repair, render.packet, render.painter, backends.*
+    include ui.authoring, ui.graph, ui.scene, ui.presentation, taffy, ui.text, render.frame, frameRuntime.*, ui.nativeJob, render.painter, backends.*
   }
 }

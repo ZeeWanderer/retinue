@@ -67,12 +67,10 @@ fn frame(scale: f32) -> PaintFrame {
 }
 
 #[test]
-fn content_and_properties_patch_as_one_frame_and_repair_like_fresh_replay() {
+fn content_and_properties_patch_as_one_frame() {
     for scale in [1.0, 1.25, 2.0] {
         let mut frame = frame(scale);
         let old = frame.snapshot();
-        let mut renderer = Renderer::new(crate::ResidencyPolicy::desktop(1024 * 1024));
-        let mut pixels = paint(&frame, &mut renderer, RasterMode::Explicit);
         let program = PaintProgram::new(
             PaintKey::new(1.into(), 1),
             (40.0, 30.0),
@@ -105,24 +103,16 @@ fn content_and_properties_patch_as_one_frame_and_repair_like_fresh_replay() {
             )
             .unwrap();
         assert_eq!(frame.generation, old.frame().generation + 1);
-        assert_eq!(frame.changes.from, old.frame().generation);
-        assert_eq!(frame.changes.instances, [0, 1, 2]);
-        assert!(!frame.changes.topology);
         assert_eq!(old.frame().instances()[0].program.key().revision, 0);
-        renderer.prepare(&frame, RasterMode::Explicit);
-        let mut painter = Painter::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
-        for rect in damage.regions(SIZE).rects() {
-            renderer.paint(&frame, &mut painter, *rect, Color::rgb(0x121419));
+        for (a, b) in old.frame().instances().iter().zip(frame.instances()) {
+            let dirty = damage.regions(SIZE);
+            for r in [a.visible_bounds(), b.visible_bounds()] {
+                assert_eq!(
+                    dirty.intersection(r).area(),
+                    r.width as u64 * r.height as u64
+                );
+            }
         }
-        painter.finish().unwrap();
-        let mut direct = Renderer::new(crate::ResidencyPolicy::desktop(0));
-        direct.set_optimizations(false);
-        assert_eq!(
-            pixels,
-            paint(&frame, &mut direct, RasterMode::Replay),
-            "scale={scale}"
-        );
-        assert_eq!(renderer.stats.inspected_instances, 3);
     }
 }
 
@@ -156,7 +146,6 @@ fn content_changes_recompute_bounds_without_property_changes() {
         frame.instances()[0].visible,
         frame.instances()[0].visible_bounds()
     );
-    assert_eq!(frame.changes.instances, [0]);
     assert_eq!(damage, Damage::rect(old));
 }
 
@@ -238,18 +227,15 @@ fn identical_content_is_a_noop_and_cache_policy_does_not_damage_pixels() {
         Damage::None
     );
     assert_eq!(frame.generation, generation + 1);
-    assert_eq!(frame.changes.instances, [0]);
 }
 
 #[test]
-fn shared_properties_patch_only_consumers_and_reuse_rasters() {
+fn shared_properties_patch_only_consumers_and_preserve_programs() {
     for scale in [1.0, 1.25, 2.0] {
         let mut frame = frame(scale);
         let old = frame.snapshot();
         let programs: Vec<_> = frame.instances().iter().map(|i| i.program.id()).collect();
         let unrelated = frame.translation_revision(transform(3));
-        let mut cached = Renderer::new(crate::ResidencyPolicy::desktop(1024 * 1024));
-        paint(&frame, &mut cached, RasterMode::Explicit);
         let damage = frame
             .patch_properties([
                 PropertyChange::Translation(transform(1), (-4.7, 16.2)),
@@ -257,7 +243,6 @@ fn shared_properties_patch_only_consumers_and_reuse_rasters() {
             ])
             .unwrap();
         assert!(damage != Damage::None);
-        assert_eq!(frame.changes.instances, vec![0, 1]);
         assert_eq!(frame.property_stats().translations, 2);
         assert_eq!(frame.property_stats().clips, 2);
         assert_eq!(frame.property_stats().instances, 2);
@@ -301,38 +286,26 @@ fn shared_properties_patch_only_consumers_and_reuse_rasters() {
         direct
             .replace(SIZE, scale, direct_items, Vec::new())
             .unwrap();
-        assert_eq!(
-            paint(&frame, &mut cached, RasterMode::Explicit),
-            paint(
-                &direct,
-                &mut Renderer::new(crate::ResidencyPolicy::desktop(0)),
-                RasterMode::Replay
-            )
-        );
-        assert_eq!(cached.stats.prepared_rasters, 0);
-        assert_eq!(cached.stats.inspected_instances, 2);
-        assert_eq!(cached.stats.changed_programs, 0);
+        assert_eq!(placement(&frame), placement(&direct));
     }
 }
 
 #[test]
 fn clip_changes_hide_and_restore_consumers_without_changing_programs() {
     let mut frame = frame(1.25);
-    let mut renderer = Renderer::new(crate::ResidencyPolicy::desktop(1024 * 1024));
-    let before = paint(&frame, &mut renderer, RasterMode::Explicit);
+    let before = placement(&frame);
     frame
         .patch_properties([PropertyChange::ClipBounds(clip_id(2), Bounds::default())])
         .unwrap();
     assert!(frame.instances()[0].visible_bounds().is_empty());
-    assert_ne!(before, paint(&frame, &mut renderer, RasterMode::Explicit));
+    assert_ne!(before, placement(&frame));
     frame
         .patch_properties([PropertyChange::ClipBounds(
             clip_id(2),
             definitions().clips[0].bounds,
         )])
         .unwrap();
-    assert_eq!(before, paint(&frame, &mut renderer, RasterMode::Explicit));
-    assert_eq!(renderer.stats.prepared_rasters, 0);
+    assert_eq!(before, placement(&frame));
 }
 
 #[test]
@@ -344,7 +317,6 @@ fn subpixel_updates_change_dependencies_not_pixel_damage() {
         .patch_properties([PropertyChange::Translation(transform(3), (80.1, 65.1))])
         .unwrap();
     assert_eq!(damage, Damage::None);
-    assert!(frame.changes.instances.is_empty());
     assert_eq!(frame.generation, generation + 1);
     let updated = frame.translation_revision(transform(3)).unwrap();
     assert_eq!(updated.identity, old.identity);

@@ -2,7 +2,6 @@ use super::*;
 
 #[cfg(feature = "geometry-census")]
 mod geometry_census;
-mod viewport_placement;
 
 #[test]
 fn listing_layout_preserves_fractional_coordinates_across_scales() {
@@ -136,8 +135,7 @@ fn category_retargeting_and_collapse_repair_the_previous_label() {
                 Painter::with_threads(&mut pixels, width, height, 4.try_into().unwrap()).unwrap();
             painter.repair(&damage.regions((width, height)));
             painter.clear();
-            pages.ui.prepare_rasters(&painter.visible_regions());
-            pages.ui.draw_prepared(&mut painter);
+            pages.ui.paint(&mut painter, &pages.media);
             painter.finish().unwrap();
 
             let full = render(&pages);
@@ -268,7 +266,7 @@ fn retained_listing_records_are_shared_until_the_source_changes() {
 #[test]
 fn relic_scroll_publishes_moved_cards_without_rebinding_their_content() {
     let mut pages = pages(1.25, 1);
-    // Count publications in the flat renderer, independently of child placement.
+    // Isolate recording identity from virtualization by keeping cells mounted.
     pages.relics_view.eager_grid = true;
     pages.set_page(Page::Relics);
     let base = pages.relics.items[0].clone();
@@ -306,15 +304,13 @@ fn relic_scroll_publishes_moved_cards_without_rebinding_their_content() {
         let next = content(&pages);
         let added = next.keys().filter(|k| !prior.contains_key(*k)).count();
         saw_entry |= added != 0;
-        let writes = next
+        let shared = next
             .iter()
-            .filter(|(k, p)| prior.get(*k) != Some(*p))
+            .filter(|(k, p)| prior.get(*k) == Some(*p))
             .count();
-        let removed = prior.keys().filter(|k| !next.contains_key(*k)).count();
         assert!(
-            pages.ui.paint_stats().content_visits <= writes + removed,
-            "offset {offset}: {} visits for {writes} writes and {removed} removals",
-            pages.ui.paint_stats().content_visits
+            shared > 0,
+            "moving retained content regenerated every recording at {offset}"
         );
         prior = next;
     }
@@ -408,39 +404,7 @@ fn scrolling_listing_artwork_matches_a_fresh_tree() {
 }
 
 fn check_replay(pages: &Pages, label: &str) {
-    let cached = render(pages);
-    pages.ui.with_full_replay(|| {
-        let replay = render(pages);
-        let changed = cached
-            .chunks_exact(4)
-            .zip(replay.chunks_exact(4))
-            .enumerate()
-            .filter_map(|(i, (a, b))| {
-                (a != b).then(|| {
-                    (
-                        (i as u32 % pages.ui.size.0, i as u32 / pages.ui.size.0),
-                        a,
-                        b,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let maximum = cached
-            .iter()
-            .zip(&replay)
-            .map(|(a, b)| a.abs_diff(*b))
-            .max()
-            .unwrap_or(0);
-        // A precomposed translucent glow rounds twice in an 8-bit raster.
-        assert!(
-            maximum <= 2,
-            "{label} scale={} changed={} max={} first={:?}",
-            pages.ui.scale,
-            changed.len(),
-            maximum,
-            &changed[..changed.len().min(4)]
-        );
-    });
+    crate::presentation::tests::assert_control_repair(&pages.ui, &pages.media, label);
 }
 
 #[test]

@@ -1,7 +1,6 @@
 use super::*;
 use retinue_render::{
-    Bounds, CachePolicy, Color, Command, ImageFit, Key as ElementKey, LayerPolicy, RasterMode,
-    Renderer, damage::Damage,
+    Bounds, CachePolicy, Color, Command, ImageFit, Key as ElementKey, damage::Damage,
 };
 use retinue_ui::{drawing::PixelCanvas as Canvas, scene::Scene};
 
@@ -15,7 +14,6 @@ struct StagedMount {
 }
 
 pub(super) struct Composition {
-    pub(super) renderer: Rc<RefCell<Renderer>>,
     pub(super) host: super::view_host::Host,
     pub(super) mounts: HashMap<ElementKey, super::mounted_view::Mount>,
     staged: Vec<StagedMount>,
@@ -23,24 +21,11 @@ pub(super) struct Composition {
     inline_mounts: bool,
     images: HashMap<ElementKey, Request>,
     slots: HashMap<ElementKey, std::ops::Range<usize>>,
-    #[cfg(all(test, feature = "profiling"))]
-    paint_profile: (Duration, Duration, Duration),
 }
 
 impl Default for Composition {
     fn default() -> Self {
-        let renderer = Renderer::with_layers(
-            retinue_render::ResidencyPolicy::desktop(16 * 1024 * 1024),
-            LayerPolicy::desktop(),
-        );
-        #[cfg(test)]
-        let renderer = if std::env::var_os("RETINUE_BENCH_NO_LAYERS").is_some() {
-            Renderer::new(retinue_render::ResidencyPolicy::desktop(16 * 1024 * 1024))
-        } else {
-            renderer
-        };
         Self {
-            renderer: Rc::new(RefCell::new(renderer)),
             host: super::view_host::Host::empty(),
             mounts: Default::default(),
             staged: Vec::new(),
@@ -48,8 +33,6 @@ impl Default for Composition {
             inline_mounts: false,
             images: HashMap::new(),
             slots: HashMap::new(),
-            #[cfg(all(test, feature = "profiling"))]
-            paint_profile: Default::default(),
         }
     }
 }
@@ -133,7 +116,6 @@ impl Composition {
         self.host.execution = execution;
         self.images.clear();
         self.slots.clear();
-        self.renderer.borrow_mut().clear_cache();
     }
 
     fn install_compiled(
@@ -148,7 +130,6 @@ impl Composition {
         self.host.execution = execution;
         self.images.clear();
         self.slots.clear();
-        self.renderer.borrow_mut().clear_cache();
     }
 
     fn update_view(
@@ -173,39 +154,6 @@ impl Composition {
         damage
     }
 
-    pub fn set_render_host(&mut self, host: retinue_render::RenderHost) {
-        for child in self.mounts.values() {
-            child.borrow().renderer.borrow_mut().set_host(host.clone());
-        }
-        self.renderer.borrow_mut().set_host(host);
-    }
-
-    pub fn clear_cache(&mut self) {
-        for child in self.mounts.values() {
-            child.borrow().renderer.borrow_mut().clear_cache();
-        }
-        self.renderer.borrow_mut().clear_cache();
-    }
-
-    pub fn cache_stats(&self) -> retinue_render::ResidencyStats {
-        let mut stats = self.renderer.borrow().residency_stats();
-        for child in self.mounts.values() {
-            let s = child.borrow().renderer.borrow().residency_stats();
-            stats.entries += s.entries;
-            stats.selected_bytes += s.selected_bytes;
-            stats.warm_bytes += s.warm_bytes;
-            stats.warm_limit_bytes += s.warm_limit_bytes;
-            stats.retired_bytes += s.retired_bytes;
-            stats.live_bytes += s.live_bytes;
-            stats.pending_bytes += s.pending_bytes;
-            stats.peak_limit_bytes += s.peak_limit_bytes;
-            stats.hits += s.hits;
-            stats.misses += s.misses;
-            stats.evictions += s.evictions;
-        }
-        stats
-    }
-
     pub fn update(&mut self, ui: &ControlHost) {
         self.host.prepare(ui.size, ui.scale);
     }
@@ -223,8 +171,6 @@ impl Composition {
         if self.host.is_layout_pending() {
             return;
         }
-        #[cfg(all(test, feature = "profiling"))]
-        let started = Instant::now();
         let mut canvas = Canvas::new(ui.scale);
         ui.paint_overlays(&mut canvas);
         self.host
@@ -316,48 +262,9 @@ impl Composition {
         for mount in self.mounts.values() {
             mount.borrow_mut().update();
         }
-        #[cfg(all(test, feature = "profiling"))]
-        {
-            self.paint_profile = (started.elapsed(), Duration::ZERO, Duration::ZERO);
-        }
-    }
-
-    pub fn prepare_rasters(&mut self, repair: &retinue_render::damage::Region) {
-        for mount in self.mounts.values() {
-            mount.borrow().prepare_rasters(repair);
-        }
-        #[cfg(all(test, feature = "profiling"))]
-        let started = Instant::now();
-        self.renderer
-            .borrow_mut()
-            .prepare_for(self.scene().frame(), RasterMode::Explicit, repair);
-        #[cfg(all(test, feature = "profiling"))]
-        {
-            self.paint_profile.1 = started.elapsed();
-        }
-    }
-
-    pub fn draw_prepared(&mut self, ui: &ControlHost, p: &mut Painter<'_>) {
-        #[cfg(all(test, feature = "profiling"))]
-        let drawing = Instant::now();
-        self.renderer.borrow_mut().draw_with(
-            self.scene().frame(),
-            p,
-            Rect {
-                width: ui.size.0,
-                height: ui.size.1,
-                ..Rect::default()
-            },
-            |key, p| self.mounts[&key].borrow().draw(p),
-        );
-        #[cfg(all(test, feature = "profiling"))]
-        {
-            self.paint_profile.2 = drawing.elapsed();
-        }
     }
 
     pub fn report(&self) -> serde_json::Value {
-        let renderer = self.renderer.borrow();
         let stats = self.host.stats();
         let children: Vec<_> = self.mounts.values().map(|m| m.borrow()).collect();
         serde_json::json!({"declarative":true, "view":{
@@ -365,10 +272,7 @@ impl Composition {
             "unmounted":stats.unmounted,"projected":stats.projected,
         },
             "nodes":self.scene().stats.nodes,"chunks":self.scene().stats.visible_chunks,"layout_computations":self.scene().stats.layout_computations,"recordings":self.scene().stats.recordings,
-            "rasters":renderer.stats.prepared_rasters,"blits":renderer.stats.blits,"repaired_pixels":renderer.stats.repaired_pixels,"raster_bytes":renderer.residency_stats().live_bytes,
-            "simplified_commands":renderer.stats.simplified_commands,"promoted_layers":renderer.stats.promoted_layers,"demoted_layers":renderer.stats.demoted_layers,
-            "layer_bytes":renderer.stats.layer_bytes,"layer_prepare_ns":renderer.stats.layer_prepare_ns,
-            "child_views":children.len(),"resident_raster_bytes":self.cache_stats().live_bytes,
+            "child_views":children.len(),
             "geometry":self.host.named_geometry().chain(children.iter().flat_map(|m| m.named_geometry())).map(|node|serde_json::json!({
                 "scope":node.key.namespace,"id":node.key.value,"parent":node.parent.map(|key|(key.namespace,key.value)),
                 "layout":[node.layout.x,node.layout.y,node.layout.width,node.layout.height],
@@ -422,6 +326,19 @@ fn bind_icon(host: &super::view_host::Host, key: ElementKey, request: &Request, 
 }
 
 impl ControlHost {
+    pub(crate) fn program(
+        &self,
+        db: &mut retinue_ui::lowering::programs::Programs,
+    ) -> retinue_ui::lowering::programs::Output {
+        let c = self.composition.borrow();
+        db.frame(c.scene().frame(), |db, key| {
+            c.mounts
+                .get(&key)
+                .ok_or_else(|| format!("unbound control slot {key:?}"))?
+                .borrow()
+                .program(db)
+        })
+    }
     /// Mount whose size can be proposed without the solved parent geometry.
     pub(crate) fn mount_fixed_view(
         &mut self,
@@ -430,11 +347,7 @@ impl ControlHost {
         proposal: impl FnMut((u32, u32)) -> (u32, u32) + 'static,
     ) -> std::rc::Weak<std::cell::RefCell<super::mounted_view::MountedView>> {
         let c = self.composition.get_mut();
-        let child = super::mounted_view::MountedView::new(
-            view,
-            c.host.images.clone(),
-            c.renderer.borrow().host().clone(),
-        );
+        let child = super::mounted_view::MountedView::new(view, c.host.images.clone());
         assert!(
             !c.mounts.contains_key(&key) && !c.staged.iter().any(|m| m.key == key),
             "duplicate mounted slot"
@@ -631,11 +544,6 @@ impl ControlHost {
         )
     }
 
-    #[cfg(all(test, feature = "profiling"))]
-    pub fn paint_profile(&self) -> (Duration, Duration, Duration) {
-        self.composition.borrow().paint_profile
-    }
-
     pub fn view_bounds(&self, key: ElementKey) -> Option<Rect> {
         if let Some(placement) = &self.binding_inputs {
             return placement.hit_bounds(key);
@@ -665,11 +573,6 @@ impl ControlHost {
     #[cfg(test)]
     pub fn view_geometry(&self, key: ElementKey) -> Option<retinue_ui::scene::Geometry> {
         self.composition.borrow().bounds(key)
-    }
-
-    #[cfg(test)]
-    pub fn input_geometry_revision(&self) -> u64 {
-        self.composition.borrow().scene().input_revision()
     }
 
     pub fn view_hit(
@@ -721,70 +624,6 @@ impl ControlHost {
 
 #[cfg(test)]
 impl ControlHost {
-    pub(crate) fn viewport_dirty(&self) -> bool {
-        self.composition.borrow().host.needs_update()
-    }
-
-    pub(crate) fn override_packet_reuse(&self, enabled: bool) {
-        self.composition
-            .borrow()
-            .renderer
-            .borrow_mut()
-            .set_leaf_packet_reuse(enabled);
-    }
-
-    pub(crate) fn leaf_packet_counts(&self) -> Option<[usize; 3]> {
-        self.composition
-            .borrow()
-            .renderer
-            .borrow()
-            .leaf_packet_counts()
-    }
-
-    pub(crate) fn child_packet_counts(&self, key: ElementKey) -> Option<[usize; 3]> {
-        self.composition
-            .borrow()
-            .mounts
-            .get(&key)?
-            .borrow()
-            .renderer
-            .borrow()
-            .leaf_packet_counts()
-    }
-
-    #[cfg(feature = "geometry-census")]
-    pub(crate) fn viewport_selection_counts(
-        &self,
-        prior: &retinue_render::damage::Region,
-        current: &retinue_render::damage::Region,
-    ) -> [usize; 3] {
-        let c = self.composition.borrow();
-        let mut counts = [0; 3];
-        for instance in c.scene().frame().instances() {
-            let bounds = instance.visible_bounds();
-            match (prior.intersects(bounds), current.intersects(bounds)) {
-                (true, true) => counts[0] += 1,
-                (false, true) => counts[1] += 1,
-                (true, false) => counts[2] += 1,
-                (false, false) => {}
-            }
-        }
-        counts
-    }
-
-    pub(crate) fn freeze_viewport(&self, clip: Rect, media: &Media) -> retinue_render::DrawPacket {
-        self.prepare_paint(media);
-        let repair = clip.into();
-        self.prepare_rasters(&repair);
-        let c = self.composition.borrow();
-        c.renderer
-            .borrow_mut()
-            .freeze(c.scene().frame(), &repair, |_, _| {
-                Err("unexpected external viewport content".into())
-            })
-            .unwrap()
-    }
-
     pub(crate) fn paint_snapshot(
         &self,
         target: &mut retinue_render::PaintFrame,
@@ -814,29 +653,6 @@ impl ControlHost {
             "replay needs a recorded replacement for live paint"
         );
         (target.snapshot(), damage)
-    }
-
-    pub(crate) fn set_layer_caching(&mut self, enabled: bool) {
-        self.composition.get_mut().renderer = Rc::new(RefCell::new(if enabled {
-            Renderer::with_layers(
-                retinue_render::ResidencyPolicy::desktop(16 * 1024 * 1024),
-                LayerPolicy::desktop(),
-            )
-        } else {
-            Renderer::new(retinue_render::ResidencyPolicy::desktop(16 * 1024 * 1024))
-        }));
-    }
-
-    pub(crate) fn paint_stats(&self) -> retinue_render::PaintStats {
-        self.composition.borrow().renderer.borrow().stats
-    }
-
-    pub(crate) fn with_full_replay(&self, paint: impl FnOnce()) {
-        let mut direct = Renderer::new(retinue_render::ResidencyPolicy::desktop(0));
-        direct.set_optimizations(false);
-        let old = self.composition.borrow().renderer.replace(direct);
-        paint();
-        self.composition.borrow().renderer.replace(old);
     }
 }
 
@@ -1299,59 +1115,6 @@ mod tests {
     }
 
     #[test]
-    fn scroll_rasters_survive_motion_and_overlays_and_repair_changed_children() {
-        for scale in [1.0, 1.25, 2.0] {
-            let mut cached = ControlHost::new().unwrap();
-            let mut replay = ControlHost::new().unwrap();
-            let state = retinue_ui::state::State::new(Cards { scale, offset: 0 });
-            cached.install_compiled(CardsView(state.clone()));
-            replay.install_compiled(CardsView(state.clone()));
-            replay
-                .composition
-                .get_mut()
-                .renderer
-                .borrow_mut()
-                .set_optimizations(false);
-            let media = Media::default();
-            for (offset, popup, changed, expected) in [
-                (0, false, false, None),
-                (12, false, false, Some(0)),
-                (12, true, false, Some(0)),
-                (19, true, true, Some(1)),
-                (23, false, true, Some(0)),
-            ] {
-                layout(&mut cached, &state, scale, offset, popup, changed);
-                layout(&mut replay, &state, scale, offset, popup, changed);
-                let expected = expected.unwrap_or(2);
-                let actual = render(&cached, &media);
-                let oracle = render(&replay, &media);
-                let difference = actual
-                    .iter()
-                    .zip(&oracle)
-                    .map(|(a, b)| a.abs_diff(*b))
-                    .max()
-                    .unwrap();
-                assert!(
-                    difference <= 2,
-                    "scale={scale} offset={offset} delta={difference}"
-                );
-                let report = cached.composition.borrow().report();
-                assert_eq!(report["rasters"], expected, "{report}");
-                assert_eq!(report["blits"], 2);
-                assert_eq!(replay.composition.borrow().report()["blits"], 0);
-                if changed && expected == 1 {
-                    assert!(
-                        report["repaired_pixels"].as_u64().unwrap()
-                            < (30.0 * 30.0 * scale * scale) as u64,
-                        "scale={scale}, repaired={}",
-                        report["repaired_pixels"]
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn late_scroll_artwork_repairs_cached_content_without_layout() {
         use retinue_render::{image, resources::ResourceCache};
         let mut ui = ControlHost::new().unwrap();
@@ -1379,10 +1142,6 @@ mod tests {
         assert_eq!(ui.composition.borrow().report()["layout_computations"], 0);
         media.clear();
         assert_eq!(render(&ui, &media), empty);
-        ui.clear_rasters();
-        assert_eq!(ui.raster_memory().0, 0);
-        render(&ui, &media);
-        assert_eq!(ui.composition.borrow().report()["rasters"], 2);
     }
 }
 

@@ -1,0 +1,14 @@
+[package]
+name = "retinue-frame"
+version = "0.3.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Dependency-driven CPU frame runtime for Retinue windows and overlays"
+
+[dependencies]
+lru = { version = "0.19", default-features = false }
+retinue-frame-program = { path = "../retinue-frame-program" }
+retinue-render = { path = "../retinue-render" }
+
+[features]
+test-control = []

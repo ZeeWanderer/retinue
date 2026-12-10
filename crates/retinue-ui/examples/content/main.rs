@@ -1,11 +1,13 @@
 mod card;
 mod drawn_card;
 mod model;
+#[path = "../support/offscreen.rs"]
+mod offscreen;
 
 use retinue_render::{
-    Color, ImageSource, RasterMode, Renderer, ResidencyPolicy,
+    Color, ImageSource,
     damage::Damage,
-    painter::{Painter, RasterImage, straight_rgba},
+    painter::{RasterImage, straight_rgba},
 };
 use retinue_ui::{
     image::{ImageRendition, ImageResource},
@@ -27,20 +29,38 @@ fn artwork(color: Color) -> ImageSource {
     .into()
 }
 
-fn render(
-    tree: &InstanceGraph,
-    renderer: &mut Renderer,
-    pixels: &mut [u8],
-    damage: Damage,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let size = tree.frame().size();
-    renderer.prepare(tree.frame(), RasterMode::Replay);
-    let mut painter = Painter::with_threads(pixels, size.0, size.1, 2.try_into().unwrap())?;
-    if let Some(bounds) = damage.bounds(size) {
-        renderer.paint(tree.frame(), &mut painter, bounds, Color::rgb(0x171a1d));
+fn check_card_equivalence(a: &[u8], b: &[u8], (w, h): (u32, u32), scale: f32) {
+    // A Text leaf has a placed origin; a Canvas paragraph can start between
+    // device pixels. Compare visible glyph shapes, not their subpixel phases.
+    let caption = |x: u32, y: u32| {
+        (32.0..192.0).contains(&(x as f32 / scale)) && (112.0..136.0).contains(&(y as f32 / scale))
+    };
+    let pixel = |x, y| ((y * w + x) * 4) as usize;
+    let glyph = |buf: &[u8], x, y| caption(x, y) && buf[pixel(x, y) + 2] > 134;
+    let mut ink = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let i = pixel(x, y);
+            if !caption(x, y) {
+                assert_eq!(
+                    &a[i..i + 4],
+                    &b[i..i + 4],
+                    "card artwork at {x},{y}/{scale}"
+                );
+                continue;
+            }
+            for (src, dst) in [(a, b), (b, a)] {
+                if glyph(src, x, y) {
+                    ink += 1;
+                    assert!(
+                        (y - 1..=y + 1).any(|dy| (x - 1..=x + 1).any(|dx| glyph(dst, dx, dy))),
+                        "caption shape at {x},{y}/{scale}"
+                    );
+                }
+            }
+        }
     }
-    painter.finish()?;
-    Ok(())
+    assert!(ink > 0, "missing caption");
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -72,8 +92,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             vec![0; size.0 as usize * size.1 as usize * 4],
         ];
         let mut renderers = [
-            Renderer::new(ResidencyPolicy::desktop(0)),
-            Renderer::new(ResidencyPolicy::desktop(0)),
+            offscreen::Offscreen::new(2.try_into().unwrap()),
+            offscreen::Offscreen::new(2.try_into().unwrap()),
         ];
         for (index, name) in ["missing", "preview", "refined", "renamed", "failed"]
             .into_iter()
@@ -110,18 +130,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let std::task::Poll::Ready(damage) = update.completion? else {
                     unreachable!("inline layout")
                 };
-                render(
-                    tree,
-                    &mut renderers[which],
-                    &mut buffers[which],
+                let renderer = &mut renderers[which];
+                let scene = renderer.resolve(tree.frame())?;
+                buffers[which] = renderer.draw(
+                    &scene,
+                    std::mem::take(&mut buffers[which]),
+                    size,
                     if index == 0 { Damage::Full } else { damage },
+                    Color::rgb(0x171a1d),
                 )?;
-                let mut fresh = vec![0; buffers[which].len()];
-                render(
-                    tree,
-                    &mut Renderer::new(ResidencyPolicy::desktop(0)),
-                    &mut fresh,
+                let mut fresh_renderer = offscreen::Offscreen::new(2.try_into().unwrap());
+                let fresh_scene = fresh_renderer.resolve(tree.frame())?;
+                let fresh = fresh_renderer.draw(
+                    &fresh_scene,
+                    vec![0; buffers[which].len()],
+                    size,
                     Damage::Full,
+                    Color::rgb(0x171a1d),
                 )?;
                 assert!(
                     buffers[which] == fresh,
@@ -135,10 +160,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (100.0 * scale) as u32
                 )))?;
             }
-            assert!(
-                buffers[0] == buffers[1],
-                "composed and drawn differ: {name}/{scale}"
-            );
+            check_card_equivalence(&buffers[0], &buffers[1], size, scale);
         }
     }
     fs::write(

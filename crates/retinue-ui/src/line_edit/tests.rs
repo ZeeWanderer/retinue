@@ -1,4 +1,5 @@
 use super::*;
+use crate::lowering::recorded::RecordedSurface;
 
 fn font() -> CachedFont {
     CachedFont::from_bytes(include_bytes!(
@@ -90,9 +91,7 @@ fn paint(e: &mut LineEdit, rect: Rect, size: f32) -> Vec<u8> {
 #[test]
 fn canvas_editor_matches_label_baseline_and_scale() {
     use crate::drawing::PixelCanvas;
-    use retinue_render::{
-        PaintFrame, PaintInstance, PaintProgram, RasterMode, Renderer, ResidencyPolicy,
-    };
+    use retinue_render::{PaintFrame, PaintInstance, PaintProgram};
     use std::sync::Arc;
     for bytes in [
         include_bytes!("../../../../assets/fonts/roboto/Roboto-Regular.ttf").as_slice(),
@@ -138,14 +137,11 @@ fn canvas_editor_matches_label_baseline_and_scale() {
                         vec![],
                     )
                     .unwrap();
-                let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-                renderer.prepare(&frame, RasterMode::Replay);
-                let packet = renderer
-                    .freeze(&frame, &bounds.into(), |_, _| unreachable!())
-                    .unwrap();
+                let mut renderer = RecordedSurface::default();
+                let packet = renderer.bind(&frame, &bounds.into()).unwrap().unwrap();
                 let mut pixels = vec![0; (width * height * 4) as usize];
                 let mut painter = Painter::new(&mut pixels, width, height).unwrap();
-                packet.draw(&mut painter);
+                packet.composite(&mut painter);
                 painter.finish().unwrap();
                 pixels
             };
@@ -199,9 +195,7 @@ fn canvas_editor_matches_label_baseline_and_scale() {
 
 #[test]
 fn recorded_editor_ink_survives_edits_and_renders_on_another_worker() {
-    use retinue_render::{
-        PaintFrame, PaintInstance, PaintProgram, RasterMode, Renderer, ResidencyPolicy,
-    };
+    use retinue_render::{PaintFrame, PaintInstance, PaintProgram};
     use std::sync::Arc;
     for masked in [false, true] {
         for scale in [0.9, 1.0, 1.2, 1.3, 2.0] {
@@ -238,18 +232,15 @@ fn recorded_editor_ink_survives_edits_and_renders_on_another_worker() {
                     vec![],
                 )
                 .unwrap();
-            let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-            renderer.prepare(&frame, RasterMode::Replay);
-            let packet = renderer
-                .freeze(&frame, &bounds.into(), |_, _| unreachable!())
-                .unwrap();
+            let mut renderer = RecordedSurface::default();
+            let packet = renderer.bind(&frame, &bounds.into()).unwrap().unwrap();
             edit.set_text("new state must not change submitted ink", false);
             drop(edit);
             drop(renderer);
             let pixels = std::thread::spawn(move || {
                 let mut pixels = vec![0; width as usize * height as usize * 4];
                 let mut painter = Painter::new(&mut pixels, width, height).unwrap();
-                packet.draw(&mut painter);
+                packet.composite(&mut painter);
                 painter.finish().unwrap();
                 pixels
             })

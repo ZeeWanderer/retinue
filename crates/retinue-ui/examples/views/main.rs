@@ -2,18 +2,19 @@
 #[path = "../../../../tools/benchmarks/support.rs"]
 mod bench;
 mod model;
+#[path = "../support/offscreen.rs"]
+mod offscreen;
 
 use clap::Parser;
 use model::{BACKGROUND, Demo};
 use retinue_render::{
-    RasterMode,
     damage::Damage,
-    painter::{Painter, render_thread_budget, straight_rgba},
+    painter::{render_thread_budget, straight_rgba},
 };
 use retinue_ui::{
     desktop,
     desktop::{
-        Application,
+        Application, SceneRequest,
         accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeInfo, TreeUpdate},
         winit::{
             dpi::LogicalSize,
@@ -65,6 +66,8 @@ fn capture(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(&args.output)?;
     for scale in [1.0, 1.25, 2.0] {
         let mut demo = Demo::new(scale);
+        let mut renderer =
+            offscreen::Offscreen::new((render_thread_budget(4).get() as usize).try_into()?);
         let now = Instant::now();
         demo.update(now, RecordingMode::Retained);
         demo.selected.set(11);
@@ -86,22 +89,14 @@ fn capture(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|key| demo.view.enclosing_name(key));
                 assert_eq!(hit, Some(tab.into()), "tab hit at {scale}/{name}");
             }
-            demo.renderer
-                .prepare(demo.view.scene().frame(), RasterMode::Explicit);
-            let mut pixels = vec![0; demo.size.0 as usize * demo.size.1 as usize * 4];
-            let mut painter = Painter::with_threads(
-                &mut pixels,
-                demo.size.0,
-                demo.size.1,
-                render_thread_budget(4),
-            )?;
-            demo.renderer.paint(
-                demo.view.scene().frame(),
-                &mut painter,
-                Damage::Full.bounds(demo.size).unwrap(),
+            let scene = renderer.resolve(demo.view.scene().frame())?;
+            let pixels = renderer.draw(
+                &scene,
+                vec![0; demo.size.0 as usize * demo.size.1 as usize * 4],
+                demo.size,
+                Damage::Full,
                 BACKGROUND,
-            );
-            painter.finish()?;
+            )?;
             let stem = format!("views-{}-{name}", (scale * 100.0) as u32);
             let image = straight_rgba(&pixels, demo.size.0, demo.size.1)?;
             image.save(args.output.join(format!("{stem}.png")))?;
@@ -138,37 +133,56 @@ fn benchmark() {
     let mut cases = Vec::new();
     for scale in [1.0, 1.25, 2.0] {
         for workload in ["scroll", "counter"] {
-            for mode in ["rebuild", "commands-full", "commands", "raster"] {
+            for mode in ["rebuild-full", "retained-full", "retained-damage"] {
                 let name = format!("{workload}-{mode}-{}", (scale * 100.0) as u32);
                 let size = ((960.0 * scale) as u32, (680.0 * scale) as u32);
                 let now = Instant::now();
                 cases.push(bench::measure(
-                    &name,size,scale,
-                    || (Demo::new(scale),vec![0;size.0 as usize*size.1 as usize*4],Vec::new()),
-                    |(demo,pixels,stages),index| {
-                        if workload == "scroll" { demo.scroll = (index%100) as f32*3.0; }
+                    &name,
+                    size,
+                    scale,
+                    || {
+                        (
+                            Demo::new(scale),
+                            offscreen::Offscreen::new(
+                                (bench::render_threads().get() as usize).try_into().unwrap(),
+                            ),
+                            vec![0; size.0 as usize * size.1 as usize * 4],
+                            Vec::new(),
+                        )
+                    },
+                    |(demo, renderer, pixels, stages), index| {
+                        if workload == "scroll" {
+                            demo.scroll = (index % 100) as f32 * 3.0;
+                        }
                         demo.counter = 2 + index as u32 % 4;
                         demo.replacement = index % 40 >= 20;
 
                         let start = Instant::now();
-                        let damage = demo.update(now, if mode == "rebuild" {RecordingMode::Always} else {RecordingMode::Retained});
+                        let damage = demo.update(
+                            now,
+                            if mode == "rebuild-full" {
+                                RecordingMode::Always
+                            } else {
+                                RecordingMode::Retained
+                            },
+                        );
                         let update = start.elapsed().as_nanos() as u64;
                         let start = Instant::now();
-                        demo.renderer.prepare(demo.view.scene().frame(),if mode == "raster" {RasterMode::Explicit} else {RasterMode::Replay});
+                        let scene = renderer.resolve(demo.view.scene().frame()).unwrap();
                         let prepare = start.elapsed().as_nanos() as u64;
                         let start = Instant::now();
-                        let damage = if mode == "commands-full" { Damage::Full } else { damage };
-                        if let Some(repair) = damage.bounds(size) {
-                            let mut painter = Painter::with_threads(pixels,size.0,size.1,bench::render_threads()).unwrap();
-                            demo.renderer.paint(demo.view.scene().frame(),&mut painter,repair,BACKGROUND);
-                            painter.finish().unwrap();
-                        }
-                        stages.push([update,prepare,start.elapsed().as_nanos() as u64]);
+                        let damage = if mode == "retained-damage" {
+                            damage
+                        } else {
+                            Damage::Full
+                        };
+                        *pixels = renderer
+                            .draw(&scene, std::mem::take(pixels), size, damage, BACKGROUND)
+                            .unwrap();
+                        stages.push([update, prepare, start.elapsed().as_nanos() as u64]);
                     },
-                    |(demo,_,stages)| {
-                        let cache = demo.renderer.residency_stats();
-                        json!({"geometry":geometry(&demo),"stages_ns":stages,"cache":{"bytes":cache.warm_bytes,"live_bytes":cache.live_bytes,"hits":cache.hits,"misses":cache.misses,"evictions":cache.evictions},"last_paint":{"commands":demo.renderer.stats.replayed_commands,"blits":demo.renderer.stats.blits,"prepared":demo.renderer.stats.prepared_rasters}})
-                    },
+                    |(demo, _, _, stages)| json!({"geometry":geometry(&demo),"stages_ns":stages}),
                 ));
             }
         }
@@ -176,12 +190,14 @@ fn benchmark() {
     bench::report_with_scope(
         "views",
         cases,
-        "Shared view demo only. Headless update, preparation and queued painting including completion. No presentation, game impact or whole-GUI before/after claim. Rebuild is the same scene recreated each frame; commands/raster retain it. Stage timings include warmup; frame distribution excludes it.",
+        "Shared view demo only. Headless update, preparation and queued painting including completion. No presentation, game impact or whole-GUI before/after claim. Rebuild recreates each frame. Retained-full changes only declaration retention; retained-damage also repairs only changed pixels. Stages are update, lowering and physical issue through completion. Stage timings include warmup; frame distribution excludes it.",
     );
 }
 
 struct App {
+    products: retinue_frame::sections::SurfaceProducts,
     demo: Demo,
+    host: retinue_render::RenderHost,
     cursor: (f64, f64),
     focus: u64,
     started: Instant,
@@ -190,11 +206,7 @@ struct App {
 
 impl App {
     fn refresh(&mut self, now: Instant) -> Damage {
-        let damage = self.demo.update(now, RecordingMode::Retained);
-        self.demo
-            .renderer
-            .prepare(self.demo.view.scene().frame(), RasterMode::Explicit);
-        damage
+        self.demo.update(now, RecordingMode::Retained)
     }
 }
 
@@ -211,12 +223,12 @@ impl Application for App {
         self.demo.size = size;
         self.refresh(Instant::now());
     }
-    fn event(&mut self, event: &WindowEvent, _: &Window) -> Damage {
+    fn event(&mut self, event: &WindowEvent, _: &Window) -> SceneRequest {
         let now = Instant::now();
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x, position.y);
-                return Damage::None;
+                return SceneRequest::Idle;
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -253,28 +265,27 @@ impl Application for App {
                     Key::Character(key) if key == "r" => {
                         self.demo.replacement = !self.demo.replacement
                     }
-                    Key::Character(key) if key == "c" => {
-                        self.demo.renderer.clear_cache();
-                        return self.refresh(now).union(Damage::Full);
-                    }
-                    _ => return Damage::None,
+                    _ => return SceneRequest::Idle,
                 }
             }
-            _ => return Damage::None,
+            _ => return SceneRequest::Idle,
         }
-        self.refresh(now)
+        SceneRequest::when(self.refresh(now) != Damage::None)
     }
-    fn message(&mut self, _: ()) -> Damage {
-        Damage::None
+    fn message(&mut self, _: ()) -> SceneRequest {
+        SceneRequest::Idle
     }
-    fn paint(&mut self, painter: &mut Painter<'_>) -> Result<(), String> {
-        self.demo.renderer.paint(
-            self.demo.view.scene().frame(),
-            painter,
-            Damage::Full.bounds(self.demo.size).unwrap(),
-            BACKGROUND,
-        );
-        Ok(())
+    fn frame_program(
+        &self,
+        db: &mut retinue_ui::lowering::programs::Programs,
+    ) -> retinue_ui::lowering::programs::Output {
+        db.leaf(self.demo.view.scene().frame())
+    }
+    fn surface_products(&self) -> &retinue_frame::sections::SurfaceProducts {
+        &self.products
+    }
+    fn render_host(&self) -> retinue_render::RenderHost {
+        self.host.clone()
     }
     fn background(&self) -> [u8; 4] {
         BACKGROUND.bgra()
@@ -312,21 +323,21 @@ impl Application for App {
             tree_id: desktop::accesskit::TreeId::ROOT,
         }
     }
-    fn access(&mut self, request: ActionRequest, _: &Window) -> Damage {
+    fn access(&mut self, request: ActionRequest, _: &Window) -> SceneRequest {
         if request.action == Action::Click && (10..=13).contains(&request.target_node.0) {
             self.focus = request.target_node.0;
             self.demo.selected.set(self.focus);
-            self.refresh(Instant::now())
+            SceneRequest::when(self.refresh(Instant::now()) != Damage::None)
         } else {
-            Damage::None
+            SceneRequest::Idle
         }
     }
-    fn tick(&mut self, now: Instant) -> Damage {
+    fn tick(&mut self, now: Instant) -> SceneRequest {
         if !self.arrived && now >= self.started + Duration::from_secs(2) {
             self.arrived = true;
             self.demo.replacement = true;
         }
-        self.refresh(now)
+        SceneRequest::when(self.refresh(now) != Damage::None)
     }
     fn deadline(&self) -> Option<Instant> {
         let motion = self.demo.view.next_deadline();
@@ -355,7 +366,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         desktop::run(
             move |_| {
                 let mut app = App {
+                    products: Default::default(),
                     demo: Demo::new(args.scale),
+                    host: retinue_render::RenderHost::new(retinue_render::HostPolicy::desktop()),
                     cursor: (0.0, 0.0),
                     focus: 10,
                     started: Instant::now(),

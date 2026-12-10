@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -eu
+runtime=$(mktemp -d)
+trap 'rm -r -- "$runtime"' EXIT
+env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$runtime" \
+    WLR_BACKENDS=headless WLR_RENDERER=pixman timeout "${RETINUE_TEST_WINDOW_TIMEOUT:-30s}" cage -- \
+    env RETINUE_TEST_POINTER_DIR="$runtime" "$@"

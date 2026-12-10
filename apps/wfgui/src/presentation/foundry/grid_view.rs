@@ -6,6 +6,7 @@ use retinue_ui::authoring::*;
 pub struct GridView {
     pub model: Model,
 }
+#[cfg_attr(test,retinue_frame::lower_with(super::frame_candidate::grid => super::frame_candidate::grid::Root))]
 #[retinue_ui::authoring::view]
 impl View for GridView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {

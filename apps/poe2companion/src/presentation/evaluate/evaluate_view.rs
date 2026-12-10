@@ -4,12 +4,7 @@ use super::{
     slots::slot,
 };
 use retinue_render::Key;
-use retinue_ui::{
-    authoring::*,
-    layout::Insets,
-    state::{State, with_animation},
-    transition::Animation,
-};
+use retinue_ui::{authoring::*, layout::Insets, transition::Animation};
 use std::time::Duration;
 
 const SEARCH: &[(Node, f32)] = &[(Node::Search, 40.0)];
@@ -20,7 +15,8 @@ const RESULTS: &[(Node, f32)] = &[
     (Node::Listings, 268.0),
 ];
 
-fn trade_sections(sections: &'static [(Node, f32)], s: f32) -> impl Body {
+#[retinue_frame::lower_body(super::lowering => direct_sections)]
+pub(super) fn trade_sections(sections: &'static [(Node, f32)], s: f32) -> impl Body {
     ui! { VStack(0.0) {
         ForEach(sections.iter().copied(), |(node,_)|Key::from(*node)) { |(node,height)|
             slot(node,CONTENT*s,height*s).padding(Insets {top: if node==Node::Listings {0.0} else {8.0*s},..Insets::default()})
@@ -43,16 +39,13 @@ pub(super) struct EvaluateView {
 }
 
 impl EvaluateView {
-    pub(super) fn publish(self, state: &State<Self>) {
-        if state.read().expanded != self.expanded {
-            let animation = Animation::spring(Duration::from_millis(550));
-            with_animation(animation, || state.set(self));
-        } else {
-            state.set(self);
-        }
+    pub(super) fn animation(&self, previously_expanded: bool) -> Option<Animation> {
+        (previously_expanded != self.expanded)
+            .then(|| Animation::spring(Duration::from_millis(550)))
     }
 }
 
+#[retinue_frame::lower_body(super::lowering => direct_body)]
 #[view]
 impl View for EvaluateView {
     fn body(&self, _cx: &mut ViewContext<'_>) -> impl Body {

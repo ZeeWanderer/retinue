@@ -1,3 +1,4 @@
+use crate::lowering::recorded::RecordedSurface;
 use retinue_ui::{
     motion::{Completion, PlaybackStatus},
     runtime::ViewTree,
@@ -200,7 +201,7 @@ fn view_owned_playback_cancels_even_when_controls_escape_the_view() {
 
 #[test]
 fn keyframe_repairs_equal_an_independently_sampled_scene_at_each_scale() {
-    use retinue_render::{RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter};
+    use retinue_render::{damage::Damage, painter::Painter};
     let t = FrameTime::now();
     for scale in [1.0, 1.25, 2.0] {
         let program = Keyframes::new(10.0_f32)
@@ -217,17 +218,17 @@ fn keyframe_repairs_equal_an_independently_sampled_scene_at_each_scale() {
             || {},
         );
         let size = ((200.0 * scale) as u32, (100.0 * scale) as u32);
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-        let draw = |tree: &ViewTree, renderer: &mut Renderer, pixels: &mut [u8], damage: Damage| {
-            renderer.prepare(tree.frame(), RasterMode::Replay);
-            let mut painter =
-                Painter::with_threads(pixels, size.0, size.1, 2.try_into().unwrap()).unwrap();
-            if let Some(rect) = damage.bounds(size) {
-                renderer.paint(tree.frame(), &mut painter, rect, Color::rgb(0x121212));
-            }
-            painter.finish().unwrap();
-        };
+        let draw =
+            |tree: &ViewTree, renderer: &mut RecordedSurface, pixels: &mut [u8], damage: Damage| {
+                let mut painter =
+                    Painter::with_threads(pixels, size.0, size.1, 2.try_into().unwrap()).unwrap();
+                if let Some(rect) = damage.bounds(size) {
+                    renderer.paint(tree.frame(), &mut painter, rect, Color::rgb(0x121212));
+                }
+                painter.finish().unwrap();
+            };
         tree.update_at(size, scale, t).unwrap();
         draw(&tree, &mut renderer, &mut pixels, Damage::Full);
         player.play(t.instant);
@@ -244,7 +245,7 @@ fn keyframe_repairs_equal_an_independently_sampled_scene_at_each_scale() {
             let mut expected = vec![0; pixels.len()];
             draw(
                 &reference,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut expected,
                 Damage::Full,
             );

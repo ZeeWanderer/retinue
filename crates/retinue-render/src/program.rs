@@ -1,41 +1,14 @@
-use super::{
-    Bounds, Command, Key, OptimizationContext, PaintKey, analysis::Analysis, optimize,
-    paint::Pixels,
-};
+use super::{Bounds, Command, PaintKey, analysis::Analysis, paint::Pixels};
 use crate::resources::ResourceId;
 use std::{
     collections::HashMap,
-    sync::{Arc, OnceLock, Weak},
+    sync::{Arc, Weak},
 };
 
-mod discovery;
 mod hash;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Compilation {
-    Source,
-    Authored,
-    Discovered,
-    Opaque,
-}
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProgramId(ResourceId);
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(super) struct RasterSlot {
-    pub owner: Key,
-    pub width: u32,
-    pub height: u32,
-    pub scale: u32,
-}
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(super) struct Signature {
-    pub content: PaintKey,
-    pub slot: RasterSlot,
-    pub program: ProgramId,
-}
 
 #[derive(Clone)]
 pub struct PaintProgram {
@@ -45,52 +18,17 @@ pub struct PaintProgram {
 
 struct Program {
     id: ProgramId,
-    compilation: Compilation,
     fingerprint: u64,
     size: (f32, f32),
     scale: f32,
     commands: Arc<Vec<Command>>,
-    optimized: Arc<Vec<Command>>,
     analysis: Analysis,
-    summary: optimize::Summary,
-    cost: [crate::cost::Density; 2],
-    calls: Vec<FragmentCall>,
     logical_bounds: Bounds,
-    acceleration: OnceLock<super::replay_index::ReplayIndex>,
-}
-
-#[derive(Clone)]
-pub(super) struct AnalysisTarget(Weak<Program>);
-
-impl AnalysisTarget {
-    pub fn build(&self, cancelled: impl Fn() -> bool) -> Option<super::replay_index::ReplayIndex> {
-        let program = self.0.upgrade()?;
-        super::replay_index::ReplayIndex::from_bounds(
-            program.optimized.len(),
-            |index| program.optimized[index].cull_bounds(program.scale),
-            || cancelled() || Arc::strong_count(&program) == 1,
-        )
-    }
-
-    pub fn publish(&self, id: ProgramId, index: super::replay_index::ReplayIndex) -> bool {
-        let Some(program) = self.0.upgrade().filter(|p| p.id == id) else {
-            return false;
-        };
-        program.acceleration.set(index).is_ok()
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct FragmentCall {
-    pub program: PaintProgram,
-    pub context: OptimizationContext,
-    pub origin: (i32, i32),
-    pub clip: Option<Pixels>,
 }
 
 #[derive(Default)]
 pub struct ProgramStore {
-    entries: HashMap<(u64, Compilation), Vec<Weak<Program>>>,
+    entries: HashMap<u64, Vec<Weak<Program>>>,
     prune_at: usize,
     pub compiled: u64,
     pub reused: u64,
@@ -121,18 +59,6 @@ impl ProgramStore {
         scale: f32,
         commands: Arc<Vec<Command>>,
     ) -> PaintProgram {
-        self.intern(key, size, scale, commands, Compilation::Source)
-    }
-
-    fn intern(
-        &mut self,
-        key: PaintKey,
-        size: (f32, f32),
-        scale: f32,
-        commands: Arc<Vec<Command>>,
-        compilation: Compilation,
-    ) -> PaintProgram {
-        let commands = self.canonicalize(&commands, scale);
         if self.entries.len() >= self.prune_at.max(64) {
             self.entries.retain(|_, versions| {
                 versions.retain(|p| p.strong_count() != 0);
@@ -141,7 +67,7 @@ impl ProgramStore {
             self.prune_at = self.entries.len().saturating_mul(2).max(64);
         }
         let hash = hash::fingerprint(&commands, size, scale);
-        let versions = self.entries.entry((hash, compilation)).or_default();
+        let versions = self.entries.entry(hash).or_default();
         versions.retain(|p| p.strong_count() != 0);
         for data in versions.iter().filter_map(Weak::upgrade) {
             if data.size == size
@@ -152,23 +78,7 @@ impl ProgramStore {
                 return PaintProgram { key, data };
             }
         }
-        let (optimized, mut summary) = optimize::compile(&commands, scale);
-        let optimized = if matches!(compilation, Compilation::Source | Compilation::Authored) {
-            let discovered = self.discover(&optimized, scale, compilation == Compilation::Source);
-            if !Arc::ptr_eq(&discovered, &optimized) {
-                let (_, discovered_summary) = optimize::compile(&discovered, scale);
-                summary.work = discovered_summary.work;
-                summary.direct_work = discovered_summary.direct_work;
-            }
-            discovered
-        } else {
-            optimized
-        };
         let analysis = Analysis::new(&commands, scale);
-        let area = crate::cost::area(analysis.effects.writes);
-        let cost = crate::cost::summarize(&optimized, scale).map(|work| work.density(area));
-        let mut calls = Vec::new();
-        collect_calls(&optimized, scale, (0, 0), None, &mut calls);
         let logical_bounds = commands
             .iter()
             .map(Command::bounds)
@@ -176,127 +86,23 @@ impl ProgramStore {
             .unwrap_or_default();
         let data = Arc::new(Program {
             id: ProgramId(ResourceId::next()),
-            compilation,
             fingerprint: hash,
             size,
             scale,
             commands,
-            optimized,
             analysis,
-            summary,
-            cost,
-            calls,
             logical_bounds,
-            acceleration: OnceLock::new(),
         });
         self.entries
-            .entry((hash, compilation))
+            .entry(hash)
             .or_default()
             .push(Arc::downgrade(&data));
         self.compiled += 1;
         PaintProgram { key, data }
     }
-
-    fn canonicalize(&mut self, commands: &Arc<Vec<Command>>, scale: f32) -> Arc<Vec<Command>> {
-        let mut changed = None;
-        for (index, command) in commands.iter().enumerate() {
-            let replacement = match command {
-                Command::Fragment { program, context } => {
-                    let interned = self.intern(
-                        program.key,
-                        program.data.size,
-                        scale,
-                        program.commands().clone(),
-                        if context.get::<super::CacheHint>() == Some(&super::CacheHint::Dynamic) {
-                            Compilation::Opaque
-                        } else if program.discovered() {
-                            Compilation::Discovered
-                        } else {
-                            Compilation::Authored
-                        },
-                    );
-                    (interned.id() != program.id()).then(|| Command::Fragment {
-                        program: interned,
-                        context: context.clone(),
-                    })
-                }
-                Command::Translate { offset, commands } => {
-                    let children = self.canonicalize(commands, scale);
-                    (!Arc::ptr_eq(commands, &children)).then_some(Command::Translate {
-                        offset: *offset,
-                        commands: children,
-                    })
-                }
-                Command::Clip { bounds, commands } => {
-                    let children = self.canonicalize(commands, scale);
-                    (!Arc::ptr_eq(commands, &children)).then_some(Command::Clip {
-                        bounds: *bounds,
-                        commands: children,
-                    })
-                }
-                _ => None,
-            };
-            if let Some(replacement) = replacement {
-                changed.get_or_insert_with(|| commands.as_ref().clone())[index] = replacement;
-            }
-        }
-        changed.map(Arc::new).unwrap_or_else(|| commands.clone())
-    }
 }
 
 impl PaintProgram {
-    pub(super) fn analysis_target(&self) -> AnalysisTarget {
-        AnalysisTarget(Arc::downgrade(&self.data))
-    }
-
-    pub(super) fn has_replay_index(&self) -> bool {
-        self.data.acceleration.get().is_some()
-    }
-
-    pub(super) fn replay(
-        &self,
-        painter: &mut crate::painter::Painter<'_>,
-        origin: (i32, i32),
-        external: &mut impl FnMut(Key, &mut crate::painter::Painter<'_>),
-        compiled: bool,
-        cull: bool,
-        stats: &mut super::PaintStats,
-        fragments: &mut impl FnMut(
-            &PaintProgram,
-            &OptimizationContext,
-        ) -> Option<Arc<crate::painter::RasterImage>>,
-    ) {
-        let commands = if compiled {
-            self.optimized()
-        } else {
-            self.commands()
-        };
-        let clip = painter.visible_bounds();
-        let mut replay = |range: std::ops::Range<usize>| {
-            for command in &commands[range] {
-                command.paint(
-                    painter,
-                    self.scale(),
-                    origin,
-                    external,
-                    compiled,
-                    cull,
-                    stats,
-                    fragments,
-                );
-            }
-        };
-        let index = self.data.acceleration.get();
-        if let Some(index) = index.filter(|_| compiled && cull) {
-            let (nodes, skipped) = index.visit(origin, clip, &mut replay);
-            stats.indexed_nodes += nodes;
-            stats.indexed_commands_skipped += skipped;
-            stats.culled_commands += skipped;
-        } else {
-            replay(0..commands.len());
-        }
-    }
-
     /// Commands use local logical coordinates. Change the key's revision when
     /// a retained frontend's content changes. Immutable resource versions are
     /// captured by the program, never inferred from allocator addresses.
@@ -337,86 +143,19 @@ impl PaintProgram {
     pub fn analysis(&self) -> &Analysis {
         &self.data.analysis
     }
-    pub(super) fn logical_bounds(&self) -> Bounds {
+    pub fn logical_bounds(&self) -> Bounds {
         self.data.logical_bounds
-    }
-    pub(super) fn calls(&self) -> &[FragmentCall] {
-        &self.data.calls
-    }
-    pub(crate) fn fonts(&self) -> &[crate::text::preparation::FontRequest] {
-        &self.data.analysis.fonts
     }
 
     pub fn matches(&self, key: PaintKey, size: (f32, f32), scale: f32) -> bool {
         self.key == key && self.data.size == size && self.data.scale == scale
     }
 
-    pub(super) fn signature(&self) -> Signature {
-        Signature {
-            content: self.key,
-            slot: RasterSlot {
-                owner: self.key.owner,
-                width: self.data.size.0.to_bits(),
-                height: self.data.size.1.to_bits(),
-                scale: self.data.scale.to_bits(),
-            },
-            program: self.data.id,
-        }
+    pub(super) fn signature(&self) -> (PaintKey, ProgramId) {
+        (self.key, self.id())
     }
     pub fn bounds(&self) -> Pixels {
         self.data.analysis.effects.writes
-    }
-    pub(super) fn optimized(&self) -> &Arc<Vec<Command>> {
-        &self.data.optimized
-    }
-    pub(super) fn summary(&self) -> optimize::Summary {
-        self.data.summary
-    }
-    pub(super) fn cost(&self, direct: bool) -> crate::cost::Density {
-        self.data.cost[usize::from(direct)]
-    }
-    pub(super) fn discovered(&self) -> bool {
-        self.data.compilation == Compilation::Discovered
-    }
-}
-
-fn collect_calls(
-    commands: &[Command],
-    scale: f32,
-    origin: (i32, i32),
-    clip: Option<Pixels>,
-    calls: &mut Vec<FragmentCall>,
-) {
-    for command in commands {
-        match command {
-            Command::Fragment { program, context } => calls.push(FragmentCall {
-                program: program.clone(),
-                context: context.clone(),
-                origin,
-                clip,
-            }),
-            Command::Translate { offset, commands } => collect_calls(
-                commands,
-                scale,
-                (
-                    origin.0.saturating_add((offset.0 * scale).round() as i32),
-                    origin.1.saturating_add((offset.1 * scale).round() as i32),
-                ),
-                clip,
-                calls,
-            ),
-            Command::Clip { bounds, commands } => {
-                let bounds = bounds.pixels(scale).translated(origin);
-                collect_calls(
-                    commands,
-                    scale,
-                    origin,
-                    Some(clip.map_or(bounds, |c| c.intersection(bounds))),
-                    calls,
-                );
-            }
-            _ => (),
-        }
     }
 }
 

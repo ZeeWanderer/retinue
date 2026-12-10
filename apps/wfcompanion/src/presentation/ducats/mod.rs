@@ -1,7 +1,7 @@
 use retinue_render::Color;
+use retinue_render::Key;
 use retinue_render::painter::CachedFont;
-use retinue_render::painter::{Painter, RasterImage, load_icon};
-use retinue_render::{Key, RasterMode, Renderer};
+use retinue_render::painter::{RasterImage, load_icon};
 use retinue_ui::drawing::text::text_width;
 use retinue_ui::{
     authoring::*,
@@ -27,14 +27,6 @@ pub(in crate::presentation) struct Assets {
 }
 
 impl Assets {
-    pub(in crate::presentation) fn set_render_host(&mut self, host: retinue_render::RenderHost) {
-        self.composition
-            .get_mut()
-            .renderer
-            .borrow_mut()
-            .set_host(host);
-    }
-
     pub(super) fn load() -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             platinum: std::sync::Arc::new(load_icon(include_bytes!(concat!(
@@ -122,55 +114,29 @@ pub(in crate::presentation) fn prepare(
     composition.update(state, assets, font);
 }
 
-pub(in crate::presentation) fn record_surface(
+/// Bind the authored tooltip's local canvases at their resolved layout placements.
+pub(super) fn program(
     assets: &Assets,
-    scene: &mut retinue_render::surface::Snapshot,
-) {
-    let composition = assets.composition.borrow();
-    scene.record_rendered(
-        composition.tree.frame(),
-        &composition.renderer.borrow(),
-        RasterMode::Replay,
-        |_, _| false,
-    );
-}
-
-pub(in crate::presentation) fn prepare_rasters(
-    assets: &Assets,
-    repair: &retinue_render::damage::Region,
-) {
-    let mut composition = assets.composition.borrow_mut();
-    let Composition { tree, renderer, .. } = &mut *composition;
-    renderer
-        .borrow_mut()
-        .prepare_for(tree.frame(), RasterMode::Replay, repair);
-}
-
-pub(in crate::presentation) fn draw_prepared(painter: &mut Painter<'_>, assets: &Assets) {
-    let mut composition = assets.composition.borrow_mut();
-    let Some(row) = composition.state.as_ref().map(|s| s.row) else {
-        return;
-    };
-    let Composition { tree, renderer, .. } = &mut *composition;
-    renderer
-        .borrow_mut()
-        .draw_with(tree.frame(), painter, row, |_, _| unreachable!());
-}
-
-pub(in crate::presentation) fn prepare_packet(
-    assets: &Assets,
-    repair: &retinue_render::damage::Region,
-    wake: retinue_render::Wake,
-) -> Result<retinue_render::PacketJob, String> {
-    let composition = assets.composition.borrow();
-    retinue_render::PacketJob::prepare(
-        composition.renderer.clone(),
-        composition.tree.frame(),
-        RasterMode::Replay,
-        repair,
-        wake,
-        |_, _, _| Err("unresolved tooltip ink".into()),
-    )
+    displayed: Option<&retinue_frame::sections::Sections>,
+    fonts: &mut retinue_render::ink::text::FontBindings,
+) -> retinue_frame::sections::Sections {
+    use retinue_frame::sections::{LocalSection, SectionSource, Sections};
+    struct TooltipInk<'a>(&'a retinue_render::PaintFrame);
+    impl SectionSource for TooltipInk<'_> {
+        fn visit_sections(&self, mut visit: impl FnMut(LocalSection<'_>)) {
+            for item in self.0.instances() {
+                visit(LocalSection {
+                    key: item.key,
+                    origin: item.origin(),
+                    clip: item.clip(),
+                    opacity: 255,
+                    ink: Some(item.program.commands()),
+                });
+            }
+        }
+    }
+    let c = assets.composition.borrow();
+    Sections::resolve(TooltipInk(c.tree.frame()), displayed, fonts)
 }
 
 const fn key_for(id: u64) -> Key {
@@ -186,24 +152,11 @@ struct TooltipState {
     badges: [bool; 3],
 }
 
+#[derive(Default)]
 struct Composition {
     tree: InstanceGraph,
-    renderer: Rc<RefCell<Renderer>>,
     state: Option<TooltipState>,
     view: Option<Tooltip>,
-}
-
-impl Default for Composition {
-    fn default() -> Self {
-        Self {
-            tree: InstanceGraph::default(),
-            renderer: Rc::new(RefCell::new(Renderer::new(
-                retinue_render::ResidencyPolicy::overlay(0),
-            ))),
-            state: None,
-            view: None,
-        }
-    }
 }
 
 impl Composition {

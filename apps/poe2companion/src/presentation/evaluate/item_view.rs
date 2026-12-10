@@ -8,6 +8,7 @@ use retinue_ui::{
     layout::{Insets, anchors::AnchorPoint},
 };
 
+#[retinue_frame::lower_body(super::lowering => direct_item)]
 pub(super) fn item_view(scale: f32, rows: &[(usize, f32)], height: f32) -> impl Body + use<> {
     ui! {
         VStack(0.0) {

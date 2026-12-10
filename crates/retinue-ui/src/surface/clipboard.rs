@@ -94,7 +94,7 @@ impl Surface {
                         && self.clipboard.copy(qh, serial, text)
                         && matches!(symbol, 0x78 | 0x58)
                     {
-                        self.repaint.invalidate(self.app.input(Input::Cut));
+                        self.preparation.request(self.app.input(Input::Cut));
                     }
                     return;
                 }
@@ -107,7 +107,7 @@ impl Surface {
                 _ => {}
             }
         }
-        self.repaint.invalidate(self.app.input(Input::Key {
+        self.preparation.request(self.app.input(Input::Key {
             symbol,
             text: event.utf8,
             control: self.modifiers.ctrl,
@@ -152,8 +152,8 @@ impl Surface {
                         && let Ok(text) = String::from_utf8(std::mem::take(&mut bytes))
                     {
                         state
-                            .repaint
-                            .invalidate(state.app.input(Input::Paste(text)));
+                            .preparation
+                            .request(state.app.input(Input::Paste(text)));
                     }
                     PostAction::Remove
                 }

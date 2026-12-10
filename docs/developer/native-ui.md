@@ -71,14 +71,13 @@ Rayon pool; native jobs reserve their caller and native workers together, before
 submission can trigger an automatic flush. The reservation lasts through native
 completion. Background analysis shares this budget and leaves foreground headroom.
 
-Production Wayland hosts prepare independent rasters, publish them on the UI owner,
-freeze an immutable `DrawPacket`, and submit the final native pass as a CPU task.
-The task exclusively leases the existing target/donor mappings; no framebuffer copy
-or live editor callback crosses that boundary. Completion wakes the platform owner
-to validate, present and acknowledge the covered damage. New invalidations remain
-pending. Reset/resize rejects obsolete results; teardown joins outstanding work.
-General layout, view callbacks and input reduction remain owner-affine. X11 and
-offscreen tools retain synchronous painting with a frame guard through native finish.
+Production Wayland hosts compare candidate ink to displayed ink before acquiring
+a target. For a pixel update they bind the target's repair, required images and
+optional source mapping into a [frame job](../../crates/retinue-ui/src/presentation_buffers/render.rs).
+Its workers retain the leases through native completion. Completion wakes the
+platform owner to validate and present; a resize or discarded submission cannot
+publish stale input or consume later invalidations. X11 binds the same ordered
+ink and image dependencies to a borrowed target and finishes painting on its owner.
 
 Image I/O coordinators keep file operations outside the CPU pool. Thumbnail decoding,
 resampling and PNG encoding use that same host budget via `CpuStage`; only the I/O

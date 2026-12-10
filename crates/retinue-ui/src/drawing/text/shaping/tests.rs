@@ -1,4 +1,5 @@
 use super::*;
+use crate::lowering::recorded::RecordedSurface;
 use parley::{Alignment, AlignmentOptions, FontContext, LayoutContext, StyleProperty};
 use retinue_render::text::Blob;
 use std::sync::Arc;
@@ -119,9 +120,7 @@ fn empty_and_whitespace_layouts_remain_valid() {
 
 #[test]
 fn retained_commands_keep_the_shaped_array_and_match_direct_native_drawing() {
-    use retinue_render::{
-        PaintFrame, PaintInstance, PaintProgram, RasterMode, Rect, Renderer, ResidencyPolicy,
-    };
+    use retinue_render::{PaintFrame, PaintInstance, PaintProgram, Rect};
     let shaped = shape("office cafe\u{301}\nBaseline 123", None);
     let commands: Vec<_> = shaped
         .commands((11.25, 12.75), Color::rgb(0xffffff))
@@ -155,12 +154,14 @@ fn retained_commands_keep_the_shaped_array_and_match_direct_native_drawing() {
                 Vec::new(),
             )
             .unwrap();
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-        renderer.set_optimizations(false);
-        renderer.prepare(&frame, RasterMode::Replay);
+        let mut renderer = RecordedSurface::default();
         let mut actual = vec![0; 480 * 200 * 4];
         let mut painter = Painter::new(&mut actual, 480, 200).unwrap();
-        renderer.draw_with(&frame, &mut painter, clip, |_, _| unreachable!());
+        renderer
+            .bind(&frame, &clip.into())
+            .unwrap()
+            .unwrap()
+            .composite(&mut painter);
         painter.finish().unwrap();
         let mut expected = vec![0; actual.len()];
         let mut painter = Painter::new(&mut expected, 480, 200).unwrap();

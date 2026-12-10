@@ -1,8 +1,12 @@
+use super::evaluate::panel::direct::Direct;
 use super::evaluate::{
     evaluate_model::EvaluateModel,
-    panel::{EvaluatePanel, Frame, Interaction, Menu, Target},
+    panel::{Frame, Interaction, Menu, PanelArtwork, Target},
 };
 use crate::domain::{budget, currency};
+use retinue_frame::sections::{SurfaceProducts, Target as RenderTarget};
+use retinue_render::work::{Executor, Graph, Limits};
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -101,12 +105,14 @@ pub fn preview(
             model.retry_at = model.budget.retry_at();
         }
     }
-    let mut view = EvaluatePanel::new()?;
+    let budget = retinue_render::painter::render_thread_budget(4);
+    let lanes = NonZeroUsize::new(budget.get() as usize).unwrap();
+    let mut view = PanelArtwork::new()?;
+    let mut layout = Direct::default();
     if let Some(path) = currency_assets {
         view.currencies = currency::preview(path, (20.0 * scale).round() as u32)?;
     }
     view.preview_time = Some(1791885600);
-    let mut pixels = vec![0; width as usize * height as usize * 4];
     let mut interaction = Interaction::default();
     if matches!(state, PreviewState::ListingPreview) {
         if model
@@ -128,17 +134,13 @@ pub fn preview(
         Some("indexed") => Some(Menu::Indexed),
         _ => None,
     };
-    view.paint(
-        &mut pixels,
-        Frame {
-            size: (width, height),
-            scale,
-            zoom: scale,
-            phase: 0.4,
-        },
-        &model,
-        &interaction,
-    )?;
+    let frame = Frame {
+        size: (width, height),
+        scale,
+        zoom: scale,
+        phase: 0.4,
+    };
+    let mut page = layout.resolve_at(&mut view, frame, &model, &interaction, None, None)?;
     if let Some(edit) = data.get("editor") {
         let index = edit["modifier"]
             .as_u64()
@@ -155,18 +157,33 @@ pub fn preview(
         };
         interaction.focus = Some(target);
         view.begin_edit(target, value, edit["select_all"].as_bool().unwrap_or(false));
-        view.paint(
-            &mut pixels,
-            Frame {
-                size: (width, height),
-                scale,
-                zoom: scale,
-                phase: 0.4,
-            },
-            &model,
-            &interaction,
-        )?;
+        page = layout.resolve_at(&mut view, frame, &model, &interaction, None, Some(&page))?;
     }
+    let pixels = vec![0; width as usize * height as usize * 4];
+    let mut graph = Graph::default();
+    let pixels = match page.sections.enqueue_surface(
+        &mut graph,
+        pixels,
+        (width, height),
+        None,
+        &SurfaceProducts::default(),
+        lanes,
+    ) {
+        RenderTarget::Unchanged(pixels) => pixels,
+        RenderTarget::Pending(mut sink) => {
+            let pool = Executor::new(Limits {
+                participants: lanes,
+                tasks: 1,
+            });
+            pool.submit_frame(graph, || {})
+                .map_err(|e| format!("preview submission: {e:?}"))?
+                .wait()
+                .map_err(|e| e.to_string())?;
+            sink.take()
+                .ok_or("preview destination was not completed")?
+                .map_err(|e| format!("preview painting: {e:?}"))?
+        }
+    };
     let image = retinue_render::painter::straight_rgba(&pixels, width, height)?;
     let rect = view.bounds;
     if full_frame {

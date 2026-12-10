@@ -5,12 +5,13 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Oracle {
     pub pending: Option<Vec<u8>>,
+    pub tolerance: u8,
     last: Option<Vec<u8>>,
 }
 
 impl Oracle {
     pub fn check(
-        &self,
+        &mut self,
         target: &[u8],
         size: (u32, u32),
         format: wl_shm::Format,
@@ -34,7 +35,11 @@ impl Oracle {
             if let Some(i) = actual
                 .chunks_exact(4)
                 .zip(reference.chunks_exact(4))
-                .position(|(a, b)| value(a) != value(b))
+                .position(|(a, b)| {
+                    let a = value(a).to_ne_bytes();
+                    let b = value(b).to_ne_bytes();
+                    a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > self.tolerance)
+                })
             {
                 return Err(format!(
                     "{stage}: pixel mismatch at {},{}: {:?} vs {:?}",
@@ -62,6 +67,9 @@ impl Oracle {
                 }
             }
             compare(&display, "committed surface damage")?;
+            self.pending = Some(display);
+        } else {
+            self.pending = Some(target.to_vec());
         }
         Ok(())
     }
@@ -76,10 +84,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_independent_raster_reference_cannot_hide_accumulating_stale_pixels() {
+        let mut oracle = Oracle {
+            tolerance: 2,
+            ..Default::default()
+        };
+        let full = Region::from(retinue_render::Rect {
+            width: 1,
+            height: 1,
+            ..Default::default()
+        });
+        let none = Region::default();
+        for (value, damage, accepted) in [(0, &full, true), (2, &none, true), (4, &none, false)] {
+            let rgba = vec![value, 0, 0, 255];
+            oracle.pending = Some(rgba.clone());
+            let result = oracle.check(&rgba, (1, 1), wl_shm::Format::Argb8888, Some(damage));
+            assert_eq!(result.is_ok(), accepted);
+            if accepted {
+                oracle.committed();
+            }
+        }
+    }
+
+    #[test]
     fn damage_is_relative_to_last_commit_and_only_ignores_undefined_channels() {
         let mut oracle = Oracle {
             pending: Some(vec![0; 8]),
-            last: None,
+            ..Default::default()
         };
         oracle.committed();
         let current = [0xff00_0000_u32, 0xff09_0807]

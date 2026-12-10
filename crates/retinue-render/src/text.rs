@@ -4,7 +4,6 @@
 //! to the UI layer; submission never remaps glyph IDs or recomputes advances.
 
 mod font;
-pub(crate) mod preparation;
 mod run;
 
 pub use crate::painter::blend2d::font::PreparedFont;

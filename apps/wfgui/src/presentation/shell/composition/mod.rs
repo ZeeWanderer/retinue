@@ -1,5 +1,5 @@
 use super::{Control, Geometry, Page, ShellView, shell_model::ShellModel, shell_model::Viewport};
-use retinue_render::{Renderer, damage::Damage};
+use retinue_render::damage::Damage;
 use retinue_ui::{
     Key, Rect,
     drawing::DrawList,
@@ -9,7 +9,7 @@ use retinue_ui::{
     semantics::WindowCapabilities,
     timeline::FrameTime,
 };
-use std::{cell::Cell, cell::RefCell, rc::Rc, time::Duration, time::Instant};
+use std::{cell::Cell, cell::RefCell, time::Duration, time::Instant};
 
 pub const TITLE: Key = Key::new("shell", 1);
 pub const LEFT: Key = Key::new("shell", 2);
@@ -70,7 +70,6 @@ pub struct Layout {
 pub struct Composition {
     pub tree: RefCell<InstanceGraph>,
     pub work: Cell<Work>,
-    pub renderer: Rc<RefCell<Renderer>>,
     model: ShellModel,
     time: Cell<FrameTime>,
 }
@@ -86,9 +85,6 @@ impl Default for Composition {
         Self {
             tree: RefCell::new(tree),
             work: Cell::default(),
-            renderer: Rc::new(RefCell::new(Renderer::new(
-                retinue_render::ResidencyPolicy::desktop(0),
-            ))),
             model,
             time: Cell::new(FrameTime::now()),
         }

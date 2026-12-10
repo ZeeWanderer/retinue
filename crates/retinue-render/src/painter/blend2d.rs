@@ -12,6 +12,7 @@ use std::num::NonZeroU32;
 const BL_SUCCESS: u32 = 0;
 
 pub(crate) mod font;
+mod hosted;
 
 #[repr(C)]
 struct RetinueBlendPainter {
@@ -143,24 +144,16 @@ pub fn runtime_resources() -> Result<RuntimeResources, Error> {
 }
 
 #[derive(Debug)]
-struct Pixels(Vec<u8>);
+struct Pixels(
+    Vec<u8>,
+    #[allow(dead_code)] Option<Box<dyn std::fmt::Debug + Send + Sync>>,
+);
 
 struct PixelLease(Arc<Pixels>);
 
 impl AsRef<[u8]> for PixelLease {
     fn as_ref(&self) -> &[u8] {
         &self.0.0
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct ImageStorage {
-    pixels: std::sync::Weak<Pixels>,
-}
-
-impl ImageStorage {
-    pub(crate) fn is_alive(&self) -> bool {
-        self.pixels.strong_count() != 0
     }
 }
 
@@ -197,6 +190,15 @@ impl Image {
     }
 
     pub(super) fn new(pixels: Vec<u8>, width: u32, height: u32, mask: bool) -> Result<Self, Error> {
+        Self::leased(pixels, width, height, mask, None)
+    }
+    pub(super) fn leased(
+        pixels: Vec<u8>,
+        width: u32,
+        height: u32,
+        mask: bool,
+        lease: Option<Box<dyn std::fmt::Debug + Send + Sync>>,
+    ) -> Result<Self, Error> {
         let data = image_data(
             pixels.len(),
             width as usize,
@@ -206,7 +208,7 @@ impl Image {
         )?;
         let bytes = pixels.len();
         let capacity = pixels.capacity();
-        let pixels = Arc::new(Pixels(pixels));
+        let pixels = Arc::new(Pixels(pixels, lease));
         #[cfg(test)]
         let alive = Arc::downgrade(&pixels);
         IMAGE_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -256,12 +258,6 @@ impl Image {
 
     pub(super) fn heap_bytes(&self) -> usize {
         self.capacity + size_of::<Pixels>() + 2 * size_of::<usize>()
-    }
-
-    pub(super) fn storage(&self) -> ImageStorage {
-        ImageStorage {
-            pixels: Arc::downgrade(&self.pixels),
-        }
     }
 }
 
@@ -402,7 +398,6 @@ unsafe extern "C" {
         center_y: f64,
         radius: f64,
     ) -> u32;
-    #[cfg(test)]
     fn retinue_bl_fill_a8_mask(
         painter: *mut RetinueBlendPainter,
         mask: *const NativeImage,
@@ -421,6 +416,8 @@ pub(super) struct Context<'a> {
     clip: crate::Rect,
     clips: Vec<crate::Rect>,
     native_clip: crate::Rect,
+    #[cfg(feature = "issue-census")]
+    census: crate::ink::census::ContextLog,
     _pixels: PhantomData<&'a mut [u8]>,
 }
 
@@ -486,10 +483,29 @@ impl<'a> Context<'a> {
                 &mut result,
             )
         };
+        Self::from_created(
+            handle,
+            result,
+            width,
+            height,
+            #[cfg(feature = "issue-census")]
+            pixels,
+        )
+    }
+
+    fn from_created(
+        handle: *mut RetinueBlendPainter,
+        result: u32,
+        width: u32,
+        height: u32,
+        #[cfg(feature = "issue-census")] pixels: &[u8],
+    ) -> Result<Self, Error> {
         let handle =
             NonNull::new(handle).ok_or_else(|| Error::blend2d("context creation", result))?;
         Ok(Self {
             handle: Some(handle),
+            #[cfg(feature = "issue-census")]
+            census: crate::ink::census::ContextLog::new(pixels),
             width,
             height,
             error: None,
@@ -561,10 +577,6 @@ impl<'a> Context<'a> {
             Some(repair) => repair.intersection(self.clip.intersection(clip)),
             None => self.clip.intersection(clip).into(),
         }
-    }
-
-    pub(super) fn has_multiple_clips(&self) -> bool {
-        self.clips.len() > 1
     }
 
     pub(super) fn intersects(&self, rect: [i64; 4]) -> bool {
@@ -729,15 +741,9 @@ impl<'a> Context<'a> {
         if self.failed() {
             return;
         }
-        let pad = width / 2.0 + 1.0;
         self.draw(
             "line stroke",
-            Some([
-                from.0.min(to.0) - pad,
-                from.1.min(to.1) - pad,
-                from.0.max(to.0) + pad,
-                from.1.max(to.1) + pad,
-            ]),
+            Some(super::footprint::line(from, to, width)),
             |raw| unsafe { retinue_bl_stroke_line(raw, from.0, from.1, to.0, to.1, width, color) },
         );
     }
@@ -746,51 +752,32 @@ impl<'a> Context<'a> {
         if self.failed() || stroke == 0 || rect.width == 0 || rect.height == 0 {
             return;
         }
-        let inset = (stroke as f64 / 2.0).min(rect.width.min(rect.height) as f64 / 2.0);
-        let pad = stroke as f64 / 2.0 - inset + 1.0;
-        self.draw(
-            "rounded rectangle stroke",
-            Some([
-                rect.x as f64 - pad,
-                rect.y as f64 - pad,
-                rect.x as f64 + rect.width as f64 + pad,
-                rect.y as f64 + rect.height as f64 + pad,
-            ]),
-            |raw| unsafe {
-                retinue_bl_stroke_round_rect(
-                    raw,
-                    rect.x as f64 + inset,
-                    rect.y as f64 + inset,
-                    rect.width as f64 - 2.0 * inset,
-                    rect.height as f64 - 2.0 * inset,
-                    (radius as f64 - inset).max(0.0),
-                    stroke as f64,
-                    color,
-                )
-            },
+        let (inset, edges) = super::footprint::outline(
+            rect.x as f64,
+            rect.y as f64,
+            rect.width,
+            rect.height,
+            stroke,
         );
+        self.draw("rounded rectangle stroke", edges, |raw| unsafe {
+            retinue_bl_stroke_round_rect(
+                raw,
+                rect.x as f64 + inset,
+                rect.y as f64 + inset,
+                rect.width as f64 - 2.0 * inset,
+                rect.height as f64 - 2.0 * inset,
+                (radius as f64 - inset).max(0.0),
+                stroke as f64,
+                color,
+            )
+        });
     }
 
     pub(super) fn fill_polygon(&mut self, points: &[[f64; 2]], color: u32) {
         if self.failed() || points.len() < 3 || points.iter().flatten().any(|v| !v.is_finite()) {
             return;
         }
-        let bounds = points.iter().fold(
-            [
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            ],
-            |b, p| {
-                [
-                    b[0].min(p[0] - 1.0),
-                    b[1].min(p[1] - 1.0),
-                    b[2].max(p[0] + 1.0),
-                    b[3].max(p[1] + 1.0),
-                ]
-            },
-        );
+        let bounds = super::footprint::polygon(points.iter().copied());
         self.draw("polygon fill", Some(bounds), |raw| unsafe {
             retinue_bl_fill_polygon(raw, points.as_ptr(), points.len(), color)
         });
@@ -807,15 +794,14 @@ impl<'a> Context<'a> {
         if self.failed() {
             return;
         }
-        let pad = radius + stroke_width / 2.0 + 1.0;
         self.draw(
             "circle stroke",
-            Some([
-                center_x - pad,
-                center_y - pad,
-                center_x + pad,
-                center_y + pad,
-            ]),
+            Some(super::footprint::ring(
+                center_x,
+                center_y,
+                radius,
+                stroke_width,
+            )),
             |raw| unsafe {
                 retinue_bl_stroke_circle(raw, center_x, center_y, radius, stroke_width, rgba32)
             },
@@ -868,6 +854,7 @@ impl<'a> Context<'a> {
         );
     }
 
+    #[cfg(test)]
     pub(super) fn seed_image(&mut self, source: &Image) {
         if source.width != self.width || source.height != self.height {
             self.record_invalid("seed image dimensions");
@@ -1039,6 +1026,18 @@ impl<'a> Context<'a> {
     }
 
     fn record(&mut self, operation: &'static str, result: u32) {
+        #[cfg(feature = "issue-census")]
+        if result == BL_SUCCESS {
+            self.census.issued(
+                operation,
+                self.native_clip.intersection(crate::Rect {
+                    x: 0,
+                    y: 0,
+                    width: self.width,
+                    height: self.height,
+                }),
+            );
+        }
         if result != BL_SUCCESS && self.error.is_none() {
             self.error = Some(Error::blend2d(operation, result));
         }
@@ -1200,7 +1199,11 @@ mod tests {
                 let mut ctx =
                     Context::new(&mut pixels, 64, 64, NonZeroU32::new(threads).unwrap()).unwrap();
                 assert!(ctx.thread_count() >= 1);
-                let source = Image::new(vec![255; 4 * 4 * 4], 4, 4, false).unwrap();
+                let lease = Arc::new(());
+                let charged = Arc::downgrade(&lease);
+                let source =
+                    Image::leased(vec![255; 4 * 4 * 4], 4, 4, false, Some(Box::new(lease)))
+                        .unwrap();
                 let mask = Image::new(vec![128; 4 * 4], 4, 4, true).unwrap();
                 let (source_alive, mask_alive) = (source.alive.clone(), mask.alive.clone());
                 ctx.blit_scaled_prgb32(
@@ -1216,6 +1219,7 @@ mod tests {
                 drop((source, mask));
                 assert!(source_alive.upgrade().is_some());
                 assert!(mask_alive.upgrade().is_some());
+                assert!(charged.upgrade().is_some());
                 if finish {
                     ctx.finish().unwrap();
                 } else {
@@ -1223,6 +1227,7 @@ mod tests {
                 }
                 assert!(source_alive.upgrade().is_none());
                 assert!(mask_alive.upgrade().is_none());
+                assert!(charged.upgrade().is_none());
                 assert_eq!(&pixels[..4], &[255; 4]);
                 assert_eq!(pixels[(8 * 64 + 8) * 4 + 3], 128);
             }

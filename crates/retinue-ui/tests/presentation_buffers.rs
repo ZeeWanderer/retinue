@@ -419,6 +419,7 @@ fn exercise_buffers(version: u32, _async_release: bool) {
         "disabled relocation must not allocate a source slot"
     );
     exercise_render_job(&state.0);
+    drop_during_native_issue(&state.0);
     #[cfg(feature = "desktop")]
     if let Some((wake, _rx)) = wake {
         // Shutdown must interrupt a waiter even if the compositor sends no more events.
@@ -427,15 +428,87 @@ fn exercise_buffers(version: u32, _async_release: bool) {
     }
 }
 
+fn drop_during_native_issue(shm: &Shm) {
+    use retinue_frame::{sections::Sections, surface::mapped::Mapped};
+    use retinue_render::{HostPolicy, RenderHost};
+    use retinue_ui::presentation_buffers::mapped::{MappedIssue, SurfaceInk};
+    let size = (12, 12);
+    let mut buffers = Buffers::default();
+    let slot = buffers
+        .acquire(shm, size, client::wl_shm::Format::Argb8888, false)
+        .unwrap()
+        .unwrap();
+    let (entered, started) = mpsc::sync_channel(1);
+    let (release, wait) = mpsc::sync_channel(1);
+    let wait = Mutex::new(wait);
+    let scene = Sections::native(
+        Rect {
+            width: size.0,
+            height: size.1,
+            ..Default::default()
+        },
+        move |_| {
+            entered.send(()).unwrap();
+            wait.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            Ok(())
+        },
+    );
+    let mut owner = Mapped::default();
+    let plan = owner
+        .resolve(
+            size,
+            SurfaceInk(Arc::new(scene), [0; 4]),
+            SurfaceInk::changes,
+        )
+        .unwrap()(slot);
+    let host = RenderHost::new(HostPolicy::overlay());
+    let job = MappedIssue::submit(
+        &owner,
+        plan,
+        buffers.detach(slot).unwrap(),
+        &host,
+        std::num::NonZeroU32::MIN,
+        &Default::default(),
+        Arc::new(|| {}),
+    )
+    .unwrap();
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (done, dropped) = mpsc::sync_channel(1);
+    let (dropping, closing) = mpsc::sync_channel(0);
+    thread::scope(|s| {
+        s.spawn(move || {
+            dropping.send(()).unwrap();
+            drop(job);
+            done.send(()).unwrap();
+        });
+        closing.recv().unwrap();
+        assert_eq!(
+            dropped.recv_timeout(Duration::from_millis(20)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        release.send(()).unwrap();
+        dropped.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    assert!(
+        buffers.detach(slot).is_some(),
+        "the mapping must return after shutdown joins native work"
+    );
+}
+
 fn exercise_render_job(shm: &Shm) {
+    use retinue_frame::{
+        sections::Sections,
+        surface::{Rejection, mapped::Mapped},
+    };
     use retinue_render::{
-        Color, DrawPacket, HostPolicy, PacketJob, RenderHost, Wake,
+        Color, HostPolicy, RenderHost, Wake,
         damage::Damage,
-        painter::RasterImage,
-        surface::Buffered,
         work::{Graph, Priority},
     };
-    use retinue_ui::presentation_buffers::render::RenderJob;
+    use retinue_ui::presentation_buffers::mapped::{MappedIssue, SurfaceInk};
     use std::num::{NonZeroU32, NonZeroUsize};
     let host = RenderHost::new(HostPolicy {
         threads: 2,
@@ -448,29 +521,27 @@ fn exercise_render_job(shm: &Shm) {
             .acquire(shm, (40, 30), client::wl_shm::Format::Argb8888, true)
             .unwrap()
             .unwrap();
-        let mut repair = Buffered::default();
-        repair.add_buffer();
-        repair.invalidate(Damage::Full);
-        let pixels = buffers.pixels(index).unwrap();
-        let address = pixels.target.as_ptr() as usize;
-        let work = repair
-            .plan_queued(index, (40, 30), None, pixels.target, pixels.source, threads)
-            .unwrap()
-            .unwrap()
-            .into_work();
+        let mut repair = Mapped::default();
+        let address = buffers.pixels(index).unwrap().target.as_ptr() as usize;
         let rect = Rect {
             x: 0,
             y: 0,
             width: 40,
             height: 30,
         };
-        let image = Arc::new(
-            RasterImage::render(40, 30, |p| {
-                p.fill_rounded_rect(0, 0, 40, 30, 0, Color::rgb(0x123456).bgra())
-            })
-            .unwrap(),
-        );
-        let packet = DrawPacket::image(image, (0, 0), rect);
+        let ink = Arc::new(Sections::native(rect, |p| {
+            p.fill_rounded_rect(0, 0, 40, 30, 0, Color::rgb(0xff0000).bgra());
+            Ok(())
+        }));
+        let ink = if raster {
+            Sections::group(ink, rect, 128)
+        } else {
+            ink
+        };
+        let size = (40, 30);
+        let work = repair
+            .resolve(size, SurfaceInk(ink.clone(), [0; 4]), SurfaceInk::changes)
+            .unwrap()(index);
         let (release, gate) = mpsc::channel();
         let (entered, running) = mpsc::channel();
         let mut graph = Graph::default();
@@ -493,21 +564,17 @@ fn exercise_render_job(shm: &Shm) {
         let wake: Wake = Arc::new(move || {
             let _ = wake.send(());
         });
-        let mut packet = PacketJob::ready(packet);
-        if raster {
-            packet = packet.rasterize((40, 30), Arc::default(), rect, &host, threads, wake.clone());
-        }
-        let mut job = RenderJob::submit(
+        let mut job = MappedIssue::submit(
+            &repair,
+            work,
+            buffers.detach(index).unwrap(),
             &host,
             threads,
-            buffers.detach(index).unwrap(),
-            work,
-            packet,
-            [0; 4],
+            &Default::default(),
             wake,
         )
         .unwrap();
-        assert_eq!(host.executor().stats().queued, 1);
+        assert!(host.executor().stats().queued > 0);
         assert_eq!(woke.try_recv(), Err(mpsc::TryRecvError::Empty));
         let late = Rect {
             x: 3,
@@ -527,28 +594,33 @@ fn exercise_render_job(shm: &Shm) {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let rendered = loop {
             if let Some(result) = job.poll() {
-                break result.unwrap().unwrap();
+                break result.unwrap();
             }
             woke.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
                 .unwrap();
         };
-        assert_eq!(repair.can_submit(&rendered.submission), !reset);
+
         assert_eq!(buffers.restore(rendered.lease), (!reset).then_some(index));
-        if !reset {
+        let result = repair.present(rendered.submission.frame, |_| {
+            assert!(!reset, "retired target published input");
+            Ok::<_, ()>(())
+        });
+        if reset {
+            assert_eq!(result, Err(Rejection::Obsolete));
+        } else {
+            result.unwrap();
             let pixels = buffers.pixels(index).unwrap();
             assert_eq!(pixels.target.as_ptr() as usize, address);
-            assert!(
-                pixels
-                    .target
-                    .chunks_exact(4)
-                    .all(|pixel| pixel == Color::rgb(0x123456).bgra())
-            );
-            assert!(repair.submitted(rendered.submission));
+            assert!(pixels.target.chunks_exact(4).all(|pixel| pixel
+                == if raster {
+                    [0, 0, 128, 128]
+                } else {
+                    [0, 0, 255, 255]
+                }));
             assert!(repair.is_dirty(), "late damage must survive publication");
             let next = repair
-                .plan_queued(index, (40, 30), None, pixels.target, pixels.source, threads)
-                .unwrap()
-                .unwrap();
+                .resolve(size, SurfaceInk(ink, [0; 4]), SurfaceInk::changes)
+                .unwrap()(index);
             assert!(next.repair().intersects(late));
         }
     }

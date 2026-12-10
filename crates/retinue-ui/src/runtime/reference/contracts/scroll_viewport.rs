@@ -1,6 +1,5 @@
-use retinue_render::{
-    Key, RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter,
-};
+use crate::lowering::recorded::RecordedSurface;
+use retinue_render::{Key, damage::Damage, painter::Painter};
 use retinue_ui::{layout::grid::UniformGrid, runtime::ViewTree, runtime::reference::prelude::*};
 
 #[derive(Clone, PartialEq)]
@@ -100,9 +99,8 @@ fn virtual_grid_retains_rows_and_scroll_changes_no_layout_or_recording() {
     assert!(tree.node_count() < 50);
 }
 
-fn paint(tree: &ViewTree, renderer: &mut Renderer, pixels: &mut [u8], damage: Damage) {
+fn paint(tree: &ViewTree, renderer: &mut RecordedSurface, pixels: &mut [u8], damage: Damage) {
     let size = tree.frame().size();
-    renderer.prepare(tree.frame(), RasterMode::Explicit);
     let mut p = Painter::with_threads(pixels, size.0, size.1, 4.try_into().unwrap()).unwrap();
     p.repair(&damage.regions(size));
     if let Some(bounds) = damage.bounds(size) {
@@ -117,18 +115,10 @@ fn scrolling_recycling_and_content_changes_repair_like_a_new_tree() {
         let model = model();
         let size = ((272.0 * scale) as u32, (160.0 * scale) as u32);
         let mut tree = ViewTree::new(GridView(model.clone()), || {});
-        let mut renderer = Renderer::with_layers(
-            ResidencyPolicy::desktop(4 * 1024 * 1024),
-            retinue_render::LayerPolicy {
-                stable_repaints: 1,
-                min_work: 1,
-                ..retinue_render::LayerPolicy::desktop()
-            },
-        );
+        let mut renderer = RecordedSurface::default();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         tree.update(size, scale).unwrap();
         paint(&tree, &mut renderer, &mut pixels, Damage::Full);
-        let mut reused = false;
         for offset in [
             1.0, 2.0, 3.0, 10.0, 14.0, 62.0, 80.0, 115.0, 200.0, 85.0, 1.0,
         ] {
@@ -138,21 +128,15 @@ fn scrolling_recycling_and_content_changes_repair_like_a_new_tree() {
                 .set(Key::new("row", 4), Color::rgb((offset as u32) * 301));
             let damage = tree.update(size, scale).unwrap();
             paint(&tree, &mut renderer, &mut pixels, damage);
-            reused |= renderer.stats.layer_bytes > 0;
             let mut fresh = ViewTree::new(GridView(model.clone()), || {});
             fresh.update(size, scale).unwrap();
             let mut full = vec![0; pixels.len()];
-            let mut direct = Renderer::new(ResidencyPolicy::desktop(0));
-            direct.set_optimizations(false);
+            let mut direct = RecordedSurface::default();
             paint(&fresh, &mut direct, &mut full, Damage::Full);
             assert!(
                 pixels == full,
                 "scroll repair differs at offset {offset}, scale {scale}"
             );
         }
-        assert!(
-            reused,
-            "grid row hints never reached raster reuse at scale {scale}"
-        );
     }
 }

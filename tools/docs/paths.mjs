@@ -20,7 +20,7 @@ export const url = (route = '') => {
 };
 export const erlangApps = ['retinue_core', 'wfcore', 'poe2core', 'retinue_cli', 'retinue_daemon'];
 export const rustCrates = [
-  'retinue_ui', 'retinue_ui_macros', 'retinue_render', 'retinue_client',
+  'retinue_ui', 'retinue_ui_macros', 'retinue_frame', 'retinue_frame_program', 'retinue_render', 'retinue_client',
   'retinue_native', 'retinue_warframe', 'retinue_poe2',
   'retinue_inspect', 'wfcompanion', 'poe2companion', 'arccompanion', 'wfgui',
 ];

@@ -12,6 +12,7 @@ pub(in crate::presentation::settings) struct RowView {
     pub scale: f32,
 }
 
+#[retinue_frame::lower_with(super::frame::flow)]
 #[view]
 impl View for RowView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {

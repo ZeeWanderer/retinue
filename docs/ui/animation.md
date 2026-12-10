@@ -1,6 +1,7 @@
 # Animation And Clocks
 
 [api:Canvas]: fn@retinue_ui::authoring::Canvas
+[api:Animatable]: trait@retinue_ui::transition::Animatable
 
 Model state changes immediately; presentation values interpolate toward it.
 Choose the smallest tool that describes the motion:

@@ -1,5 +1,5 @@
 use super::{FoundryView, foundry_model::Model, *};
-use retinue_render::{Bounds, Command, Key as ElementKey, RasterMode, Renderer};
+use retinue_render::{Bounds, Command, Key as ElementKey};
 use retinue_ui::{
     authoring::{Body, ViewExt, compose},
     drawing::DrawList,
@@ -11,7 +11,7 @@ use retinue_ui::{
     layout::grid::UniformGrid,
     state::KeyedOrder,
 };
-use std::{cell::OnceCell, rc::Rc};
+use std::cell::OnceCell;
 
 const ROOT: ElementKey = ElementKey::new("foundry", 0);
 pub(super) const TOOLBAR: ElementKey = ElementKey::new("foundry", 1);
@@ -72,9 +72,6 @@ impl LayoutState {
 pub(super) struct Composition {
     pub tree: InstanceGraph,
     work: retinue_ui::ir::Work,
-    pub(super) renderer: Rc<RefCell<Renderer>>,
-    #[cfg(test)]
-    pub raster_mode: RasterMode,
     inputs: Model,
     state: Option<State>,
     pub(super) execution: Option<retinue_ui::runtime::LayoutExecution>,
@@ -100,11 +97,6 @@ impl Default for Composition {
         Self {
             tree: mount(inputs.clone()),
             work: Default::default(),
-            renderer: Rc::new(RefCell::new(Renderer::new(
-                retinue_render::ResidencyPolicy::desktop(32 * 1024 * 1024),
-            ))),
-            #[cfg(test)]
-            raster_mode: RasterMode::Explicit,
             inputs,
             state: None,
             execution: None,
@@ -138,26 +130,6 @@ impl Composition {
     pub fn geometry(&self) -> Vec<retinue_ui::scene::Geometry> {
         self.tree.named_geometry().collect()
     }
-    pub fn set_render_host(&mut self, host: retinue_render::RenderHost) {
-        self.renderer.borrow_mut().set_host(host);
-    }
-
-    pub fn cache_stats(&self) -> retinue_render::ResidencyStats {
-        self.renderer.borrow().residency_stats()
-    }
-
-    pub fn raster_mode(&self) -> RasterMode {
-        #[cfg(test)]
-        return self.raster_mode;
-        #[cfg(not(test))]
-        RasterMode::Explicit
-    }
-
-    #[cfg(test)]
-    pub fn paint_stats(&self) -> retinue_render::PaintStats {
-        self.renderer.borrow().stats
-    }
-
     #[cfg(test)]
     pub fn view_stats(&self) -> retinue_ui::ir::Work {
         self.work
@@ -175,7 +147,6 @@ impl Composition {
         self.actions.clear();
         self.inputs = Model::default();
         self.tree = mount(self.inputs.clone());
-        self.renderer.borrow_mut().clear_cache();
     }
 
     fn state(view: &Foundry) -> State {
@@ -613,41 +584,6 @@ impl Composition {
         #[cfg(all(test, feature = "profiling"))]
         self.paint_profile
             .set([updated - started, Duration::ZERO, Duration::ZERO]);
-    }
-
-    pub fn prepare_rasters(&self, repair: &retinue_render::damage::Region) {
-        #[cfg(all(test, feature = "profiling"))]
-        let started = Instant::now();
-        self.renderer
-            .borrow_mut()
-            .prepare_for(self.tree.frame(), self.raster_mode(), repair);
-        #[cfg(all(test, feature = "profiling"))]
-        {
-            let mut profile = self.paint_profile.get();
-            profile[1] = started.elapsed();
-            self.paint_profile.set(profile);
-        }
-    }
-
-    pub fn paint(&self, view: &Foundry, p: &mut Painter<'_>) {
-        #[cfg(all(test, feature = "profiling"))]
-        let started = Instant::now();
-        self.renderer.borrow_mut().draw_with(
-            self.tree.frame(),
-            p,
-            Rect {
-                width: view.size.0,
-                height: view.size.1,
-                ..Rect::default()
-            },
-            |_, _| unreachable!("Foundry ink is recorded"),
-        );
-        #[cfg(all(test, feature = "profiling"))]
-        {
-            let mut profile = self.paint_profile.get();
-            profile[2] = started.elapsed();
-            self.paint_profile.set(profile);
-        }
     }
 }
 

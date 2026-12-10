@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# A private compositor with layer-shell and presentation feedback, not the user's session.
+set -eu
+if [[ ${1:-} != --session ]]; then
+    scratch=$(mktemp -d)
+    trap 'rm -rf -- "$scratch"' EXIT
+    mkdir -m 700 "$scratch"/{runtime,config}
+    env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
+        XDG_RUNTIME_DIR="$scratch/runtime" XDG_CONFIG_HOME="$scratch/config" \
+        dbus-run-session -- bash "$0" --session "$@"
+    exit
+fi
+shift
+export WAYLAND_DISPLAY=retinue-test
+kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities \
+    --width 1920 --height 1080 --socket "$WAYLAND_DISPLAY" \
+    >"$XDG_RUNTIME_DIR/compositor.log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :' EXIT
+for ((i=0;i<200;i++)); do
+    if [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && wayland-info >/dev/null 2>&1; then
+        timeout "${RETINUE_TEST_WINDOW_TIMEOUT:-120s}" "$@"
+        exit
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
+done
+cat "$XDG_RUNTIME_DIR/compositor.log" >&2
+exit 1

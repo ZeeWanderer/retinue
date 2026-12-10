@@ -1,4 +1,7 @@
 use super::*;
+mod direct_page;
+mod frame_oracle;
+mod frame_trace;
 
 pub(super) fn pixel_mismatch(view: &Foundry, actual: &[u8], expected: &[u8]) -> Option<(u32, u32)> {
     let bounds = Rect {
@@ -31,12 +34,86 @@ fn render(view: &Foundry) -> Vec<u8> {
 }
 
 #[test]
-fn hit_testing_does_not_materialize_rasters() {
-    let view = view();
-    let card = view.screen_card(0);
-    view.hit(((card.x + 20) as f64, (card.y + 20) as f64));
-    assert_eq!(view.composition.borrow().cache_stats().entries, 0);
-    assert_eq!(view.composition.borrow().paint_stats().preparation_tasks, 0);
+fn frame_lab_foundry_scroll_trace() {
+    use retinue_render::frame_lab::{
+        Solid, Target,
+        scroll::{ScrollProgram, Track},
+    };
+    let mut view = view();
+    let mut program = ScrollProgram::default();
+    let mut runs = [0; 2];
+    for scale in [1.0, 1.2] {
+        view.resize((1100, 640), scale);
+        let width = view.px(18.);
+        let height = view.viewport.height;
+        let local = Rect {
+            width,
+            height,
+            ..Default::default()
+        };
+        let origin = (view.size.0 - width, view.viewport.y);
+        let base = Solid {
+            rect: local,
+            bgra: PANEL,
+            ..Default::default()
+        };
+        let rail = Rect {
+            x: width - view.px(12.),
+            width: view.px(6.),
+            ..local
+        };
+        let thumb = Solid {
+            radius: rail.width / 2,
+            bgra: rgb(0x727b92),
+            ..Default::default()
+        };
+        let max = view.scroll.maximum() as u32;
+        assert!(max > 120);
+        let mut targets = [Target::new(width, height), Target::new(width, height)];
+        for (i, offset) in [0, 17, 17, 120, max, 0].into_iter().enumerate() {
+            view.jump(offset as f32);
+            let reference = render(&view);
+            let (scene, work) = program.resolve(
+                Track {
+                    rail,
+                    hit: local,
+                    visible_units: height,
+                    total_units: max + height,
+                    minimum: view.px(24.),
+                    round_length: true,
+                    minimum_travel: 0,
+                },
+                offset,
+                base,
+                thumb,
+            );
+            for (n, ran) in runs.iter_mut().zip(work) {
+                *n += u32::from(ran);
+            }
+            let target = &mut targets[i % 2];
+            target.issue(scene).unwrap().submitted();
+            target.check_crop(&reference, view.size.0, origin);
+            for x in [
+                -1.,
+                0.5,
+                f64::from(rail.x) + 0.5,
+                f64::from(width) - 0.5,
+                f64::from(width) + 0.5,
+            ] {
+                let y = f64::from(height) * 0.5;
+                assert_eq!(
+                    scene.hit.contains(x, y),
+                    view.hit((f64::from(origin.0) + x, f64::from(origin.1) + y))
+                        == Some(Action::Scroll)
+                );
+            }
+        }
+    }
+    assert_eq!(runs, [2, 10]);
+    println!(
+        "Foundry: 12 frames, {runs:?} measure/place calls, {} program bytes",
+        size_of_val(&program)
+    );
 }
 
 #[test]
@@ -435,84 +512,6 @@ fn hover_changes_only_background_recordings_without_rebuilding_items() {
 }
 
 #[test]
-fn materialized_cards_match_direct_rendering_through_scroll_and_artwork_updates() {
-    for scale in [0.9, 1.0, 1.2, 1.3, 1.5, 2.0] {
-        let mut views = [view(), view()];
-        for view in &mut views {
-            view.resize((1000, 760), scale);
-            let descriptor = Descriptor {
-                id: "test.automatic-artwork".into(),
-                path: "unused.png".into(),
-                digest: "09".repeat(32),
-            };
-            for card in &mut view.snapshot.items {
-                card.asset = Some(Asset {
-                    id: descriptor.id.clone(),
-                    ..Default::default()
-                });
-            }
-            view.descriptors.insert(descriptor.id.clone(), descriptor);
-        }
-        views[1].benchmark_materializations("none");
-        for row in [0, 1, 2, 1, 0] {
-            for view in &mut views {
-                let stride = view.grid.height + view.grid.gap;
-                view.offset = (row * stride + 7).min(view.scroll.maximum() as u32);
-                let index = view.visible(0).start;
-                let rect = view.screen_card(index);
-                view.pointer = ((rect.x + 20) as f64, (rect.y + 40) as f64);
-                if row == 2 {
-                    let size = view.px(105.0);
-                    let key = view.descriptors["test.automatic-artwork"]
-                        .key(size)
-                        .unwrap();
-                    let mut cache = retinue_render::resources::ResourceCache::new(1024 * 1024);
-                    let image = cache.insert(
-                        key,
-                        RasterImage::from_rgba(retinue_render::image::RgbaImage::from_pixel(
-                            size,
-                            size,
-                            retinue_render::image::Rgba([12, 75, 90, 255]),
-                        ))
-                        .unwrap(),
-                    );
-                    view.images.insert(key, image);
-                    view.image_revision += 1;
-                }
-            }
-            let cached = render(&views[0]);
-            let stats = views[0].paint_stats();
-            assert!(stats.blits > 0);
-            let direct = render(&views[1]);
-            assert_eq!(views[1].paint_stats().preparation_tasks, 0);
-            assert_eq!(views[1].raster_stats().live_bytes, 0);
-            for (actual, expected) in cached.chunks_exact(4).zip(direct.chunks_exact(4)) {
-                assert_eq!(actual[3], expected[3], "alpha at scale={scale}, row={row}");
-                assert!(
-                    actual[..3]
-                        .iter()
-                        .zip(&expected[..3])
-                        .all(|(a, b)| a.abs_diff(*b) <= 3),
-                    "compositing at scale={scale}, row={row}: {actual:?} != {expected:?}"
-                );
-            }
-            for _ in 0..8 {
-                let repeated = render(&views[0]);
-                assert_eq!(
-                    pixel_mismatch(&views[0], &repeated, &cached),
-                    None,
-                    "unchanged paint at scale={scale}, row={row}"
-                );
-                if views[0].paint_stats().preparation_tasks == 0 {
-                    break;
-                }
-            }
-            assert_eq!(views[0].paint_stats().preparation_tasks, 0);
-        }
-    }
-}
-
-#[test]
 fn late_card_artwork_updates_one_paint_without_layout_or_item_recreation() {
     use retinue_render::image;
     let mut view = view();
@@ -641,9 +640,7 @@ fn favorites_use_shared_canonical_ids_across_refreshes() {
 
 #[test]
 fn shared_component_glow_matches_vector_paint_at_all_scales() {
-    use retinue_render::{
-        PaintFrame, PaintInstance, PaintProgram, RasterMode, Renderer, ResidencyPolicy,
-    };
+    use retinue_render::{PaintFrame, PaintInstance, PaintProgram};
     for scale in [1.0, 1.2, 1.25, 1.5, 2.0] {
         let mut view = view();
         view.resize((1300, 900), scale);
@@ -680,25 +677,15 @@ fn shared_component_glow_matches_vector_paint_at_all_scales() {
         frame
             .replace(size, scale, vec![instance], Vec::new())
             .unwrap();
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-        let mut admitted = false;
-        for _ in 0..8 {
-            renderer.prepare(&frame, RasterMode::Replay);
-            if renderer.stats.prepared_fragments == 1 {
-                admitted = true;
-                break;
-            }
-            let mut warm = Painter::new(&mut pixels[0], size.0, size.1).unwrap();
-            renderer.paint(&frame, &mut warm, clip, retinue_render::Color::rgb(0));
-            warm.finish().unwrap();
-        }
-        assert!(admitted, "glow did not become reusable at scale {scale}");
+        let sections = retinue_ui::lowering::programs::Programs::default()
+            .leaf(&frame)
+            .unwrap();
         for (i, buffer) in pixels.iter_mut().enumerate() {
             let mut p = Painter::new(buffer, size.0, size.1).unwrap();
             p.fill_rounded_rect(0, 0, size.0, size.1, 0, CARD);
             p.fill_rounded_rect(r.x, r.y, r.width, r.height, diameter / 2, COMPONENT_READY);
             if i == 0 {
-                renderer.draw_with(&frame, &mut p, clip, |_, _| unreachable!());
+                crate::app::offscreen::paint_borrowed(&sections, size, &mut p);
             } else {
                 p.inset_shadow(r, diameter / 2, 4.0 * scale, scale, COMPONENT_GLOW);
             }
@@ -1071,18 +1058,14 @@ fn image_progress_only_damages_cards_using_new_pixels() {
 }
 
 #[test]
-fn clearing_images_releases_composed_rasters_and_rebuilds_the_view() {
+fn clearing_images_preserves_geometry_and_visible_controls() {
     let mut view = view();
-    let before = view.resolved_composition().geometry().len();
-    render(&view);
-    assert!(view.composition.borrow().cache_stats().live_bytes > 0);
+    let before = view.controls();
+    let layout = view.resolved_composition().geometry().len();
     view.clear_images();
-    assert_eq!(view.composition.borrow().cache_stats().live_bytes, 0);
-    assert_eq!(view.composition.borrow().cache_stats().warm_bytes, 0);
-    assert_eq!(view.resolved_composition().geometry().len(), before);
-    assert_eq!(view.composition.borrow().cache_stats().live_bytes, 0);
-    render(&view);
-    assert!(view.composition.borrow().cache_stats().live_bytes > 0);
+    assert_eq!(view.prepared_count(), 0);
+    assert_eq!(view.resolved_composition().geometry().len(), layout);
+    assert_eq!(view.controls(), before);
 }
 
 #[test]
@@ -1090,9 +1073,9 @@ fn hidden_foundry_releases_draw_resources_but_keeps_model_and_scroll() {
     let mut view = view();
     let before = view.count();
     render(&view);
-    assert!(view.composition.borrow().cache_stats().live_bytes > 0);
+
     view.set_active(false);
-    assert_eq!(view.composition.borrow().cache_stats().live_bytes, 0);
+
     assert!(
         view.image_requests().len() <= 1,
         "only the player emblem stays visible"
@@ -1103,17 +1086,14 @@ fn hidden_foundry_releases_draw_resources_but_keeps_model_and_scroll() {
         view.resize((900, 900), scale);
         view.controls();
         view.item_controls();
-        assert_eq!(
-            view.composition.borrow().cache_stats().live_bytes,
-            0,
-            "hidden layout queries must not recreate card rasters"
+        assert!(
+            view.image_requests().len() <= 1,
+            "hidden layout requested card artwork"
         );
     }
     view.set_active(true);
-    drop(view.resolved_composition());
-    assert_eq!(view.composition.borrow().cache_stats().live_bytes, 0);
-    render(&view);
-    assert!(view.composition.borrow().cache_stats().live_bytes > 0);
+    assert!(!view.item_controls().is_empty());
+    assert_eq!(view.count(), before);
 }
 
 #[test]
@@ -1294,21 +1274,7 @@ fn recycled_buffers_repair_scroll_and_changed_card_pixels_like_full_paint() {
         let mut painter =
             Painter::with_threads(&mut expected, size.0, size.1, render_thread_budget(4)).unwrap();
         painter.fill_rounded_rect(0, 0, size.0, size.1, 0, PANEL);
-        {
-            // Compare repairs against the same execution plan, not a new cache
-            // decision caused by requesting a full repaint for the oracle.
-            let composition = view.composition.borrow();
-            composition.renderer.borrow_mut().draw_with(
-                composition.tree.frame(),
-                &mut painter,
-                Rect {
-                    width: size.0,
-                    height: size.1,
-                    ..Rect::default()
-                },
-                |_, _| unreachable!("Foundry ink is recorded"),
-            );
-        }
+        view.paint(&mut painter, Default::default());
         painter.finish().unwrap();
         let mismatch = buffer.iter().zip(&expected).position(|(a, b)| a != b);
         assert_eq!(
@@ -1425,13 +1391,13 @@ fn foundry_scroll_benchmark() {
         shell.resize((w, h), 1.0).unwrap();
         shell.set_page(crate::presentation::shell::Page::Foundry);
         crate::app::prepare_capture(&mut shell, &args).unwrap();
-        let mut buffer = vec![0u32; w as usize * h as usize];
+        let mut buffer = vec![0; w as usize * h as usize * 4];
+        let mut target = crate::app::offscreen::ShellOutput::new((w, h));
         for full in [false, true] {
             let mut samples = Vec::new();
             let mut phases = Vec::new();
             #[cfg(feature = "profiling")]
             let mut sdk_phases = Vec::new();
-            let mut actual_threads = (u32::MAX, 0);
             let mut last = None;
             for frame in 0..180 {
                 let process = cpu_ns(ClockId::ProcessCPUTime);
@@ -1478,53 +1444,18 @@ fn foundry_scroll_benchmark() {
                         .bounds((w, h))
                         .unwrap()
                 };
-                let mut painter =
-                    Painter::with_threads(bytemuck::cast_slice_mut(&mut buffer), w, h, threads)
-                        .unwrap();
-                let actual = painter.thread_count();
-                actual_threads = (actual_threads.0.min(actual), actual_threads.1.max(actual));
-                painter.clip_to_rect(repair);
-                painter.fill_rounded_rect(
-                    repair.x,
-                    repair.y,
-                    repair.width,
-                    repair.height,
-                    0,
-                    crate::presentation::shell::BACKGROUND,
-                );
-                shell.paint(&mut painter);
-                let submitted = Instant::now();
-                painter.finish().unwrap();
+                buffer = target
+                    .paint(&shell, buffer, Some(&repair.into()), threads)
+                    .unwrap();
                 let finished = Instant::now();
                 let caller = cpu_ns(ClockId::ThreadCPUTime) - caller;
                 let process = cpu_ns(ClockId::ProcessCPUTime) - process;
                 if frame >= 20 {
                     samples.push((finished - start).as_secs_f64() * 1000.0);
-                    let composition = shell.foundry.resolved_composition();
-                    let prepared = composition.paint_stats();
-                    #[cfg(feature = "profiling")]
-                    {
-                        let sample = sdk_phases.last_mut().unwrap();
-                        let [chrome, prepare, draw] = composition.paint_profile.get();
-                        sample["chrome_update_ms"] =
-                            serde_json::json!(chrome.as_secs_f64() * 1000.0);
-                        sample["prepare_ms"] = serde_json::json!(prepare.as_secs_f64() * 1000.0);
-                        sample["draw_ms"] = serde_json::json!(draw.as_secs_f64() * 1000.0);
-                        sample["inspected_instances"] =
-                            serde_json::json!(prepared.inspected_instances);
-                        sample["changed_programs"] = serde_json::json!(prepared.changed_programs);
-                        sample["shell_paint_ms"] = serde_json::json!(
-                            shell.paint_profile.get().map(|d| d.as_secs_f64() * 1000.0)
-                        );
-                        sample["record_ms"] = serde_json::json!(
-                            composition.record_profile.map(|d| d.as_secs_f64() * 1000.0)
-                        );
-                    }
                     phases.push((
                         [
                             (updated - start).as_secs_f64() * 1000.0,
-                            (submitted - updated).as_secs_f64() * 1000.0,
-                            (finished - submitted).as_secs_f64() * 1000.0,
+                            (finished - updated).as_secs_f64() * 1000.0,
                             caller as f64 / 1e6,
                             process as f64 / 1e6,
                         ],
@@ -1532,11 +1463,7 @@ fn foundry_scroll_benchmark() {
                             update_stats.layout_computations,
                             update_stats.recordings,
                             update_stats.nodes,
-                            prepared.prepared_rasters,
-                            prepared.repaired_pixels,
-                            prepared.copied_pixels,
-                            prepared.blits,
-                            composition.cache_stats().live_bytes,
+                            repair.width as usize * repair.height as usize,
                         ],
                     ));
                 }
@@ -1545,13 +1472,13 @@ fn foundry_scroll_benchmark() {
             let mut sorted = samples.clone();
             sorted.sort_by(f64::total_cmp);
             let phases: Vec<_> = phases.into_iter().map(|(time, counters)| serde_json::json!({
-                "update_ms":time[0],"submit_ms":time[1],"finish_ms":time[2],
-                "caller_cpu_ms":time[3],"process_cpu_ms":time[4],
+                "update_ms":time[0],"paint_ms":time[1],
+                "caller_cpu_ms":time[2],"process_cpu_ms":time[3],
                 "layout_computations":counters[0],"recordings":counters[1],"nodes":counters[2],
-                "prepared_rasters":counters[3],"repaired_pixels":counters[4],"copied_pixels":counters[5],"blits":counters[6],"raster_bytes":counters[7],
+                "requested_repair_pixels":counters[3],
             })).collect();
             let stats = shell.foundry.cache_stats;
-            reports.push(serde_json::json!({"size":[w,h],"scale":scale,"threads":threads.get(),"actual_threads":actual_threads,"live":live,"mode":if full{"full_window"}else{"viewport_repaint"},"columns":shell.foundry.grid.columns,"visible_cards":shell.foundry.visible(0).len(),"total_cards":shell.foundry.snapshot.items.len(),"prepared_images":shell.foundry.prepared_count(),"decoded_source_bytes":stats.0.live_bytes,"thumbnail_bytes":stats.1.live_bytes,"image_errors":shell.foundry.image_errors,"p50_ms":sorted[sorted.len()/2],"p95_ms":sorted[(sorted.len()-1)*95/100],"max_ms":sorted.last(),"samples_ms":samples,"phases":phases}));
+            reports.push(serde_json::json!({"size":[w,h],"scale":scale,"threads":threads.get(),"participant_limit":shell.render_host().task_threads(threads).get(),"live":live,"mode":if full{"full_window"}else{"viewport_repaint"},"columns":shell.foundry.grid.columns,"visible_cards":shell.foundry.visible(0).len(),"total_cards":shell.foundry.snapshot.items.len(),"prepared_images":shell.foundry.prepared_count(),"decoded_source_bytes":stats.0.live_bytes,"thumbnail_bytes":stats.1.live_bytes,"image_errors":shell.foundry.image_errors,"p50_ms":sorted[sorted.len()/2],"p95_ms":sorted[(sorted.len()-1)*95/100],"max_ms":sorted.last(),"samples_ms":samples,"phases":phases}));
             #[cfg(feature = "profiling")]
             {
                 reports.last_mut().unwrap()["sdk_phases"] = serde_json::json!(sdk_phases);

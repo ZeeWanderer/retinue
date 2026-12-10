@@ -288,6 +288,17 @@ impl Scene {
         let merged = coalesce(ranges);
         let mut placements = Vec::new();
         for range in &merged {
+            // A viewport publishes its direct child's content origin, even if
+            // only that child moved and the viewport itself was not laid out.
+            if let Some(p) = self.projection[range.start].parent
+                && let Some(g) = self.projection[p].group
+                && self.frame.groups()[g]
+                    .context
+                    .get::<crate::layout::scroll::ScrollPlacement>()
+                    .is_some()
+            {
+                groups.insert(p);
+            }
             for index in range.clone() {
                 self.project_one(index);
                 if self.projection[index].group.is_some() {

@@ -141,6 +141,14 @@ impl Scene {
         if moved {
             for index in (base..self.geometry.len()).rev() {
                 self.aggregate(index);
+                if let Some(g) = self.projection[index].group
+                    && draft.groups[g]
+                        .context
+                        .get::<crate::layout::scroll::ScrollPlacement>()
+                        .is_some()
+                {
+                    draft.groups[g].context = self.render_context(index, draft.scale);
+                }
             }
         }
         #[cfg(feature = "profiling")]

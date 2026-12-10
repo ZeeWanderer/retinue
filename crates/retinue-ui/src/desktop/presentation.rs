@@ -1,4 +1,3 @@
-use retinue_render::surface::Submission;
 use smithay_client_toolkit::{
     delegate_shm,
     shm::{Shm, ShmHandler},
@@ -25,34 +24,26 @@ impl Surface {
         matches!(self, Self::Wayland(_))
     }
 
-    pub fn lease(
-        &mut self,
-        preserve_source: bool,
-    ) -> Result<Option<crate::presentation_buffers::Lease>, String> {
+    pub fn lease(&mut self) -> Result<Option<crate::presentation_buffers::Lease>, String> {
         let Self::Wayland(surface) = self else {
             return Err("surface does not support mapping leases".into());
         };
+        // Prefer any writable target. Import the latest only when it already
+        // exists separately; a possible transfer must not force a new backing.
         Ok(surface
-            .acquire(preserve_source)?
-            .and_then(|index| surface.buffers.detach(index)))
+            .acquire(false)?
+            .and_then(|slot| surface.buffers.detach(slot)))
     }
 
     pub fn present(
         &mut self,
         lease: crate::presentation_buffers::Lease,
-        plan: &Submission,
+        damage: &retinue_render::damage::Region,
     ) -> Result<bool, String> {
         let Self::Wayland(surface) = self else {
             return Err("surface does not support mapping leases".into());
         };
-        let Some(index) = surface.buffers.restore(lease) else {
-            return Ok(false);
-        };
-        surface
-            .buffers
-            .present(index, &surface.surface, &plan.damage, || {})?;
-        surface.flush()?;
-        Ok(true)
+        surface.commit(lease, damage)
     }
 
     pub fn waiting(&self) -> bool {
@@ -77,50 +68,47 @@ impl Surface {
     pub fn resize(&mut self, width: NonZeroU32, height: NonZeroU32) -> Result<(), String> {
         match self {
             Self::Wayland(surface) => {
-                if surface.size != (width.get(), height.get()) {
-                    if let Some(wake) = &surface.wake {
-                        wake.cancel();
-                    }
-                    surface.buffers.clear();
-                    surface.size = (width.get(), height.get());
-                }
+                surface.resize(width, height);
                 Ok(())
             }
             Self::Other(surface) => surface.resize(width, height).map_err(|e| e.to_string()),
         }
     }
-    pub fn draw(
-        &mut self,
-        preserve_source: bool,
-        paint: impl FnOnce(u8, &mut [u8], Option<&[u8]>) -> Result<Option<Submission>, String>,
-    ) -> Result<Option<Submission>, String> {
-        match self {
-            Self::Wayland(surface) => surface.draw(preserve_source, paint),
-            Self::Other(surface) => {
-                let mut buffer = surface.buffer_mut().map_err(|e| e.to_string())?;
-                let age = buffer.age();
-                let Some(plan) = paint(age, bytemuck::cast_slice_mut(&mut buffer), None)? else {
-                    return Ok(None);
-                };
-                let damage = plan
-                    .damage
-                    .rects()
-                    .iter()
-                    .filter_map(|r| {
-                        Some(softbuffer::Rect {
-                            x: r.x,
-                            y: r.y,
-                            width: NonZeroU32::new(r.width)?,
-                            height: NonZeroU32::new(r.height)?,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                buffer
-                    .present_with_damage(&damage)
-                    .map_err(|e| e.to_string())?;
-                Ok(Some(plan))
-            }
-        }
+    pub fn borrowed(&mut self) -> Result<Borrowed<'_>, String> {
+        let Self::Other(surface) = self else {
+            return Err("mapped window requires a presentation lease".into());
+        };
+        surface
+            .buffer_mut()
+            .map(Borrowed)
+            .map_err(|e| e.to_string())
+    }
+}
+
+pub(super) struct Borrowed<'a>(softbuffer::Buffer<'a, Arc<Window>, Arc<Window>>);
+impl Borrowed<'_> {
+    pub fn age(&self) -> u8 {
+        self.0.age()
+    }
+    pub fn pixels(&mut self) -> &mut [u8] {
+        bytemuck::cast_slice_mut(&mut self.0)
+    }
+    pub fn present(self, damage: &retinue_render::damage::Region) -> Result<(), String> {
+        let rects = damage
+            .rects()
+            .iter()
+            .filter_map(|r| {
+                Some(softbuffer::Rect {
+                    x: r.x,
+                    y: r.y,
+                    width: NonZeroU32::new(r.width)?,
+                    height: NonZeroU32::new(r.height)?,
+                })
+            })
+            .collect::<Vec<_>>();
+        self.0
+            .present_with_damage(&rects)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -145,7 +133,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     }
 }
 
-pub(super) struct Wayland {
+pub struct Wayland {
     wake: Option<crate::presentation_buffers::readiness::QueueWake>,
     buffers: crate::presentation_buffers::Buffers,
     surface: wl_surface::WlSurface,
@@ -153,11 +141,11 @@ pub(super) struct Wayland {
     state: State,
     connection: Connection,
     size: (u32, u32),
-    _window: Arc<Window>,
+    window: Arc<Window>,
 }
 
 impl Wayland {
-    fn new(window: Arc<Window>) -> Result<Self, String> {
+    pub fn new(window: Arc<Window>) -> Result<Self, String> {
         let RawDisplayHandle::Wayland(display) =
             window.display_handle().map_err(|e| e.to_string())?.as_raw()
         else {
@@ -190,8 +178,48 @@ impl Wayland {
             state: State { shm },
             connection,
             size: (0, 0),
-            _window: window,
+            window,
         })
+    }
+    pub fn resize(&mut self, width: NonZeroU32, height: NonZeroU32) {
+        if self.size != (width.get(), height.get()) {
+            if let Some(wake) = &self.wake {
+                wake.cancel();
+            }
+            self.buffers.clear();
+            self.size = (width.get(), height.get());
+        }
+    }
+    #[cfg(feature = "profiling")]
+    pub fn lease(
+        &mut self,
+        preserve_source: bool,
+    ) -> Result<Option<crate::presentation_buffers::Lease>, String> {
+        Ok(self
+            .acquire(preserve_source)?
+            .and_then(|index| self.buffers.detach_with_source(index, preserve_source)))
+    }
+    /// A successful commit is host acceptance, not a presentation timestamp.
+    pub fn commit(
+        &mut self,
+        lease: crate::presentation_buffers::Lease,
+        damage: &retinue_render::damage::Region,
+    ) -> Result<bool, String> {
+        let Some(index) = self.buffers.restore(lease) else {
+            return Ok(false);
+        };
+        self.buffers.present(index, &self.surface, damage, || {
+            self.window.pre_present_notify()
+        })?;
+        self.flush()?;
+        Ok(true)
+    }
+    #[cfg(feature = "profiling")]
+    pub fn sync_server(&self) -> Result<(), String> {
+        self.connection
+            .roundtrip()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
     fn acquire(&mut self, preserve_source: bool) -> Result<Option<usize>, String> {
         self.events
@@ -209,7 +237,7 @@ impl Wayland {
             index
         } else {
             if self.wake.is_none() {
-                let window = self._window.clone();
+                let window = self.window.clone();
                 self.wake = Some(
                     crate::presentation_buffers::readiness::QueueWake::new(
                         self.connection.backend(),
@@ -233,32 +261,6 @@ impl Wayland {
             wake.cancel();
         }
         Ok(Some(index))
-    }
-
-    fn draw(
-        &mut self,
-        preserve_source: bool,
-        paint: impl FnOnce(u8, &mut [u8], Option<&[u8]>) -> Result<Option<Submission>, String>,
-    ) -> Result<Option<Submission>, String> {
-        let Some(index) = self.acquire(preserve_source)? else {
-            return Ok(None);
-        };
-        let pixels = self
-            .buffers
-            .pixels(index)
-            .ok_or("presentation target busy")?;
-        let Some(plan) = paint(
-            pixels.age,
-            pixels.target,
-            pixels.source.map(|(_, source)| source),
-        )?
-        else {
-            return Ok(None);
-        };
-        self.buffers
-            .present(index, &self.surface, &plan.damage, || {})?;
-        self.flush()?;
-        Ok(Some(plan))
     }
 
     fn flush(&self) -> Result<(), String> {

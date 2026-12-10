@@ -19,6 +19,7 @@ extern crate self as retinue_ui;
 
 pub mod authoring;
 pub mod ir;
+pub mod lowering;
 
 #[cfg(doctest)]
 #[doc = include_str!("../../../docs/ui/first-view.md")]

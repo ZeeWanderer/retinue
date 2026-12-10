@@ -86,7 +86,7 @@ export async function prepare(resolveCode) {
   const rustLink = name => `- [${name}](${url(`reference/rust/${name}/index.html`)})`;
   const erlangLink = name => `- [${name}](${url(`reference/erlang/${name}/api-reference.html`)})`;
   await write({route: 'reference', title: 'API Catalog', body: `Generated declarations and source links. Start with each subsystem's guide for concepts and examples.\n
-## UI And Rendering\n\n[UI framework guide](${url('developer/ui-sdk/')}) | [Render pipeline](${url('developer/render-pipeline/')})\n\n${['retinue_ui', 'retinue_ui_macros', 'retinue_render'].map(rustLink).join('\n')}
+## UI And Rendering\n\n[UI framework guide](${url('developer/ui-sdk/')}) | [Render pipeline](${url('developer/render-pipeline/')})\n\n${['retinue_ui', 'retinue_ui_macros', 'retinue_frame', 'retinue_frame_program', 'retinue_render'].map(rustLink).join('\n')}
 ## Shared Services\n\n[Architecture](${url('developer/structure/')}) | [Daemon lifecycle](${url('developer/daemon/')})\n\n${['retinue_core', 'retinue_daemon', 'retinue_cli'].map(erlangLink).join('\n')}\n${['retinue_client', 'retinue_native'].map(rustLink).join('\n')}
 ## Game Integrations\n\n${['retinue_warframe', 'wfcompanion', 'wfgui', 'retinue_poe2', 'poe2companion', 'arccompanion', 'retinue_inspect'].map(rustLink).join('\n')}\n${['wfcore', 'poe2core'].map(erlangLink).join('\n')}
 ## Commands And Protocol\n\n- [Retinue commands](${url('reference/cli/')})\n${schemas.map(page => `- [${page.title}](${url(page.route + '/')})`).join('\n')}

@@ -264,68 +264,15 @@ impl Command {
         }
     }
 
-    pub(super) fn paint(
+    /// Issue one lowered native leaf. Scopes, slots, text and opacity products
+    /// have already been bound by the surface program before native execution.
+    pub(crate) fn issue_primitive(
         &self,
         painter: &mut Painter<'_>,
         scale: f32,
         origin: (i32, i32),
-        external: &mut impl FnMut(Key, &mut Painter<'_>),
-        compiled: bool,
-        cull: bool,
-        stats: &mut PaintStats,
-        fragments: &mut impl FnMut(&PaintProgram, &OptimizationContext) -> Option<Arc<RasterImage>>,
     ) {
-        if cull {
-            let invisible = match self {
-                Self::Fill { color, .. }
-                | Self::GlyphRun { color, .. }
-                | Self::InsetShadow { color, .. } => color.0[3] == 0,
-                _ => false,
-            };
-            if invisible
-                || self.cull_bounds(scale).is_some_and(|bounds| {
-                    !painter.intersects(bounds.visible(origin, painter.visible_bounds()))
-                })
-            {
-                stats.culled_commands += 1;
-                return;
-            }
-        }
-        stats.replayed_commands += 1;
         match self {
-            Self::Composite { group, alpha } => {
-                group.paint(painter, origin, scale, *alpha, stats);
-                return;
-            }
-            Self::GlyphRun {
-                origin: offset,
-                run,
-                color,
-            } => {
-                painter.draw_retained_glyph_run(
-                    run,
-                    (
-                        origin.0 as f64 + offset.0 as f64 * scale as f64,
-                        origin.1 as f64 + offset.1 as f64 * scale as f64,
-                    ),
-                    scale as f64,
-                    *color,
-                );
-                return;
-            }
-            Self::Fragment { program, context } => {
-                if let Some(image) = fragments(program, context) {
-                    let bounds = program.bounds();
-                    painter.translated((origin.0 + bounds.x, origin.1 + bounds.y), |p| {
-                        p.draw_image(&image, 0, 0, bounds.width, bounds.height);
-                    });
-                    stats.blits += 1;
-                    stats.fragment_blits += 1;
-                } else {
-                    program.replay(painter, origin, external, compiled, cull, stats, fragments);
-                }
-                return;
-            }
             Self::Ring {
                 center,
                 radius,
@@ -344,30 +291,6 @@ impl Command {
                         (thickness * scale).round() as u32,
                         color.bgra(),
                     )
-                });
-                return;
-            }
-            Self::Translate { offset, commands } => {
-                let origin = (
-                    origin.0 + (offset.0 * scale).round() as i32,
-                    origin.1 + (offset.1 * scale).round() as i32,
-                );
-                for command in commands.iter() {
-                    command.paint(
-                        painter, scale, origin, external, compiled, cull, stats, fragments,
-                    );
-                }
-                return;
-            }
-            Self::Clip { bounds, commands } => {
-                let pixels = bounds.pixels(scale);
-                let clip = pixels.visible(origin, painter.visible_bounds());
-                painter.viewport(clip, (0, 0), |painter| {
-                    for command in commands.iter() {
-                        command.paint(
-                            painter, scale, origin, external, compiled, cull, stats, fragments,
-                        );
-                    }
                 });
                 return;
             }
@@ -430,16 +353,10 @@ impl Command {
             height: bounds.height,
         };
         painter.translated(position, |painter| {
-            if self.paint_primitive(painter, rect, scale) {
-                return;
-            }
-            match self {
-                Self::External { key, .. } => {
-                    painter.clip_to_rect(rect);
-                    external(*key, painter);
-                }
-                _ => unreachable!("primitive handled above"),
-            }
+            assert!(
+                self.paint_primitive(painter, rect, scale),
+                "unlowered draw command"
+            );
         });
     }
 
@@ -575,47 +492,4 @@ impl Pixels {
             height: (bottom - y).max(0) as u32,
         }
     }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub enum RasterMode {
-    #[default]
-    Replay,
-    Explicit,
-}
-
-#[derive(Default, Clone, Copy, Debug)]
-pub struct PaintStats {
-    pub prepared_fonts: usize,
-    pub indexed_nodes: usize,
-    pub indexed_commands_skipped: usize,
-    pub fragment_candidates: usize,
-    pub prepared_fragments: usize,
-    pub fragment_blits: usize,
-    pub preparation_blits: usize,
-    pub planned_instances: usize,
-    pub inspected_groups: usize,
-    pub inspected_regions: usize,
-    pub rejected_rasters: usize,
-    pub preparation_tasks: usize,
-    #[cfg(any(test, feature = "benchmark"))]
-    pub materialization_ns: u64,
-    pub preparation_edges: usize,
-    pub failed_preparations: usize,
-    pub deferred_preparations: usize,
-    pub inspected_instances: usize,
-    /// Resource and font memberships visited, independent of placement changes.
-    pub content_visits: usize,
-    pub changed_programs: usize,
-    pub replayed_commands: usize,
-    pub culled_commands: usize,
-    pub blits: usize,
-    pub prepared_rasters: usize,
-    pub repaired_pixels: usize,
-    pub copied_pixels: usize,
-    pub simplified_commands: usize,
-    pub promoted_layers: usize,
-    pub demoted_layers: usize,
-    pub layer_bytes: usize,
-    pub layer_prepare_ns: u64,
 }

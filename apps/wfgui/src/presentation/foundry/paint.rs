@@ -2,13 +2,54 @@ use super::*;
 use retinue_render::ImageFit;
 use retinue_ui::drawing::PixelCanvas as Canvas;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CardImage {
+    Badge(Badge),
+    Portrait(u32),
+    Component(usize, u32),
+}
+
+impl CardImage {
+    pub(super) fn read<'a>(
+        self,
+        view: &'a Foundry,
+        card: &Card,
+    ) -> Option<&'a Resource<RasterImage>> {
+        match self {
+            Self::Badge(b) => view.images.get(&view.icons.get(&b)?.key),
+            Self::Portrait(size) => view.displayed_image(card.asset.as_ref(), size),
+            Self::Component(index, size) => {
+                view.displayed_image(card.components[index].asset.as_ref(), size)
+            }
+        }
+    }
+}
+
+struct CardImages<'a, F> {
+    view: &'a Foundry,
+    card: &'a Card,
+    observe: F,
+}
+
+impl<'a, F: FnMut(CardImage, Option<retinue_render::resources::ResourceId>)> CardImages<'a, F> {
+    fn get(&mut self, slot: CardImage) -> Option<&'a Resource<RasterImage>> {
+        let image = slot.read(self.view, self.card);
+        (self.observe)(slot, image.map(|i| i.id()));
+        image
+    }
+
+    fn icon(&mut self, p: &mut Canvas, badge: Badge, r: Rect) {
+        Foundry::picture(p, self.get(CardImage::Badge(badge)), r, false);
+    }
+}
+
 impl Foundry {
     #[cfg(test)]
     pub(crate) fn text_ink(&self, origin: (u32, u32), clip: Rect) -> Vec<Rect> {
         super::super::pixel_tests::text_ink(self.composition.borrow().tree.frame(), origin, clip)
     }
-    fn picture(&self, p: &mut Canvas, asset: Option<&Asset>, r: Rect, bottom: bool) {
-        if let Some(image) = self.displayed_image(asset, r.width) {
+    fn picture(p: &mut Canvas, image: Option<&Resource<RasterImage>>, r: Rect, bottom: bool) {
+        if let Some(image) = image {
             let (w, h) = image.dimensions();
             p.image(
                 Rect {
@@ -30,23 +71,16 @@ impl Foundry {
     #[cfg(test)]
     pub fn paint(&self, p: &mut Painter<'_>, focus: retinue_ui::focus_visible::FocusVisible) {
         self.prepare_paint(focus);
-        self.prepare_rasters(&p.visible_regions());
-        self.draw_prepared(p);
+        let scene = retinue_ui::lowering::programs::Programs::default()
+            .root(|db| self.program(db))
+            .unwrap();
+        crate::app::offscreen::paint_borrowed(&scene, self.size, p);
     }
 
     pub fn prepare_paint(&self, focus: retinue_ui::focus_visible::FocusVisible) {
         #[cfg(all(test, feature = "profiling"))]
         let started = Instant::now();
-        let mut background = Canvas::new(self.scale);
-        background.fill_rounded_rect(0, 0, self.size.0, self.size.1, self.px(10.0), PANEL);
-        background.fill_rounded_rect(
-            0,
-            self.px(10.0),
-            self.size.0,
-            self.size.1.saturating_sub(self.px(10.0)),
-            0,
-            PANEL,
-        );
+        let background = self.background_canvas();
         let composition = self.resolved_composition();
         #[cfg(all(test, feature = "profiling"))]
         let resolve_profile = (composition.tree.profile, composition.tree.scene().profile);
@@ -55,8 +89,10 @@ impl Foundry {
         let resolved = Instant::now();
         let mut toolbar = Canvas::new(self.scale);
         let mut overlays = Canvas::new(self.scale);
-        self.paint_toolbar(&mut toolbar, focus);
-        self.paint_overlays(&mut overlays, focus);
+        self.paint_toolbar(&mut toolbar, focus, self.hit(self.pointer));
+        self.paint_overlays(&mut overlays, focus, |a| {
+            self.resolved_composition().control_bounds(a)
+        });
         let mut composition = self.composition.borrow_mut();
         #[cfg(all(test, feature = "profiling"))]
         {
@@ -82,68 +118,31 @@ impl Foundry {
         })
     }
 
-    pub fn record_surface(&self, scene: &mut retinue_render::surface::Snapshot) {
-        let composition = self.composition.borrow();
-        scene.record_rendered(
-            composition.tree.frame(),
-            &composition.renderer.borrow(),
-            composition.raster_mode(),
-            |_, _| false,
-        );
-    }
-
-    #[cfg(test)]
-    pub(crate) fn paint_stats(&self) -> retinue_render::PaintStats {
-        self.composition.borrow().paint_stats()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn benchmark_materializations(&self, mode: &str) {
-        let mut composition = self.composition.borrow_mut();
-        composition.raster_mode = match mode {
-            "explicit" => retinue_render::RasterMode::Explicit,
-            "fragments" | "none" => retinue_render::RasterMode::Replay,
-            _ => panic!("unknown GUI_BENCH_MATERIALIZATIONS: {mode}"),
-        };
-        composition
-            .renderer
-            .borrow_mut()
-            .set_materializations(mode != "none");
-    }
-
-    #[cfg(test)]
-    pub(crate) fn raster_stats(&self) -> retinue_render::ResidencyStats {
-        self.composition.borrow().cache_stats()
-    }
-
-    pub fn draw_prepared(&self, p: &mut Painter<'_>) {
-        self.composition.borrow().paint(self, p);
-    }
-
-    pub fn prepare_rasters(&self, repair: &retinue_render::damage::Region) {
-        self.composition.borrow().prepare_rasters(repair);
-    }
-
-    pub fn prepare_packet(
+    pub(crate) fn program(
         &self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-    ) -> Result<retinue_render::PacketJob, String> {
-        let composition = self.composition.borrow();
-        retinue_render::PacketJob::prepare(
-            composition.renderer.clone(),
-            composition.tree.frame(),
-            composition.raster_mode(),
-            repair,
-            wake,
-            |_, _, _| Err("unresolved Foundry paint".into()),
-        )
+        db: &mut retinue_ui::lowering::programs::Programs,
+    ) -> retinue_ui::lowering::programs::Output {
+        db.leaf(self.composition.borrow().tree.frame())
+    }
+    pub(super) fn background_canvas(&self) -> Canvas {
+        let mut p = Canvas::new(self.scale);
+        p.fill_rounded_rect(0, 0, self.size.0, self.size.1, self.px(10.), PANEL);
+        p.fill_rounded_rect(
+            0,
+            self.px(10.),
+            self.size.0,
+            self.size.1.saturating_sub(self.px(10.)),
+            0,
+            PANEL,
+        );
+        p
     }
 
     pub(super) fn paint_toolbar(
         &self,
         p: &mut Canvas,
         focus: retinue_ui::focus_visible::FocusVisible,
+        hover: Option<Action>,
     ) {
         for (action, r) in self.layout_controls() {
             match action {
@@ -198,7 +197,7 @@ impl Foundry {
                         r.height / 2,
                         crate::presentation::style::filter_color(
                             self.filters.count() > 0 || self.filters_open(),
-                            self.hit(self.pointer) == Some(action),
+                            hover == Some(action),
                         ),
                     );
                     self.record_icon(p, Badge::Filters, r);
@@ -243,6 +242,7 @@ impl Foundry {
         &self,
         p: &mut Canvas,
         focus: retinue_ui::focus_visible::FocusVisible,
+        control_bounds: impl Fn(Action) -> Option<Rect>,
     ) {
         if self.ready && self.filtered.is_empty() {
             self.record_text(
@@ -267,7 +267,7 @@ impl Foundry {
                 false,
             )
             && let Some(action) = self.focus
-            && let Some(rect) = self.resolved_composition().control_bounds(action)
+            && let Some(rect) = control_bounds(action)
         {
             crate::presentation::style::focus_capsule(p, rect, self.scale);
         }
@@ -314,19 +314,12 @@ impl Foundry {
         }
     }
     pub(super) fn record_icon(&self, p: &mut Canvas, badge: Badge, r: Rect) {
-        if let Some(image) = self.icons.get(&badge).and_then(|r| self.images.get(&r.key)) {
-            let (w, h) = image.dimensions();
-            p.image(
-                Rect {
-                    x: r.x + r.width.saturating_sub(w) / 2,
-                    y: r.y + r.height.saturating_sub(h) / 2,
-                    width: w,
-                    height: h,
-                },
-                image.clone(),
-                ImageFit::Stretch,
-            );
-        }
+        Self::picture(
+            p,
+            self.icons.get(&badge).and_then(|r| self.images.get(&r.key)),
+            r,
+            false,
+        );
     }
 
     pub(super) fn record_text(
@@ -346,10 +339,24 @@ impl Foundry {
         c: &Card,
         layout: &composition::CardLayout,
     ) {
+        self.record_card_images(p, c, layout, |_, _| {});
+    }
+    pub(super) fn record_card_images(
+        &self,
+        p: &mut Canvas,
+        c: &Card,
+        layout: &composition::CardLayout,
+        observe: impl FnMut(CardImage, Option<retinue_render::resources::ResourceId>),
+    ) {
+        let mut images = CardImages {
+            view: self,
+            card: c,
+            observe,
+        };
         let w = self.grid.width;
         let pad = self.px(10.0);
         let (star, _, mastered) = layout.title;
-        self.record_icon(
+        images.icon(
             p,
             if self.preferences.is_favorite(&c.id) {
                 Badge::FavoriteOn
@@ -359,10 +366,10 @@ impl Foundry {
             star,
         );
         if c.mastered {
-            self.record_icon(p, Badge::Mastered, mastered);
+            images.icon(p, Badge::Mastered, mastered);
         }
         if c.is_prime {
-            self.record_icon(
+            images.icon(
                 p,
                 if c.vaulted {
                     Badge::Vaulted
@@ -385,11 +392,11 @@ impl Foundry {
                 height: self.px(18.0),
             };
             p.fill_rounded_rect(r.x, r.y, r.width, r.height, r.height / 2, rgb(0x365ca0));
-            self.record_icon(p, Badge::Pending, r);
+            images.icon(p, Badge::Pending, r);
         }
         let warframe = c.group == "warframe";
         let r = layout.hero;
-        self.picture(p, c.asset.as_ref(), r, warframe);
+        Self::picture(p, images.get(CardImage::Portrait(r.width)), r, warframe);
         let level = self
             .snapshot
             .profile
@@ -426,9 +433,9 @@ impl Foundry {
             let r = layout.subsumed;
             p.fill_rounded_rect(r.x, r.y, r.width, r.height, r.height / 2, rgb(0x7e3a3a));
             p.outline(r, r.height / 2, self.px(1.0), rgb(0xb86767));
-            self.record_icon(p, Badge::Subsumed, r);
+            images.icon(p, Badge::Subsumed, r);
         }
-        for (part, layout) in c.components.iter().zip(&layout.parts) {
+        for (index, (part, layout)) in c.components.iter().zip(&layout.parts).enumerate() {
             let r = layout.image;
             let owned = part.owned >= part.required;
             let blueprint = part.blueprint_owned > 0;
@@ -441,7 +448,7 @@ impl Foundry {
                     crate::presentation::style::COMPONENT_EMPTY
                 },
             );
-            if let Some(image) = self.displayed_image(part.asset.as_ref(), self.px(35.0)) {
+            if let Some(image) = images.get(CardImage::Component(index, self.px(35.0))) {
                 p.image(
                     Rect {
                         x: r.x + self.px(2.0),
@@ -529,11 +536,11 @@ impl Foundry {
                     badge.width / 2,
                     [0x16, 0x4a, 0x4b, 0xb3],
                 );
-                self.record_icon(p, Badge::Relic, badge);
+                images.icon(p, Badge::Relic, badge);
                 p.outline(badge, badge.width / 2, self.px(2.0), rgb(0xcfb020));
             }
             if self.preferences.is_favorite(&part.id) {
-                self.record_icon(
+                images.icon(
                     p,
                     Badge::FavoriteOn,
                     Rect {

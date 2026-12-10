@@ -1,10 +1,15 @@
+pub use crate::schedule::SceneRequest;
 pub use accesskit;
 pub use winit;
 pub mod clipboard;
 
 mod frame_clock;
+mod issue;
+use crate::presentation_buffers::mapped::{MappedIssue, SurfaceInk};
 mod presentation;
 use frame_clock::FrameClock;
+#[cfg(feature = "profiling")]
+pub use presentation::Wayland as MappedWindow;
 
 use accesskit::{ActionRequest, TreeUpdate};
 use accesskit_winit::{Adapter, WindowEvent as AccessEvent};
@@ -12,7 +17,6 @@ use presentation::Surface;
 use retinue_render::{
     damage::Damage,
     painter::{Painter, render_thread_budget},
-    surface::{Aged, Snapshot},
 };
 use std::{num::NonZeroU32, path::PathBuf, sync::Arc, task::Poll, time::Instant};
 use winit::{
@@ -27,35 +31,30 @@ pub trait Application {
     type Message: Send + 'static;
     fn attributes(&self) -> WindowAttributes;
     fn resize(&mut self, size: (u32, u32), display_scale: f64);
-    fn event(&mut self, event: &WindowEvent, window: &Window) -> Damage;
-    fn sync_input_method(&mut self, _window: &Window) -> Damage {
-        Damage::None
+    fn event(&mut self, event: &WindowEvent, window: &Window) -> SceneRequest;
+    fn sync_input_method(&mut self, _window: &Window) -> SceneRequest {
+        SceneRequest::Idle
     }
-    fn message(&mut self, message: Self::Message) -> Damage;
-    fn prepare(&mut self) -> Result<Option<Snapshot>, String> {
-        Ok(None)
-    }
+    fn message(&mut self, message: Self::Message) -> SceneRequest;
     fn set_waker(&mut self, _wake: retinue_render::Wake) {}
-    fn poll_prepare(&mut self) -> Result<Poll<Option<Snapshot>>, String> {
-        self.prepare().map(Poll::Ready)
+    fn poll_prepare(&mut self) -> Result<Poll<()>, String> {
+        Ok(Poll::Ready(()))
     }
-    fn prepare_rasters(&mut self, _repair: &retinue_render::damage::Region) -> Result<(), String> {
-        Ok(())
+    fn frame_program(
+        &self,
+        programs: &mut crate::lowering::programs::Programs,
+    ) -> crate::lowering::programs::Output;
+    fn surface_products(&self) -> &retinue_frame::sections::SurfaceProducts;
+    fn end_presentation(&mut self) {}
+    /// Publish the input geometry when its pixels are accepted or already displayed.
+    fn presentation_receipt(&self) -> Option<Box<dyn FnOnce()>> {
+        None
     }
-    fn prepare_packet(
-        &mut self,
-        _repair: &retinue_render::damage::Region,
-        _wake: retinue_render::Wake,
-    ) -> Result<Option<retinue_render::PacketJob>, String> {
-        Ok(None)
-    }
-    fn prepared(&mut self) {}
-    fn paint(&mut self, painter: &mut Painter<'_>) -> Result<(), String>;
     fn background(&self) -> [u8; 4];
     fn accessibility(&self) -> TreeUpdate;
-    fn access(&mut self, request: ActionRequest, window: &Window) -> Damage;
-    fn tick(&mut self, _now: Instant) -> Damage {
-        Damage::None
+    fn access(&mut self, request: ActionRequest, window: &Window) -> SceneRequest;
+    fn tick(&mut self, _now: Instant) -> SceneRequest {
+        SceneRequest::Idle
     }
     fn deadline(&self) -> Option<Instant> {
         None
@@ -66,12 +65,7 @@ pub trait Application {
     }
     /// Nonvisual work that must also run while the window is occluded.
     fn maintain(&mut self, _now: Instant) {}
-    fn render_host(&self) -> Option<retinue_render::RenderHost> {
-        None
-    }
-    fn relocation(&self) -> retinue_render::surface::Relocation {
-        retinue_render::surface::Relocation::Auto
-    }
+    fn render_host(&self) -> retinue_render::RenderHost;
     fn ready(&self) -> bool {
         true
     }
@@ -134,7 +128,7 @@ pub fn run<A: Application>(
         app,
         proxy,
         native: None,
-        damage: Default::default(),
+        damage: issue::Output::new(false),
         options,
         failure: None,
         occluded: false,
@@ -142,7 +136,7 @@ pub fn run<A: Application>(
         frames: FrameClock::default(),
         rendering: None,
         preparation: Default::default(),
-        render_capture: None,
+        programs: Default::default(),
     };
     events.run_app(&mut host).map_err(|e| e.to_string())?;
     host.failure.take().map_or(Ok(()), Err)
@@ -156,18 +150,24 @@ struct NativeWindow {
 }
 
 struct Host<A: Application> {
+    programs: crate::lowering::programs::Programs,
     app: A,
     proxy: EventLoopProxy<Event<A::Message>>,
     native: Option<NativeWindow>,
-    damage: Aged,
+    damage: issue::Output,
     preparation: crate::schedule::FramePreparation,
     options: Options,
     failure: Option<String>,
     occluded: bool,
     threads: NonZeroU32,
     frames: FrameClock,
-    rendering: Option<crate::presentation_buffers::render::RenderJob>,
-    render_capture: Option<PathBuf>,
+    rendering: Option<PendingWindow>,
+}
+
+struct PendingWindow {
+    job: crate::presentation_buffers::render::RenderJob,
+    capture: Option<PathBuf>,
+    receipt: Option<Box<dyn FnOnce()>>,
 }
 
 impl<A: Application> Drop for Host<A> {
@@ -182,13 +182,13 @@ impl<A: Application> Host<A> {
         events.exit();
     }
 
-    fn invalidate(&mut self, damage: Damage) {
-        if damage != Damage::None {
+    fn request(&mut self, request: SceneRequest) {
+        if request == SceneRequest::Resolve {
             if let Some(native) = &mut self.native {
                 native.adapter.update_if_active(|| self.app.accessibility());
             }
         }
-        self.damage.invalidate(damage);
+        self.preparation.request(request);
     }
 
     fn resize(&mut self) -> Result<(), String> {
@@ -227,143 +227,120 @@ impl<A: Application> Host<A> {
         {
             return Ok(());
         }
-        let scene = match self.app.poll_prepare()? {
-            Poll::Ready(scene) => scene,
-            Poll::Pending => {
-                self.preparation.pending();
-                return Ok(());
-            }
-        };
-        self.damage.set_relocation(self.app.relocation());
+        self.preparation.start();
+        if self.app.poll_prepare()?.is_pending() {
+            self.preparation.pending();
+            return Ok(());
+        }
         let host = self.app.render_host();
-        let _pass = host.as_ref().map(|host| host.begin_pass(0));
+        let program = self.programs.root(|db| self.app.frame_program(db))?;
+        let bg = self.app.background();
+        let scene = SurfaceInk(program.clone(), bg);
         let capture = self
             .options
             .capture
             .as_ref()
             .filter(|_| self.app.ready())
             .cloned();
-        if native.surface.leases() {
-            let Some(mut lease) = native
-                .surface
-                .lease(self.app.relocation() != retinue_render::surface::Relocation::Disabled)?
-            else {
-                return Ok(());
-            };
-            let pixels = lease.pixels().ok_or("desktop mapping unavailable")?;
+        if let issue::Output::Mapped(owner) = &mut self.damage {
             self.preparation.finish();
-            let Some(planned) = self.damage.plan_queued(
-                pixels.age,
-                (size.width, size.height),
-                scene,
-                pixels.target,
-                pixels.source.map(|(_, source)| source),
-                self.threads,
-            )?
-            else {
+            let size = (size.width, size.height);
+            let Some(bind) = owner.resolve(size, scene, SurfaceInk::changes) else {
+                if let Some(accept) = self.app.presentation_receipt() {
+                    accept();
+                    native.adapter.update_if_active(|| self.app.accessibility());
+                }
                 return Ok(());
             };
-            let work = planned.into_work();
+            let Some(lease) = native.surface.lease()? else {
+                self.preparation.request(SceneRequest::Resolve);
+                return Ok(());
+            };
+            let plan = bind(lease.index());
             let proxy = self.proxy.clone();
             let wake: retinue_render::Wake = Arc::new(move || {
                 let _ = proxy.send_event(Event::RenderComplete);
             });
-            if let Some(host) = &host
-                && let Some(packet) = self.app.prepare_packet(work.repair(), wake.clone())?
-            {
-                self.render_capture = capture;
-                self.rendering = Some(crate::presentation_buffers::render::RenderJob::submit(
-                    host,
-                    self.threads,
-                    lease,
-                    work,
-                    packet,
-                    self.app.background(),
-                    wake,
-                )?);
-                return Ok(());
-            }
-            self.app.prepare_rasters(work.repair())?;
-            let frame = host.as_ref().map(|host| host.begin_frame(self.threads));
-            let threads = frame
-                .as_ref()
-                .map_or(self.threads, retinue_render::RenderPass::threads);
-            let pixels = lease.pixels().ok_or("desktop mapping unavailable")?;
-            let submission = work.execute(
-                pixels.target,
-                pixels.source.map(|(_, source)| source),
-                threads,
-                |p, repair| {
-                    let r = repair.bounds();
-                    p.fill_rounded_rect(r.x, r.y, r.width, r.height, 0, self.app.background());
-                    self.app.paint(p)
-                },
+            let job = MappedIssue::submit(
+                owner,
+                plan,
+                lease,
+                &host,
+                self.threads,
+                self.app.surface_products(),
+                wake,
             )?;
-            return self.present(
-                crate::presentation_buffers::render::Rendered {
-                    lease,
-                    submission,
-                    #[cfg(feature = "benchmark")]
-                    finished: Instant::now(),
-                },
+            self.rendering = Some(PendingWindow {
+                job,
                 capture,
-                events,
-            );
+                receipt: self.app.presentation_receipt(),
+            });
+            return Ok(());
         }
-        let Some(plan) = native.surface.draw(
-            self.app.relocation() != retinue_render::surface::Relocation::Disabled,
-            |age, pixels, source| {
-                self.preparation.finish();
-                let Some(planned) = self.damage.plan_queued(
-                    age,
-                    (size.width, size.height),
-                    scene,
-                    pixels,
-                    source,
-                    self.threads,
-                )?
-                else {
-                    return Ok(None);
-                };
-                self.app.prepare_rasters(planned.repair())?;
-                let frame = host.as_ref().map(|host| host.begin_frame(self.threads));
-                let threads = frame
-                    .as_ref()
-                    .map_or(self.threads, retinue_render::RenderPass::threads);
-                let plan = planned.execute(threads, |painter, repair| {
-                    let background = self.app.background();
-                    if background[3] != 255 {
-                        return Err("desktop background must be opaque".into());
-                    }
-                    let repair = repair.bounds();
-                    painter.fill_rounded_rect(
-                        repair.x,
-                        repair.y,
-                        repair.width,
-                        repair.height,
-                        0,
-                        background,
-                    );
-                    self.app.paint(painter)
-                })?;
-                if !self.damage.can_submit(&plan) {
-                    return Err("presentation plan is obsolete".into());
-                }
-                if let Some(path) = &capture {
-                    let image = image::RgbImage::from_fn(size.width, size.height, |x, y| {
-                        let n = ((y * size.width + x) * 4) as usize;
-                        image::Rgb([pixels[n + 2], pixels[n + 1], pixels[n]])
-                    });
-                    image.save(path).map_err(|e| e.to_string())?;
-                }
-                native.window.pre_present_notify();
-                Ok(Some(plan))
-            },
-        )?
-        else {
+        let issue::Output::ByAge(owner) = &mut self.damage else {
+            unreachable!()
+        };
+        self.preparation.finish();
+        let size = (size.width, size.height);
+        let Some(bind) = owner.resolve(size, scene, SurfaceInk::changes) else {
+            if let Some(accept) = self.app.presentation_receipt() {
+                accept();
+                native.adapter.update_if_active(|| self.app.accessibility());
+            }
             return Ok(());
         };
-        self.damage.submitted(plan);
+        let mut buffer = native.surface.borrowed()?;
+        let plan = bind(buffer.age());
+        let receipt = self.app.presentation_receipt();
+        let drawn = plan
+            .issue(|scene, repair, _| -> Result<(), String> {
+                let ink = scene.0.borrowed_target(
+                    size,
+                    repair,
+                    self.app.surface_products(),
+                    &host.executor(),
+                    std::num::NonZeroUsize::new(host.task_threads(self.threads).get() as usize)
+                        .unwrap(),
+                )?;
+                if let Some(ink) = ink {
+                    let pool = host.executor();
+                    let pause = pool.pause_background();
+                    let width = pause.available_width(
+                        std::num::NonZeroUsize::new(host.task_threads(self.threads).get() as usize)
+                            .unwrap(),
+                    );
+                    let mut p = Painter::with_threads(
+                        buffer.pixels(),
+                        size.0,
+                        size.1,
+                        NonZeroU32::new(width.get() as u32).unwrap(),
+                    )
+                    .map_err(|e| e.to_string())?;
+                    ink.paint_on(&mut p, scene.1);
+                    p.finish().map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            })
+            .map_err(|(_, e)| format!("desktop issue: {e:?}"))?;
+        owner
+            .present(drawn, |damage| {
+                if let Some(path) = &capture {
+                    let pixels = buffer.pixels();
+                    image::RgbImage::from_fn(size.0, size.1, |x, y| {
+                        let n = ((y * size.0 + x) * 4) as usize;
+                        image::Rgb([pixels[n + 2], pixels[n + 1], pixels[n]])
+                    })
+                    .save(path)
+                    .map_err(|e| e.to_string())?;
+                }
+                native.window.pre_present_notify();
+                buffer.present(&damage.regions(size))
+            })
+            .map_err(|e| format!("desktop presentation: {e:?}"))?;
+        if let Some(accepted) = receipt {
+            accepted();
+            native.adapter.update_if_active(|| self.app.accessibility());
+        }
         if capture.is_some() {
             self.options.capture = None;
             if self.options.exit_after_capture {
@@ -374,54 +351,64 @@ impl<A: Application> Host<A> {
     }
 
     fn finish_render(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
-        let Some(result) = self.rendering.as_mut().and_then(|job| job.poll()) else {
+        let Some(result) = self
+            .rendering
+            .as_mut()
+            .and_then(|pending| pending.job.poll())
+        else {
             return Ok(());
         };
-        self.rendering.take();
-        let capture = self.render_capture.take();
-        self.app.prepared();
-        if let Some(rendered) = result? {
-            self.present(rendered, capture, events)?;
-        }
-        Ok(())
+        let pending = self.rendering.take().unwrap();
+        self.present(result?, pending.capture, pending.receipt, events)
     }
 
     fn present(
         &mut self,
         mut rendered: crate::presentation_buffers::render::Rendered,
         capture: Option<PathBuf>,
+        receipt: Option<Box<dyn FnOnce()>>,
         events: &ActiveEventLoop,
     ) -> Result<(), String> {
         let Some(native) = &mut self.native else {
             return Ok(());
         };
-        if !self.damage.can_submit(&rendered.submission) {
+        let issue::Output::Mapped(owner) = &mut self.damage else {
             return Ok(());
-        }
-        if let Some(path) = &capture {
-            let size = native.size;
-            let pixels = rendered
-                .lease
-                .pixels()
-                .ok_or("capture mapping unavailable")?
-                .target;
-            image::RgbImage::from_fn(size.width, size.height, |x, y| {
-                let n = ((y * size.width + x) * 4) as usize;
-                image::Rgb([pixels[n + 2], pixels[n + 1], pixels[n]])
-            })
-            .save(path)
-            .map_err(|error| error.to_string())?;
-        }
-        native.window.pre_present_notify();
-        if native
-            .surface
-            .present(rendered.lease, &rendered.submission)?
-        {
-            self.damage.submitted(rendered.submission);
-            if capture.is_some() {
-                self.options.capture = None;
-                if self.options.exit_after_capture {
-                    events.exit();
+        };
+        let size = native.size;
+        let result = owner.present(rendered.submission.frame, |damage| {
+            if let Some(path) = &capture {
+                let pixels = rendered
+                    .lease
+                    .pixels()
+                    .ok_or("capture mapping unavailable")?
+                    .target;
+                image::RgbImage::from_fn(size.width, size.height, |x, y| {
+                    let n = ((y * size.width + x) * 4) as usize;
+                    image::Rgb([pixels[n + 2], pixels[n + 1], pixels[n]])
+                })
+                .save(path)
+                .map_err(|error| error.to_string())?;
+            }
+            native
+                .surface
+                .present(rendered.lease, &damage.regions((size.width, size.height)))?
+                .then_some(())
+                .ok_or_else(|| "window allocation retired before commit".to_owned())
+        });
+        match result {
+            Err(retinue_frame::surface::Rejection::Obsolete) => return Ok(()),
+            Err(retinue_frame::surface::Rejection::Host(error)) => return Err(error),
+            Ok(()) => {
+                if let Some(accepted) = receipt {
+                    accepted();
+                    native.adapter.update_if_active(|| self.app.accessibility());
+                }
+                if capture.is_some() {
+                    self.options.capture = None;
+                    if self.options.exit_after_capture {
+                        events.exit();
+                    }
                 }
             }
         }
@@ -448,9 +435,8 @@ impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
                 _ => return Err("desktop presentation requires Wayland or X11".into()),
             }
             let surface = Surface::new(window.clone())?;
-            if let Some(host) = self.app.render_host() {
-                crate::drawing::text::prepare_host_fonts(&host);
-            }
+            self.damage = issue::Output::new(surface.leases());
+            crate::drawing::text::prepare_host_fonts(&self.app.render_host());
             self.native = Some(NativeWindow {
                 adapter,
                 surface,
@@ -469,21 +455,22 @@ impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
 
     fn suspended(&mut self, _events: &ActiveEventLoop) {
         self.rendering.take();
+        self.app.end_presentation();
         self.native = None;
         self.damage.reset();
     }
 
     fn user_event(&mut self, events: &ActiveEventLoop, event: Event<A::Message>) {
-        let damage = match event {
+        let request = match event {
             Event::RenderComplete => {
                 if let Err(error) = self.finish_render(events) {
                     self.fail(events, error);
                 }
-                Damage::None
+                SceneRequest::Idle
             }
             Event::PrepareComplete => {
                 self.preparation.wake();
-                Damage::None
+                SceneRequest::Idle
             }
             Event::Message(message) => self.app.message(message),
             Event::Accessibility(event) => {
@@ -496,16 +483,16 @@ impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
                 match event.window_event {
                     AccessEvent::InitialTreeRequested => {
                         native.adapter.update_if_active(|| self.app.accessibility());
-                        Damage::None
+                        SceneRequest::Idle
                     }
                     AccessEvent::ActionRequested(request) => {
                         self.app.access(request, &native.window)
                     }
-                    AccessEvent::AccessibilityDeactivated => Damage::None,
+                    AccessEvent::AccessibilityDeactivated => SceneRequest::Idle,
                 }
             }
         };
-        self.invalidate(damage);
+        self.request(request);
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -522,15 +509,15 @@ impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
                 if let Err(error) = self.resize() {
                     self.fail(events, error);
                 } else if let Some(native) = &self.native {
-                    let damage = self.app.event(&event, &native.window);
-                    self.invalidate(damage);
+                    let request = self.app.event(&event, &native.window);
+                    self.request(request);
                 }
             }
             WindowEvent::RedrawRequested => {
                 self.frames.frame_started();
                 if self.preparation.can_sample() && self.rendering.is_none() {
-                    let damage = self.app.tick(Instant::now());
-                    self.invalidate(damage);
+                    let request = self.app.tick(Instant::now());
+                    self.request(request);
                 }
                 self.frames.schedule(self.app.deadline());
                 if let Err(error) = self.draw(events) {
@@ -545,16 +532,16 @@ impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
                 }
             }
             _ => {
-                let damage = self.app.event(&event, &native.window);
-                self.invalidate(damage);
+                let request = self.app.event(&event, &native.window);
+                self.request(request);
             }
         }
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if let Some(native) = &self.native {
-            let damage = self.app.sync_input_method(&native.window);
-            self.invalidate(damage);
+            let request = self.app.sync_input_method(&native.window);
+            self.request(request);
         }
         if self.app.close_requested() {
             events.exit();

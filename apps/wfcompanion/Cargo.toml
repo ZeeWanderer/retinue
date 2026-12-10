@@ -19,6 +19,7 @@ retinue-client = { path = "../../crates/retinue-client" }
 retinue-native = { path = "../../crates/retinue-native" }
 retinue-ui = { path = "../../crates/retinue-ui" }
 retinue-render = { path = "../../crates/retinue-render" }
+retinue-frame = { path = "../../crates/retinue-frame" }
 retinue-warframe = { path = "../../crates/retinue-warframe" }
 rustix = { version = "1", features = ["fs", "process", "time"] }
 serde = { version = "1", features = ["derive"] }

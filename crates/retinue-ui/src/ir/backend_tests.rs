@@ -1,13 +1,16 @@
 use super::*;
+use crate::lowering::recorded::RecordedSurface;
 use crate::scene::{RecordingMode, Scene};
-use retinue_render::{
-    Color, Command, RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter,
-};
+use retinue_render::{Color, Command, damage::Damage, painter::Painter};
 use std::{rc::Rc, sync::Arc};
 
-pub(super) fn render(scene: &Scene, renderer: &mut Renderer, pixels: &mut [u8], damage: Damage) {
+pub(super) fn render(
+    scene: &Scene,
+    renderer: &mut RecordedSurface,
+    pixels: &mut [u8],
+    damage: Damage,
+) {
     let size = scene.frame().size();
-    renderer.prepare(scene.frame(), RasterMode::Replay);
     let mut painter = Painter::with_threads(pixels, size.0, size.1, 4.try_into().unwrap()).unwrap();
     painter.repair(&damage.regions(size));
     if let Some(bounds) = damage.bounds(size) {
@@ -63,13 +66,13 @@ fn direct_fixture_matches_retained_authored_views() {
             let mut actual = expected.clone();
             render(
                 views.scene(),
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut expected,
                 Damage::Full,
             );
             render(
                 &direct,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut actual,
                 Damage::Full,
             );
@@ -99,7 +102,7 @@ fn native_text_and_custom_canvas_updates_match_fresh_layout_and_pixels() {
                 RecordingMode::Retained,
             )
             .unwrap();
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         render(&scene, &mut renderer, &mut pixels, Damage::Full);
         let initial_programs: Vec<_> = scene
@@ -177,14 +180,14 @@ fn native_text_and_custom_canvas_updates_match_fresh_layout_and_pixels() {
             let mut expected = vec![0; pixels.len()];
             render(
                 &fresh,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut expected,
                 Damage::Full,
             );
             let mut full = vec![0; pixels.len()];
             render(
                 &scene,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut full,
                 Damage::Full,
             );

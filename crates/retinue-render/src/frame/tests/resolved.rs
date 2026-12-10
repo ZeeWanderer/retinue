@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn resolved_content_and_placement_share_damage_and_retain_unaffected_rasters() {
+fn resolved_content_and_placement_share_damage_without_touching_other_items() {
     for scale in [1.0, 1.25, 2.0] {
         let mut frame = PaintFrame::default();
         frame
@@ -13,8 +13,6 @@ fn resolved_content_and_placement_share_damage_and_retain_unaffected_rasters() {
             )
             .unwrap();
         let before = frame.snapshot();
-        let mut renderer = Renderer::new(crate::ResidencyPolicy::desktop(1024 * 1024));
-        let mut pixels = paint(&frame, &mut renderer, RasterMode::Explicit);
         let damage = frame
             .patch_resolved(
                 [PaintUpdate {
@@ -36,19 +34,17 @@ fn resolved_content_and_placement_share_damage_and_retain_unaffected_rasters() {
             )
             .unwrap();
         assert_eq!(frame.generation, before.frame().generation + 1);
-        assert_eq!(frame.changes.instances, [0]);
-        assert!(!frame.changes.topology);
         assert_eq!(before.frame().instances()[0].origin(), (12, 18));
-        renderer.prepare(&frame, RasterMode::Explicit);
-        assert_eq!(renderer.stats.inspected_instances, 1);
-        let mut painter = Painter::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
-        for &rect in damage.regions(SIZE).rects() {
-            renderer.paint(&frame, &mut painter, rect, Color::rgb(0x121419));
+        for r in [
+            before.frame().instances()[0].visible_bounds(),
+            frame.instances()[0].visible_bounds(),
+        ] {
+            assert_eq!(
+                damage.regions(SIZE).intersection(r).area(),
+                r.width as u64 * r.height as u64
+            );
         }
-        painter.finish().unwrap();
-        let mut direct = Renderer::new(crate::ResidencyPolicy::desktop(0));
-        direct.set_optimizations(false);
-        assert_eq!(pixels, paint(&frame, &mut direct, RasterMode::Replay));
+        assert_eq!(placement(&frame)[1], placement(before.frame())[1]);
         let generation = frame.generation;
         assert_eq!(
             frame
@@ -180,73 +176,4 @@ fn group_metadata_shares_the_placement_journal_and_validates_atomically() {
         )
         .unwrap();
     assert_eq!(frame.generation, generation + 1);
-    assert_eq!(frame.changes.instances, [0]);
-    assert_eq!(frame.changes.groups, [0]);
-    assert!(!frame.changes.topology);
-}
-
-#[test]
-fn deferred_publications_keep_deltas_until_prepare_with_bounded_full_fallback() {
-    let mut frame = PaintFrame::default();
-    frame
-        .replace(
-            SIZE,
-            1.0,
-            (1..=3)
-                .map(|id| item(id, 0, (id as i32 * 30, 10), 1.0))
-                .collect(),
-            vec![],
-        )
-        .unwrap();
-    let mut renderer = Renderer::new(crate::ResidencyPolicy::desktop(1024 * 1024));
-    renderer.prepare(&frame, RasterMode::Explicit);
-    for revision in 1..=3 {
-        frame
-            .patch_resolved(
-                [PaintUpdate {
-                    index: 0,
-                    program: item(1, revision, (0, 0), 1.0).program,
-                    cache: CachePolicy::Prefer,
-                }],
-                [],
-                [],
-            )
-            .unwrap();
-    }
-    frame
-        .patch_resolved(
-            [],
-            [PlacementUpdate {
-                index: 1,
-                origin: (40, 30),
-                clip: viewport(),
-            }],
-            [],
-        )
-        .unwrap();
-    renderer.prepare(&frame, RasterMode::Explicit);
-    assert_eq!(renderer.stats.inspected_instances, 2);
-    assert_eq!(renderer.stats.changed_programs, 1);
-    for revision in 4..=12 {
-        frame
-            .patch_resolved(
-                [PaintUpdate {
-                    index: 0,
-                    program: item(1, revision, (0, 0), 1.0).program,
-                    cache: CachePolicy::Prefer,
-                }],
-                [],
-                [],
-            )
-            .unwrap();
-    }
-    assert!(frame.history.len() <= 4);
-    renderer.prepare(&frame, RasterMode::Explicit);
-    assert_eq!(renderer.stats.inspected_instances, 3);
-    let mut direct = Renderer::new(crate::ResidencyPolicy::desktop(0));
-    direct.set_optimizations(false);
-    assert_eq!(
-        paint(&frame, &mut renderer, RasterMode::Explicit),
-        paint(&frame, &mut direct, RasterMode::Replay)
-    );
 }

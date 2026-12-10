@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 mod preparation;
 #[cfg(any(feature = "desktop", feature = "overlay"))]
 pub(crate) use preparation::FramePreparation;
+#[cfg(any(feature = "desktop", feature = "overlay", test))]
+pub use preparation::SceneRequest;
 
 #[cfg(feature = "overlay")]
 pub use smithay_client_toolkit::reexports::calloop::ping::{Ping, PingSource, make_ping};

@@ -152,11 +152,10 @@ fn bounded_canvases_preserve_artwork_text_and_clips_at_fractional_origins() {
                 media.accept(&ready, &requests);
                 let a = pixels(&reference, &media);
                 let b = pixels(&declared, &media);
-                let maximum = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-                assert!(
-                    maximum <= 1,
-                    "canvas {:?}, scale {scale}, offset {offset}: max delta {maximum}",
-                    piece.key
+                crate::presentation::tests::assert_pixels_match(
+                    &a,
+                    &b,
+                    &format!("canvas {:?}, scale {scale}, offset {offset}", piece.key),
                 );
                 assert_eq!(
                     reference.layout_report()["controls"],

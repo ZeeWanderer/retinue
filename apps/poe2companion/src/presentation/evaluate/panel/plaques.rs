@@ -54,7 +54,7 @@ fn reliability(confidence: f64) -> (&'static str, [u8; 4]) {
     (label, color)
 }
 
-impl EvaluatePanel {
+impl PanelArtwork {
     pub(super) fn paint_estimate(
         &mut self,
         p: &mut Canvas,

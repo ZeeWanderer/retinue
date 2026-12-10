@@ -6,6 +6,17 @@ impl Scene {
         let placement = &self.projection[index];
         let node = self.tree.nodes[placement.node].as_ref().unwrap();
         let mut context = self.tree.render_context(placement.node);
+        use crate::layout::scroll::{ScrollPlacement, ScrollPort};
+        if context.get::<ScrollPort>().is_some() {
+            context = context.without::<ScrollPort>();
+            if let Some(i) = (index + 1 < placement.end).then_some(index + 1) {
+                let origin = self.geometry[i].layout.pixels(scale);
+                context = context.with(ScrollPlacement {
+                    clip: placement.clip,
+                    content: (origin.x, origin.y),
+                });
+            }
+        }
         if let Some(collection) = context.get::<Collection>() {
             let resolved = self.collection_context(index, collection, scale);
             context = context.without::<Collection>();

@@ -1,6 +1,7 @@
 use super::{backend_tests::render, fixtures::*, *};
+use crate::lowering::recorded::RecordedSurface;
 use crate::{runtime::ViewTree, scene::Paint};
-use retinue_render::{Color, Command, PaintKey, Renderer, ResidencyPolicy, damage::Damage};
+use retinue_render::{Color, Command, PaintKey, damage::Damage};
 use std::{rc::Rc, sync::Arc};
 
 pub(super) fn group() -> Rc<Template<()>> {
@@ -178,13 +179,13 @@ fn transparent_groups_splice_keyed_roots_without_changing_layout_or_pixels() {
             let mut expected = actual.clone();
             render(
                 graph.scene(),
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut actual,
                 Damage::Full,
             );
             render(
                 view.scene(),
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut expected,
                 Damage::Full,
             );

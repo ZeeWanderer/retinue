@@ -5,7 +5,7 @@ mod keyframes;
 mod playback;
 mod structural;
 pub(crate) use structural::Targets;
-pub use structural::{Edge, InkEffect, PresentationScope, Presented};
+pub use structural::{Edge, InkEffect, MotionBox, PresentationScope, Presented};
 #[cfg(any(test, feature = "reference-frontend"))]
 pub(crate) mod presentation;
 #[cfg(any(test, feature = "reference-frontend"))]

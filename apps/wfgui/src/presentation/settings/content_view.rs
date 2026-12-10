@@ -23,6 +23,7 @@ pub(super) struct ContentView {
     pub scale: f32,
 }
 
+#[retinue_frame::lower_with(super::frame::flow)]
 #[view]
 impl View for ContentView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {

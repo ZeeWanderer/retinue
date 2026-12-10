@@ -2,30 +2,29 @@ use super::artwork::Artwork;
 use super::evaluate_model::{EvaluateModel, number};
 use super::evaluate_view::EvaluateView;
 use crate::data::evaluation::{Evaluation, Item, ListingSort, Profile};
+#[cfg(test)]
+use retinue_render::painter::Painter;
 use retinue_render::{
-    CacheHint, Key, LayerPolicy,
+    Key,
     damage::Damage,
-    painter::{CachedFont, Painter, TextLine, css_rgba as rgba},
+    painter::{CachedFont, TextLine, css_rgba as rgba},
 };
 use retinue_ui::drawing::text::{text_width, wrap_text};
 use retinue_ui::{
     Rect,
-    authoring::View,
-    drawing::{PixelCanvas as Canvas, PixelLayers as Recording},
+    drawing::{LayeredDrawing, PixelCanvas as Canvas, PixelLayers as Recording},
     input::{Activation, ControlRegion, Controls, PointerPhase},
-    ir::InstanceGraph,
     line_edit::{Colors, LineEdit},
-    runtime::ViewSurface as Surface,
-    state::State,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
+pub(crate) mod direct;
 #[cfg(test)]
-mod movement_benchmark;
+mod fixture;
+#[cfg(test)]
+mod frame_control;
 mod plaques;
 mod prices;
-#[cfg(test)]
-mod replay_benchmark;
 mod results;
 mod reveal;
 #[cfg(test)]
@@ -133,6 +132,25 @@ pub struct Frame {
     pub scale: f32,
     pub zoom: f32,
     pub phase: f32,
+}
+
+impl Frame {
+    fn placement(self, position: Option<(u32, u32)>) -> (f32, (u32, u32)) {
+        let size = self.size;
+        let s = self
+            .scale
+            .min(size.0 as f32 / (MAIN + RAIL + 24.))
+            .min(size.1 as f32 / 640.);
+        let width = ((MAIN + RAIL) * s).round() as u32;
+        let preferred = position.unwrap_or(((size.0.saturating_sub(width)) / 2, (32. * s) as u32));
+        (
+            s,
+            (
+                preferred.0.min(size.0.saturating_sub(width)),
+                preferred.1.min(size.1.saturating_sub((640. * s) as u32)),
+            ),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -271,27 +289,22 @@ impl Interaction {
     }
 }
 
-pub struct EvaluatePanel {
+pub struct PanelArtwork {
     pub currencies: std::collections::BTreeMap<String, crate::domain::currency::Icon>,
     ui: Rc<CachedFont>,
     ui_bold: Rc<CachedFont>,
     ui_semibold: Rc<CachedFont>,
     item: Rc<CachedFont>,
     wrapped: Option<WrappedRows>,
-    composition: Surface,
-    layout_scene: RefCell<InstanceGraph>,
-    presentation: retinue_ui::motion::PresentationScope,
-    layout_inputs: State<EvaluateView>,
-    layout_execution: Option<retinue_ui::runtime::LayoutExecution>,
     editor_bounds: Option<Rect>,
     artwork: Artwork,
     pub hits: Vec<Hit>,
     previous_hits: Vec<Hit>,
     input: Controls<(Target, usize)>,
+    input_scale: f32,
     #[cfg(test)]
     input_publications: usize,
     pointer: (f64, f64),
-    prepared: Option<Frame>,
     pub bounds: Rect,
     pub panel: Rect,
     pub item_rows: usize,
@@ -300,11 +313,6 @@ pub struct EvaluatePanel {
     pub visible_options: usize,
     pub editor: LineEdit,
     pub preview_time: Option<u64>,
-    render_budget: std::num::NonZeroU32,
-    #[cfg(test)]
-    render_threads: u32,
-    #[cfg(test)]
-    paint_profile: [u64; 2],
     scale: f32,
     animation: Damage,
     reveal: reveal::Reveal,
@@ -314,7 +322,7 @@ pub struct EvaluatePanel {
     age_deadline: Option<u64>,
 }
 
-impl EvaluatePanel {
+impl PanelArtwork {
     pub fn pointer_regions(&self) -> Vec<Rect> {
         std::iter::once(self.panel)
             .chain(self.hits.iter().map(|hit| hit.rect))
@@ -327,18 +335,9 @@ impl EvaluatePanel {
                 rect,
             }));
     }
-    pub fn new() -> Result<Self, String> {
-        let render_budget = retinue_render::painter::render_thread_budget(4);
-        let mut composition = Surface::with_layers(
-            retinue_render::ResidencyPolicy::overlay(0),
-            LayerPolicy::overlay(),
-        );
-        composition.set_render_host(retinue_render::RenderHost::new(
-            retinue_render::HostPolicy {
-                threads: render_budget.get(),
-                ..retinue_render::HostPolicy::overlay()
-            },
-        ));
+}
+impl PanelArtwork {
+    pub(crate) fn new() -> Result<Self, String> {
         let ui = Rc::new(
             CachedFont::from_bytes(
                 include_bytes!(concat!(
@@ -349,23 +348,7 @@ impl EvaluatePanel {
             )
             .map_err(|e| e.to_string())?,
         );
-        let editor = LineEdit::new(&ui).map_err(|error| error.to_string())?;
-        let layout_inputs = State::<EvaluateView>::default();
-        let inputs = layout_inputs.clone();
-        let mut layout_scene = InstanceGraph::with_host_routed_input();
-        let presentation = retinue_ui::motion::PresentationScope::new([
-            Node::SearchBranch.into(),
-            Node::ResultsBranch.into(),
-        ]);
-        let scope = presentation.clone();
-        let root = layout_scene.mount_body(
-            move |cx| {
-                scope.capture(cx);
-                inputs.read().body(cx)
-            },
-            Default::default(),
-        )?;
-        layout_scene.set_root(Some(root))?;
+        let editor = LineEdit::new(&ui).map_err(|e| e.to_string())?;
         Ok(Self {
             currencies: Default::default(),
             ui,
@@ -396,26 +379,16 @@ impl EvaluatePanel {
                 )
                 .map_err(|e| e.to_string())?,
             ),
-            composition,
             wrapped: None,
-            layout_scene: RefCell::new(layout_scene),
-            presentation,
-            layout_inputs,
-            layout_execution: None,
             editor_bounds: None,
             artwork: Artwork::new()?,
-            render_budget,
-            #[cfg(test)]
-            render_threads: 0,
-            #[cfg(test)]
-            paint_profile: [0; 2],
             hits: Vec::new(),
             previous_hits: Vec::new(),
             input: Controls::default(),
+            input_scale: 1.,
             #[cfg(test)]
             input_publications: 0,
             pointer: (0.0, 0.0),
-            prepared: None,
             panel: Rect {
                 x: 0,
                 y: 0,
@@ -446,14 +419,14 @@ impl EvaluatePanel {
 
     pub fn hit(&self, x: f64, y: f64) -> Option<Target> {
         self.input
-            .hit((x as f32 / self.scale, y as f32 / self.scale))
+            .hit((x as f32 / self.input_scale, y as f32 / self.input_scale))
             .map(|id| id.0)
     }
 
     pub fn move_pointer(&mut self, x: f64, y: f64) -> Option<Target> {
         self.pointer = (x, y);
         self.input
-            .move_pointer((x as f32 / self.scale, y as f32 / self.scale))
+            .move_pointer((x as f32 / self.input_scale, y as f32 / self.input_scale))
             .map(|id| id.0)
     }
 
@@ -465,8 +438,8 @@ impl EvaluatePanel {
             .pointer(
                 phase,
                 (
-                    self.pointer.0 as f32 / self.scale,
-                    self.pointer.1 as f32 / self.scale,
+                    self.pointer.0 as f32 / self.input_scale,
+                    self.pointer.1 as f32 / self.input_scale,
                 ),
             )
             .activated
@@ -476,25 +449,8 @@ impl EvaluatePanel {
     pub fn cancel_pointer(&mut self) {
         self.input.cancel();
     }
-
-    pub fn release_layers(&mut self) {
-        self.composition.unmount();
-        self.prepared = None;
-        self.reveal = Default::default();
-        self.layout_scene.borrow_mut().set_motion_enabled(false);
-        self.presentation.reset();
-        self.prediction_since = None;
-    }
-
-    pub fn reveal_deadline(&self) -> Option<std::time::Instant> {
-        self.reveal
-            .next
-            .into_iter()
-            .chain(self.layout_scene.borrow().next_deadline())
-            .chain(self.presentation.next_deadline())
-            .min()
-    }
-
+}
+impl PanelArtwork {
     pub fn field_rect(&self, target: Target) -> Option<Rect> {
         self.hits
             .iter()
@@ -502,6 +458,7 @@ impl EvaluatePanel {
             .map(|h| h.rect.inset(px(3, self.scale)))
     }
 
+    #[cfg(test)]
     pub fn target_damage(&self, target: Option<Target>) -> Damage {
         let Some(target) = target else {
             return Damage::None;
@@ -515,29 +472,26 @@ impl EvaluatePanel {
             .unwrap_or(Damage::Full)
     }
 
+    pub fn has_animated_ink(&self) -> bool {
+        self.animation != Damage::None
+    }
+
+    #[cfg(test)]
     pub fn animation_damage(&self) -> Damage {
         self.animation.clone()
     }
 
-    pub fn budget_damage(&self, fill: (f32, bool)) -> Damage {
-        if fill == self.budget_fill {
-            Damage::None
-        } else {
-            self.target_damage(Some(Target::RateBudget))
-        }
+    pub fn budget_changed(&self, fill: (f32, bool)) -> bool {
+        fill != self.budget_fill
     }
 
-    pub fn time_damage(&mut self, now: u64) -> Damage {
+    pub fn advance_time(&mut self, now: u64) -> bool {
         if self.preview_time.is_some() || now == self.time {
-            return Damage::None;
+            return false;
         }
         let changed = now < self.time || self.age_deadline.is_some_and(|deadline| now >= deadline);
         self.time = now;
-        if changed && self.age_deadline.is_some() {
-            self.target_damage(Some(Target::Results))
-        } else {
-            Damage::None
-        }
+        changed && self.age_deadline.is_some()
     }
 
     pub fn time_deadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
@@ -550,15 +504,8 @@ impl EvaluatePanel {
                     .unwrap_or_default()
             })
     }
-
-    pub fn maintenance_deadline(&self) -> Option<std::time::Instant> {
-        self.composition.maintenance_deadline()
-    }
-
-    pub fn maintain(&self, now: std::time::Instant) {
-        self.composition.maintain(now);
-    }
-
+}
+impl PanelArtwork {
     pub fn begin_edit(&mut self, target: Target, value: &str, select: bool) {
         self.editor.set_text(value, select);
         if let Some(rect) = self.field_rect(target) {
@@ -611,106 +558,23 @@ impl EvaluatePanel {
         };
         fields.get(next).copied()
     }
-
-    pub fn paint(
-        &mut self,
-        pixels: &mut [u8],
-        render: Frame,
-        model: &EvaluateModel,
-        interaction: &Interaction,
-    ) -> Result<(), String> {
-        let repair = Rect {
-            x: 0,
-            y: 0,
-            width: render.size.0,
-            height: render.size.1,
-        };
-        self.paint_region(pixels, render, model, interaction, repair)
-    }
-
-    pub fn paint_region(
-        &mut self,
-        pixels: &mut [u8],
-        render: Frame,
-        model: &EvaluateModel,
-        interaction: &Interaction,
-        repair: impl Into<retinue_render::damage::Region>,
-    ) -> Result<(), String> {
-        self.prepare(render, model, interaction)?;
-        self.paint_prepared(pixels, repair)
-    }
-
-    pub fn prepare(
+}
+impl PanelArtwork {
+    // Product artwork consumes geometry; it does not publish a render or input frame.
+    fn record_artwork(
         &mut self,
         render: Frame,
         model: &EvaluateModel,
         interaction: &Interaction,
-    ) -> Result<Damage, String> {
-        match self.poll_prepare(render, model, interaction)? {
-            std::task::Poll::Ready(damage) => Ok(damage),
-            std::task::Poll::Pending => Err("Evaluate layout pending".into()),
-        }
-    }
-
-    pub fn set_layout_execution(&mut self, execution: retinue_ui::runtime::LayoutExecution) {
-        self.layout_execution = Some(execution);
-    }
-
-    pub fn poll_prepare(
-        &mut self,
-        render: Frame,
-        model: &EvaluateModel,
-        interaction: &Interaction,
-    ) -> Result<std::task::Poll<Damage>, String> {
-        self.poll_prepare_at(render, model, interaction, None)
-    }
-
-    pub fn poll_prepare_at(
-        &mut self,
-        render: Frame,
-        model: &EvaluateModel,
-        interaction: &Interaction,
+        s: f32,
+        rows: &[Row],
+        layout: &Layout,
         now: Option<std::time::Instant>,
-    ) -> Result<std::task::Poll<Damage>, String> {
-        #[cfg(test)]
-        let profile_start = std::time::Instant::now();
+    ) -> Result<LayeredDrawing, String> {
         let Frame {
-            size,
-            scale,
-            zoom,
-            phase,
+            size, zoom, phase, ..
         } = render;
-        let s = scale
-            .min(size.0 as f32 / (MAIN + RAIL + 24.0))
-            .min(size.1 as f32 / 640.0);
-        let width = ((MAIN + RAIL) * s).round() as u32;
-        let preferred = interaction
-            .position
-            .unwrap_or(((size.0.saturating_sub(width)) / 2, (32.0 * s) as u32));
-        let origin = (
-            preferred.0.min(size.0.saturating_sub(width)),
-            preferred.1.min(size.1.saturating_sub((640.0 * s) as u32)),
-        );
-        let rows = self.rows(model, s);
-        let two_titles = model
-            .evaluation
-            .as_ref()
-            .is_some_and(|e| !e.item.name.is_empty() && e.item.name != e.item.base);
-        let std::task::Poll::Ready(layout) = self.poll_layout(
-            size,
-            origin,
-            s,
-            &rows,
-            interaction.item_scroll,
-            two_titles,
-            model,
-            now,
-        )?
-        else {
-            return Ok(std::task::Poll::Pending);
-        };
-        self.prepare_artwork(&layout, model, interaction, s)?;
-        let previous_scale = self.scale;
+        self.prepare_artwork(layout, model, interaction, s)?;
         std::mem::swap(&mut self.hits, &mut self.previous_hits);
         self.hits.clear();
         self.listing_bar = None;
@@ -852,7 +716,7 @@ impl EvaluatePanel {
         self.paint_item_header(&mut p, header, item_data, s);
 
         let item = layout.bounds(Node::Item);
-        p.cached_section(Key::new("evaluate.item", 0), item, CacheHint::Stable);
+        p.section(Key::new("evaluate.item", 0), item);
         if rows
             .iter()
             .any(|r| r.modifier.is_some() || r.query.is_some())
@@ -1115,7 +979,7 @@ impl EvaluatePanel {
         }
         p.section(Key::new("evaluate.search", 0), layout.bounds(Node::Content));
         self.paint_search_accessories(&mut p, &layout, model, s);
-        self.paint_trade_disclosure(&mut p, &layout, model, interaction, s, phase);
+        self.paint_trade_disclosure(&mut p, layout, model, interaction, s, phase);
         p.section(Key::new("evaluate.popups", 0), self.bounds);
         if interaction.tooltip && interaction.menu.is_none() {
             self.paint_listing_preview(&mut p, &layout, model, interaction, size, s);
@@ -1223,20 +1087,12 @@ impl EvaluatePanel {
             });
             Some(clip)
         });
-        if self.hits != self.previous_hits || s != previous_scale {
-            self.publish_hits(s);
-        }
-        let drawing = p.finish().with_clip(clip);
-        #[cfg(test)]
-        {
-            self.paint_profile[0] += profile_start.elapsed().as_nanos() as u64;
-        }
-        let damage = self.composition.update(drawing, render.size)?;
-        self.prepared = Some(render);
-        Ok(std::task::Poll::Ready(damage))
+        Ok(p.finish().with_clip(clip))
     }
-
+}
+impl PanelArtwork {
     fn publish_hits(&mut self, s: f32) {
+        self.input_scale = s;
         #[cfg(test)]
         {
             self.input_publications += 1;
@@ -1259,107 +1115,8 @@ impl EvaluatePanel {
             region
         }));
     }
-
-    pub fn paint_scene(&self) -> Option<retinue_render::surface::Snapshot> {
-        self.prepared.as_ref()?;
-        Some(
-            self.composition
-                .snapshot(retinue_render::Color::rgba(0, 0, 0, 0)),
-        )
-    }
-
-    pub fn paint_prepared(
-        &mut self,
-        pixels: &mut [u8],
-        repair: impl Into<retinue_render::damage::Region>,
-    ) -> Result<(), String> {
-        let size = self
-            .prepared
-            .as_ref()
-            .ok_or("Evaluate frame was not prepared")?
-            .size;
-        let repair = repair.into();
-        let _pass = self.composition.render_host().begin_pass(0);
-        self.prepare_rasters(&repair);
-        let render_frame = self.begin_frame();
-        let mut painter = Painter::with_threads(pixels, size.0, size.1, render_frame.threads())
-            .map_err(|e| e.to_string())?;
-        #[cfg(test)]
-        {
-            self.render_threads = painter.thread_count();
-        }
-        painter.repair(&repair);
-        self.draw_prepared(&mut painter, &repair)?;
-        #[cfg(test)]
-        let submitted = std::time::Instant::now();
-        let result = painter.finish().map_err(|e| e.to_string());
-        #[cfg(test)]
-        {
-            self.paint_profile[1] += submitted.elapsed().as_nanos() as u64;
-        }
-        result
-    }
-
-    pub fn begin_frame(&self) -> retinue_render::RenderPass {
-        self.composition.begin_frame(self.render_budget)
-    }
-
-    pub fn render_host(&self) -> retinue_render::RenderHost {
-        self.composition.render_host()
-    }
-
-    pub fn render_threads(&self) -> std::num::NonZeroU32 {
-        self.render_budget
-    }
-
-    pub fn prepare_rasters(&mut self, repair: &retinue_render::damage::Region) {
-        self.composition.prepare_rasters(repair);
-    }
-
-    pub fn prepare_packet(
-        &mut self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-    ) -> Result<retinue_render::PacketJob, String> {
-        self.prepared
-            .take()
-            .ok_or("Evaluate frame was not prepared")?;
-        self.composition.prepare_packet(repair, wake)
-    }
-
-    pub fn prepared(&mut self) {
-        if self.composition.has_deferred() {
-            self.animation = std::mem::take(&mut self.animation).union(Damage::rect(self.bounds));
-        }
-    }
-
-    pub fn draw_prepared(
-        &mut self,
-        painter: &mut Painter<'_>,
-        repair: &retinue_render::damage::Region,
-    ) -> Result<(), String> {
-        #[cfg(test)]
-        {
-            self.render_threads = painter.thread_count();
-        }
-        let render = self
-            .prepared
-            .take()
-            .ok_or("Evaluate frame was not prepared")?;
-        if render.size != (painter.width(), painter.height()) {
-            return Err("Evaluate target size mismatch".into());
-        }
-        painter.clear();
-        self.composition
-            .draw_prepared(painter, repair.bounds(), |_, _| {
-                unreachable!("Evaluate ink is recorded")
-            });
-        if self.composition.has_deferred() {
-            self.animation = std::mem::take(&mut self.animation).union(Damage::rect(self.bounds));
-        }
-        Ok(())
-    }
-
+}
+impl PanelArtwork {
     fn paint_search_accessories(
         &mut self,
         p: &mut Canvas,
@@ -2065,24 +1822,9 @@ impl EvaluatePanel {
         }
         rows
     }
-    #[cfg(test)]
-    fn layout(
-        &self,
-        size: (u32, u32),
-        origin: (u32, u32),
-        scale: f32,
-        rows: &[Row],
-        scroll: usize,
-        two_titles: bool,
-        model: &EvaluateModel,
-    ) -> Result<Layout, String> {
-        match self.poll_layout(size, origin, scale, rows, scroll, two_titles, model, None)? {
-            std::task::Poll::Ready(layout) => Ok(layout),
-            std::task::Poll::Pending => Err("Evaluate layout pending".into()),
-        }
-    }
-
-    fn poll_layout(
+}
+impl PanelArtwork {
+    fn describe(
         &self,
         size: (u32, u32),
         origin: (u32, u32),
@@ -2091,8 +1833,7 @@ impl EvaluatePanel {
         scroll: usize,
         two_titles: bool,
         model: &EvaluateModel,
-        now: Option<std::time::Instant>,
-    ) -> Result<std::task::Poll<Layout>, String> {
+    ) -> EvaluateView {
         let header_height = if two_titles { 54.0 } else { 34.0 };
         let results = model.results.is_some();
         let error_height = model
@@ -2135,10 +1876,6 @@ impl EvaluatePanel {
             visible.push((index, height));
             used += height;
         }
-        let mut tree = self.layout_scene.borrow_mut();
-        let enabled =
-            now.is_some() && model.evaluation.is_some() && self.reveal.has_item_on(size, s);
-        tree.set_motion_enabled(enabled);
         EvaluateView {
             scale: s,
             origin,
@@ -2154,28 +1891,6 @@ impl EvaluatePanel {
                 .as_ref()
                 .is_some_and(|e| e.item.trade_unavailable.is_some()),
         }
-        .publish(&self.layout_inputs);
-        let progress = tree
-            .advance_at(
-                size,
-                1.0,
-                now.map_or_else(retinue_ui::timeline::FrameTime::now, |instant| {
-                    retinue_ui::timeline::FrameTime::now().at(instant)
-                }),
-                self.layout_execution.as_ref(),
-            )?
-            .completion?;
-        if progress.is_pending() {
-            return Ok(std::task::Poll::Pending);
-        }
-        Ok(std::task::Poll::Ready(Layout(
-            self.presentation.project(
-                &tree,
-                now.unwrap_or_else(std::time::Instant::now),
-                enabled,
-            )?,
-            size,
-        )))
     }
     fn button(
         &mut self,
@@ -2457,18 +2172,15 @@ fn wrap(font: &CachedFont, text: &str, size: f32, width: u32) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::fixture::PanelFixture;
     use super::*;
 
     #[test]
-    fn async_evaluate_packet_keeps_editor_ink_after_edit_and_drop() {
-        use std::{
-            sync::{Arc, mpsc},
-            time::{Duration, Instant},
-        };
+    fn submitted_graph_owns_editor_ink_after_edit_and_drop() {
         for scale in [1.0, 1.2] {
             let size = (1920, 1080);
-            let mut view = EvaluatePanel::new().unwrap();
-            let mut oracle = EvaluatePanel::new().unwrap();
+            let mut view = PanelFixture::new().unwrap();
+            let mut oracle = PanelFixture::new().unwrap();
             let mut model = fixture();
             model.level.enabled = true;
             let interaction = Interaction {
@@ -2483,39 +2195,29 @@ mod tests {
             };
             view.begin_edit(Target::LevelMinimum, "83", true);
             oracle.begin_edit(Target::LevelMinimum, "83", true);
-            view.prepare(frame(), &model, &interaction).unwrap();
-            let repair = retinue_render::damage::Damage::Full.regions(size);
-            let (wake, wakes) = mpsc::channel();
-            let mut job = view
-                .prepare_packet(
-                    &repair,
-                    Arc::new(move || {
-                        let _ = wake.send(());
-                    }),
-                )
-                .unwrap();
+            view.present(frame(), &model, &interaction).unwrap();
+            let scene = view.scene().clone();
+            let mut graph = retinue_render::work::Graph::default();
+            let lanes = std::num::NonZeroUsize::MIN;
+            let retinue_frame::sections::Target::Pending(mut out) = scene.enqueue_surface(
+                &mut graph,
+                vec![0; (size.0 * size.1 * 4) as usize],
+                size,
+                None,
+                &Default::default(),
+                lanes,
+            ) else {
+                panic!("missing editor pixels")
+            };
             view.begin_edit(Target::LevelMinimum, "999", false);
             drop(view);
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let packet = loop {
-                if let Some(packet) = job.poll() {
-                    break packet.unwrap();
-                }
-                wakes
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .unwrap();
-            };
-            let actual = std::thread::spawn(move || {
-                let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
-                let mut painter =
-                    Painter::with_threads(&mut pixels, size.0, size.1, std::num::NonZeroU32::MIN)
-                        .unwrap();
-                packet.draw(&mut painter);
-                painter.finish().unwrap();
-                pixels
-            })
-            .join()
-            .unwrap();
+            drop(scene);
+            let pool = retinue_render::work::Executor::new(retinue_render::work::Limits {
+                participants: lanes,
+                tasks: 1,
+            });
+            pool.submit_frame(graph, || {}).unwrap().wait().unwrap();
+            let actual = out.take().unwrap().unwrap();
             let mut expected = vec![0; actual.len()];
             oracle
                 .paint(&mut expected, frame(), &model, &interaction)
@@ -2542,75 +2244,6 @@ mod tests {
     }
 
     #[test]
-    fn acquired_surface_drag_and_hover_match_full_paint() {
-        check_acquired_surface(retinue_render::surface::experiment::Transfer::Previous);
-    }
-
-    #[test]
-    fn region_first_drag_and_hover_match_full_paint() {
-        check_acquired_surface(retinue_render::surface::experiment::Transfer::PreviousRegions);
-    }
-
-    fn check_acquired_surface(transfer: retinue_render::surface::experiment::Transfer) {
-        for scale in [1.0, 1.25, 2.0] {
-            let size = (2560, 1440);
-            let mut view = EvaluatePanel::new().unwrap();
-            let mut oracle = EvaluatePanel::new().unwrap();
-            let model = fixture();
-            let mut interaction = Interaction::default();
-            let mut surface = retinue_render::surface::experiment::Trial::new(size, 3, transfer);
-            let mut expected = vec![0; (size.0 * size.1 * 4) as usize];
-            let mut reduced = false;
-            let mut reused_panel = false;
-            for step in 0..12 {
-                interaction.position = Some((120 + step * 9, 50 + step * 2));
-                interaction.hover = (step % 3 == 1).then_some(Target::Close);
-                interaction.tooltip = (4..7).contains(&step);
-                let frame = || Frame {
-                    size,
-                    scale,
-                    zoom: scale,
-                    phase: 0.0,
-                };
-                view.prepare(frame(), &model, &interaction).unwrap();
-                surface.invalidate(Damage::Full);
-                let slot = step as usize % 3;
-                let pass = view.begin_frame();
-                let submission = surface
-                    .paint(
-                        slot,
-                        view.paint_scene().unwrap(),
-                        pass.threads(),
-                        |painter, repair| {
-                            view.prepared = Some(frame());
-                            reduced |= repair.area() < u64::from(size.0) * u64::from(size.1);
-                            view.prepare_rasters(repair);
-                            view.draw_prepared(painter, repair)
-                        },
-                    )
-                    .unwrap()
-                    .unwrap();
-                reused_panel |= submission.copied_pixels
-                    > u64::from(view.panel.width) * u64::from(view.panel.height) / 2;
-                oracle
-                    .paint(&mut expected, frame(), &model, &interaction)
-                    .unwrap();
-                assert_same_pixels(
-                    surface.pixels(slot),
-                    &expected,
-                    size.0,
-                    &format!("drag scale={scale} step={step}"),
-                );
-            }
-            assert!(reduced, "surface must discover movement without app hints");
-            assert!(
-                reused_panel,
-                "panel backdrop must remain locally recorded at {scale}"
-            );
-        }
-    }
-
-    #[test]
     fn partial_hover_matches_full_paint_across_three_buffers() {
         use retinue_render::damage::{Damage, RepaintTracker};
         for (size, scale) in [
@@ -2618,8 +2251,8 @@ mod tests {
             ((2560, 1440), 1.25),
             ((2560, 1440), 2.0),
         ] {
-            let mut view = EvaluatePanel::new().unwrap();
-            let mut oracle = EvaluatePanel::new().unwrap();
+            let mut view = PanelFixture::new().unwrap();
+            let mut oracle = PanelFixture::new().unwrap();
             let model = fixture();
             let mut interaction = Interaction::default();
             let mut tracker = RepaintTracker::default();
@@ -2695,8 +2328,8 @@ mod tests {
     fn partial_loading_pulse_and_editor_match_full_paint() {
         for scale in [1.0, 1.25, 2.0] {
             let size = (2560, 1440);
-            let mut view = EvaluatePanel::new().unwrap();
-            let mut oracle = EvaluatePanel::new().unwrap();
+            let mut view = PanelFixture::new().unwrap();
+            let mut oracle = PanelFixture::new().unwrap();
             let mut model = fixture();
             model.loading = true;
             let mut interaction = Interaction::default();
@@ -2743,7 +2376,6 @@ mod tests {
 
     #[test]
     fn listing_ages_invalidate_at_the_next_displayed_boundary() {
-        use retinue_render::damage::Damage;
         let data: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/evaluate-reference.json"
@@ -2756,8 +2388,8 @@ mod tests {
             listing.indexed_at = Some(1000);
         }
         model.results = Some(results);
-        let mut view = EvaluatePanel::new().unwrap();
-        let mut oracle = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
+        let mut oracle = PanelFixture::new().unwrap();
         view.time = 1000;
         let size = (1920, 1080);
         let frame = || Frame {
@@ -2772,9 +2404,13 @@ mod tests {
         view.paint(&mut partial, frame(), &model, &interaction)
             .unwrap();
         assert_eq!(view.age_deadline, Some(1001));
-        assert_eq!(view.time_damage(1000), Damage::None);
+        assert!(!view.advance_time(1000));
         for now in [1001, 1059, 1060] {
-            let repair = view.time_damage(now).bounds(size).unwrap();
+            assert!(view.advance_time(now));
+            let repair = view
+                .target_damage(Some(Target::Results))
+                .bounds(size)
+                .unwrap();
             view.paint_region(&mut partial, frame(), &model, &interaction, repair)
                 .unwrap();
             oracle.time = now;
@@ -2784,15 +2420,15 @@ mod tests {
             assert_same_pixels(&partial, &full, size.0, "listing age");
         }
         assert_eq!(view.age_deadline, Some(1120));
-        assert_eq!(view.time_damage(1061), Damage::None);
-        assert_ne!(view.time_damage(1000), Damage::None);
+        assert!(!view.advance_time(1061));
+        assert!(view.advance_time(1000));
         view.preview_time = Some(1000);
-        assert_eq!(view.time_damage(1200), Damage::None);
+        assert!(!view.advance_time(1200));
     }
 
     #[test]
     fn item_border_is_continuous_and_value_and_error_plaques_coexist() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let mut model = fixture();
         model.estimate = Some(crate::data::evaluation::Estimate {
             amount: 40.0,
@@ -2804,9 +2440,7 @@ mod tests {
             let size = (2560, 1440);
             let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
             let rows = view.rows(&model, scale);
-            let layout = view
-                .layout(size, (0, 0), scale, &rows, 0, true, &model)
-                .unwrap();
+            let layout = view.layout(size, (0, 0), scale, &rows, 0, true, &model);
             let item = layout.bounds(Node::Item);
             let card = layout.bounds(Node::Card);
             let estimate = layout.bounds(Node::Estimate);
@@ -2848,7 +2482,7 @@ mod tests {
 
     #[test]
     fn search_button_matches_reference_bounds_colors_and_ornament_hits() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let size = (2560, 1440);
         let model = fixture();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
@@ -2941,7 +2575,7 @@ mod tests {
 
     #[test]
     fn title_bar_buttons_keep_reference_bounds_and_icon_color() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let size = (2560, 1440);
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         view.paint(
@@ -2998,7 +2632,7 @@ mod tests {
             assert_eq!(rarity_color(rarity), rgba(rgb[0], rgb[1], rgb[2], 255));
         }
 
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let size = (2560, 1440);
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         view.paint(
@@ -3028,7 +2662,7 @@ mod tests {
 
     #[test]
     fn menus_capture_hits_and_scale_without_clipping() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let model = fixture();
         for (size, scale) in [
             ((1920, 1080), 1.0),
@@ -3108,7 +2742,7 @@ mod tests {
         use std::time::{Duration, Instant};
         for scale in [1.0, 1.25, 1.5] {
             let size = (2560, 1440);
-            let mut view = EvaluatePanel::new().unwrap();
+            let mut view = PanelFixture::new().unwrap();
             let mut model = fixture();
             let now = Instant::now();
             model.budget.observe(
@@ -3141,13 +2775,6 @@ mod tests {
                 .unwrap()
                 .rect;
             assert_eq!(rect.width, px(400, scale));
-            let tree = view.layout_scene.borrow();
-            let logical = tree
-                .named_bounds(Key::from(Node::RateBudget))
-                .unwrap()
-                .unwrap()
-                .layout;
-            assert_eq!(logical.height, 3.0 * scale);
             assert!(rect.height.abs_diff(px(3, scale)) <= 1);
             let pixel = |x| {
                 let i = (((rect.y + rect.height / 2) * size.0 + x) * 4) as usize;
@@ -3155,14 +2782,14 @@ mod tests {
             };
             assert_eq!(pixel(rect.x + rect.width / 4), rgba(11, 11, 11, 255));
             assert_eq!(pixel(rect.x + 3 * rect.width / 4), rgba(118, 109, 78, 255));
-            assert_eq!(view.budget_damage(view.budget_fill), Damage::None);
-            assert!(matches!(view.budget_damage((0.4, true)), Damage::Rect(_)));
+            assert!(!view.budget_changed(view.budget_fill));
+            assert!(view.budget_changed((0.4, true)));
         }
     }
 
     #[test]
     fn wrapped_rows_follow_item_and_effective_scale_not_filter_edits() {
-        let mut panel = EvaluatePanel::new().unwrap();
+        let mut panel = PanelFixture::new().unwrap();
         let mut model = fixture();
         let a = panel.rows(&model, 1.0);
         model.invalidate();
@@ -3179,18 +2806,14 @@ mod tests {
 
     #[test]
     fn ready_and_results_have_distinct_sections() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let mut model = fixture();
         let rows = view.rows(&model, 1.0);
-        let ready = view
-            .layout((1920, 1080), (16, 32), 1.0, &rows, 0, true, &model)
-            .unwrap();
+        let ready = view.layout((1920, 1080), (16, 32), 1.0, &rows, 0, true, &model);
         assert!(ready.find_bounds(Node::Search).is_some());
         assert!(ready.find_bounds(Node::Listings).is_none());
         model.results = Some(Default::default());
-        let results = view
-            .layout((1920, 1080), (16, 32), 1.0, &rows, 0, true, &model)
-            .unwrap();
+        let results = view.layout((1920, 1080), (16, 32), 1.0, &rows, 0, true, &model);
         assert!(results.find_bounds(Node::Search).is_none());
         assert_eq!(
             results.bounds(Node::Table).height + results.bounds(Node::Listings).height,
@@ -3202,7 +2825,7 @@ mod tests {
     #[test]
     fn result_link_refresh_and_unresolved_rows_keep_distinct_scaled_targets() {
         for scale in [1.0, 1.25, 1.5] {
-            let mut view = EvaluatePanel::new().unwrap();
+            let mut view = PanelFixture::new().unwrap();
             let mut model = fixture();
             model.edit_evaluation().item.modifiers[0].supported = false;
             model.edit_evaluation().item.modifiers[0].resolution = Some("unknown".into());
@@ -3294,7 +2917,7 @@ mod tests {
 
     #[test]
     fn wrapped_item_lines_fit_the_same_metrics_used_for_painting() {
-        let view = EvaluatePanel::new().unwrap();
+        let view = PanelFixture::new().unwrap();
         let text = "Conjure Azmeri wisps to engulf a Rare Beast for a duration, Hindering them. If you defeat the Beast while it is engulfed in wisps, it will be captured by this gem.";
         for scale in [1.0, 1.05, 1.2, 1.25, 1.5] {
             let size = ITEM_TEXT_SIZE * scale;
@@ -3310,7 +2933,7 @@ mod tests {
 
     #[test]
     fn item_font_matches_reference_face_metrics_at_fractional_scales() {
-        let view = EvaluatePanel::new().unwrap();
+        let view = PanelFixture::new().unwrap();
         for (text, size, width) in [
             ("Gloom Finger", 19.0, 122.118),
             ("Gold Ring", 19.0, 90.037),
@@ -3328,7 +2951,7 @@ mod tests {
 
     #[test]
     fn repeated_frames_and_returning_to_a_scale_reuse_resources() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let model = fixture();
         let mut interaction = Interaction::default();
         let mut pixels = vec![0; 1920 * 1080 * 4];
@@ -3369,13 +2992,14 @@ mod tests {
     }
 
     #[test]
-    fn queued_thread_counts_match_at_fractional_scales() {
+    fn graph_lane_counts_match_at_fractional_scales() {
         for scale in [1.0, 1.2, 1.25, 1.5, 2.0] {
             let size = (1920, 1080);
             let mut reference = None;
             for threads in [1, 2, 3, 4, 6, 8] {
-                let mut view = EvaluatePanel::new().unwrap();
-                view.render_budget = std::num::NonZeroU32::new(threads).unwrap();
+                let mut view =
+                    PanelFixture::with_lanes(std::num::NonZeroUsize::new(threads).unwrap())
+                        .unwrap();
                 let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
                 view.paint(
                     &mut pixels,
@@ -3403,7 +3027,7 @@ mod tests {
 
     #[test]
     fn league_menu_scrolls_and_keeps_options_inside_the_popup() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let mut model = fixture();
         let evaluation = model.edit_evaluation();
         evaluation.leagues = (0..60)
@@ -3421,7 +3045,7 @@ mod tests {
             position: Some((1200, 700)),
             ..Default::default()
         };
-        view.prepare(
+        view.present(
             Frame {
                 size,
                 scale: 1.5,
@@ -3457,7 +3081,7 @@ mod tests {
 
     #[test]
     fn refreshing_sort_keeps_the_results_geometry() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let mut model = fixture();
         model.results = Some(Default::default());
         let render = Frame {
@@ -3467,7 +3091,7 @@ mod tests {
             phase: 0.0,
         };
         let interaction = Interaction::default();
-        view.prepare(render, &model, &interaction).unwrap();
+        view.present(render, &model, &interaction).unwrap();
         let previous = view.bounds;
         let table = view
             .hits
@@ -3479,7 +3103,7 @@ mod tests {
         model.refresh_results();
         for loading in [false, true] {
             model.loading = loading;
-            view.prepare(render, &model, &interaction).unwrap();
+            view.present(render, &model, &interaction).unwrap();
             assert_eq!(view.bounds, previous);
             assert_eq!(
                 view.hits
@@ -3496,12 +3120,6 @@ mod tests {
     #[ignore = "make bench-overlays"]
     fn overlay_benchmark() {
         let mut cases = Vec::new();
-        let mut modes = [("inline", false), ("queued", true)];
-        let run = std::env::var("RETINUE_BENCH_RUN_INDEX")
-            .unwrap_or_default()
-            .parse::<usize>()
-            .unwrap_or(0);
-        modes.rotate_left(run % 2);
         for size in [(1920, 1080), (2560, 1440)] {
             for scale in [1.0, 1.2, 1.5] {
                 for scenario in [
@@ -3511,12 +3129,11 @@ mod tests {
                     "listing-scroll",
                     "scale-change",
                 ] {
-                    for (label, queued) in modes {
-                        let name = format!("{scenario}-{label}");
-                        if !crate::render_bench::selected(&name) {
-                            continue;
-                        }
-                        cases.push(crate::render_bench::measure(
+                    let name = scenario;
+                    if !crate::render_bench::selected(&name) {
+                        continue;
+                    }
+                    cases.push(crate::render_bench::measure(
                         &name,
                         size,
                         scale,
@@ -3541,30 +3158,14 @@ mod tests {
                                     .collect();
                                 model.results = Some(results);
                             }
-                            let mut view = EvaluatePanel::new().unwrap();
-                            view.render_budget = crate::render_bench::render_threads();
-                            let host = retinue_render::RenderHost::new(retinue_render::HostPolicy {
-                                threads: view.render_budget.get(),
-                                analysis: retinue_render::AnalysisPolicy::disabled(),
-                                ..retinue_render::HostPolicy::overlay()
-                            });
-                            view.composition.set_render_host(host.clone());
-                            let (send, wake) = std::sync::mpsc::channel();
-                            if queued {
-                                view.set_layout_execution(retinue_ui::runtime::LayoutExecution::new(
-                                    &host, std::sync::Arc::new(move || { let _ = send.send(()); }),
-                                ));
-                            }
-                            (
-                                view,
-                                model,
-                                Interaction::default(),
-                                vec![0; (size.0 * size.1 * 4) as usize],
-                                wake,
-                                0_usize,
-                            )
+                            let lanes = std::num::NonZeroUsize::new(crate::render_bench::render_threads().get() as usize).unwrap();
+                            let mut view = PanelFixture::with_lanes(lanes).unwrap();
+                            let input = Interaction::default();
+                            let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
+                            view.paint(&mut pixels, Frame { size, scale, zoom: scale, phase: 0. }, &model, &input).unwrap();
+                            (view, model, input, pixels, lanes)
                         },
-                        |(view, model, interaction, pixels, wake, waits), index| {
+                        |(view, model, interaction, pixels, _), index| {
                             let previous = interaction.hover;
                             if matches!(scenario, "hover" | "hover-partial") {
                                 interaction.hover = (index % 2 == 0).then_some(Target::Search);
@@ -3589,41 +3190,20 @@ mod tests {
                                     zoom: scale,
                                     phase: 0.0,
                                 };
-                            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                            while view.poll_prepare(frame, model, interaction).unwrap().is_pending() {
-                                *waits += 1;
-                                wake.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).unwrap();
-                            }
-                            view.paint_prepared(pixels, repair).unwrap();
+                            view.paint_region(pixels, frame, model, interaction, repair).unwrap();
                         },
-                        |(view, _, _, pixels, _, waits)| {
-                            assert_eq!(view.layout_execution.is_some(), queued);
-                            assert!(queued || *waits == 0, "inline layout cannot await a worker");
+                        |(view, _, _, pixels, lanes)| {
                             let chrome = view.artwork.cache_stats();
                             serde_json::json!({
                                 "canvas_bytes": pixels.len(),
                                 "final_pixels": crate::render_bench::pixel_fingerprint(pixels),
-                                "layout_waits": waits,
                                 "repair_pixels": if scenario == "hover-partial" {
                                     view.target_damage(Some(Target::Search)).bounds(size)
                                         .map_or(0, |rect| u64::from(rect.width) * u64::from(rect.height))
                                 } else {
                                     u64::from(size.0) * u64::from(size.1)
                                 },
-                                "render_threads": view.render_threads,
-                                "phase_totals_ns": {
-                                    "frames": view.composition.profile.frames,
-                                    "layer_updates": view.composition.profile.layer_updates,
-                                    "description": view.paint_profile[0],
-                                    "scene_update": view.composition.profile.update_ns,
-                                    "prepare": view.composition.profile.prepare_ns,
-                                    "submit": view.composition.profile.submit_ns,
-                                    "promoted_layers": view.composition.profile.promoted_layers,
-                                    "demoted_layers": view.composition.profile.demoted_layers,
-                                    "peak_layer_bytes": view.composition.profile.peak_layer_bytes,
-                                    "simplified_commands": view.composition.profile.simplified_commands,
-                                    "finish": view.paint_profile[1],
-                                },
+                                "render_threads": lanes.get(),
                                 "chrome_cache": {
                                     "entries": chrome.entries,
                                     "cached_bytes": chrome.cached_bytes,
@@ -3639,7 +3219,6 @@ mod tests {
                             })
                         },
                     ));
-                    }
                 }
             }
         }
@@ -3652,8 +3231,8 @@ mod tests {
 
         let size = (1920, 1080);
         for scale in [1.0, 1.25, 1.5] {
-            let mut view = EvaluatePanel::new().unwrap();
-            let mut reference = EvaluatePanel::new().unwrap();
+            let mut view = PanelFixture::new().unwrap();
+            let mut reference = PanelFixture::new().unwrap();
             let model = fixture();
             let mut interaction = Interaction::default();
             let mut repaint = RepaintTracker::default();
@@ -3685,7 +3264,7 @@ mod tests {
                 interaction.position = Some(position);
                 interaction.menu = (frame == 2).then_some(Menu::Settings);
                 let damage = view
-                    .prepare(render, &model, &interaction)
+                    .present(render, &model, &interaction)
                     .unwrap()
                     .union(Damage::rect(previous));
                 if frame == 1 {
@@ -3703,7 +3282,7 @@ mod tests {
                 repaint.invalidate(damage);
                 let index = frame % buffers.len();
                 let plan = repaint.plan(index, size).unwrap();
-                view.paint_prepared(&mut buffers[index], plan.repair)
+                view.paint_presented(&mut buffers[index], plan.repair)
                     .unwrap();
                 repaint.submitted(index, plan.ticket);
                 let mut full = vec![0; buffers[index].len()];
@@ -3730,7 +3309,7 @@ mod tests {
     }
     #[test]
     fn title_stays_draggable_beside_the_league_link() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         for scale in [1.0, 1.25, 1.5] {
             let size = (1920, 1080);
             let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
@@ -3772,8 +3351,8 @@ mod tests {
     }
 
     #[test]
-    fn prepare_publishes_scaled_input_without_a_render_buffer() {
-        let mut view = EvaluatePanel::new().unwrap();
+    fn accepted_frame_publishes_scaled_input_without_a_render_buffer() {
+        let mut view = PanelFixture::new().unwrap();
         let model = fixture();
         for scale in [1.0, 1.25, 2.0] {
             let render = Frame {
@@ -3782,10 +3361,10 @@ mod tests {
                 zoom: scale,
                 phase: 0.0,
             };
-            view.prepare(render, &model, &Interaction::default())
+            view.present(render, &model, &Interaction::default())
                 .unwrap();
             let publications = view.input_publications;
-            view.prepare(
+            view.present(
                 Frame {
                     phase: 0.75,
                     ..render
@@ -3822,7 +3401,7 @@ mod tests {
                 None
             );
 
-            view.prepare(
+            view.present(
                 render,
                 &model,
                 &Interaction {
@@ -3840,110 +3419,46 @@ mod tests {
                 .rect;
             let point = (popup.x as f64 + 1.0, popup.y as f64 + 1.0);
             assert_eq!(view.hit(point.0, point.1), Some(Target::Popup));
-            assert!(view.prepared.is_some());
         }
     }
 
     #[test]
-    fn queued_layout_keeps_input_and_coalesces_the_latest_position() {
-        use retinue_render::{
-            HostPolicy, RenderHost,
-            work::{Graph, Priority},
-        };
-        use std::{
-            num::NonZeroUsize,
-            sync::{Arc, mpsc},
-            time::{Duration, Instant},
-        };
-
-        let mut view = EvaluatePanel::new().unwrap();
-        let mut model = fixture();
-        // The compact search-only panel fits below the executor's admission threshold.
-        model.results = Some(Default::default());
+    fn superseded_frame_never_publishes_input() {
+        let mut live = direct::Live::default();
+        let mut art = PanelArtwork::new().unwrap();
+        let model = fixture();
+        let mut input = Interaction::default();
         let mut frame = Frame {
             size: (2560, 1600),
             scale: 1.2,
-            zoom: 1.2,
-            phase: 0.0,
+            zoom: 1.,
+            phase: 0.,
         };
-        let mut interaction = Interaction::default();
-        view.prepare(frame, &model, &interaction).unwrap();
-        let bounds = view.bounds;
-        let close = view
-            .hits
-            .iter()
-            .find(|hit| hit.target == Target::Close)
-            .unwrap()
-            .rect;
-        let point = (
-            (close.x + close.width / 2) as f64,
-            (close.y + close.height / 2) as f64,
-        );
-        let host = RenderHost::new(HostPolicy {
-            threads: 2,
-            ..HostPolicy::overlay()
-        });
-        let (send, wake) = mpsc::channel();
-        view.set_layout_execution(retinue_ui::runtime::LayoutExecution::new(
-            &host,
-            Arc::new(move || {
-                let _ = send.send(());
-            }),
-        ));
-        let (release, blocked) = mpsc::channel();
-        let (started, entered) = mpsc::channel();
-        let mut graph = Graph::default();
-        let width =
-            NonZeroUsize::new(host.task_threads(std::num::NonZeroU32::MAX).get() as usize).unwrap();
-        graph.add_owned(&[], width, move |_| {
-            started.send(()).unwrap();
-            blocked.recv_timeout(Duration::from_secs(10)).unwrap();
-            Ok(())
-        });
-        host.executor()
-            .submit(graph, Priority::Foreground, || {})
+        live.prepare_scene_at(&mut art, frame, &model, &input, None)
             .unwrap();
-        entered.recv_timeout(Duration::from_secs(10)).unwrap();
-        interaction.position = Some((20, 50));
-        frame.scale = 1.3;
-        let pending = view
-            .poll_prepare(frame, &model, &interaction)
-            .unwrap()
-            .is_pending();
-        let input = view.hit(point.0, point.1);
-        let retained = view.bounds;
-        interaction.position = Some((200, 100));
-        frame.scale = 1.4;
-        let latest = view.poll_prepare(frame, &model, &interaction).unwrap();
-        release.send(()).unwrap();
-        assert!(pending && latest.is_pending());
-        assert_eq!(retained, bounds);
-        assert_eq!(input, Some(Target::Close));
-        let until = Instant::now() + Duration::from_secs(10);
-        while view
-            .poll_prepare(frame, &model, &interaction)
-            .unwrap()
-            .is_pending()
-        {
-            wake.recv_timeout(until.saturating_duration_since(Instant::now()))
+        live.presented(&mut art);
+        let old = (art.bounds, art.pointer_regions(), art.input_publications);
+        for (position, scale) in [((20, 50), 1.3), ((200, 100), 1.4)] {
+            input.position = Some(position);
+            frame.scale = scale;
+            live.prepare_scene_at(&mut art, frame, &model, &input, None)
                 .unwrap();
+            assert_eq!(
+                (art.bounds, art.pointer_regions(), art.input_publications),
+                old
+            );
         }
-        let mut reference = EvaluatePanel::new().unwrap();
-        reference.prepare(frame, &model, &interaction).unwrap();
-        assert_eq!(view.bounds, reference.bounds);
-        let hits = |panel: &EvaluatePanel| {
-            panel
-                .hits
-                .iter()
-                .map(|hit| (hit.target, hit.rect))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(hits(&view), hits(&reference));
+        let mut reference = PanelFixture::new().unwrap();
+        reference.present(frame, &model, &input).unwrap();
+        live.presented(&mut art);
+        assert_eq!(art.input_publications, old.2 + 1);
+        assert_eq!(art.bounds, reference.bounds);
+        assert_eq!(art.pointer_regions(), reference.pointer_regions());
     }
 
     #[test]
     fn profile_controls_match_reference_padding_and_margins() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         for scale in [1.0, 1.25, 1.5] {
             let size = (1920, 1080);
             let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
@@ -3993,7 +3508,7 @@ mod tests {
         let mut model = fixture();
         model.edit_evaluation().item.profiles = vec![Profile::Base, Profile::Quick, Profile::Broad];
         model.apply_profile(Profile::Base);
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let size = (2560, 1440);
         for scale in [1.0, 1.25, 1.5] {
             let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
@@ -4025,7 +3540,7 @@ mod tests {
 
     #[test]
     fn profile_radio_uses_active_profile_after_filter_changes() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let size = (1920, 1080);
         for (profile, target) in [
             (Profile::Quick, Target::Profile(Profile::Quick)),
@@ -4074,7 +3589,7 @@ mod tests {
 
     #[test]
     fn scales_fields_and_keeps_hit_regions_aligned() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let mut model = fixture();
         model.filters[0].enabled = true;
         model.filters[2].enabled = true;
@@ -4169,14 +3684,13 @@ mod tests {
     }
     #[test]
     fn item_column_is_inset_and_header_tracks_line_count() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let model = fixture();
         for scale in [1.0, 1.25] {
             let rows = view.rows(&model, scale);
             for (two_titles, height) in [(false, 34), (true, 54)] {
-                let layout = view
-                    .layout((1920, 1080), (16, 32), scale, &rows, 0, two_titles, &model)
-                    .unwrap();
+                let layout =
+                    view.layout((1920, 1080), (16, 32), scale, &rows, 0, two_titles, &model);
                 let main = layout.bounds(Node::Main);
                 let header = layout.bounds(Node::Header);
                 assert_eq!(header.x - main.x, px(12, scale));
@@ -4188,28 +3702,22 @@ mod tests {
     }
     #[test]
     fn item_scroll_keeps_surviving_rows_and_retires_departed_names() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let model = fixture();
         let rows = view.rows(&model, 1.0);
-        let layout = |scroll| {
-            view.layout((1920, 1080), (16, 32), 1.0, &rows, scroll, true, &model)
-                .unwrap()
-        };
-        let address = |node| view.layout_scene.borrow().unique(Key::from(node)).unwrap();
-        layout(0);
-        let survivor = address(Node::Row(1)).unwrap();
-        assert!(address(Node::Row(0)).is_some());
-        layout(1);
-        assert!(address(Node::Row(0)).is_none());
-        assert_eq!(address(Node::Row(1)), Some(survivor));
-        layout(0);
-        assert!(address(Node::Row(0)).is_some());
-        assert_eq!(address(Node::Row(1)), Some(survivor));
+        let layout = |scroll| view.layout((1920, 1080), (16, 32), 1.0, &rows, scroll, true, &model);
+        let first = layout(0);
+        let scrolled = layout(1);
+        assert!(first.find_bounds(Node::Row(0)).is_some());
+        assert!(scrolled.find_bounds(Node::Row(0)).is_none());
+        let survivor = Node::Row(1);
+        assert!(scrolled.bounds(survivor).y < first.bounds(survivor).y);
+        assert_eq!(layout(0).bounds(survivor), first.bounds(survivor));
     }
 
     #[test]
     fn scrolling_never_moves_search_or_changes_panel_height() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let mut model = fixture();
         let original = model.evaluation.as_ref().unwrap().item.modifiers.clone();
         for _ in 0..3 {
@@ -4220,13 +3728,9 @@ mod tests {
                 .extend(original.clone());
         }
         let rows = view.rows(&model, 1.25);
-        let first = view
-            .layout((2560, 1440), (100, 32), 1.25, &rows, 0, true, &model)
-            .unwrap();
+        let first = view.layout((2560, 1440), (100, 32), 1.25, &rows, 0, true, &model);
         for scroll in [1, 10, rows.len() - 1] {
-            let next = view
-                .layout((2560, 1440), (100, 32), 1.25, &rows, scroll, true, &model)
-                .unwrap();
+            let next = view.layout((2560, 1440), (100, 32), 1.25, &rows, scroll, true, &model);
             assert_eq!(first.bounds(Node::Search), next.bounds(Node::Search));
             assert_eq!(first.bounds(Node::Root), next.bounds(Node::Root));
         }

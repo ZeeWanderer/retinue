@@ -10,6 +10,7 @@ pub(in crate::presentation::settings) struct SectionView {
     pub scale: f32,
 }
 
+#[retinue_frame::lower_with(super::frame::flow)]
 #[view]
 impl View for SectionView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {

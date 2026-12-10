@@ -1,19 +1,18 @@
 use super::{DrawList, PixelCanvas};
 use crate::Rect;
-#[cfg(test)]
-use crate::{layout::anchors::AnchorPoint, runtime::reference::prelude::*};
-use retinue_render::{CacheHint, Key};
+use retinue_frame::sections::{LocalSection, SectionSource};
+use retinue_render::Key;
 use std::ops::{Deref, DerefMut};
 
-mod frame;
-pub(crate) use frame::PixelFrame;
+#[cfg(test)]
+mod tests;
 
 /// Named local drawings for custom pixel-layout content. Layout and painter order
 /// remain visible to the SDK; unchanged layers retain their recordings.
 pub struct PixelLayers {
     canvas: PixelCanvas,
     size: (u32, u32),
-    current: (Key, Rect, CacheHint),
+    current: (Key, Rect),
     clip: Option<Rect>,
     alpha: u8,
     layers: Vec<Layer>,
@@ -24,7 +23,6 @@ pub struct PixelLayers {
 struct Layer {
     key: Key,
     bounds: Rect,
-    hint: CacheHint,
     drawing: DrawList,
     alpha: u8,
     clip: Option<Rect>,
@@ -47,28 +45,43 @@ pub struct LayeredDrawing {
     departures: Vec<Departure>,
 }
 
+impl SectionSource for LayeredDrawing {
+    fn visit_sections(&self, mut visit: impl FnMut(LocalSection<'_>)) {
+        let surface = Rect {
+            width: self.size.0,
+            height: self.size.1,
+            ..Rect::default()
+        };
+        let clip = self.clip.map_or(surface, |c| surface.intersection(c));
+        let mut exits = self.departures.iter().peekable();
+        for index in 0..=self.layers.len() {
+            while let Some(exit) = exits.next_if(|e| e.index == index) {
+                visit(LocalSection {
+                    key: exit.key,
+                    origin: (exit.origin.0 as i32, exit.origin.1 as i32),
+                    clip: clip.intersection(exit.clip),
+                    opacity: exit.alpha,
+                    ink: None,
+                });
+            }
+            if let Some(l) = self.layers.get(index) {
+                visit(LocalSection {
+                    key: l.key,
+                    origin: (l.bounds.x as i32, l.bounds.y as i32),
+                    clip: l.clip.map_or(clip, |c| clip.intersection(c)),
+                    opacity: l.alpha,
+                    ink: Some(&l.drawing.0),
+                });
+            }
+        }
+    }
+}
+
 impl LayeredDrawing {
     /// Surface-space viewport. Changing it only updates placement, not layer programs.
     pub fn with_clip(mut self, clip: Option<Rect>) -> Self {
         self.clip = clip;
         self
-    }
-}
-
-#[cfg(test)]
-impl View for LayeredDrawing {
-    fn body(&self, _: &mut ViewContext<'_>) -> impl IntoElement {
-        ui! {
-            ZStack() {
-                for layer in &self.layers {
-                    Canvas(layer.drawing.clone())
-                        .frame(layer.bounds.width as f32, layer.bounds.height as f32)
-                        .offset(layer.bounds.x as f32, layer.bounds.y as f32)
-                        .reuse(layer.hint).id(layer.key)
-                }
-            }.alignment(Alignment::Start)
-                .frame_aligned(self.size.0 as f32, self.size.1 as f32, AnchorPoint::TOP_LEADING)
-        }
     }
 }
 
@@ -84,7 +97,6 @@ impl PixelLayers {
                     height: size.1,
                     ..Rect::default()
                 },
-                CacheHint::Dynamic,
             ),
             layers: Vec::new(),
             alpha: 255,
@@ -100,12 +112,8 @@ impl PixelLayers {
     }
 
     pub fn section(&mut self, key: Key, bounds: Rect) {
-        self.cached_section(key, bounds, CacheHint::Dynamic);
-    }
-
-    pub fn cached_section(&mut self, key: Key, bounds: Rect, hint: CacheHint) {
         self.flush();
-        self.current = (key, bounds, hint);
+        self.current = (key, bounds);
         self.alpha = 255;
         self.clip = None;
         self.canvas = PixelCanvas::at((bounds.x, bounds.y), 1.0);
@@ -173,7 +181,6 @@ impl PixelLayers {
             self.layers.push(Layer {
                 key: self.current.0,
                 bounds: self.current.1,
-                hint: self.current.2,
                 drawing: std::mem::take(&mut self.canvas.commands).into(),
                 alpha: self.alpha,
                 clip: self.clip,

@@ -1,14 +1,12 @@
 use rustix::time::{ClockId, clock_gettime};
 use std::{fs::File, os::unix::fs::FileExt, time::Instant};
 
-pub(super) const STAGES: [&str; 7] = [
+pub(super) const STAGES: [&str; 5] = [
     "input",
     "tick",
-    "painter_begin",
     "prepare_scene",
-    "prepare_rasters",
-    "submit",
-    "finish",
+    "resolve_program",
+    "issue_to_fence",
 ];
 
 pub(super) struct Probe {

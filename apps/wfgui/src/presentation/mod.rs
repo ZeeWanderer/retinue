@@ -2,6 +2,8 @@
 mod benchmark;
 mod build_planner;
 mod fixtures;
+#[cfg(test)]
+mod frame_metrics;
 mod listing;
 mod market;
 mod right_rail;
@@ -17,8 +19,10 @@ use crate::{
     presentation::controls::Signal, presentation::shell::Page,
 };
 use listing::{Listing, Quote};
+#[cfg(test)]
+use retinue_render::painter::Painter;
 use retinue_render::{
-    damage::Damage, painter::Painter, painter::RasterImage, resources::Resource, thumbnails::Key,
+    damage::Damage, painter::RasterImage, resources::Resource, thumbnails::Key,
     thumbnails::Request as ImageRequest,
 };
 use retinue_ui::{Rect, scroll::Scroll};

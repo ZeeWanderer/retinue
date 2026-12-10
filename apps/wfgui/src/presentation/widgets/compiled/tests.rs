@@ -1,6 +1,7 @@
 use super::*;
 use crate::presentation::controls::{ControlHost, Weight};
-use retinue_render::{RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter};
+use retinue_render::{damage::Damage, painter::Painter};
+use retinue_ui::lowering::recorded::RecordedSurface;
 use retinue_ui::{environment::Environment, ir::InstanceGraph};
 
 fn label_ink(font: Rc<CachedFont>, scale: f32, alignment: f32) -> (u32, u32, u32, u32) {
@@ -19,8 +20,7 @@ fn label_ink(font: Rc<CachedFont>, scale: f32, alignment: f32) -> (u32, u32, u32
         .unwrap();
     graph.set_root(Some(root)).unwrap();
     graph.advance(size, scale, None).unwrap();
-    let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-    renderer.prepare(graph.frame(), RasterMode::Replay);
+    let mut renderer = RecordedSurface::default();
     let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
     let mut painter = Painter::new(&mut pixels, size.0, size.1).unwrap();
     renderer.paint(

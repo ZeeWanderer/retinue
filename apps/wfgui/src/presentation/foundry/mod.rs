@@ -8,6 +8,8 @@ pub mod filters;
 mod filters_view;
 mod foundry_model;
 mod foundry_view;
+#[cfg(test)]
+mod frame_candidate;
 mod grid_content_view;
 mod grid_view;
 pub mod images;
@@ -34,9 +36,11 @@ use crate::{
 };
 use filters::{Filter, FilterPanel, Filters};
 use model::{Asset, Card, Descriptor, Snapshot};
+#[cfg(test)]
+use retinue_render::painter::Painter;
 use retinue_render::{
-    damage::Damage, painter::CachedFont, painter::Painter, painter::RasterImage,
-    resources::Resource, thumbnails::Key, thumbnails::Request, thumbnails::WorkStats,
+    damage::Damage, painter::CachedFont, painter::RasterImage, resources::Resource,
+    thumbnails::Key, thumbnails::Request, thumbnails::WorkStats,
 };
 use retinue_ui::drawing::text::text_width;
 use retinue_ui::{
@@ -170,10 +174,6 @@ pub struct Foundry {
 }
 
 impl Foundry {
-    pub fn set_render_host(&mut self, host: retinue_render::RenderHost) {
-        self.composition.get_mut().set_render_host(host);
-    }
-
     pub fn set_layout_execution(&mut self, execution: retinue_ui::runtime::LayoutExecution) {
         self.composition.get_mut().execution = Some(execution);
     }
@@ -392,6 +392,14 @@ impl Foundry {
     pub fn assets(&mut self, assets: Vec<Descriptor>) {
         for asset in assets {
             self.asset_errors.remove(&asset.id);
+            if self
+                .descriptors
+                .get(&asset.id)
+                .is_none_or(|old| old.digest != asset.digest)
+            {
+                // A new descriptor can select a thumbnail already resident for another item.
+                self.image_revision += 1;
+            }
             if let Some(old) = self
                 .descriptors
                 .get(&asset.id)
@@ -609,7 +617,11 @@ impl Foundry {
                 }
             }
         }
+        let retained_before = self.images.len();
         self.images.retain(|k, _| wanted.contains(k));
+        if self.images.len() != retained_before {
+            self.image_revision += 1;
+        }
         for error in errors {
             if !self.image_errors.contains(&error) {
                 self.image_errors.push(error);
@@ -649,11 +661,7 @@ impl Foundry {
     }
     pub fn memory(&self) -> (usize, usize) {
         let (a, b) = self.cache_stats;
-        let rasters = self.composition.borrow().cache_stats();
-        (
-            a.live_bytes + b.live_bytes + rasters.live_bytes,
-            a.budget_bytes + b.budget_bytes + rasters.peak_limit_bytes,
-        )
+        (a.live_bytes + b.live_bytes, a.budget_bytes + b.budget_bytes)
     }
 
     fn prepare_icons(&mut self) {

@@ -22,6 +22,7 @@ desktop = ["dep:accesskit", "dep:accesskit_winit", "dep:arboard", "dep:bytemuck"
 benchmark = ["overlay", "dep:rustix", "dep:serde", "dep:wayland-protocols", "retinue-render/benchmark"]
 
 [dependencies]
+retinue-frame = { path = "../retinue-frame" }
 retinue-ui-macros = { path = "../retinue-ui-macros" }
 retinue-render = { path = "../retinue-render" }
 rustc-hash = "2.1.3"

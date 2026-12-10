@@ -1,5 +1,6 @@
+use crate::lowering::recorded::RecordedSurface;
 use retinue_render::{
-    Bounds, Color, ImageFit, RasterMode, Renderer, ResidencyPolicy,
+    Bounds, Color, ImageFit,
     damage::Damage,
     painter::{Painter, RasterImage},
 };
@@ -11,9 +12,8 @@ use retinue_ui::{
 };
 use std::sync::Arc;
 
-fn pixels(tree: &ViewTree, renderer: &mut Renderer, image: &mut [u8], damage: Damage) {
+fn pixels(tree: &ViewTree, renderer: &mut RecordedSurface, image: &mut [u8], damage: Damage) {
     let size = tree.frame().size();
-    renderer.prepare(tree.frame(), RasterMode::Replay);
     let mut painter = Painter::with_threads(image, size.0, size.1, 2.try_into().unwrap()).unwrap();
     if let Some(bounds) = damage.bounds(size) {
         renderer.paint(tree.frame(), &mut painter, bounds, Color::rgb(0x202020));
@@ -26,7 +26,7 @@ fn full(tree: &ViewTree) -> Vec<u8> {
     let mut image = vec![0; size.0 as usize * size.1 as usize * 4];
     pixels(
         tree,
-        &mut Renderer::new(ResidencyPolicy::desktop(0)),
+        &mut RecordedSurface::default(),
         &mut image,
         Damage::Full,
     );
@@ -293,7 +293,7 @@ fn resizable_images_ignore_metadata_status_and_typography_but_repair_new_pixels(
         let size = ((200.0 * scale) as u32, (120.0 * scale) as u32);
         tree.update(size, scale).unwrap();
         let mut output = full(&tree);
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         image
             .set_metadata(request, LayoutSize::new(800.0, 600.0))
             .unwrap();

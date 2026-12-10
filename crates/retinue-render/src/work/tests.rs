@@ -30,6 +30,28 @@ fn wait(submission: &Submission) -> Report {
 }
 
 #[test]
+fn unfinished_spare_does_not_hold_the_frame_fence_or_its_next_native_scope() {
+    let pool = pool(2, 8);
+    let (entered, active) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    let mut first = Graph::default();
+    first.add(&[], NonZeroUsize::MIN, |_| Ok(()));
+    first.spare.offer(move |_| {
+        entered.send(()).unwrap();
+        blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    let first = pool.submit_frame(first, || {}).unwrap();
+    active.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(wait(&first).completed, 1);
+    let mut next = Graph::default();
+    let width = NonZeroUsize::new(2).unwrap();
+    let mut result = next.add_parallel_owned(&[], width, |_, team| Ok(team.participants()));
+    assert_eq!(wait(&pool.submit_frame(next, || {}).unwrap()).completed, 1);
+    assert_eq!(result.take(), Some(Ok(NonZeroUsize::MIN)));
+    release.send(()).unwrap();
+}
+
+#[test]
 fn independent_jobs_overlap_then_publish_dependency_order() {
     let pool = pool(2, 8);
     let barrier = Arc::new(Barrier::new(2));
@@ -84,6 +106,32 @@ fn owned_jobs_move_non_sync_storage_through_dependencies_without_copying() {
     assert_eq!(bytes.as_ptr() as usize, address);
     assert_eq!(bytes[513], 42);
     assert!(second.take().is_none());
+}
+
+#[test]
+fn frame_admission_limits_inflight_frames_not_mandatory_dependencies() {
+    let pool = pool(1, 1);
+    let (release, wait_release) = std::sync::mpsc::channel();
+    let mut g = Graph::default();
+    let reader = g.add_owned(&[], NonZeroUsize::MIN, move |_| {
+        wait_release
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        Ok(())
+    });
+    g.add_owned(&[reader.id()], NonZeroUsize::MIN, |_| Ok(()));
+    let first = pool.submit_frame(g, || {}).unwrap();
+    let mut other = Graph::default();
+    other.add_owned(&[], NonZeroUsize::MIN, |_| Ok(()));
+    assert!(matches!(
+        pool.submit_frame(other, || {}),
+        Err(SubmitError::Full)
+    ));
+    release.send(()).unwrap();
+    assert_eq!(wait(&first).completed, 2);
+    let mut next = Graph::default();
+    next.add_owned(&[], NonZeroUsize::MIN, |_| Ok(()));
+    assert_eq!(wait(&pool.submit_frame(next, || {}).unwrap()).completed, 1);
 }
 
 #[test]

@@ -9,7 +9,7 @@ presentation and input; the daemon owns canonical data and domain computation.
 | Work | Start here |
 | --- | --- |
 | Desktop or overlay UI | [UI framework](developer/ui-sdk.md), [first view](ui/first-view.md) |
-| Painting, repair and caching | [Render pipeline](developer/render-pipeline.md), [profiling](developer/profiling.md) |
+| Painting, repair and caching | [Render pipeline](developer/render-pipeline.md), [renderer compatibility](developer/render-pipeline.md#renderer-compatibility), [profiling](developer/profiling.md) |
 | Services and client contracts | [Daemon](developer/daemon.md), [health reporting](developer/health.md) |
 | Commands and data queries | [CLI implementation](developer/cli.md), [query engine](developer/query-language.md) |
 | Game observers | [Companion lifecycle](developer/companion.md), [player data](developer/player-data.md) |

@@ -25,7 +25,9 @@ use crate::{
 };
 use icons::{Icon, Icons};
 use input::PressOwner;
-use retinue_render::{ImageFit, damage::Damage, painter::Painter, painter::TextLine};
+#[cfg(test)]
+use retinue_render::painter::Painter;
+use retinue_render::{ImageFit, damage::Damage, painter::TextLine};
 use retinue_ui::drawing::text::text_width;
 use retinue_ui::{
     Rect, desktop::accesskit, desktop::accesskit::ActionRequest, desktop::accesskit::Node,
@@ -34,7 +36,7 @@ use retinue_ui::{
     desktop::winit::window::ResizeDirection, drawing::PixelCanvas as Canvas,
     focus_visible::FocusVisible,
 };
-use std::{cell::Cell, time::Duration, time::Instant};
+use std::{time::Duration, time::Instant};
 
 pub const BACKGROUND: [u8; 4] = rgb(0x101623);
 const TEXT: [u8; 4] = rgb(0xd8dbea);
@@ -125,8 +127,6 @@ pub struct Geometry {
 }
 
 pub struct Shell {
-    #[cfg(all(test, feature = "profiling"))]
-    pub paint_profile: Cell<[Duration; 4]>,
     #[cfg(feature = "profiling")]
     reflow_profile: [Duration; 4],
     #[cfg(feature = "profiling")]
@@ -163,11 +163,12 @@ pub struct Shell {
     icons: Icons,
     chrome: chrome::RecordingInputs,
     composition: composition::Composition,
+    pub(crate) products: retinue_frame::sections::SurfaceProducts,
     render_host: retinue_render::RenderHost,
-    preparation_deadline: Cell<Option<Instant>>,
 }
 
 impl Shell {
+    #[cfg(test)]
     pub fn new(snapshot: Option<Snapshot>, scale: f32) -> Result<Self, String> {
         let mut values = crate::data::preferences::Values::default();
         values.ui_scale = (scale * 100.0).round() as u16;
@@ -177,19 +178,28 @@ impl Shell {
         )
     }
 
+    pub fn presentation_receipt(&self) -> Option<Box<dyn FnOnce()>> {
+        (self.page == Page::Settings)
+            .then(|| self.settings.presentation_receipt(self.geometry.center))
+    }
+
     pub fn with_preferences(
         snapshot: Option<Snapshot>,
         preferences: crate::domain::preferences::Preferences,
     ) -> Result<Self, String> {
         let faces = retinue_render::painter::FontFaces::default();
+        let render_host = retinue_render::RenderHost::new(retinue_render::HostPolicy::desktop());
         let mut shell = Self {
-            #[cfg(all(test, feature = "profiling"))]
-            paint_profile: Default::default(),
             #[cfg(feature = "profiling")]
             reflow_profile: [Duration::ZERO; 4],
             #[cfg(feature = "profiling")]
             tick_profile: [Duration::ZERO; 4],
-            settings: Settings::with_faces(snapshot, preferences.scale(), &faces)?,
+            settings: Settings::with_host(
+                snapshot,
+                preferences.scale(),
+                &faces,
+                render_host.clone(),
+            )?,
             foundry: Foundry::with_faces(preferences.clone(), &faces)?,
             pages: crate::presentation::Pages::with_faces(preferences.clone(), &faces)?,
             preferences,
@@ -221,19 +231,9 @@ impl Shell {
             icons: Icons::default(),
             chrome: Default::default(),
             composition: composition::Composition::default(),
-            render_host: retinue_render::RenderHost::new(retinue_render::HostPolicy::desktop()),
-            preparation_deadline: Cell::new(None),
+            products: Default::default(),
+            render_host,
         };
-        let host = &shell.render_host;
-        shell.settings.set_render_host(host.clone());
-        shell.foundry.set_render_host(host.clone());
-        shell.pages.ui.set_render_host(host.clone());
-        shell.pages.rail.set_render_host(host.clone());
-        shell
-            .composition
-            .renderer
-            .borrow_mut()
-            .set_host(host.clone());
         shell.foundry.set_active(false);
         shell.resize(shell.size, 1.0)?;
         Ok(shell)
@@ -326,6 +326,9 @@ impl Shell {
     }
 
     pub fn set_page(&mut self, page: Page) {
+        if self.page == Page::Settings && page != self.page {
+            self.settings.leave();
+        }
         self.cancel_pointer();
         self.foundry.close_popup();
         self.foundry.set_active(page == Page::Foundry);
@@ -484,29 +487,16 @@ impl Shell {
     }
 
     pub fn image_memory(&self) -> (usize, usize) {
-        [
-            self.foundry.memory(),
-            self.pages.ui.raster_memory(),
-            self.pages.rail.raster_memory(),
-        ]
-        .into_iter()
-        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
-    }
-
-    pub fn render_memory(&self) -> retinue_render::HostStats {
-        self.render_host.stats()
+        let (images, image_limit) = self.foundry.memory();
+        let (pixels, pixel_limit) = self.products.pixel_budget();
+        (
+            images.saturating_add(pixels as usize),
+            image_limit.saturating_add(pixel_limit as usize),
+        )
     }
 
     pub fn render_host(&self) -> retinue_render::RenderHost {
         self.render_host.clone()
-    }
-
-    pub fn maintenance_deadline(&self) -> Option<Instant> {
-        self.render_host.maintenance_deadline()
-    }
-
-    pub fn maintain(&self, now: Instant) {
-        self.render_host.maintain(now);
     }
 
     pub fn tick(&mut self, now: Instant) -> Damage {
@@ -549,12 +539,7 @@ impl Shell {
                 page_done.elapsed(),
             ];
         }
-        if changed
-            || self
-                .preparation_deadline
-                .get()
-                .is_some_and(|deadline| now >= deadline)
-        {
+        if changed {
             return Damage::Full;
         }
         let mut damage = layout.union(self.page_damage(page));
@@ -570,7 +555,6 @@ impl Shell {
     pub fn deadline(&self) -> Option<Instant> {
         let now = Instant::now();
         [
-            self.preparation_deadline.get(),
             self.composition.deadline(now, FRAME),
             match self.page {
                 Page::Settings => self.settings.deadline(),
@@ -695,18 +679,8 @@ impl Shell {
         }).collect::<Vec<_>>()})
     }
 
-    pub fn paint(&self, painter: &mut Painter<'_>) {
-        self.prepare_paint();
-        self.prepare_rasters(&painter.visible_regions());
-        self.draw_prepared(painter);
-    }
-
     pub fn prepare_paint(&self) {
-        #[cfg(all(test, feature = "profiling"))]
-        let started = Instant::now();
         let paints = self.chrome.changed(self).then(|| self.record_chrome());
-        #[cfg(all(test, feature = "profiling"))]
-        let recorded = Instant::now();
         if let Some(paints) = paints {
             self.composition.record(paints);
         }
@@ -718,13 +692,6 @@ impl Shell {
         if !self.geometry.right.is_empty() {
             self.pages.prepare_rail();
         }
-        #[cfg(all(test, feature = "profiling"))]
-        self.paint_profile.set([
-            recorded - started,
-            recorded.elapsed(),
-            Duration::ZERO,
-            Duration::ZERO,
-        ]);
     }
 
     fn record_chrome(&self) -> Vec<(retinue_render::Key, Vec<retinue_render::Command>)> {
@@ -774,151 +741,24 @@ impl Shell {
         paints
     }
 
-    pub fn paint_scene(&self) -> retinue_render::surface::Snapshot {
-        self.paint_scene_with(|scene| self.pages.record_surface(scene))
-    }
-
-    pub(super) fn paint_scene_with(
+    pub(crate) fn program(
         &self,
-        mut page: impl FnMut(&mut retinue_render::surface::Snapshot),
-    ) -> retinue_render::surface::Snapshot {
+        db: &mut retinue_ui::lowering::programs::Programs,
+    ) -> retinue_ui::lowering::programs::Output {
         use composition::*;
-        let mut scene = retinue_render::surface::Snapshot::new(
-            self.size,
-            retinue_render::Color::from_bgra(BACKGROUND),
-        );
-        scene.record_rendered(
-            self.composition.tree.borrow().frame(),
-            &self.composition.renderer.borrow(),
-            retinue_render::RasterMode::Replay,
-            |key, scene| {
-                match key {
-                    RIGHT => self.pages.record_rail(scene),
-                    _ => match page_for_key(key).expect("only page hosts use live shell paint") {
-                        Page::Settings => self.settings.record_surface(scene),
-                        Page::Foundry => self.foundry.record_surface(scene),
-                        _ => page(scene),
-                    },
+        db.frame(self.composition.tree.borrow().frame(), |db, key| {
+            let program = if key == RIGHT {
+                self.pages.rail.program(db)
+            } else {
+                match page_for_key(key).ok_or_else(|| format!("unbound shell slot {key:?}"))? {
+                    Page::Settings => Ok(self.settings.program()),
+                    Page::Foundry => self.foundry.program(db),
+                    _ => self.pages.ui.program(db),
                 }
-                true
-            },
-        );
-        scene
-    }
-
-    pub fn prepare_rasters(&self, repair: &retinue_render::damage::Region) {
-        use composition::*;
-        let _pass = self.render_host.begin_pass(0);
-        #[cfg(all(test, feature = "profiling"))]
-        let updated = Instant::now();
-        let tree = self.composition.tree.borrow();
-        self.composition.renderer.borrow_mut().prepare_for(
-            tree.frame(),
-            retinue_render::RasterMode::Replay,
-            repair,
-        );
-        for (key, repair) in tree.frame().external_repairs(repair) {
-            match key {
-                RIGHT => self.pages.prepare_rail_rasters(&repair),
-                _ => match page_for_key(key).expect("only page hosts use live shell paint") {
-                    Page::Settings => self.settings.prepare_rasters(&repair),
-                    Page::Foundry => self.foundry.prepare_rasters(&repair),
-                    _ => self.pages.prepare_rasters(&repair),
-                },
-            }
-        }
-        #[cfg(all(test, feature = "profiling"))]
-        self.paint_profile.set([
-            self.paint_profile.get()[0],
-            self.paint_profile.get()[1],
-            updated.elapsed(),
-            Duration::ZERO,
-        ]);
-        self.preparation_deadline.set(
-            self.render_host
-                .has_deferred()
-                .then(|| Instant::now() + FRAME),
-        );
-    }
-
-    pub fn prepare_packet(
-        &self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-    ) -> Result<retinue_render::PacketJob, String> {
-        self.prepare_packet_with(repair, wake, |repair, wake| {
-            self.pages.prepare_packet(repair, wake)
+            }?;
+            Ok((program, (0, 0)))
         })
     }
-
-    pub(super) fn prepare_packet_with(
-        &self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-        mut page_packet: impl FnMut(
-            &retinue_render::damage::Region,
-            retinue_render::Wake,
-        ) -> Result<retinue_render::PacketJob, String>,
-    ) -> Result<retinue_render::PacketJob, String> {
-        use composition::*;
-        retinue_render::PacketJob::prepare(
-            self.composition.renderer.clone(),
-            self.composition.tree.borrow().frame(),
-            retinue_render::RasterMode::Replay,
-            repair,
-            wake,
-            |key, repair, wake| match key {
-                RIGHT => self.pages.prepare_rail_packet(repair, wake),
-                _ => match page_for_key(key).ok_or("unknown shell paint")? {
-                    Page::Settings => self.settings.prepare_packet(repair, wake),
-                    Page::Foundry => self.foundry.prepare_packet(repair, wake),
-                    _ => page_packet(repair, wake),
-                },
-            },
-        )
-    }
-
-    pub fn prepared(&self) {
-        self.preparation_deadline.set(
-            self.render_host
-                .has_deferred()
-                .then(|| Instant::now() + FRAME),
-        );
-    }
-
-    pub fn draw_prepared(&self, painter: &mut Painter<'_>) {
-        use composition::*;
-        #[cfg(all(test, feature = "profiling"))]
-        let started = Instant::now();
-        let tree = self.composition.tree.borrow();
-        self.composition.renderer.borrow_mut().draw_with(
-            tree.frame(),
-            painter,
-            Rect {
-                width: self.size.0,
-                height: self.size.1,
-                ..Rect::default()
-            },
-            |key, painter| match key {
-                RIGHT => {
-                    self.pages.draw_rail(painter);
-                }
-                _ => match page_for_key(key).expect("only page hosts use live shell paint") {
-                    Page::Settings => self.settings.draw_prepared(painter),
-                    Page::Foundry => self.foundry.draw_prepared(painter),
-                    _ => self.pages.draw_prepared(painter),
-                },
-            },
-        );
-        #[cfg(all(test, feature = "profiling"))]
-        self.paint_profile.set([
-            self.paint_profile.get()[0],
-            self.paint_profile.get()[1],
-            self.paint_profile.get()[2],
-            started.elapsed(),
-        ]);
-    }
-
     fn paint_title(&self, painter: &mut Canvas) {
         let scale = self.scale();
         let title = self.geometry.title;
@@ -1192,18 +1032,19 @@ impl Shell {
             Page::Foundry => self.foundry.accessibility(),
             _ => self.pages.ui.accessibility(2),
         };
+        let center = self.page_input_center();
         for (_, node) in &mut update.nodes {
             if let Some(r) = node.bounds() {
                 node.set_bounds(accesskit::Rect {
-                    x0: r.x0 + self.geometry.center.x as f64,
-                    y0: r.y0 + self.geometry.center.y as f64,
-                    x1: r.x1 + self.geometry.center.x as f64,
-                    y1: r.y1 + self.geometry.center.y as f64,
+                    x0: r.x0 + center.x as f64,
+                    y0: r.y0 + center.y as f64,
+                    x1: r.x1 + center.x as f64,
+                    y1: r.y1 + center.y as f64,
                 });
             }
         }
         let mut children = Vec::new();
-        if self.settings.modal.is_none() && !self.foundry.popup_open() {
+        if !self.settings.published_modal() && !self.foundry.popup_open() {
             for (control, rect, enabled) in self.controls() {
                 let mut node = Node::new(Role::Button);
                 node.set_label(self.label(control));
@@ -1258,7 +1099,11 @@ impl Shell {
             .into_iter()
             .find(|(c, _, _)| c.id() == request.target_node)
         {
-            if enabled && self.settings.modal.is_none() && !self.foundry.popup_open() {
+            if enabled
+                && self.settings.modal.is_none()
+                && !self.settings.published_modal()
+                && !self.foundry.popup_open()
+            {
                 match request.action {
                     accesskit::Action::Click => self.activate(control, Instant::now()),
                     accesskit::Action::Focus => self.set_focus(Some(Focus::Chrome(control))),

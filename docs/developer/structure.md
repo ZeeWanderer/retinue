@@ -91,13 +91,13 @@ See the [overlay source map](companion-presentation.md) for view entry points.
 - `crates/retinue-client`: native paths, lifecycle, bounded JSON/Protobuf transport and socket contracts.
 - `crates/retinue-protocol`: generated envelope and game-owned native view models. Edit the
   `.proto` files under the owning Erlang app, not generated Rust or Erlang code.
-- `crates/retinue-render`: paint programs, optimization, raster resources, damage
-  repair, acquired-buffer rendering and Blend2D execution. Owns the native bridge and vendor submodules;
-  depends on neither UI authoring nor game policy.
+- [`retinue-frame`](../../crates/retinue-frame/src/lib.rs): mounts local drawings, plans repair from accepted buffer history, and schedules the physical passes needed to produce those pixels.
+- [`retinue-frame-program`](../../crates/retinue-frame-program/src/lib.rs): compiles typed frame projections and their input dependencies.
+- `crates/retinue-render`: paint commands, raster resources, the worker pool and Blend2D execution. Owns the native bridge and vendor submodules; depends on neither UI authoring nor game policy.
 - `crates/retinue-ui`: UI authoring, observable state, environment, layout and input.
   `layout` defines custom layout contracts; `scene` adapts layout to renderer frames.
-  `drawing` supplies typed custom drawing and pixel-layout helpers; `runtime`
-  retains both authored views and custom drawings. Shared UI examples live here.
+  `drawing` supplies typed custom drawing and pixel-layout helpers; `lowering`
+  binds the authored scene to mounted frame programs. Shared UI examples live here.
   Separate `overlay` and `desktop` features provide layer-shell and ordinary window hosts.
   Hosts use the shared surface renderer for target history, repair planning and
   failure handling, and `presentation_buffers` for Wayland storage and submission.

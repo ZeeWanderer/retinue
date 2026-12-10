@@ -1,7 +1,7 @@
 use super::evaluate::panel;
 use super::evaluate::{
     evaluate_model::{self, EvaluateModel, Presentation},
-    panel::{EvaluatePanel, Frame, Interaction, Menu, Target},
+    panel::{Frame, Interaction, Menu, PanelArtwork, Target},
 };
 use crate::domain::{
     preferences::Preferences,
@@ -9,11 +9,10 @@ use crate::domain::{
 };
 
 use retinue_client::reload::Gate;
-use retinue_render::damage::Damage;
 use retinue_ui::{
     focus::FocusDetector,
     schedule::{Deadlines, Ping, make_ping},
-    surface::{Application, Input},
+    surface::{Application, Input, SceneRequest},
     window_input::{Binding, ModMask, WindowInput},
 };
 use std::{
@@ -60,11 +59,18 @@ impl Service {
                     let preferences = Preferences::load();
                     let mut model = EvaluateModel::new(preferences.league.clone());
                     model.status = preferences.status.clone();
+                    let threads = retinue_render::painter::render_thread_budget(4);
                     let app = Overlay {
                         model,
                         open_after_search: false,
                         preferences,
-                        view: EvaluatePanel::new()?,
+                        view: PanelArtwork::new()?,
+                        frames: Default::default(),
+                        host: retinue_render::RenderHost::new(retinue_render::HostPolicy {
+                            threads: threads.get(),
+                            ..retinue_render::HostPolicy::overlay()
+                        }),
+                        threads,
                         interaction: Interaction::default(),
                         worker: Worker::start(worker_wake)?,
                         updates,
@@ -123,7 +129,10 @@ struct Overlay {
     model: EvaluateModel,
     open_after_search: bool,
     preferences: Preferences,
-    view: EvaluatePanel,
+    view: PanelArtwork,
+    frames: panel::direct::Live,
+    host: retinue_render::RenderHost,
+    threads: std::num::NonZeroU32,
     interaction: Interaction,
     worker: Worker,
     updates: watch::Receiver<Option<crate::Observation>>,
@@ -377,13 +386,6 @@ impl Overlay {
 }
 
 impl Application for Overlay {
-    fn set_waker(&mut self, wake: retinue_render::Wake) {
-        self.view
-            .set_layout_execution(retinue_ui::runtime::LayoutExecution::new(
-                &self.view.render_host(),
-                wake,
-            ));
-    }
     fn visible(&self) -> bool {
         self.presentation.visible(&self.model)
     }
@@ -407,14 +409,13 @@ impl Application for Overlay {
             .and_then(|_| self.view.editor.selected_text())
     }
     fn pointer_regions(&self) -> Vec<retinue_ui::Rect> {
-        self.view.pointer_regions()
+        self.frames.pointer_regions(&self.view)
     }
     fn event_fds(&self) -> std::io::Result<Vec<std::os::fd::OwnedFd>> {
         Ok(vec![self.window_input.event_fd()?])
     }
     fn deadlines(&self, now: Instant) -> Deadlines {
         let mut deadlines = Deadlines::default();
-        deadlines.control(self.view.maintenance_deadline());
         deadlines.control(Some(self.last_focus + Duration::from_millis(100)));
         deadlines.control(
             self.pending_copy
@@ -424,7 +425,7 @@ impl Application for Overlay {
             deadlines.control(Some(self.next_copy_check));
         }
         if self.visible() {
-            deadlines.visual(self.view.reveal_deadline());
+            deadlines.visual(self.frames.deadline(&self.view));
             if self.model.loading || self.model.predicting {
                 deadlines.visual(Some(self.last_animation + Duration::from_millis(70)));
             }
@@ -440,11 +441,10 @@ impl Application for Overlay {
         }
         deadlines
     }
-    fn tick(&mut self, drawable: bool) -> Damage {
-        self.view.maintain(Instant::now());
+    fn tick(&mut self, drawable: bool) -> SceneRequest {
         if self.stopping.load(Ordering::Acquire) {
             self.local.store(true, Ordering::Release);
-            return Damage::None;
+            return SceneRequest::Idle;
         }
         let (observation_changed, observation) = {
             let current = self.updates.borrow_and_update();
@@ -455,7 +455,6 @@ impl Application for Overlay {
             .and_then(|o| o.process.as_ref())
             .map(|p| p.pid);
         let mut dirty = false;
-        let mut damage = Damage::None;
         if observation_changed
             && let Some(snapshot) = observation.as_ref().and_then(|o| o.snapshot.as_ref())
             && self.model.observe_session(snapshot)
@@ -681,7 +680,7 @@ impl Application for Overlay {
         self.gate
             .interaction(self.model.visible || self.model.copying);
         if !self.model.visible {
-            self.view.release_layers();
+            self.frames.clear(&mut self.view);
             self.presentation.blur();
             self.interaction.focus = None;
             self.interaction.selecting = false;
@@ -706,27 +705,19 @@ impl Application for Overlay {
             && self.last_animation.elapsed() >= Duration::from_millis(70)
         {
             self.last_animation = Instant::now();
-            damage = damage.union(self.view.animation_damage());
+            dirty |= self.view.has_animated_ink();
         }
         if self.visible() {
             if drawable {
-                if self
-                    .view
-                    .reveal_deadline()
-                    .is_some_and(|at| at <= Instant::now())
-                {
-                    // Trigger preparation; its placement damage includes the newly exposed pixels.
-                    damage = damage.union(Damage::rect(retinue_ui::Rect {
-                        y: self.view.panel.y + self.view.panel.height.saturating_sub(1),
-                        height: 1,
-                        ..self.view.panel
-                    }));
-                }
-                damage = damage.union(self.view.time_damage(panel::current_time()));
+                dirty |= self
+                    .frames
+                    .deadline(&self.view)
+                    .is_some_and(|at| at <= Instant::now());
+                dirty |= self.view.advance_time(panel::current_time());
                 dirty |= self.model.tick_cooldown();
                 let now = Instant::now();
                 dirty |= self.model.budget.tick(now);
-                damage = damage.union(self.view.budget_damage(self.model.budget.fill(now)));
+                dirty |= self.view.budget_changed(self.model.budget.fill(now));
             }
             let was_fetching = self.model.fetching;
             self.fetch();
@@ -742,13 +733,11 @@ impl Application for Overlay {
             dirty = true;
         }
         if drawable && self.visible() && self.interaction.focus.is_some() {
-            if self.view.editor.tick() {
-                damage = damage.union(self.view.target_damage(self.interaction.focus));
-            }
+            dirty |= self.view.editor.tick();
         }
-        if dirty { Damage::Full } else { damage }
+        SceneRequest::when(dirty)
     }
-    fn input(&mut self, event: Input) -> Damage {
+    fn input(&mut self, event: Input) -> SceneRequest {
         let physical = |x: f64, y: f64| (x * self.dpr as f64, y * self.dpr as f64);
         match event {
             Input::FocusLost => {
@@ -775,14 +764,9 @@ impl Application for Overlay {
             Input::Motion(x, y) => {
                 let (x, y) = physical(x, y);
                 let previous = self.interaction.hover;
-                let popup = self.interaction.tooltip || self.interaction.menu.is_some();
                 self.interaction.hover = self.view.move_pointer(x, y);
                 if self.interaction.listing_grab.is_some() {
-                    return if self.view.scrub_listings(&mut self.interaction, y) {
-                        self.view.target_damage(Some(Target::Results))
-                    } else {
-                        Damage::None
-                    };
+                    return SceneRequest::when(self.view.scrub_listings(&mut self.interaction, y));
                 }
                 if previous != self.interaction.hover {
                     self.interaction.tooltip = false;
@@ -799,20 +783,11 @@ impl Application for Overlay {
                 {
                     self.view.edit_drag(target, x);
                 }
-                return if self.interaction.drag.is_some() {
-                    // Preparation contributes the new scene's damage before buffer repair.
-                    Damage::rect(self.view.bounds)
-                } else if self.interaction.selecting {
-                    self.view.target_damage(self.interaction.focus)
-                } else if previous == self.interaction.hover {
-                    Damage::None
-                } else if popup {
-                    Damage::Full
-                } else {
-                    self.view
-                        .target_damage(previous)
-                        .union(self.view.target_damage(self.interaction.hover))
-                };
+                return SceneRequest::when(
+                    self.interaction.drag.is_some()
+                        || self.interaction.selecting
+                        || previous != self.interaction.hover,
+                );
             }
             Input::Press { x, y, shift } => {
                 let (x, y) = physical(x, y);
@@ -888,7 +863,7 @@ impl Application for Overlay {
                         | Target::LevelMaximum),
                     ) => {
                         if !self.begin_edit(target, false) {
-                            return Damage::None;
+                            return SceneRequest::Idle;
                         }
                         if let Some(field) = self.field() {
                             let value = evaluate_model::parse_number(field)
@@ -961,7 +936,7 @@ impl Application for Overlay {
                 }
                 0xff09 | 0xfe20 => {
                     if self.interaction.menu.is_some() {
-                        return Damage::None;
+                        return SceneRequest::Idle;
                     }
                     if let Some(next) = self.view.next_field(
                         self.interaction.focus,
@@ -990,20 +965,13 @@ impl Application for Overlay {
         }
         self.gate
             .interaction(self.model.visible || self.model.copying);
-        Damage::Full
+        SceneRequest::Resolve
     }
-    fn prepare(&mut self, size: (u32, u32), scale: u32) -> Result<Damage, String> {
-        match self.poll_prepare(size, scale)? {
-            std::task::Poll::Ready(damage) => Ok(damage),
-            std::task::Poll::Pending => Err("Evaluate layout pending".into()),
-        }
-    }
-
     fn poll_prepare(
         &mut self,
         size: (u32, u32),
         scale: u32,
-    ) -> Result<std::task::Poll<Damage>, String> {
+    ) -> Result<std::task::Poll<()>, String> {
         self.dpr = scale;
         let phase = (self
             .last_animation
@@ -1011,52 +979,37 @@ impl Application for Overlay {
             .as_secs_f32()
             * 0.6)
             % 2.0;
-        self.view.poll_prepare_at(
-            Frame {
-                size,
-                scale: scale as f32 * self.preferences.scale,
-                zoom: self.preferences.scale,
-                phase: if phase > 1.0 { 2.0 - phase } else { phase },
-            },
-            &self.model,
-            &self.interaction,
-            Some(Instant::now()),
-        )
+        self.frames
+            .prepare_scene(
+                &mut self.view,
+                Frame {
+                    size,
+                    scale: scale as f32 * self.preferences.scale,
+                    zoom: self.preferences.scale,
+                    phase: if phase > 1.0 { 2.0 - phase } else { phase },
+                },
+                &self.model,
+                &self.interaction,
+                Instant::now(),
+            )
+            .map(std::task::Poll::Ready)
     }
 
-    fn paint_scene(&self) -> Option<retinue_render::surface::Snapshot> {
-        self.view.paint_scene()
-    }
-    fn render_host(&self) -> Option<retinue_render::RenderHost> {
-        Some(self.view.render_host())
+    fn render_host(&self) -> retinue_render::RenderHost {
+        self.host.clone()
     }
     fn render_threads(&self) -> std::num::NonZeroU32 {
-        self.view.render_threads()
-    }
-    fn prepare_rasters(&mut self, repair: &retinue_render::damage::Region) -> Result<(), String> {
-        self.view.prepare_rasters(repair);
-        Ok(())
+        self.threads
     }
 
-    fn prepare_packet(
-        &mut self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-    ) -> Result<Option<retinue_render::PacketJob>, String> {
-        self.view.prepare_packet(repair, wake).map(Some)
+    fn frame_program(&self) -> Result<std::sync::Arc<retinue_frame::sections::Sections>, String> {
+        self.frames.scene()
     }
 
     fn presented(&mut self) {
-        self.view.prepared();
+        self.frames.presented(&mut self.view);
     }
-
-    fn paint(
-        &mut self,
-        painter: &mut retinue_render::painter::Painter<'_>,
-        _size: (u32, u32),
-        _scale: u32,
-        repair: &retinue_render::damage::Region,
-    ) -> Result<(), String> {
-        self.view.draw_prepared(painter, repair)
+    fn has_pending_effects(&self) -> bool {
+        self.frames.has_pending_effects()
     }
 }

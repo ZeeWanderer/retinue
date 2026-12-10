@@ -2514,8 +2514,8 @@ name = "poe2companion"
 version = "0.3.0"
 dependencies = [
  "clap",
- "memmap2",
  "retinue-client",
+ "retinue-frame",
  "retinue-poe2",
  "retinue-protocol",
  "retinue-render",
@@ -2870,6 +2870,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "retinue-frame"
+version = "0.3.0"
+dependencies = [
+ "lru",
+ "retinue-frame-program",
+ "retinue-render",
+]
+
+[[package]]
+name = "retinue-frame-program"
+version = "0.3.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "retinue-inspect"
 version = "0.3.0"
 dependencies = [
@@ -2955,6 +2973,7 @@ dependencies = [
  "icu_properties",
  "image",
  "parley",
+ "retinue-frame",
  "retinue-render",
  "retinue-ui-macros",
  "rustc-hash",
@@ -4058,6 +4077,7 @@ dependencies = [
  "libc",
  "memchr",
  "retinue-client",
+ "retinue-frame",
  "retinue-native",
  "retinue-protocol",
  "retinue-render",
@@ -4084,6 +4104,7 @@ dependencies = [
  "futures-util",
  "pulldown-cmark",
  "retinue-client",
+ "retinue-frame",
  "retinue-protocol",
  "retinue-render",
  "retinue-ui",
@@ -4095,6 +4116,8 @@ dependencies = [
  "time",
  "tokio",
  "tokio-tungstenite",
+ "wayland-client",
+ "wayland-protocols-wlr",
  "x11rb",
 ]
 

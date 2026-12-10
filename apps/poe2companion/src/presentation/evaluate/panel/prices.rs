@@ -1,6 +1,6 @@
 use super::*;
 
-impl EvaluatePanel {
+impl PanelArtwork {
     pub(super) fn currency_icon(&self, p: &mut Canvas, id: &str, rect: Rect, s: f32) {
         let Some(icon) = self.currencies.get(id).filter(|i| i.size == rect.width) else {
             return;

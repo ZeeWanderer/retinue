@@ -149,41 +149,6 @@ impl PartialEq for Command {
 }
 
 impl Command {
-    pub(super) fn same_paint(&self, other: &Self) -> bool {
-        if self == other {
-            return true;
-        }
-        let same = |a: &[Command], b: &[Command]| {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.same_paint(b))
-        };
-        match (self, other) {
-            (Self::Fragment { program: a, .. }, Self::Fragment { program: b, .. }) => {
-                a.scale() == b.scale() && same(a.commands(), b.commands())
-            }
-            (
-                Self::Translate {
-                    offset: a,
-                    commands: ac,
-                },
-                Self::Translate {
-                    offset: b,
-                    commands: bc,
-                },
-            ) => a == b && same(ac, bc),
-            (
-                Self::Clip {
-                    bounds: a,
-                    commands: ac,
-                },
-                Self::Clip {
-                    bounds: b,
-                    commands: bc,
-                },
-            ) => a == b && same(ac, bc),
-            _ => false,
-        }
-    }
-
     pub(super) fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + match self {

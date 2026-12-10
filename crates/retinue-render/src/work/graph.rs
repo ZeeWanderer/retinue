@@ -86,7 +86,8 @@ impl<T> OwnedOutput<T> {
     }
 }
 
-pub(super) type Job = Box<dyn FnOnce(Option<Failure>, &Cancellation) -> Result<(), Failure> + Send>;
+pub(super) type Job =
+    Box<dyn FnOnce(Option<Failure>, &Cancellation, usize) -> Result<(), Failure> + Send>;
 
 pub(super) struct Node {
     pub job: Option<Job>,
@@ -94,6 +95,7 @@ pub(super) struct Node {
     pub remaining: usize,
     pub blocked: bool,
     pub participants: usize,
+    pub elastic: bool,
 }
 
 /// Edges refer to preceding nodes in this graph, so cycles are unrepresentable.
@@ -101,6 +103,7 @@ pub struct Graph {
     pub(super) id: u64,
     pub(super) nodes: Vec<Node>,
     pub(super) cancellation: Cancellation,
+    pub spare: SpareWork,
 }
 
 impl Default for Graph {
@@ -109,11 +112,31 @@ impl Default for Graph {
             id: NEXT_GRAPH.fetch_add(1, Ordering::Relaxed),
             nodes: Vec::new(),
             cancellation: Cancellation::default(),
+            spare: SpareWork::default(),
         }
     }
 }
 
+/// Separate, discardable work. Neither its result nor completion is a
+/// predecessor of a foreground submission. Rejection drops the offer.
+#[derive(Default)]
+pub struct SpareWork(pub(super) Option<Box<Graph>>);
+impl SpareWork {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+    pub fn offer(&mut self, work: impl FnOnce(&mut super::Parallelism) + Send + 'static) {
+        let spare = self.0.get_or_insert_with(Default::default);
+        spare.add_parallel_owned(&[], std::num::NonZeroUsize::MIN, move |_, scope| {
+            work(scope);
+            Ok(())
+        });
+    }
+}
 impl Graph {
+    pub fn task_count(&self) -> usize {
+        self.nodes.len()
+    }
     pub fn cancellation(&self) -> Cancellation {
         self.cancellation.clone()
     }
@@ -126,9 +149,15 @@ impl Graph {
     ) -> Output<T> {
         let value = Arc::new(OnceLock::new());
         let published = value.clone();
-        let id = self.insert(dependencies, participants, run, move |result| {
-            let _ = published.set(result);
-        });
+        let id = self.insert(
+            dependencies,
+            participants,
+            false,
+            move |c, _| run(c),
+            move |result| {
+                let _ = published.set(result);
+            },
+        );
         Output { id, value }
     }
 
@@ -140,30 +169,44 @@ impl Graph {
     ) -> OwnedOutput<T> {
         let value = Arc::new(Mutex::new(None));
         let published = value.clone();
-        let id = self.insert(dependencies, participants, run, move |result| {
-            *published.lock().unwrap() = Some(result);
-        });
+        let id = self.insert(
+            dependencies,
+            participants,
+            false,
+            move |c, _| run(c),
+            move |result| {
+                *published.lock().unwrap() = Some(result);
+            },
+        );
         OwnedOutput { id, value }
     }
 
-    /// Reserves the complete width before the task can split ready work. Its
-    /// non-transferable scope prevents nested batches from multiplying the budget.
+    /// Reserves up to the preferred width. An already active background job
+    /// can narrow a foreground team; its scope reports the actual width.
     pub fn add_parallel_owned<T: Send + 'static>(
         &mut self,
         dependencies: &[TaskId],
         participants: std::num::NonZeroUsize,
         run: impl FnOnce(&Cancellation, &mut super::Parallelism) -> Result<T, Failure> + Send + 'static,
     ) -> OwnedOutput<T> {
-        self.add_owned(dependencies, participants, move |cancellation| {
-            run(cancellation, &mut super::Parallelism::new(participants))
-        })
+        let value = Arc::new(Mutex::new(None));
+        let published = value.clone();
+        let id = self.insert(
+            dependencies,
+            participants,
+            true,
+            move |c, width| run(c, &mut super::Parallelism::new(width.try_into().unwrap())),
+            move |result| *published.lock().unwrap() = Some(result),
+        );
+        OwnedOutput { id, value }
     }
 
     fn insert<T: Send + 'static>(
         &mut self,
         dependencies: &[TaskId],
         participants: std::num::NonZeroUsize,
-        run: impl FnOnce(&Cancellation) -> Result<T, Failure> + Send + 'static,
+        elastic: bool,
+        run: impl FnOnce(&Cancellation, usize) -> Result<T, Failure> + Send + 'static,
         publish: impl FnOnce(Result<T, Failure>) + Send + 'static,
     ) -> TaskId {
         let id = TaskId {
@@ -187,14 +230,14 @@ impl Graph {
             self.nodes[dependency.index].successors.push(id.index);
         }
         self.nodes.push(Node {
-            job: Some(Box::new(move |skip, cancellation| {
+            job: Some(Box::new(move |skip, cancellation, width| {
                 let result = match skip {
                     Some(failure) => Err(failure),
                     None if cancellation.is_cancelled() => Err(Failure::Cancelled),
-                    None => {
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(cancellation)))
-                            .unwrap_or(Err(Failure::Panicked))
-                    }
+                    None => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run(cancellation, width)
+                    }))
+                    .unwrap_or(Err(Failure::Panicked)),
                 };
                 let status = result.as_ref().map(|_| ()).map_err(Clone::clone);
                 publish(result);
@@ -204,6 +247,7 @@ impl Graph {
             remaining: dependencies.len(),
             blocked: false,
             participants: participants.get(),
+            elastic,
         });
         id
     }
@@ -211,7 +255,7 @@ impl Graph {
     pub(super) fn reject(&mut self) {
         for node in &mut self.nodes {
             if let Some(job) = node.job.take() {
-                job(Some(Failure::Rejected), &self.cancellation).ok();
+                job(Some(Failure::Rejected), &self.cancellation, 0).ok();
             }
         }
     }
@@ -222,7 +266,7 @@ impl Drop for Graph {
         for node in &mut self.nodes {
             if let Some(job) = node.job.take() {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    job(Some(Failure::Cancelled), &self.cancellation)
+                    job(Some(Failure::Cancelled), &self.cancellation, 0)
                 }));
             }
         }

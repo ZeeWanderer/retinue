@@ -17,9 +17,9 @@ or add compatibility adapters between applications shipped together.
 - Both hosts reuse released SHM buffers, keeping at most three current-size buffers.
   PoE2 gates painted submissions on frame callbacks; Warframe uses callbacks for
   loading animation and submits static changes on demand.
-- Warframe uses shared background preparation and resource accounting for scene
-  images. Its static-frame cache remains game-owned; loading repaints use the
-  shared buffer-repair tracker.
+- Warframe prepares scene assets independently of painting. It retains the
+  relic drawing program, not a full-screen raster. Placement and image reuse
+  follow the [shared render pipeline](render-pipeline.md).
 - PoE2 uses shared byte-budgeted RAM caches for chrome derivatives and label
   masks. Small chrome misses prepare synchronously before raster painting.
   Hover, caret and loading updates use shared partial repainting. Layout and
@@ -30,7 +30,7 @@ or add compatibility adapters between applications shipped together.
   probes remain control work; neither host uses a fixed render-loop timer.
   Partial Wayland damage alone does not eliminate layout or command submission.
 - Both companions record ordinary graphics into the shared composition layer.
-  Warframe retains its static frame and records transient loading/status commands;
+  Warframe mounts transient loading/status ink above the relic or kiosk program;
   PoE2 retains layout and named paint sections. Its editor records glyphs and
   selection geometry without sending mutable editing state to the render worker.
   Native thread budgets and surface repair remain host-owned.
@@ -223,66 +223,37 @@ documented in [Native Desktop UI](native-ui.md#foundry-and-images).
 
 ## Partial Repainting
 
-`retinue_render::damage` implements shared invalidation and per-buffer repair.
-Both surface hosts use it, including Warframe's cached-frame/loading path.
+Both overlays use the [mapped-frame owner](../../crates/retinue-frame/src/surface/mapped.rs).
+Input, model and timer events request a new scene; they do not imply a repaint.
+The owner compares the candidate with the last accepted scene. Input regions
+can change without any pixel work.
 
-`Damage` is empty, a physical-pixel rectangle, or full invalidation. Unions use a
-single bounding rectangle, keeping storage and the native clipping pass bounded.
-`RepaintTracker` records both compositor damage and accumulated repair for each
-buffer. New buffers start invalid. The host adds/reset entries with its SHM
-buffers, preserves pending damage under backpressure, and clears it only after
-successful paint and submission. Failed paints require full repair.
+Three different regions matter:
 
-`Painter::clip_to_rect` intersects the native clip, including subsequent clears.
-PoE2 submits the same drawing operations under that clip; no extra frame image
-or CPU pixel-copy layer is needed. This first slice reduces destination/raster
-work, not layout traversal or command-submission cost.
+1. **Presentation damage** tells the compositor which displayed pixels changed.
+2. **Backing repair** includes changes since this particular writable buffer
+   last held an accepted frame. A new or retired buffer has no usable history.
+3. **Draw demand** is the part left after transferring any proven pixels from a
+   distinct accepted buffer. Reuse never requires allocating a donor.
 
-Warframe restores the repair rectangle from its cached static frame, then draws
-animation and HUD content under the native clip. A full restore uses one
-contiguous copy; a completed frame without transient content needs no painter.
-Asset replacement and scene changes invalidate every buffer. Redraw all
-intersecting transient layers, even when only the loading animation changed.
-Warframe previews use this same surface composition path.
+The [shared issue path](../../crates/retinue-ui/src/presentation_buffers/mapped.rs)
+repaints this demand in painter order, including unchanged ink behind translucent
+content. Moving a panel or scrolling does not imply full damage: translation
+must pass a surface-wide check of placement, backdrop, clipping and paint order.
+A stationary popup can leave holes to repaint at both its current and translated
+positions. See [the render pipeline](render-pipeline.md) for resource ownership.
 
-PoE2 invalidates old and new hover bounds, including ornaments and an antialiasing
-margin. Caret and loading-pulse ticks invalidate their controls. Popup, move,
-scroll and layout changes fall back to full repaint. Animation phase changes
-only on its invalidation tick. Listing ages invalidate their rows at the next
-displayed time boundary instead of changing implicitly during unrelated paints.
+Warframe mounts relic art, tooltip and HUD in the surface program; no
+full-screen relic bitmap is required. Evaluate prepares item and results sections
+and publishes hit geometry with the accepted frame. Neither host decides what to
+copy or raster-cache. Both can retry dropped work without presenting stale input.
 
-Rules for new consumers:
-
-1. The view identifies invalidated regions or layers. Layout/scale changes may
-   invalidate the whole view; hovering a control should not require relayout.
-2. Shared invalidation records old and new bounds for movement/removal, includes
-   shadows and antialiasing, converts to physical pixels with outward rounding,
-   clips and coalesces rectangles. Bound region complexity; fall back to a larger
-   region when necessary.
-3. Each SHM buffer carries pending repair damage. A change accumulates for every
-   buffer, including unavailable ones. A new/resized buffer needs a full paint.
-   Never assume a released buffer contains the most recently submitted frame.
-4. The painter clears the repair region and repaints every intersecting layer in
-   stacking order under a clip, including unchanged layers behind transparency.
-   Static layers can blit prepared rasters. Keep compositor damage distinct from
-   repairs needed only to bring an older buffer current.
-5. Commit only a successfully painted buffer. Keep invalidation pending if no
-   buffer is available. Hide/remap, output changes and failures reset validity.
-
-The shared API should offer region/layer invalidation, clipped painting and buffer
-repair without requiring a widget hierarchy. Clients must not implement buffer-age
-accounting or damage merging independently. Keep full repaint as a correctness
-fallback and as the offscreen comparison oracle.
-
-Tests rotate three buffers, hold invalidations, reset validity, remove popups and
-compare hover, loading, editing and timed listing updates at fractional scales.
-Native antialiasing may round clipped-edge coverage by one channel level; the
-partial/full oracle permits only that difference. Pixels outside a native repair
-clip must remain untouched. Full-scene before/after previews remain byte-compared.
-
-Prefer small stable layers such as an item body, listing table and transient
-popup. Do not cache a full-screen raster for every control or introduce a generic
-retained UI tree. Keep input regions independent from damage regions.
+Verification reconstructs the display from submitted damage and compares it
+with a full replay. Exact pixel copies and buffer identity have separate tests
+from analytic antialiasing, which can round differently under clipping.
+The overlay compositor fixture covers hover, scrolling and dragging at 100% and
+120%; the Warframe fixture also rotates target buffers across HUD and kiosk
+changes.
 
 ## Scheduling And Surfaces
 

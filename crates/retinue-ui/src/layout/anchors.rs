@@ -125,6 +125,38 @@ impl Anchored {
         &self.attachments
     }
 
+    /// Place already measured children, resolving dependencies in attachment order.
+    /// The caller owns the frame storage and key lookup, not a layout tree.
+    pub fn place_measured(
+        &self,
+        bounds: Bounds,
+        frames: &mut [Bounds],
+        index_of: impl Fn(Key) -> Option<usize>,
+    ) -> Result<(), LayoutError> {
+        for frame in frames.iter_mut() {
+            frame.x = bounds.x + (bounds.width - frame.width) * self.alignment.x;
+            frame.y = bounds.y + (bounds.height - frame.height) * self.alignment.y;
+        }
+        for &index in &self.order {
+            let a = self.attachments[index];
+            let Some(child) = index_of(a.child) else {
+                continue;
+            };
+            let target = match a.target {
+                AnchorTarget::Container => bounds,
+                AnchorTarget::Child(key) => {
+                    frames[index_of(key).ok_or(LayoutError::MissingChild(key))?]
+                }
+            };
+            let f = &mut frames[child];
+            f.x =
+                target.x + target.width * a.target_point.x - f.width * a.child_point.x + a.offset.0;
+            f.y = target.y + target.height * a.target_point.y - f.height * a.child_point.y
+                + a.offset.1;
+        }
+        Ok(())
+    }
+
     fn validate(&self, cache: &AnchorCache) -> Result<(), LayoutError> {
         for attachment in &self.attachments {
             if cache.children.contains_key(&attachment.child) {
@@ -185,34 +217,11 @@ impl Layout for Anchored {
     ) -> Result<(), LayoutError> {
         for index in 0..children.len() {
             let size = children.measure(index, Proposal::bounded(bounds.width, bounds.height))?;
-            cache.frames[index] = Bounds::new(
-                bounds.x + (bounds.width - size.width) * self.alignment.x,
-                bounds.y + (bounds.height - size.height) * self.alignment.y,
-                size.width,
-                size.height,
-            );
+            cache.frames[index] = Bounds::new(0., 0., size.width, size.height);
         }
-        for &index in &self.order {
-            let attachment = self.attachments[index];
-            let Some(&child) = cache.children.get(&attachment.child) else {
-                continue;
-            };
-            let target = match attachment.target {
-                AnchorTarget::Container => bounds,
-                AnchorTarget::Child(key) => cache.frames[cache.children[&key]],
-            };
-            let size = cache.frames[child];
-            cache.frames[child] = Bounds::new(
-                target.x + target.width * attachment.target_point.x
-                    - size.width * attachment.child_point.x
-                    + attachment.offset.0,
-                target.y + target.height * attachment.target_point.y
-                    - size.height * attachment.child_point.y
-                    + attachment.offset.1,
-                size.width,
-                size.height,
-            );
-        }
+        self.place_measured(bounds, &mut cache.frames, |key| {
+            cache.children.get(&key).copied()
+        })?;
         for (index, frame) in cache.frames.iter().enumerate() {
             children.place(index, *frame)?;
         }

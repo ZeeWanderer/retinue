@@ -3,6 +3,7 @@ use super::{
     benchmark::bench,
     fixtures::{self, CycleInputs, CycleView},
 };
+use crate::lowering::recorded::RecordedSurface;
 use crate::{
     environment::Environment,
     runtime::ViewTree,
@@ -10,9 +11,7 @@ use crate::{
     state::State,
     view::{IntoElement, VStack, View, ViewContext, ViewExt},
 };
-use retinue_render::{
-    Color, RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter,
-};
+use retinue_render::{Color, damage::Damage, painter::Painter};
 use serde_json::{Value, json};
 use std::hint::black_box;
 
@@ -109,7 +108,7 @@ struct Run {
     source: State<CycleInputs>,
     choices: [CycleInputs; 2],
     pixels: Vec<u8>,
-    renderer: Option<Renderer>,
+    renderer: Option<RecordedSurface>,
 }
 
 impl Run {
@@ -164,7 +163,7 @@ impl Run {
             } else {
                 Vec::new()
             },
-            renderer: painting.then(|| Renderer::new(ResidencyPolicy::desktop(0))),
+            renderer: painting.then(|| RecordedSurface::default()),
         };
         run.paint(Damage::Full);
         run
@@ -186,7 +185,6 @@ impl Run {
         let Some(bounds) = damage.bounds(size) else {
             return;
         };
-        renderer.prepare(scene.frame(), RasterMode::Replay);
         let mut painter =
             Painter::with_threads(&mut self.pixels, size.0, size.1, bench::render_threads())
                 .unwrap();

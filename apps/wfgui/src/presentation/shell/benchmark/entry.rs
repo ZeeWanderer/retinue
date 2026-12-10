@@ -1,5 +1,5 @@
+use super::surface::Backings;
 use super::*;
-use retinue_render::surface::Aged;
 use retinue_ui::desktop::winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 use std::{num::NonZeroU32, sync::Arc};
 
@@ -7,9 +7,7 @@ const SIZE: (u32, u32) = (1680, 1050);
 
 struct Trial {
     shell: Shell,
-    surface: Aged,
-    buffers: [Vec<u8>; 3],
-    frames: usize,
+    surface: Backings,
     layout_ready: std::sync::mpsc::Receiver<()>,
 }
 
@@ -73,10 +71,8 @@ impl Trial {
         shell.resize(SIZE, 1.).unwrap();
         Self {
             shell,
-            surface: Aged::default(),
-            frames: 0,
+            surface: Backings::new(SIZE),
             layout_ready,
-            buffers: std::array::from_fn(|_| vec![0; (SIZE.0 * SIZE.1 * 4) as usize]),
         }
     }
 
@@ -110,66 +106,20 @@ impl Trial {
         let prepared = Instant::now();
         crate::app::benchmark::measure_demand(&self.shell);
         let demand_end = Instant::now();
-        let snapshot = self.shell.paint_scene();
-        let scene_end = Instant::now();
         let event_pixels = damage.regions(SIZE).area();
-        self.surface
-            .invalidate(if force { Damage::Full } else { damage });
-        let slot = self.frames % 3;
-        let [target, latest] = self
-            .buffers
-            .get_disjoint_mut([slot, (slot + 2) % 3])
-            .unwrap();
-        let frame = self
-            .surface
-            .plan_queued(
-                if self.frames < 3 { 0 } else { 3 },
-                SIZE,
-                Some(snapshot),
-                target,
-                (self.frames != 0).then_some(&latest[..]),
-                threads,
-            )
-            .unwrap()
-            .unwrap();
-        let repair = frame.repair().area();
-        let plan_end = Instant::now();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut job = self
-            .shell
-            .prepare_packet(
-                frame.repair(),
-                Arc::new(move || {
-                    let _ = tx.send(());
-                }),
-            )
-            .unwrap();
-        let packet = loop {
-            if let Some(result) = job.poll() {
-                break result.unwrap();
-            }
-            rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        };
-        let packet_end = Instant::now();
-        self.shell.prepared();
-        let submitted = frame
-            .execute(threads, |p, _| {
-                p.fill_rounded_rect(0, 0, SIZE.0, SIZE.1, 0, BACKGROUND);
-                packet.draw(p);
-                Ok(())
-            })
-            .unwrap();
+        let cost = self.surface.issue(
+            &self.shell,
+            if force { Damage::Full } else { damage },
+            threads,
+        );
         let end = Instant::now();
-        let present = submitted.damage.area();
-        assert!(self.surface.submitted(submitted));
-        self.frames += 1;
         let report = json!({"input_ns":(input_end-start).as_nanos(), "prepare_ns":(prepared-input_end).as_nanos(),
             "layout_owner_ns":(layout_end-input_end-waiting).as_nanos(), "wake_wait_ns":waiting.as_nanos(),
             "wake_waits":waits, "prepare_paint_ns":(prepared-layout_end).as_nanos(),
             "demand_ns":(demand_end-prepared).as_nanos(),
-            "scene_ns":(scene_end-demand_end).as_nanos(), "plan_ns":(plan_end-scene_end).as_nanos(),
-            "packet_ns":(packet_end-plan_end).as_nanos(), "native_ns":(end-packet_end).as_nanos(),
-            "total_ns":(end-start).as_nanos(),"event_px":event_pixels,"present_px":present,"repair_px":repair});
+            "resolve_program_ns":cost.resolve.as_nanos(), "plan_ns":cost.plan.as_nanos(),
+            "issue_through_fence_ns":cost.issue.as_nanos(),
+            "total_ns":(end-start).as_nanos(),"event_px":event_pixels,"present_px":cost.presented,"repair_px":cost.repaired});
         #[cfg(feature = "geometry-census")]
         let report = {
             let mut report = report;
@@ -334,12 +284,11 @@ fn queued_mount_preserves_visible_grid_and_hits() {
                 let [a, b] = &mut trials;
                 let grid = a.shell.capture_bounds("page.grid").unwrap();
                 assert_eq!(grid, b.shell.capture_bounds("page.grid").unwrap());
-                let slot = (a.frames - 1) % 3;
                 for y in grid.y..grid.y + grid.height {
                     let first = ((y * SIZE.0 + grid.x) * 4) as usize;
                     let range = first..first + grid.width as usize * 4;
                     assert!(
-                        a.buffers[slot][range.clone()] == b.buffers[slot][range],
+                        a.surface.latest()[range.clone()] == b.surface.latest()[range],
                         "{page:?} {scale} step {step} y={y}"
                     );
                 }

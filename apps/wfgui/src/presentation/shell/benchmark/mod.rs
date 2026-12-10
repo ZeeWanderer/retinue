@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::offscreen::ShellOutput;
 use retinue_render::damage::AgeRepaintTracker;
 use serde_json::json;
 mod drag;
@@ -6,7 +7,7 @@ mod entry;
 mod execution;
 mod residency;
 mod semantics;
-mod transfer;
+mod surface;
 
 #[test]
 #[ignore = "opt-in live daemon payload allocation and wire-size audit"]
@@ -141,6 +142,7 @@ fn page_residency_benchmark() {
         live.then(crate::domain::storage::native_cache_root),
     );
     let mut pixels = vec![0; 2560 * 1440 * 4];
+    let mut target = ShellOutput::new(shell.size);
     let mut reports = Vec::new();
     let cycles = std::env::var("GUI_BENCH_CYCLES")
         .map(|n| n.parse::<usize>().unwrap())
@@ -191,13 +193,9 @@ fn page_residency_benchmark() {
         shell.pages.images(&images);
         shell.foundry.accept_images(images, Vec::new());
         shell.foundry.cache_stats = cache.stats();
-        let frame = shell
-            .render_host
-            .begin_frame(crate::app::benchmark::threads());
-        let mut painter = Painter::with_threads(&mut pixels, 2560, 1440, frame.threads()).unwrap();
-        shell.paint(&mut painter);
-        painter.finish().unwrap();
-        drop(frame);
+        pixels = target
+            .paint(&shell, pixels, None, crate::app::benchmark::threads())
+            .unwrap();
         let memory: std::collections::BTreeMap<_, _> =
             std::fs::read_to_string("/proc/self/smaps_rollup")
                 .unwrap()
@@ -214,8 +212,7 @@ fn page_residency_benchmark() {
         let stats = cache.stats();
         reports.push(json!({"page":format!("{page:?}"),"cycle":index/8,"switch_ms":start.elapsed().as_secs_f64()*1000.0,
             "process":memory,"rendering_bytes":shell.image_memory().0,
-            "foundry_bytes":shell.foundry.memory().0,"page_rasters":shell.pages.ui.raster_memory().0,
-            "rail_rasters":shell.pages.rail.raster_memory().0,
+            "foundry_bytes":shell.foundry.memory().0,"surface_products":shell.products.pixel_budget().0,
             "source_bytes":stats.0.live_bytes,"thumbnail_bytes":stats.1.live_bytes,
             "thumbnail_active":stats.1.retained_bytes,
             "native_pixels":retinue_render::painter::image_memory().pixel_bytes,
@@ -270,7 +267,8 @@ fn rail_animation_benchmark() {
     ] {
         let mut shell = Shell::new(Some(Snapshot::fixture()), scale).unwrap();
         shell.resize((width, height), 1.0).unwrap();
-        let mut buffer = vec![0_u32; width as usize * height as usize];
+        let mut buffer = vec![0; width as usize * height as usize * 4];
+        let mut target = ShellOutput::new(shell.size);
         let mut damage = AgeRepaintTracker::default();
         let mut samples = Vec::new();
         let origin = Instant::now();
@@ -300,20 +298,9 @@ fn rail_animation_benchmark() {
                 } else {
                     plan.repair
                 };
-                let native_frame = shell.render_host.begin_frame(threads);
-                let mut painter = Painter::with_threads(
-                    bytemuck::cast_slice_mut(&mut buffer),
-                    width,
-                    height,
-                    native_frame.threads(),
-                )
-                .unwrap();
-                painter.repair(&repair);
-                let r = repair.bounds();
-                painter.fill_rounded_rect(r.x, r.y, r.width, r.height, 0, BACKGROUND);
-                shell.paint(&mut painter);
-                painter.finish().unwrap();
-                drop(native_frame);
+                buffer = target
+                    .paint(&shell, buffer, Some(&repair), threads)
+                    .unwrap();
                 let finished = Instant::now();
                 damage.submitted(plan.ticket);
                 if cycle > 1 {
@@ -328,8 +315,6 @@ fn rail_animation_benchmark() {
                     {
                         sample["reflow_ms"] =
                             json!(shell.reflow_profile.map(|d| d.as_secs_f64() * 1000.0));
-                        sample["shell_paint_ms"] =
-                            json!(shell.paint_profile.get().map(|d| d.as_secs_f64() * 1000.0));
                         sample["tick_ms"] =
                             json!(shell.tick_profile.map(|d| d.as_secs_f64() * 1000.0));
                         sample["shell_scene_ms"] = json!(

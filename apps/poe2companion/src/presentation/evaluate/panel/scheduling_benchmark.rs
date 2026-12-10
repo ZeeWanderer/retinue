@@ -6,7 +6,7 @@ use retinue_ui::{
     schedule::Deadlines,
     surface,
     surface::{
-        Application, Input,
+        Application, Input, SceneRequest,
         benchmark::{Capture, Policy, Transfer},
     },
 };
@@ -40,7 +40,10 @@ impl Drop for StopOnDrop {
 }
 
 struct Panel {
-    view: EvaluatePanel,
+    view: PanelArtwork,
+    live: direct::Live,
+    host: retinue_render::RenderHost,
+    threads: std::num::NonZeroU32,
     model: EvaluateModel,
     interaction: Interaction,
     capture: Capture,
@@ -68,14 +71,14 @@ impl Application for Panel {
     }
     fn pointer_regions(&self) -> Vec<Rect> {
         if self.scenario == "pointer-hover" {
-            self.view.pointer_regions()
+            self.live.pointer_regions(&self.view)
         } else {
             Vec::new()
         }
     }
-    fn input(&mut self, event: Input) -> Damage {
+    fn input(&mut self, event: Input) -> SceneRequest {
         if self.scenario != "pointer-hover" || !self.measuring {
-            return Damage::None;
+            return SceneRequest::Idle;
         }
         let now = Instant::now();
         let hit = match event {
@@ -87,17 +90,15 @@ impl Application for Panel {
                     .pointer(retinue_ui::input::PointerPhase::Leave, None);
                 None
             }
-            _ => return Damage::None,
+            _ => return SceneRequest::Idle,
         };
         let old = std::mem::replace(&mut self.interaction.hover, hit);
         if hit == old {
-            return Damage::None;
+            return SceneRequest::Idle;
         }
         self.revision += 1;
         self.capture.mark(self.revision, now);
-        self.view
-            .target_damage(old)
-            .union(self.view.target_damage(hit))
+        SceneRequest::Resolve
     }
 
     fn deadlines(&self, now: Instant) -> Deadlines {
@@ -111,20 +112,20 @@ impl Application for Panel {
         deadlines
     }
 
-    fn tick(&mut self, drawable: bool) -> Damage {
+    fn tick(&mut self, drawable: bool) -> SceneRequest {
         let now = Instant::now();
         if now >= self.next_control {
             self.next_control = now + Duration::from_millis(100);
         }
         let Some(started) = self.started else {
-            return Damage::Full;
+            return SceneRequest::Resolve;
         };
         if now < started + WARMUP {
             if drawable && now >= self.next_change {
                 self.next_change = now + Duration::from_millis(20);
-                return Damage::Full;
+                return SceneRequest::Resolve;
             }
-            return Damage::None;
+            return SceneRequest::Idle;
         }
         if !self.measuring {
             self.measuring = true;
@@ -134,97 +135,84 @@ impl Application for Panel {
             }
             self.next_change = started + WARMUP + ANIMATION;
         }
-        let mut dirty = Damage::None;
+        let mut dirty = false;
         while let Ok(signal) = self.updates.try_recv() {
             self.capture.mark(signal.revision, signal.ready);
             self.revision = signal.revision;
             if self.scenario == "async-hover" {
                 let old = self.interaction.hover;
                 self.interaction.hover = (signal.revision % 2 == 1).then_some(Target::Search);
-                dirty = dirty
-                    .union(self.view.target_damage(old))
-                    .union(self.view.target_damage(self.interaction.hover));
+                dirty |= old != self.interaction.hover;
             } else if self.scenario == "async-drag" {
                 let step = (signal.revision % 12) as u32;
                 self.interaction.position = Some((32 + step * 7, 72 + step * 2));
-                dirty = dirty.union(Damage::rect(self.view.bounds));
+                dirty = true;
             } else {
                 self.interaction.scroll = signal.revision as usize % 10;
-                dirty = Damage::Full;
+                dirty = true;
             }
         }
         if self.scenario == "loading" && drawable && now >= self.next_change {
             self.revision += 1;
             self.capture.mark(self.revision, self.next_change);
             self.next_change = now + ANIMATION;
-            dirty = dirty.union(self.view.animation_damage());
+            dirty |= self.view.has_animated_ink();
         }
-        dirty
+        SceneRequest::when(dirty)
     }
 
-    fn prepare(&mut self, size: (u32, u32), dpr: u32) -> Result<Damage, String> {
+    fn poll_prepare(&mut self, size: (u32, u32), dpr: u32) -> Result<std::task::Poll<()>, String> {
         self.dpr = dpr;
         *self.size.borrow_mut() = size;
-        self.view.prepare(
-            Frame {
-                size,
-                scale: self.scale * dpr as f32,
-                zoom: self.scale,
-                phase: (self.revision % 20) as f32 / 20.0,
-            },
-            &self.model,
-            &self.interaction,
-        )
+        self.live
+            .prepare_scene(
+                &mut self.view,
+                Frame {
+                    size,
+                    scale: self.scale * dpr as f32,
+                    zoom: self.scale,
+                    phase: (self.revision % 20) as f32 / 20.0,
+                },
+                &self.model,
+                &self.interaction,
+                Instant::now(),
+            )
+            .map(std::task::Poll::Ready)
     }
-
-    fn paint_scene(&self) -> Option<retinue_render::surface::Snapshot> {
-        self.view.paint_scene()
+    fn has_pending_effects(&self) -> bool {
+        self.live.has_pending_effects()
+    }
+    fn frame_program(&self) -> Result<Arc<retinue_frame::sections::Sections>, String> {
+        self.live.scene()
     }
     fn full_reference(&mut self, size: (u32, u32)) -> Result<Vec<u8>, String> {
-        // Validate transfer and repair, not equivalence of cached vs directly
-        // rasterized translucent layers. Use the same published materials.
         let full = Damage::Full.regions(size);
-        let packet = self.view.composition.freeze(&full)?;
+        let ink = self
+            .live
+            .scene()?
+            .borrowed_target(
+                size,
+                &full,
+                &Default::default(),
+                &self.host.executor(),
+                std::num::NonZeroUsize::new(self.threads.get() as usize).unwrap(),
+            )?
+            .ok_or("empty reference")?;
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-        let mut painter =
-            Painter::with_threads(&mut pixels, size.0, size.1, self.view.render_budget)
-                .map_err(|e| e.to_string())?;
-        packet.draw(&mut painter);
+        let mut painter = Painter::with_threads(&mut pixels, size.0, size.1, self.threads)
+            .map_err(|e| e.to_string())?;
+        ink.paint_on(&mut painter, [0; 4]);
         painter.finish().map_err(|e| e.to_string())?;
         Ok(pixels)
     }
-    fn render_host(&self) -> Option<retinue_render::RenderHost> {
-        Some(self.view.render_host())
+    fn render_host(&self) -> retinue_render::RenderHost {
+        self.host.clone()
     }
     fn render_threads(&self) -> std::num::NonZeroU32 {
-        self.view.render_threads()
+        self.threads
     }
-    fn prepare_rasters(&mut self, repair: &retinue_render::damage::Region) -> Result<(), String> {
-        self.view.prepare_rasters(repair);
-        Ok(())
-    }
-
-    fn prepare_packet(
-        &mut self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-    ) -> Result<Option<retinue_render::PacketJob>, String> {
-        self.view.prepare_packet(repair, wake).map(Some)
-    }
-
-    fn paint(
-        &mut self,
-        painter: &mut retinue_render::painter::Painter<'_>,
-        _size: (u32, u32),
-        _dpr: u32,
-        repair: &retinue_render::damage::Region,
-    ) -> Result<(), String> {
-        self.view.draw_prepared(painter, repair)?;
-        Ok(())
-    }
-
     fn presented(&mut self) {
-        self.view.prepared();
+        self.live.presented(&mut self.view);
         if let Some(send) = self.first_paint.take() {
             let start = Instant::now();
             self.started = Some(start);
@@ -291,9 +279,13 @@ fn run_transfer(
         model.results = Some(results);
     }
     model.loading = scenario == "loading";
-    let mut view = EvaluatePanel::new().unwrap();
+    let mut view = PanelArtwork::new().unwrap();
     view.preview_time = Some(1791885600);
-    view.render_budget = render_bench::render_threads();
+    let threads = render_bench::render_threads();
+    let host = retinue_render::RenderHost::new(retinue_render::HostPolicy {
+        threads: threads.get(),
+        ..retinue_render::HostPolicy::overlay()
+    });
     let (wake, source) = schedule::make_ping().unwrap();
     let (ready, start) = mpsc::sync_channel(1);
     let (send, updates) = mpsc::sync_channel(32);
@@ -337,6 +329,9 @@ fn run_transfer(
     capture.select_transfer(transfer, verify);
     let size = Rc::new(RefCell::new((0, 0)));
     let app = Panel {
+        live: Default::default(),
+        host,
+        threads,
         view,
         model,
         interaction: Interaction {

@@ -1,7 +1,6 @@
-use super::{CHROME, VIEWPORT};
-use crate::presentation::widgets::compiled::{frame, place, slot};
-use retinue_render::Bounds;
-use retinue_ui::{authoring::*, layout::anchors::AnchorPoint, state::State};
+use super::{CHROME, VIEWPORT, frame::root::*};
+use retinue_render::{Bounds, Key};
+use retinue_ui::{authoring::ui, layout::anchors::AnchorPoint};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(in crate::presentation::settings) struct Viewport {
@@ -11,19 +10,17 @@ pub(in crate::presentation::settings) struct Viewport {
     pub offset: f32,
 }
 
-#[derive(PartialEq)]
 pub(in crate::presentation::settings) struct SettingsView {
-    pub content: State<super::content_view::ContentView>,
-    pub viewport: State<Viewport>,
+    pub content: Key,
+    pub viewport: Viewport,
 }
 
-#[view]
-impl View for SettingsView {
-    fn body(&self, _: &mut ViewContext<'_>) -> impl Body {
-        let v = self.viewport.get();
+impl Authored for SettingsView {
+    fn lower(&self) -> impl Node + '_ {
+        let v = self.viewport;
         ui! {
             ZStack() {
-                place(ScrollViewport(compose(self.content.get())).position(0.0, v.offset), v.bounds).named(VIEWPORT)
+                place(ScrollViewport(compose(self.content)).position(0.0, v.offset), v.bounds).named(VIEWPORT)
                 place(slot(CHROME), Bounds::new(0.0, 0.0, v.width, v.height))
             }.alignment(AnchorPoint::TOP_LEADING).frame(frame(v.width, v.height))
         }

@@ -49,6 +49,50 @@ impl TestImages {
     }
 }
 
+/// Exercise cropped issue on a poisoned backing. The two strips cross rows and
+/// controls; the untouched gap catches accidentally replacing disjoint damage by its bounds.
+pub(super) fn assert_control_repair(ui: &ControlHost, media: &Media, label: &str) {
+    use retinue_render::damage::Region;
+    let (w, h) = ui.size;
+    let strips = [
+        Rect {
+            x: 1,
+            y: h / 4,
+            width: w - 2,
+            height: h / 5,
+        },
+        Rect {
+            x: w / 3,
+            y: h / 2,
+            width: w / 4,
+            height: h / 3,
+        },
+    ];
+    let area = Region::new(strips);
+    let mut whole = vec![0; w as usize * h as usize * 4];
+    let mut part = vec![0xa5; whole.len()];
+    for (buf, crop) in [(&mut whole, false), (&mut part, true)] {
+        let mut p = Painter::new(buf, w, h).unwrap();
+        if crop {
+            p.repair(&area);
+            p.clear();
+        }
+        ui.paint(&mut p, media);
+        p.finish().unwrap();
+    }
+    for (i, (a, b)) in part.chunks_exact(4).zip(whole.chunks_exact(4)).enumerate() {
+        let (x, y) = (i as u32 % w, i as u32 / w);
+        if strips.iter().any(|r| r.contains(x.into(), y.into())) {
+            assert!(
+                a.iter().zip(b).all(|(x, y)| x.abs_diff(*y) <= 2),
+                "{label}: repair at ({x},{y}): {a:?} != {b:?}"
+            );
+        } else {
+            assert_eq!(a, [0xa5; 4], "{label}: paint outside repair at ({x},{y})");
+        }
+    }
+}
+
 pub(super) fn assert_pixels_match(actual: &[u8], expected: &[u8], label: &str) {
     assert_eq!(actual.len(), expected.len());
     let maximum = actual

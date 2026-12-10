@@ -8,12 +8,20 @@ use crate::{
     damage::{Damage, Region},
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
-use std::{borrow::Cow, collections::VecDeque, ops::Range, sync::Arc};
-
-mod external;
+use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Identity(u64);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FrameRevision(Identity, u64);
+
+impl FrameRevision {
+    /// Remains stable across edits; different retained roots never share an identity.
+    pub fn root(self) -> u64 {
+        self.0.0
+    }
+}
 
 impl Default for Identity {
     fn default() -> Self {
@@ -107,8 +115,6 @@ pub struct PaintFrame {
     pub(crate) scale: f32,
     pub(crate) chunks: Arc<Vec<PaintInstance>>,
     pub(crate) groups: Arc<Vec<PaintGroup>>,
-    pub(crate) changes: Changes,
-    history: VecDeque<Changes>,
     pub(crate) properties: Properties,
 }
 
@@ -129,22 +135,6 @@ pub struct GroupUpdate {
     pub context: OptimizationContext,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct Changes {
-    pub from: u64,
-    pub topology: bool,
-    pub instances: Vec<usize>,
-    pub groups: Vec<usize>,
-    pub content: Option<ContentEdits>,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct ContentEdits {
-    // No old program leases: the consumer owns its previous resource bindings.
-    pub removed: Vec<Key>,
-    pub written: Vec<usize>,
-}
-
 impl Default for PaintFrame {
     fn default() -> Self {
         Self {
@@ -154,77 +144,12 @@ impl Default for PaintFrame {
             scale: 1.0,
             chunks: Default::default(),
             groups: Default::default(),
-            changes: Changes::default(),
-            history: VecDeque::new(),
             properties: Properties::default(),
         }
     }
 }
 
 impl PaintFrame {
-    pub(crate) fn begin_change(&mut self, topology: bool) {
-        const HISTORY: usize = 4;
-        if topology {
-            self.history.clear();
-        } else if self.generation > 0 {
-            let recycled = if self.history.len() == HISTORY {
-                self.history.pop_front().unwrap()
-            } else {
-                Changes::default()
-            };
-            self.history
-                .push_back(std::mem::replace(&mut self.changes, recycled));
-        }
-        self.changes.from = self.generation;
-        self.changes.topology = topology;
-        self.changes.instances.clear();
-        self.changes.groups.clear();
-        self.changes.content = Some(ContentEdits::default());
-        self.generation += 1;
-    }
-
-    pub(crate) fn changes_since(&self, generation: u64) -> Option<Cow<'_, Changes>> {
-        if generation == self.changes.from {
-            return Some(Cow::Borrowed(&self.changes));
-        }
-        let first = self
-            .history
-            .iter()
-            .position(|change| change.from == generation)?;
-        let mut merged = Changes {
-            from: generation,
-            ..Changes::default()
-        };
-        // A topology change starts a history window. Its writes already use
-        // the new order, so subsequent placement/control patches compose with it.
-        let mut content = Some(ContentEdits::default());
-        for change in self.history.iter().skip(first).chain([&self.changes]) {
-            merged.topology |= change.topology;
-            merged.instances.extend(&change.instances);
-            merged.groups.extend(&change.groups);
-            if let (Some(out), Some(edits)) = (&mut content, &change.content) {
-                out.removed.extend_from_slice(&edits.removed);
-                out.written.extend_from_slice(&edits.written);
-            } else {
-                content = None;
-            }
-        }
-        merged.instances.sort_unstable();
-        merged.instances.dedup();
-        merged.groups.sort_unstable();
-        merged.groups.dedup();
-        if let Some(edits) = &mut content {
-            edits.written.sort_unstable();
-            edits.written.dedup();
-        }
-        merged.content = content;
-        Some(Cow::Owned(merged))
-    }
-
-    pub(crate) fn changed(&mut self, index: usize) {
-        self.changes.instances.push(index);
-    }
-
     pub fn size(&self) -> (u32, u32) {
         self.size
     }
@@ -237,6 +162,10 @@ impl PaintFrame {
         self.generation
     }
 
+    pub fn revision(&self) -> FrameRevision {
+        FrameRevision(self.identity, self.generation)
+    }
+
     pub fn instances(&self) -> &[PaintInstance] {
         &self.chunks
     }
@@ -246,9 +175,9 @@ impl PaintFrame {
     }
 
     pub fn has_external_paint(&self) -> bool {
-        self.chunks
-            .iter()
-            .any(|instance| !instance.visible.is_empty() && instance.program.summary().external)
+        self.chunks.iter().any(|instance| {
+            !instance.visible.is_empty() && instance.program.analysis().effects.barrier
+        })
     }
 
     pub fn replace(
@@ -354,52 +283,13 @@ impl PaintFrame {
                 .iter()
                 .zip(&instances)
                 .all(|(a, b)| a.key == b.key);
-        let mut content = ContentEdits::default();
         let (changed, damage) = if resized {
             (true, Damage::Full)
         } else {
-            difference(
-                &self.chunks,
-                &instances,
-                &positions,
-                same_order,
-                &mut content,
-            )
+            difference(&self.chunks, &instances, &positions, same_order)
         };
         if resized || changed || *self.groups != groups || properties_changed {
-            let topology = resized
-                || self.groups.len() != groups.len()
-                || self
-                    .groups
-                    .iter()
-                    .zip(&groups)
-                    .any(|(a, b)| a.key != b.key || a.instances != b.instances)
-                || !same_order;
-            self.begin_change(topology);
-            self.changes.content = (!resized).then_some(content);
-            if !topology {
-                self.changes.groups.extend(
-                    self.groups
-                        .iter()
-                        .zip(&groups)
-                        .enumerate()
-                        .filter_map(|(index, (a, b))| (a != b).then_some(index)),
-                );
-                self.changes.instances.extend(
-                    self.chunks
-                        .iter()
-                        .zip(&instances)
-                        .enumerate()
-                        .filter_map(|(index, (a, b))| {
-                            (a.origin != b.origin
-                                || a.clip != b.clip
-                                || a.placement != b.placement
-                                || a.cache != b.cache
-                                || a.program.signature() != b.program.signature())
-                            .then_some(index)
-                        }),
-                );
-            }
+            self.generation += 1;
             self.size = size;
             self.scale = scale;
             self.chunks = Arc::new(instances);
@@ -444,8 +334,7 @@ impl PaintFrame {
             context.validate(&self.groups[index].instances)?;
         }
         if self.groups[index].context != context {
-            self.begin_change(false);
-            self.changes.groups.push(index);
+            self.generation += 1;
             Arc::make_mut(&mut self.groups)[index].context = context;
         }
         Ok(())
@@ -466,7 +355,7 @@ impl PaintFrame {
         self.patch([], changes)
     }
 
-    /// Content and placement changes share one damage calculation and change journal.
+    /// Content and placement changes share one damage calculation and frame revision.
     pub fn patch(
         &mut self,
         updates: impl IntoIterator<Item = PaintUpdate>,
@@ -550,10 +439,9 @@ impl PaintFrame {
         if updates.is_empty() && placements.is_empty() && groups.is_empty() && !properties.changed {
             return Ok(Damage::None);
         }
-        self.begin_change(false);
+        self.generation += 1;
         for update in groups {
             Arc::make_mut(&mut self.groups)[update.index].context = update.context;
-            self.changes.groups.push(update.index);
         }
         let mut indices = properties.instances;
         if !updates.is_empty() || !placements.is_empty() {
@@ -568,17 +456,12 @@ impl PaintFrame {
         for index in indices {
             let instance = &mut Arc::make_mut(&mut self.chunks)[index];
             let before = instance.visible;
-            let mut changed = false;
             let mut repaint = false;
             if updates.peek().is_some_and(|update| update.index == index) {
                 let update = updates.next().unwrap();
-                if instance.program.id() != update.program.id() {
-                    self.changes.content.as_mut().unwrap().written.push(index);
-                }
                 repaint = instance.program.signature() != update.program.signature();
                 instance.program = update.program;
                 instance.cache = update.cache;
-                changed = true;
             }
             if let PaintPlacement::Properties(binding) = instance.placement {
                 let (origin, clip) = self.properties.resolve(binding);
@@ -603,9 +486,6 @@ impl PaintFrame {
                 instance.visible = instance.visible_bounds();
                 damage.extend([before, instance.visible]);
             }
-            if changed || repaint {
-                self.changed(index);
-            }
         }
         Ok(Damage::region(Region::new(damage)))
     }
@@ -619,29 +499,8 @@ impl PaintFrame {
             scale: self.scale,
             chunks: self.chunks.clone(),
             groups: self.groups.clone(),
-            changes: self.changes.clone(),
-            history: self.history.clone(),
             properties: self.properties.clone(),
         })
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct FrozenFrame {
-    pub identity: Identity,
-    pub generation: u64,
-    pub chunks: Arc<Vec<PaintInstance>>,
-    pub groups: Arc<Vec<PaintGroup>>,
-}
-
-impl PaintFrame {
-    pub(crate) fn freeze(&self) -> FrozenFrame {
-        FrozenFrame {
-            identity: self.identity,
-            generation: self.generation,
-            chunks: self.chunks.clone(),
-            groups: self.groups.clone(),
-        }
     }
 }
 
@@ -658,7 +517,6 @@ fn difference(
     current: &[PaintInstance],
     positions: &HashMap<Key, usize>,
     same_order: bool,
-    edits: &mut ContentEdits,
 ) -> (bool, Damage) {
     let mut damage = Vec::new();
     // Rank only surviving keys: an insertion before a card is not a reorder.
@@ -671,22 +529,18 @@ fn difference(
                 previous[index] = Some((rank, chunk));
                 rank += 1;
             } else {
-                edits.removed.push(chunk.key);
                 damage.push(chunk.visible);
             }
         }
     }
     let mut order = 0;
-    let mut changed = !edits.removed.is_empty();
+    let mut changed = !damage.is_empty();
     for (index, chunk) in current.iter().enumerate() {
         let before = if same_order {
             Some((index, &old[index]))
         } else {
             previous[index]
         };
-        if before.is_none_or(|(_, old)| old.program.id() != chunk.program.id()) {
-            edits.written.push(index);
-        }
         let repaint = before.is_none_or(|(old_order, old)| {
             old_order != order
                 || old.origin != chunk.origin

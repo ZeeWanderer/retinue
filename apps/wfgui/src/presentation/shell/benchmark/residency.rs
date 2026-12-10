@@ -11,6 +11,7 @@ pub(super) struct Residency {
     cache: Thumbnails,
     descriptors: std::collections::HashSet<String>,
     pixels: Vec<u8>,
+    target: ShellOutput,
     output: std::io::BufWriter<std::fs::File>,
     samples: usize,
     cycle: usize,
@@ -28,6 +29,7 @@ impl Residency {
             .unwrap();
         let channel = live.then(|| runtime.block_on(crate::domain::session::connect()).unwrap());
         let mut test = Self {
+            target: ShellOutput::new(shell.size),
             shell,
             runtime,
             channel,
@@ -113,15 +115,15 @@ impl Residency {
         self.shell.pages.images(&images);
         self.shell.foundry.accept_images(images, Vec::new());
         self.shell.foundry.cache_stats = self.cache.stats();
-        let mut painter = Painter::with_threads(
-            &mut self.pixels,
-            2560,
-            1440,
-            crate::app::benchmark::threads(),
-        )
-        .unwrap();
-        self.shell.paint(&mut painter);
-        painter.finish().unwrap();
+        self.pixels = self
+            .target
+            .paint(
+                &self.shell,
+                std::mem::take(&mut self.pixels),
+                None,
+                crate::app::benchmark::threads(),
+            )
+            .unwrap();
         let prepare_paint_ms = start.elapsed().as_secs_f64() * 1000.0;
         let mut report = crate::app::diagnostics::snapshot(&self.shell);
         report["page"] = json!(format!("{:?}", self.shell.page));

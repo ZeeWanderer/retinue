@@ -31,10 +31,7 @@ fn content_hash_collision_checks_the_actual_commands() {
         color: Color::rgb(0x118822),
     }]);
     store.entries.insert(
-        (
-            hash::fingerprint(&commands, (12.0, 12.0), 1.0),
-            Compilation::Source,
-        ),
+        hash::fingerprint(&commands, (12.0, 12.0), 1.0),
         vec![Arc::downgrade(&a.data)],
     );
     let b = store.record(1, (12.0, 12.0), 1.0, commands).unwrap();
@@ -59,7 +56,7 @@ fn new_image_versions_cannot_hit_an_old_program_even_with_the_same_paint_key() {
     }
     assert_ne!(programs[0].id(), programs[1].id());
     assert_ne!(programs[0].signature(), programs[1].signature());
-    assert_eq!(programs[0].signature().slot, programs[1].signature().slot);
+    assert_eq!(programs[0].key(), programs[1].key());
 }
 
 #[test]
@@ -69,26 +66,6 @@ fn weak_interning_does_not_keep_program_resources_alive() {
     let weak = Arc::downgrade(&program.data);
     drop(program);
     assert!(weak.upgrade().is_none());
-}
-
-#[test]
-fn cheap_and_sparse_drawing_does_not_become_an_automatic_candidate() {
-    let mut store = ProgramStore::default();
-    for commands in [
-        fill(),
-        Arc::new(
-            (0..20)
-                .map(|i| Command::Fill {
-                    bounds: Bounds::new((i * 100) as f32, 0.0, 12.0, 12.0),
-                    radius: 2.0,
-                    color: Color::rgb(0x338855),
-                })
-                .collect(),
-        ),
-    ] {
-        let program = store.record(1, (2000.0, 20.0), 1.0, commands).unwrap();
-        assert!(program.calls().is_empty());
-    }
 }
 
 #[test]
@@ -111,91 +88,10 @@ fn native_text_programs_are_shareable_without_font_cache_state() {
     fn shared<T: Send + Sync>(_: &T) {}
     shared(&program);
     shared(program.commands());
-    assert!(!program.fonts().is_empty());
-}
-
-#[test]
-fn automatic_programs_share_across_view_sizes_and_do_not_keep_resources_alive() {
-    let mut store = ProgramStore::default();
-    let commands = Arc::new(vec![Command::InsetShadow {
-        bounds: Bounds::new(3.0, 4.0, 12.0, 12.0),
-        radius: 3.0,
-        blur: 4.0,
-        spread: 1.0,
-        color: Color::rgb(0x338855),
-    }]);
-    let a = store
-        .record(1, (20.0, 20.0), 1.0, commands.clone())
-        .unwrap();
-    let b = store.record(2, (40.0, 40.0), 1.0, commands).unwrap();
-    assert_ne!(a.id(), b.id());
-    assert_eq!(a.calls()[0].program.id(), b.calls()[0].program.id());
-    let weak = Arc::downgrade(&a.calls()[0].program.data);
-    drop((a, b));
-    assert!(weak.upgrade().is_none());
-}
-
-#[test]
-fn authored_dynamic_fragment_does_not_silently_discover_children() {
-    let child = PaintProgram::new(
-        1,
-        (20.0, 20.0),
-        1.0,
-        Arc::new(vec![Command::InsetShadow {
-            bounds: Bounds::new(0.0, 0.0, 20.0, 20.0),
-            radius: 3.0,
-            blur: 4.0,
-            spread: 1.0,
-            color: Color::rgb(0x338855),
-        }]),
-    )
-    .unwrap();
-    let parent = PaintProgram::new(
-        2,
-        (20.0, 20.0),
-        1.0,
-        Arc::new(vec![Command::Fragment {
-            program: child,
-            context: OptimizationContext::default().with(crate::CacheHint::Dynamic),
-        }]),
-    )
-    .unwrap();
-    assert!(parent.calls()[0].program.calls().is_empty());
-}
-
-#[test]
-fn discovered_compound_records_resource_versions() {
-    let mut store = ProgramStore::default();
-    let mut programs = Vec::new();
-    for _ in 0..2 {
-        let image = Arc::new(RasterImage::render(12, 12, |_| {}).unwrap());
-        let id = image.id();
-        let mut commands: Vec<_> = (0..8)
-            .map(|_| Command::Fill {
-                bounds: Bounds::new(0.0, 0.0, 12.0, 12.0),
-                radius: 2.0,
-                color: Color::rgba(40, 90, 180, 20),
-            })
-            .collect();
-        commands.push(Command::Image {
-            bounds: Bounds::new(0.0, 0.0, 12.0, 12.0),
-            image: image.into(),
-            fit: ImageFit::Stretch,
-        });
-        let p = store
-            .record(1, (12.0, 12.0), 1.0, Arc::new(commands))
-            .unwrap();
-        assert_eq!(p.calls().len(), 1);
-        assert_eq!(
-            p.calls()[0].program.analysis().resources,
-            [ResourceRead::Image(id)]
-        );
-        programs.push(p);
-    }
-    assert_ne!(
-        programs[0].calls()[0].program.id(),
-        programs[1].calls()[0].program.id()
-    );
+    assert!(matches!(
+        program.analysis().resources.as_slice(),
+        [crate::analysis::ResourceRead::OutlineFont(..)]
+    ));
 }
 
 #[test]

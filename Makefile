@@ -105,7 +105,7 @@ profile-build: sccache-setup
 test-gui-app: sccache-setup
 	+$(CARGO) test --locked -p wfgui --all-targets $(GUI_TEST)
 
-.PHONY: test-composition test-ui-sdk test-ui-macros view-demo view-sdk-demo view-sdk-content bench-views bench-repair bench-reuse bench-cost
+.PHONY: test-composition test-ui-sdk test-ui-macros view-demo view-sdk-demo view-sdk-content bench-views
 test-composition: sccache-setup
 	+$(CARGO) test --locked -p retinue-render -p retinue-ui -p retinue-ui-macros --no-default-features
 
@@ -115,17 +115,167 @@ test-ui-sdk: sccache-setup
 test-ui-macros: sccache-setup
 	+$(CARGO) test --locked -p retinue-ui-macros
 
-bench-repair: sccache-setup
-	@test -n "$(REPAIR_REPORT)" || { printf '%s\n' 'Set REPAIR_REPORT to a JSONL report path'; exit 2; }
-	+RETINUE_REPAIR_REPORT="$(abspath $(REPAIR_REPORT))" $(CARGO) test --locked --release -p retinue-render --features benchmark repair_benchmark -- --ignored --test-threads=1
+.PHONY: test-frame-lab bench-frame-lab-settings bench-frame-lab-evaluate bench-frame-lab-foundry
+test-frame-lab: sccache-setup
+	+$(CARGO) test --locked --release -p retinue-frame --lib
+	+$(CARGO) test --locked --release -p retinue-ui --no-default-features --lib lowering::
+	+$(CARGO) test --locked --release -p retinue-render -p wfgui -p poe2companion --features retinue-render/frame-lab frame_lab -- --nocapture
 
-bench-reuse: sccache-setup
-	@test -n "$(REUSE_REPORT)" || { printf '%s\n' 'Set REUSE_REPORT to a JSONL report path'; exit 2; }
-	+REUSE_REPORT="$(abspath $(REUSE_REPORT))" $(CARGO) test --locked --release -p retinue-render --features benchmark automatic_reuse_benchmark -- --ignored --test-threads=1
+bench-frame-lab-settings: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/settings-authored.json" $(CARGO) test --locked --release -p wfgui --bin wfgui frame_lab_settings_authored_benchmark -- --ignored --test-threads=1
 
-bench-cost: sccache-setup
-	@test -n "$(COST_REPORT)" || { printf '%s\n' 'Set COST_REPORT to a CSV report path'; exit 2; }
-	+COST_REPORT="$(abspath $(COST_REPORT))" $(CARGO) test --locked --release -p retinue-render --features benchmark native_cost_benchmark -- --ignored --test-threads=1
+.PHONY: bench-frame-lab-desktop
+.PHONY: bench-frame-lab-foundry-output bench-frame-lab-foundry-copy
+bench-frame-lab-foundry-output bench-frame-lab-foundry-copy: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+python3 tools/benchmarks/desktop_frame.py compare "$(BENCH_OUTPUT)/$(@:bench-frame-lab-%=%).json" --$(@:bench-frame-lab-%=%)
+
+bench-frame-lab-desktop: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+python3 tools/benchmarks/desktop_frame.py compare "$(BENCH_OUTPUT)/desktop.json"
+
+.PHONY: frame-lab-opportunity-index
+.PHONY: bench-frame-lab-sampled-text
+.PHONY: bench-frame-lab-deferred-text
+bench-frame-lab-deferred-text: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+python3 tools/benchmarks/desktop_frame.py compare "$(BENCH_OUTPUT)/settings-deferred.json" --deferred
+
+bench-frame-lab-sampled-text: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+python3 tools/benchmarks/desktop_frame.py compare "$(BENCH_OUTPUT)/settings-sampled.json" --samples
+
+.PHONY: bench-frame-lab-outlines
+bench-frame-lab-outlines: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+python3 tools/benchmarks/desktop_frame.py compare "$(BENCH_OUTPUT)/settings-outlines.json" --outlines
+
+frame-lab-opportunity-index: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT_DIR="$(abspath $(BENCH_OUTPUT))" $(CARGO) test --locked --release -p wfgui -p poe2companion --lib --bin wfgui --features wfgui/issue-census,poe2companion/issue-census opportunity_index -- --ignored --test-threads=1
+
+.PHONY: bench-frame-lab-settings-target
+bench-frame-lab-settings-target: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/settings-target.json" $(CARGO) test --locked --release -p wfgui --bin wfgui frame_lab_settings_target_benchmark -- --ignored --test-threads=1
+
+bench-frame-lab-evaluate: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-authored.json" $(CARGO) test --locked --release -p poe2companion --lib frame_lab_evaluate_authored_benchmark -- --ignored --test-threads=1
+
+.PHONY: bench-frame-lab-evaluate-source
+.PHONY: bench-frame-lab-products
+bench-frame-lab-products: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-products.json" $(CARGO) test --locked --release -p poe2companion --features retinue-render/frame-lab --lib frame_lab_evaluate_required_products -- --ignored --test-threads=1
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-product-pressure.json" $(CARGO) test --locked --release -p poe2companion --features retinue-render/frame-lab --lib frame_lab_evaluate_product_pressure -- --ignored --test-threads=1
+
+bench-frame-lab-evaluate-source: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-source.json" $(CARGO) test --locked --release -p poe2companion --lib frame_lab_evaluate_source_benchmark -- --ignored --test-threads=1
+
+bench-frame-lab-foundry: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/foundry-authored.json" $(CARGO) test --locked --release -p wfgui --bin wfgui frame_lab_foundry_authored_benchmark -- --ignored --test-threads=1
+
+.PHONY: bench-frame-lab-foundry-source
+bench-frame-lab-foundry-source: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/foundry-source.json" $(CARGO) test --locked --release -p wfgui --bin wfgui frame_lab_foundry_source_benchmark -- --ignored --test-threads=1
+
+.PHONY: test-frame-lab-window frame-lab-attribution
+.PHONY: test-frame-desktop
+
+test-frame-desktop: sccache-setup
+	+$(CARGO) test --release --locked -p wfgui --bin wfgui settings_frame_
+	+$(CARGO) test --config 'target."cfg(unix)".runner = ["bash", "$(abspath scripts/test-frame-window)"]' --locked --release -p wfgui --test settings_window settings_normal_window -- --exact --ignored --nocapture
+
+.PHONY: test-frame-ownership
+.PHONY: test-frame-overlay
+test-frame-overlay: sccache-setup
+	+$(CARGO) test --release --locked -p retinue-ui --features benchmark --lib presentation_buffers::verify
+	+RETINUE_VERIFY_SHM=1 RETINUE_BENCH_SAMPLES=10 RETINUE_BENCH_THREADS=4 RETINUE_BENCH_SCALES=1,1.2 RETINUE_BENCH_OUTPUT="$(abspath $(BENCH_OUTPUT))" $(CARGO) test --config 'target."cfg(unix)".runner = ["bash", "$(abspath scripts/test-overlay-window)"]' --release --locked -p poe2companion --lib overlay_transfer_benchmark -- --ignored --test-threads=1
+
+test-frame-ownership: sccache-setup
+	+$(CARGO) test --release --locked -p retinue-frame --lib surface::mapped
+	+$(CARGO) test --release --locked -p retinue-ui --features desktop --test presentation_buffers
+	+$(CARGO) test --release --locked -p wfgui --test native_window native_window_presents_resizes_handles_keyboard_modal_and_closes -- --exact
+
+.PHONY: test-frame-shell
+test-frame-shell: sccache-setup
+	+$(CARGO) test --release --locked -p retinue-frame --lib sections::
+	+$(CARGO) test --release --locked -p retinue-ui --no-default-features --lib lowering::programs
+	+$(CARGO) test --release --locked -p wfgui --bin wfgui bound_page_ink_survives_resize_and_owner_drop
+	+$(CARGO) test --release --locked -p wfgui --bin wfgui nested_page_scroll_matches_full_draw_on_three_backings
+
+.PHONY: test-frame-physical
+test-frame-physical: sccache-setup
+	+$(CARGO) test --release --locked -p retinue-frame --lib
+	+$(CARGO) test --release --locked -p retinue-ui --no-default-features --lib lowering::programs
+	+$(CARGO) test --release --locked -p retinue-render --lib work::tests::frame_admission_limits_inflight_frames_not_mandatory_dependencies
+	+$(CARGO) test --release --locked -p poe2companion --lib frame_lab_evaluate_live_graph_accepts_input_only_after_finish_and_presentation
+	+$(CARGO) test --release --locked -p poe2companion --features retinue-render/frame-lab --lib frame_lab_evaluate_required_product_substitution
+	+$(CARGO) test --release --locked -p wfcompanion --bin wfcompanion retained_relic_and_kiosk_paint_directly_and_only_presentation_changes_hits
+	+$(CARGO) test --release --locked -p wfcompanion --bin wfcompanion rotating_slots_repair_loading_tooltip_motion_and_hud_against_full_replay
+	+$(CARGO) test --release --locked -p wfgui --bin wfgui mounted_window_repairs_navigation_against_its_own_full_output
+	+$(CARGO) test --release --locked -p wfgui --bin wfgui mounted_scroll_reads_match_the_accepted_window
+	+$(CARGO) test --release --locked -p wfgui --bin wfgui nested_page_scroll_matches_full_draw_on_three_backings
+
+.PHONY: bench-frame-physical
+bench-frame-physical: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/physical-phases.json" $(CARGO) test --release --locked -p poe2companion --features retinue-render/frame-lab --lib frame_lab_evaluate_physical_phases -- --ignored --test-threads=1
+
+.PHONY: bench-frame-desktop bench-frame-desktop-scroll bench-frame-desktop-burst
+bench-frame-desktop: WINDOW_CASE := settings_window_benchmark
+bench-frame-desktop: WINDOW_REPORT := settings-window
+bench-frame-desktop-scroll: WINDOW_CASE := scroll::foundry_window_scroll
+bench-frame-desktop-scroll: WINDOW_REPORT := foundry-window-scroll
+bench-frame-desktop-burst: WINDOW_CASE := scroll::foundry_window_burst
+bench-frame-desktop-burst: WINDOW_REPORT := foundry-window-burst
+bench-frame-desktop bench-frame-desktop-scroll bench-frame-desktop-burst: RUN_DIR := $(abspath $(BENCH_OUTPUT))
+bench-frame-desktop bench-frame-desktop-scroll bench-frame-desktop-burst: sccache-setup
+	@test -x "$(FRAME_CONTROL)" && test ! -e "$(RUN_DIR)/wfgui-release" || { echo "Set FRAME_CONTROL to a frozen release executable and BENCH_OUTPUT to a fresh directory" >&2; exit 1; }
+	+$(CARGO) build --release --locked -p wfgui
+	@mkdir -p "$(RUN_DIR)"
+	cp --reflink=auto "$(CARGO_TARGET_DIR)/release/wfgui" "$(RUN_DIR)/wfgui-release"
+	+RETINUE_TEST_WINDOW_TIMEOUT=180s FRAME_CONTROL="$(abspath $(FRAME_CONTROL))" FRAME_BINARY="$(RUN_DIR)/wfgui-release" FRAME_RESULTS="$(RUN_DIR)/$(WINDOW_REPORT).json" $(CARGO) test --config 'target."cfg(unix)".runner = ["bash", "$(abspath scripts/test-frame-window)"]' --locked --release -p wfgui --test settings_window $(WINDOW_CASE) -- --exact --ignored --nocapture
+
+test-frame-lab-window: sccache-setup
+	+$(CARGO) test --config 'target."cfg(unix)".runner = ["bash", "$(abspath scripts/test-frame-window)"]' --locked --release -p wfgui --features profiling --bin wfgui frame_lab_settings_mapped_window -- --ignored --nocapture
+
+frame-lab-attribution: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-coverage.json" $(CARGO) test --locked --release -p poe2companion --lib frame_lab_evaluate_source_attribution -- --ignored
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/foundry-overlap.json" $(CARGO) test --locked --release -p wfgui --bin wfgui frame_lab_foundry_motion_attribution -- --ignored
+
+.PHONY: bench-frame-lab-output bench-frame-lab-issue-width bench-frame-lab-issue-owner
+.PHONY: frame-lab-issue-census
+.PHONY: frame-lab-paint-edits
+frame-lab-paint-edits: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-edges.json" $(CARGO) test --locked --release -p poe2companion --features issue-census --lib frame_lab_evaluate_source_attribution -- --ignored
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/settings-edges.json" $(CARGO) test --locked --release -p wfgui --bin wfgui frame_lab_settings_leaf_edits -- --ignored
+
+frame-lab-issue-census: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-issue-census.json" $(CARGO) test --locked --release -p poe2companion --features issue-census --lib frame_lab_evaluate_issue_census -- --ignored --test-threads=1
+
+bench-frame-lab-issue-owner: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-issue-owner.json" $(CARGO) test --locked --release -p poe2companion --features retinue-render/frame-lab --lib frame_lab_evaluate_issue_owner_benchmark -- --ignored --test-threads=1
+
+bench-frame-lab-issue-width: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-issue-width.json" $(CARGO) test --locked --release -p poe2companion --features retinue-render/frame-lab --lib frame_lab_evaluate_issue_width_benchmark -- --ignored --test-threads=1
+
+bench-frame-lab-output: sccache-setup
+	@mkdir -p "$(BENCH_OUTPUT)"
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/foundry-rotated.json" $(CARGO) test --locked --release -p retinue-render -p wfgui -p poe2companion --features retinue-render/frame-lab frame_lab_foundry_rotated_benchmark -- --ignored --test-threads=1
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/foundry-asset-consumers.json" $(CARGO) test --locked --release -p retinue-render -p wfgui -p poe2companion --features retinue-render/frame-lab frame_lab_foundry_asset_cost -- --ignored --test-threads=1
+	+FRAME_LAB_REPORT="$(abspath $(BENCH_OUTPUT))/evaluate-rotated.json" $(CARGO) test --locked --release -p retinue-render -p wfgui -p poe2companion --features retinue-render/frame-lab frame_lab_evaluate_rotated_benchmark -- --ignored --test-threads=1
+
 
 view-demo: sccache-setup
 	+$(CARGO) run --locked --release -p retinue-ui --no-default-features --features desktop --example views -- $(VIEW_ARGS)

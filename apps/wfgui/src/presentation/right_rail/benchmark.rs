@@ -19,6 +19,8 @@ struct Run {
     pages: Pages,
     host: RenderHost,
     media: Media,
+    programs: retinue_ui::lowering::programs::Programs,
+    target: retinue_frame::surface::offscreen::Offscreen,
     pixels: Vec<u8>,
     time: FrameTime,
     wake: mpsc::Receiver<()>,
@@ -50,10 +52,8 @@ fn setup(scale: f32, scenario: Scenario, queued: bool, threads: u32) -> Run {
     pages.layout_rail_at(time);
     let host = RenderHost::new(HostPolicy {
         threads,
-        analysis: retinue_render::AnalysisPolicy::disabled(),
         ..HostPolicy::desktop()
     });
-    pages.rail.set_render_host(host.clone());
     let (send, wake) = mpsc::channel();
     if queued {
         pages
@@ -67,6 +67,12 @@ fn setup(scale: f32, scenario: Scenario, queued: bool, threads: u32) -> Run {
     }
     let mut run = Run {
         pixels: vec![0; (pages.rail.size.0 * pages.rail.size.1 * 4) as usize],
+        target: retinue_frame::surface::offscreen::Offscreen {
+            size: pages.rail.size,
+            background: controls::PANEL,
+            products: Default::default(),
+        },
+        programs: Default::default(),
         pages,
         host,
         media: Media::default(),
@@ -91,17 +97,22 @@ fn paint(run: &mut Run, damage: Damage) -> [Duration; 2] {
     }
     let prepare = Instant::now();
     run.pages.rail.prepare_paint(&run.media);
-    run.pages.rail.prepare_rasters(&repair);
+    let program = run.programs.root(|db| run.pages.rail.program(db)).unwrap();
     let prepared = prepare.elapsed();
     let native = Instant::now();
-    let pass = run.host.begin_frame(bench::render_threads());
-    let (width, height) = run.pages.rail.size;
-    let mut painter =
-        Painter::with_threads(&mut run.pixels, width, height, pass.threads()).unwrap();
-    painter.repair(&repair);
-    painter.fill_rounded_rect(0, 0, width, height, 0, controls::PANEL);
-    run.pages.rail.draw_prepared(&mut painter);
-    painter.finish().unwrap();
+    let lanes =
+        std::num::NonZeroUsize::new(run.host.task_threads(bench::render_threads()).get() as usize)
+            .unwrap();
+    run.pixels = run
+        .target
+        .draw(
+            &program,
+            std::mem::take(&mut run.pixels),
+            Some(&repair),
+            &run.host.executor(),
+            lanes,
+        )
+        .unwrap();
     [prepared, native.elapsed()]
 }
 
@@ -147,32 +158,14 @@ fn verify(run: &Run, scenario: Scenario) {
     let mut fresh = setup(run.pages.rail.scale, scenario, false, 1);
     step(&mut fresh, scenario, run.last_index);
     paint(&mut fresh, Damage::Full);
-    if let Some(index) = run
-        .pixels
-        .iter()
-        .zip(&fresh.pixels)
-        .position(|(a, b)| a != b)
-    {
-        let pixel = index / 4 * 4;
-        let difference: Vec<_> = run
-            .pixels
-            .iter()
-            .zip(&fresh.pixels)
-            .enumerate()
-            .filter(|(_, (a, b))| a != b)
-            .map(|(i, (a, b))| (i, a.abs_diff(*b)))
-            .collect();
-        panic!(
-            "{scenario:?} scale={} step={} pixel={} actual={:?} expected={:?} different={} max_delta={}",
-            run.pages.rail.scale,
-            run.last_index,
-            pixel / 4,
-            &run.pixels[pixel..pixel + 4],
-            &fresh.pixels[pixel..pixel + 4],
-            difference.len(),
-            difference.iter().map(|(_, delta)| *delta).max().unwrap()
-        );
-    }
+    crate::presentation::tests::assert_pixels_match(
+        &run.pixels,
+        &fresh.pixels,
+        &format!(
+            "{scenario:?} scale={} step={}",
+            run.pages.rail.scale, run.last_index
+        ),
+    );
 }
 
 #[test]
@@ -220,7 +213,7 @@ fn rail_update_benchmark() {
                     |run| {
                         verify(run, scenario);
                         let phases: serde_json::Map<_, _> =
-                            ["owner", "layout_wait", "prepare", "native"]
+                            ["owner", "layout_wait", "prepare_program", "issue_to_fence"]
                                 .into_iter()
                                 .enumerate()
                                 .map(|(column, name)| {

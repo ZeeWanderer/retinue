@@ -1,4 +1,10 @@
 model {
+  extend desktop {
+    settingsPage = component 'Settings page and accepted controls' {
+      description 'Distinct from the mounted grid page host. A single page projection owns layout and ink. Its presentation receipt publishes the same epoch for hit testing and accessibility.'
+      metadata { source 'apps/wfgui/src/presentation/settings/mod.rs' dispatch 'apps/wfgui/src/presentation/shell/input.rs' }
+    }
+  }
   ui = library 'Retinue UI' {
     metadata { source 'crates/retinue-ui' guide 'docs/developer/render-pipeline.md' }
     graph = component 'Compiled views and instance graph' {
@@ -15,9 +21,34 @@ model {
     }
     input = component 'Input routing and placed geometry' { metadata { source 'crates/retinue-ui/src/input' guide 'docs/ui/input.md' } }
     surface = component 'Presentation and buffer leases' { metadata { source 'crates/retinue-ui/src/presentation_buffers.rs' } }
+    desktopSurface = component 'Desktop redraw and acceptance' { metadata { source 'crates/retinue-ui/src/desktop.rs' } }
+    overlaySurface = component 'Overlay redraw and acceptance' { metadata { source 'crates/retinue-ui/src/surface.rs' } }
+    nativeJob = component 'Leased render job' {
+      description 'Holds the target and any sampled images through the native fence. Completion returns the lease and a proposed submission, not an accepted frame.'
+      metadata { source 'crates/retinue-ui/src/presentation_buffers/render.rs' }
+    }
     inputRegion = boundary 'Wayland overlay input region' {
       description 'Declares which surface pixels receive pointer events. Window-system routing is not semantic hit testing, focus or capture.'
       metadata { source 'crates/retinue-ui/src/surface.rs' }
+    }
+  }
+  frameRuntime = library 'Frame runtime' {
+    metadata { source 'crates/retinue-frame' }
+    ordered = component 'Ordered ink and child slots' {
+      metadata { source 'crates/retinue-frame/src/sections/mounts.rs' adapter 'crates/retinue-ui/src/lowering/programs.rs' }
+      description 'Place chrome and bind independently revised children in painter order. Frames retain local ink and do not turn ordinary mounts into image products.'
+    }
+    physical = component 'Physical product declarations and issue planning' {
+      metadata { source 'crates/retinue-frame/src/physical.rs' bindings 'crates/retinue-frame/src/physical/schedule.rs' sections 'crates/retinue-frame/src/sections/issue.rs' residency 'crates/retinue-frame/src/sections/products.rs' }
+      description 'Project repair into versioned reads. Compile only demanded passes; each surviving recording can inline or import a finished equivalent by ink version and local crop. Required opacity images remain graph predecessors. Optional producers use a separate spare submission, never a destination prerequisite. Native pixels own their budget lease. Borrowed desktop targets bind the same choices before painting on the owner.'
+    }
+    products = component 'Per-surface image products' {
+      metadata { source 'crates/retinue-frame/src/sections/products.rs' optional 'crates/retinue-frame/src/sections/equivalents.rs' }
+      description 'Cropped isolation reads and optional raster equivalents have separate limits. Lease holders keep their generation alive after the desktop clears its bank. A completed old producer cannot populate a new bank.'
+    }
+    mapped = component 'Accepted epochs and backing provenance' {
+      metadata { owner 'crates/retinue-frame/src/surface/mapped.rs' journal 'crates/retinue-frame/src/surface/repair.rs' }
+      description 'Exclusively claim the backing proof before drawing. Wayland supplies stable allocation identity. X11 supplies age, which references a previous accepted presentation, not a reusable pointer. Unknown age or a lost proof requires full backing repair. Present current changes, not accumulated backing repair.'
     }
   }
   taffy = library 'Taffy box algorithms' {
@@ -26,23 +57,20 @@ model {
   }
   render = library 'Retinue Render' {
     metadata { source 'crates/retinue-render' guide 'docs/developer/render-pipeline.md' }
-    frame = component 'Ordered programs and placements' { metadata { source 'crates/retinue-render/src/frame.rs' } }
-    repair = component 'Surface snapshot and buffer repair' {
-      description 'The host can request full damage independently of the scene diff. The acquired buffer age determines repair; relocation can reduce replay without narrowing current-frame presentation damage.'
-      metadata { source 'crates/retinue-render/src/surface.rs' }
+    frame = component 'Ordered programs and placements' {
+      metadata { source 'crates/retinue-render/src/frame.rs' }
+      description 'Publish current placements and a revision. Input edits produce damage directly; only the presenting surface keeps backing history.'
     }
-    packet = component 'Packet assembly and admission' {
-      description 'The page supplies slot order and repair demand, not a cache decision. Repeated compatible repairs can admit a leaf packet; a changed publication invalidates it.'
-      metadata { source 'crates/retinue-render/src/renderer/packet.rs' admission 'crates/retinue-render/src/renderer/packet/leaf.rs' assembly 'crates/retinue-render/src/renderer/packet/job.rs' }
+    ink = component 'Bound native ink' {
+      metadata { source 'crates/retinue-render/src/ink/canvas.rs' text 'crates/retinue-render/src/ink/text.rs' }
+      description 'Bind native faces and recording-local leaves before issue. An in-flight drawing retains the resources it reads.'
     }
-    budget = component 'Shared resource and execution budget' { metadata { source 'crates/retinue-render/src/host.rs' } }
+    budget = component 'Host execution budget' { metadata { source 'crates/retinue-render/src/host.rs' } }
     executor = component 'Bounded task graph executor' {
       description 'Each ready node reserves its declared participants before dispatch. A queued layout tree currently requests the entire host thread budget, so two such tree jobs cannot overlap within one host.'
       metadata { source 'crates/retinue-render/src/work/graph.rs' dispatch 'crates/retinue-render/src/work/pool.rs' }
     }
-    raster = component 'Raster planning and residency' { metadata { source 'crates/retinue-render/src/renderer.rs' } }
     painter = component 'Native drawing' { metadata { source 'crates/retinue-render/src/painter/blend2d.rs' } }
-    evidence = component 'Completed-paint evidence' { metadata { source 'crates/retinue-render/src/renderer/evidence.rs' } }
   }
   wf -> ui 'Overlay views and input'
   poe -> ui 'Evaluate panel and input'
@@ -57,22 +85,104 @@ model {
   render.budget -> render.executor 'Bound participants across submitted jobs'
   ui.scene -> render.frame 'Publish program replacements independently of placements. Unchanged visible ink needs no geometry repair; the frame still damages changed pixels.'
   desktop.page -> ui.input 'Registers controls in painter order'
+  ui.desktopSurface -> desktop.settingsPage 'Run the visit-specific receipt only when the submitted scene is accepted'
+  desktop.shell -> desktop.settingsPage 'Dispatch page-local pointer coordinates'
+  desktop.settingsPage -> ui.input 'Rebuild screen-space button regions and update controls before routing even a move'
+  ui.input -> desktop.settingsPage 'Return capture and physical hit; the page decides which ink changed'
+  ui.presentation -> poe.evaluate 'On layout completion project presented nodes for drawing and control placement'
+  poe.evaluate -> ui.input 'Publish changed hit rectangles or scale during preparation; pointer events query the installed regions'
   desktop.mount -> ui.input 'Supplies local geometry and placement, not interaction state'
-  render.frame -> render.repair 'Visible scene and paint identity'
-  ui.surface -> render.repair 'Event damage and acquired buffer history'
-  render.repair -> render.packet 'Required repair in local coordinates'
-  render.frame -> render.packet 'Ordered source draws'
-  render.raster -> render.packet 'Available resource leases'
-  render.raster -> render.repair 'The repair estimate queries resident coverage against current frame placements before raster preparation'
-  render.packet -> render.raster 'Non-retained packet assembly credits selected layers, images and fragment replays before native drawing'
-  render.budget -> render.raster 'Host memory and worker limits'
-  render.packet -> render.painter 'Immutable drawing inputs; child jobs compose in slot order'
-  render.painter -> render.evidence 'Successful native finish credits visible retained-packet uses'
-  render.evidence -> render.raster 'Publication-scoped raster use, not speculative assembly'
+  desktop.shell -> frameRuntime.products 'Own the window generation for cache clearing, offscreen capture and memory reporting'
+  frameRuntime.physical -> frameRuntime.products 'Bind completed reads or publish into the generation captured at admission'
   render.painter -> ui.surface 'Completed pixels for presentation'
+  ui.desktopSurface -> desktop.shell 'Poll application preparation before trying to lease a desktop target'
+  desktop.shell -> desktop.settingsPage 'Request page publication inside its external slot'
+  render.frame -> frameRuntime.ordered 'Lower recorded local programs and bind child slots at the authored placement and clip'
+  frameRuntime.ordered -> render.ink 'Bind local recordings and shaped runs independently of backing age'
+  render.ink -> render.painter 'Issue bound leaves at their mounted placement and clip'
+  frameRuntime.ordered -> frameRuntime.mapped 'Compare mounted ink against the accepted scene before leasing pixels'
+  desktop.shell -> frameRuntime.ordered 'Lower the authored root; keep local chrome ink and independent page and rail reads'
+  ui.overlaySurface -> ui.surface 'Acquire a writable slot only for demanded pixels'
+  ui.overlaySurface -> poe.evaluate 'Prepare candidate ink and input before requesting a slot'
+  ui.desktopSurface -> ui.surface 'Lease a target and, when applicable, a source mapping'
+  ui.desktopSurface -> frameRuntime.mapped 'Identify Wayland backing by allocation or X11 contents by accepted age, then plan and accept'
+  frameRuntime.mapped -> frameRuntime.physical 'Provide repair demand for this allocation'
+  frameRuntime.ordered -> frameRuntime.physical 'Declare placed child reads, then demand the window repair'
+  frameRuntime.physical -> ui.nativeJob 'Execute required producers before the destination consumes their images'
+  ui.overlaySurface -> frameRuntime.mapped 'Resolve against the displayed scene, then bind pixel demand to the acquired slot'
+  ui.nativeJob -> render.executor 'Admit foreground issue on the host team, with the calling lane included'
+  ui.nativeJob -> render.painter 'Borrow that team for native issue against leased pixels; do not reserve a second pool'
+  ui.nativeJob -> ui.desktopSurface 'Return finished pixels and submission ticket'
+  ui.nativeJob -> ui.overlaySurface 'Return finished pixels and submission ticket'
+  ui.overlaySurface -> ui.inputRegion 'On valid completion apply the region paired with this issue'
+  ui.overlaySurface -> ui.surface 'Attach and commit current target with its damage'
+  wf.surface -> frameRuntime.mapped 'Resolve mounted relic or kiosk ink; accept displayed controls on commit'
 }
 views {
-  view framePipeline { include ui.*, taffy, render.*, desktop.page, desktop.mount }
+  dynamic view settingsPointerRoute {
+    title 'Shipping Settings: where pointer motion repopulates input geometry'
+    ui.desktopSurface -> desktop.settingsPage 'Publish button bounds and accessibility from the accepted page epoch'
+    desktop.shell -> desktop.settingsPage 'A later pointer move arrives; layout may be unchanged'
+    desktop.settingsPage -> ui.input 'Project the accepted controls through the page viewport into input regions'
+    desktop.settingsPage -> ui.input 'Route the move against updated targets and query the physical hit'
+    ui.input -> desktop.settingsPage 'Compare with prior hover; no damage if unchanged'
+  }
+  dynamic view evaluatePointerRoute {
+    title 'Evaluate: input publication and pointer motion'
+    ui.presentation -> poe.evaluate 'Sample lowered geometry and capture candidate controls'
+    ui.overlaySurface -> poe.evaluate 'Accept pixels or commit the corresponding input-only change'
+    poe.evaluate -> ui.input 'Publish normalized regions only after acceptance'
+    poe.evaluate -> ui.input 'A later pointer move queries installed regions directly, without preparing the panel'
+  }
+  dynamic view settingsLeasedFrame {
+    title 'Mapped Settings: from page preparation to desktop acceptance'
+    ui.desktopSurface -> desktop.shell 'Coalesce input and clock requests; resume layout without treating the request as a repaint'
+    desktop.shell -> desktop.settingsPage 'Prepare one Settings epoch for content, chrome and controls; mount its native ink'
+    desktop.shell -> frameRuntime.ordered 'Resolve local ink and place independently revised child programs before acquiring a mapping'
+    ui.desktopSurface -> frameRuntime.mapped 'Resolve accepted ink and pending exposure before acquisition; unchanged pixels need no mapping'
+    ui.desktopSurface -> ui.surface 'Acquire the desktop mapping only for pixel demand; no lease leaves exposure pending'
+    ui.desktopSurface -> frameRuntime.mapped 'Bind demand to this allocation and accumulate its missing changes'
+    frameRuntime.ordered -> frameRuntime.mapped 'Compare ordered scenes, backdrop and local crops. Native ink identifies clip-sensitive footprints; repair only those regions of matched transfers. Changed isolation crops require group repair'
+    frameRuntime.mapped -> frameRuntime.physical 'Plan stationary or proven translated reads only from a distinct existing allocation at the accepted revision. Supply residual native repair before resolving image producers'
+    frameRuntime.ordered -> frameRuntime.physical 'Declare placed ink and required isolation image reads'
+    frameRuntime.physical -> ui.nativeJob 'Submit required producers and destination to the same graph. Selected finished raster reads travel with the pass; pending offers never travel with its fence'
+    ui.nativeJob -> render.painter 'Bind the planned source version, perform copies, then restore and draw only residual repair. Copy-only work needs no painter'
+    ui.nativeJob -> ui.desktopSurface 'Return lease and ticket; reject if no longer current'
+    ui.desktopSurface -> ui.surface 'Present the matching mapping'
+    ui.desktopSurface -> frameRuntime.mapped 'Advance pixel history only on presentation. An unchanged displayed scene can accept a semantic-only receipt without painting'
+    ui.desktopSurface -> desktop.settingsPage 'Publish controls from this accepted epoch; a receipt from a previous visit cannot replace them'
+  }
+  dynamic view evaluateLeasedFrame {
+    title 'Evaluate: native dependency graph and accepted input'
+    ui.overlaySurface -> poe.evaluate 'Resolve coalesced model and clock requests. A request alone does not invalidate pixels'
+    poe.evaluate -> frameRuntime.physical 'Bind candidate sections and isolate translucent content'
+    ui.overlaySurface -> frameRuntime.mapped 'Compare candidate ink with accepted ink before acquisition. Semantic-only publication needs no writable slot'
+    ui.overlaySurface -> ui.surface 'Lease a writable destination only on pixel demand'
+    frameRuntime.mapped -> frameRuntime.physical 'Bind the actual slot and any proven accepted source. Select required image reads against the remaining repair'
+    frameRuntime.physical -> render.executor 'Bind compatible finished reads or inline ink. Submit required isolation work and destination together; admit optional producers separately'
+    render.executor -> render.painter 'Finish each required image before destination composition'
+    render.painter -> ui.nativeJob 'Return completed mapping and buffer ticket'
+    ui.nativeJob -> ui.overlaySurface 'Restore lease and reject if unmapped, resized or stale'
+    ui.overlaySurface -> ui.inputRegion 'Apply saved surface region if changed; distinct from semantic hits'
+    ui.overlaySurface -> ui.surface 'Attach, damage, request frame callback and commit'
+    ui.overlaySurface -> frameRuntime.mapped 'Accept the slot version only on native commit; not a physical scanout timestamp'
+    ui.overlaySurface -> poe.evaluate 'Accept candidate semantics; publish changed pointer controls'
+  }
+  dynamic view warframeLeasedFrame {
+    title 'Warframe: mount local ink; accept interaction with the displayed frame'
+    wf.surface -> wf.relic 'Resolve relic and transient programs for this extent before target acquisition'
+    wf.kiosk -> wf.surface 'Provide tooltip state; keep the authored placement of its price and badges'
+    wf.surface -> frameRuntime.physical 'Mount base and transient ink in painter order; no game-selected raster'
+    wf.surface -> frameRuntime.mapped 'Resolve the new mounted root against the last accepted root. Identical displayed ink can accept input without a slot'
+    wf.surface -> ui.surface 'Acquire writable backing only for a pixel change or exposure'
+    frameRuntime.mapped -> frameRuntime.physical 'Use actual destination history and qualified source reads to determine residual repair'
+    frameRuntime.physical -> render.executor 'Clear once. Use inline ink or a compatible ready raster after projecting repair. A missing optional image does not require a producer for this frame'
+    render.executor -> ui.nativeJob 'Fence writes before handing the lease back'
+    ui.nativeJob -> wf.surface 'Restore and check ticket and visibility'
+    wf.surface -> ui.surface 'Present backing and notify damage'
+    wf.surface -> wf.relic 'Publish hit regions only on acceptance, including an input-only change with identical displayed ink'
+  }
+  view framePipeline { include ui.*, taffy, render.frame, render.ink, render.budget, render.executor, render.painter, frameRuntime.*, desktop.page, desktop.mount }
   dynamic view listingEntry {
     title 'Fresh mounted listing: current layout dependencies'
     desktop.page -> ui.graph 'Publish listing metrics and cells, install root slot and child'
@@ -97,10 +207,9 @@ views {
     desktop.mount -> desktop.page 'Reuse local hit geometry unless input revision, order or mounted keys changed'
     desktop.page -> ui.input 'Bind actions using translated, clipped child targets'
     ui.scene -> render.frame 'Publish retained commands'
-    render.frame -> render.repair 'Record the child under its placed clip'
-    render.repair -> render.packet 'Translate buffer repair into child coordinates'
-    render.packet -> render.painter 'Execute child packet in parent paint order'
-    render.painter -> render.evidence 'Credit completed drawing'
+    render.frame -> frameRuntime.ordered 'Bind child ink at its slot origin and clip'
+    frameRuntime.ordered -> frameRuntime.physical 'Request reads intersecting the allocation repair'
+    frameRuntime.physical -> ui.nativeJob 'Issue ordered ink to the window'
     render.painter -> ui.surface 'Return completed buffer'
   }
 }

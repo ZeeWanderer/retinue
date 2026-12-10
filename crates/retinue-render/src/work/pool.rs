@@ -65,6 +65,7 @@ impl Submission {
 type Complete = Box<dyn FnOnce(Report) + Send>;
 
 struct Active {
+    frame: bool,
     graph: Graph,
     priority: Priority,
     left: usize,
@@ -99,6 +100,17 @@ pub struct Executor {
 pub struct Pause {
     shared: Arc<Shared>,
     pub participants: usize,
+}
+
+impl Pause {
+    /// New background admissions are paused; outstanding native work cannot
+    /// be preempted. This width fits even if none of that work has retired.
+    pub fn available_width(&self, preferred: NonZeroUsize) -> NonZeroUsize {
+        preferred.min(
+            NonZeroUsize::new(self.shared.limits.participants.get() - self.participants)
+                .expect("background admission leaves a foreground lane"),
+        )
+    }
 }
 
 impl Drop for Pause {
@@ -176,8 +188,53 @@ impl Executor {
 
     pub fn submit(
         &self,
+        graph: Graph,
+        priority: Priority,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Submission, SubmitError> {
+        self.submit_reserved(graph, priority, 0, false, wake)
+    }
+
+    /// One dependency graph for the frame in flight. Required passes are not
+    /// optional preparation jobs: admission limits concurrent frames, not the
+    /// number of dependencies described by one scene. Lane limits still apply.
+    pub fn submit_frame(
+        &self,
+        mut graph: Graph,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Submission, SubmitError> {
+        let spare = std::mem::take(&mut graph.spare);
+        let ticket = self.submit_reserved(graph, Priority::Foreground, 0, true, wake)?;
+        self.offer(spare);
+        Ok(ticket)
+    }
+
+    /// Borrowed foreground targets execute on the owner rather than in a graph.
+    pub fn offer(&self, spare: super::SpareWork) {
+        if let Some(spare) = spare.0 {
+            let _ = self.submit_reserved(*spare, Priority::Background, 1, false, || {});
+        }
+    }
+    pub(crate) fn submit_spare(
+        &self,
+        graph: Graph,
+        foreground_nodes: NonZeroUsize,
+    ) -> Result<Submission, SubmitError> {
+        self.submit_reserved(
+            graph,
+            Priority::Background,
+            foreground_nodes.get(),
+            false,
+            || {},
+        )
+    }
+
+    fn submit_reserved(
+        &self,
         mut graph: Graph,
         priority: Priority,
+        reserve_nodes: usize,
+        frame: bool,
         wake: impl FnOnce() + Send + 'static,
     ) -> Result<Submission, SubmitError> {
         if !graph.nodes.is_empty()
@@ -205,12 +262,15 @@ impl Executor {
             Some(SubmitError::Stopped)
         } else if graph.nodes.iter().any(|node| node.participants > max_width) {
             Some(SubmitError::Participants)
-        } else if graph.nodes.len()
-            > self
-                .shared
-                .limits
-                .tasks
-                .saturating_sub(state.stats.retained)
+        } else if (frame && state.graphs.values().any(|g| g.frame))
+            || (!frame
+                && graph.nodes.len()
+                    > self
+                        .shared
+                        .limits
+                        .tasks
+                        .saturating_sub(reserve_nodes)
+                        .saturating_sub(state.stats.retained))
         {
             Some(SubmitError::Full)
         } else {
@@ -237,6 +297,7 @@ impl Executor {
         state.graphs.insert(
             graph.id,
             Active {
+                frame,
                 graph,
                 priority,
                 left,
@@ -278,10 +339,24 @@ impl Shared {
                 .saturating_sub(usize::from(queue == 1));
             loop {
                 let available = capacity.saturating_sub(state.stats.participants);
+                // Running optional work cannot be preempted. An elastic frame
+                // borrows the remaining lanes instead of waiting for it.
+                let elastic_limit = if queue == 0 {
+                    capacity - state.stats.background_participants
+                } else {
+                    capacity
+                };
+                let width = |node: &super::graph::Node| {
+                    if node.elastic {
+                        node.participants.min(elastic_limit)
+                    } else {
+                        node.participants
+                    }
+                };
                 let fits = |&(id, index): &(u64, usize)| {
                     let active = &state.graphs[&id];
                     active.graph.cancellation.is_cancelled()
-                        || active.graph.nodes[index].participants <= available
+                        || width(&active.graph.nodes[index]) <= available
                 };
                 let candidate = if queue == 0 {
                     state.ready[queue]
@@ -308,7 +383,7 @@ impl Shared {
                 } else {
                     None
                 };
-                let participants = if skip.is_some() { 0 } else { node.participants };
+                let participants = if skip.is_some() { 0 } else { width(node) };
                 ready.push(Ready {
                     graph: id,
                     index,
@@ -331,7 +406,7 @@ impl Shared {
             let shared = shared.clone();
             pool.spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (ready.job)(ready.skip, &ready.cancellation)
+                    (ready.job)(ready.skip, &ready.cancellation, ready.participants)
                 }))
                 .unwrap_or(Err(Failure::Panicked));
                 let mut state = shared.state.lock().unwrap();

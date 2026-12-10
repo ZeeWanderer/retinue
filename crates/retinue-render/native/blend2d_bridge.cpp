@@ -1,4 +1,5 @@
 #include <blend2d.h>
+#include <blend2d/retinue_executor.h>
 #include <new>
 #include <stdint.h>
 #include <string.h>
@@ -45,18 +46,55 @@ void retinue_bl_font_destroy(BLFont* font) {
   delete font;
 }
 
-BLResult retinue_bl_fill_glyph_run(
-    RetinueBlendPainter* painter, const BLFontCore* font,
-    const RetinueGlyph* glyphs, size_t count, double x, double y,
-    double scale, uint32_t color) {
-  if (!count) return BL_SUCCESS;
+static BLGlyphRun positioned_run(const RetinueGlyph* glyphs, size_t count) {
   BLGlyphRun run{};
+  if (!count) return run;
   run.glyph_data = (void*)&glyphs[0].id;
   run.placement_data = (void*)&glyphs[0].x;
   run.size = count;
   run.glyph_advance = sizeof(RetinueGlyph);
   run.placement_advance = sizeof(RetinueGlyph);
   run.placement_type = BL_GLYPH_PLACEMENT_TYPE_USER_UNITS;
+  return run;
+}
+
+BLPath* retinue_bl_outline_create(const BLFontCore* font, const RetinueGlyph* glyphs,
+                                  size_t count, size_t* bytes, BLResult* result) {
+  auto* path = new (std::nothrow) BLPath;
+  if (!path) {
+    *result = BL_ERROR_OUT_OF_MEMORY;
+    return nullptr;
+  }
+  BLGlyphRun run = positioned_run(glyphs, count);
+  *result = bl_font_get_glyph_run_outlines(font, &run, nullptr, path, nullptr, nullptr);
+  if (*result != BL_SUCCESS) {
+    delete path;
+    return nullptr;
+  }
+  *bytes = sizeof(*path) + path->byte_capacity();
+  return path;
+}
+
+void retinue_bl_outline_destroy(BLPath* path) { delete path; }
+
+BLResult retinue_bl_fill_outline(RetinueBlendPainter* painter, const BLPath* path,
+                                 double x, double y, double scale, uint32_t color) {
+  const BLPoint factor = {scale, scale}, origin = {x / scale, y / scale};
+  BLResult result = bl_context_save(&painter->context, nullptr);
+  if (result != BL_SUCCESS) return result;
+  result = bl_context_apply_transform_op(&painter->context, BL_TRANSFORM_OP_SCALE, &factor);
+  if (result == BL_SUCCESS)
+    result = bl_context_fill_path_d_rgba32(&painter->context, &origin, path, color);
+  BLResult restored = bl_context_restore(&painter->context, nullptr);
+  return result == BL_SUCCESS ? restored : result;
+}
+
+BLResult retinue_bl_fill_glyph_run(
+    RetinueBlendPainter* painter, const BLFontCore* font,
+    const RetinueGlyph* glyphs, size_t count, double x, double y,
+    double scale, uint32_t color) {
+  if (!count) return BL_SUCCESS;
+  BLGlyphRun run = positioned_run(glyphs, count);
   BLPoint factor = {scale, scale};
   BLPoint origin = {x / scale, y / scale};
   BLResult result = bl_context_save(&painter->context, NULL);
@@ -80,12 +118,28 @@ BLResult retinue_bl_runtime_resources(size_t* values) {
   return result;
 }
 
-RetinueBlendPainter* retinue_bl_painter_create(
+// The caller owns zeroed coverage storage. Never start a second worker pool
+// while constructing a substitute on an admitted lane.
+BLResult retinue_bl_sample_glyph_run(uint8_t* pixels, int width, int height,
+    const BLFontCore* font, const RetinueGlyph* glyphs, size_t count,
+    double x, double y, double scale) {
+  RetinueBlendPainter p;
+  BLResult r = p.image.create_from_data_mut(width, height, BL_FORMAT_A8, pixels, width);
+  if (r != BL_SUCCESS) return r;
+  r = p.context.begin(p.image);
+  if (r != BL_SUCCESS) return r;
+  r = retinue_bl_fill_glyph_run(&p, font, glyphs, count, x, y, scale, 0xffffffffu);
+  BLResult end = p.context.end();
+  return r == BL_SUCCESS ? end : r;
+}
+
+static RetinueBlendPainter* create_painter(
     uint8_t* pixels,
     int width,
     int height,
     intptr_t stride,
     uint32_t thread_count,
+    const BLRetinueExecutor* executor,
     BLResult* result_out) {
   if (!pixels || width <= 0 || height <= 0 || stride < (intptr_t)width * 4 || !thread_count) {
     if (result_out) *result_out = BL_ERROR_INVALID_VALUE;
@@ -101,7 +155,10 @@ RetinueBlendPainter* retinue_bl_painter_create(
   if (result == BL_SUCCESS) {
     BLContextCreateInfo options{};
     options.thread_count = thread_count;
-    result = painter->context.begin(painter->image, options);
+    if (executor)
+      result = bl_retinue_context_begin(&painter->context, &painter->image, &options, executor);
+    else
+      result = painter->context.begin(painter->image, options);
   }
   if (result == BL_SUCCESS) {
     result = painter->context.set_hint(BL_CONTEXT_HINT_PATTERN_QUALITY, BL_PATTERN_QUALITY_BILINEAR);
@@ -114,6 +171,18 @@ RetinueBlendPainter* retinue_bl_painter_create(
     *result_out = result;
   }
   return painter;
+}
+
+RetinueBlendPainter* retinue_bl_painter_create(
+    uint8_t* pixels, int width, int height, intptr_t stride, uint32_t threads, BLResult* result) {
+  return create_painter(pixels, width, height, stride, threads, nullptr, result);
+}
+
+RetinueBlendPainter* retinue_bl_painter_create_hosted(
+    uint8_t* pixels, int width, int height, intptr_t stride, uint32_t threads,
+    decltype(BLRetinueExecutor::run) run, BLResult* result) {
+  const BLRetinueExecutor executor{nullptr, run};
+  return create_painter(pixels, width, height, stride, threads, &executor, result);
 }
 
 BLResult retinue_bl_painter_destroy(RetinueBlendPainter* painter, uint32_t* errors_out) {

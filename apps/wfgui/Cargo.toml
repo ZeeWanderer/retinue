@@ -9,12 +9,14 @@ name = "wfgui"
 path = "src/main.rs"
 
 [features]
+issue-census = ["retinue-render/issue-census"]
 profiling = ["retinue-ui/profiling"]
 geometry-census = ["retinue-ui/geometry-census"]
 ir-profiling = ["profiling", "retinue-ui/ir-profiling"]
 layout-profiling = ["profiling", "retinue-ui/layout-profiling"]
 
 [dependencies]
+retinue-frame = { path = "../../crates/retinue-frame" }
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -31,7 +33,10 @@ tokio = { version = "1", features = ["rt", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
 
 [dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+retinue-frame = { path = "../../crates/retinue-frame", features = ["test-control"] }
 bytemuck = "1"
-retinue-render = { path = "../../crates/retinue-render", features = ["benchmark"] }
+retinue-render = { path = "../../crates/retinue-render", features = ["benchmark", "frame-lab"] }
 rustix = { version = "1", features = ["time"] }
 x11rb = { version = "0.13", features = ["xtest"] }

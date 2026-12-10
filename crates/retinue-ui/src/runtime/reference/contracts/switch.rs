@@ -1,4 +1,5 @@
-use retinue_render::{RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter};
+use crate::lowering::recorded::RecordedSurface;
+use retinue_render::{damage::Damage, painter::Painter};
 use retinue_ui::{Key, runtime::ViewTree, runtime::reference::prelude::*};
 use std::{
     cell::RefCell,
@@ -182,9 +183,8 @@ fn vacancy_unmount_reduced_motion_and_disabled_transactions_release_exits() {
     assert_eq!(tree.next_deadline(), None);
 }
 
-fn paint(tree: &ViewTree, renderer: &mut Renderer, data: &mut [u8], damage: Damage) {
+fn paint(tree: &ViewTree, renderer: &mut RecordedSurface, data: &mut [u8], damage: Damage) {
     let size = tree.frame().size();
-    renderer.prepare(tree.frame(), RasterMode::Replay);
     let mut painter = Painter::with_threads(data, size.0, size.1, 4.try_into().unwrap()).unwrap();
     painter.repair(&damage.regions(size));
     if let Some(bounds) = damage.bounds(size) {
@@ -200,7 +200,7 @@ fn outgoing_transition_repairs_match_full_drawing_at_each_scale() {
         let lives = Lifetimes::default();
         let size = ((400.0 * scale) as u32, (160.0 * scale) as u32);
         let mut tree = ViewTree::new(page(Some(1), &lives), || {});
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         tree.update_at(size, scale, time).unwrap();
         paint(&tree, &mut renderer, &mut pixels, Damage::Full);
@@ -212,7 +212,7 @@ fn outgoing_transition_repairs_match_full_drawing_at_each_scale() {
             let mut full = vec![0; pixels.len()];
             paint(
                 &tree,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut full,
                 Damage::Full,
             );

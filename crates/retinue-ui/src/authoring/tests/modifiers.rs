@@ -1,11 +1,12 @@
 use super::*;
+use crate::lowering::recorded::RecordedSurface;
 use crate::{
     input::{EventHandler, InputOptions},
     runtime::ViewTree,
     scene::Scene,
     view as reference,
 };
-use retinue_render::{RasterMode, Rect, Renderer, ResidencyPolicy, painter::Painter};
+use retinue_render::{Rect, painter::Painter};
 
 fn mount<B: Body>(body: B) -> (InstanceGraph, crate::ir::Handle) {
     let mut body = Some(body);
@@ -20,8 +21,7 @@ fn mount<B: Body>(body: B) -> (InstanceGraph, crate::ir::Handle) {
 pub(super) fn pixels(scene: &Scene) -> Vec<u8> {
     let size = scene.frame().size();
     let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-    let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-    renderer.prepare(scene.frame(), RasterMode::Replay);
+    let mut renderer = RecordedSurface::default();
     let mut painter =
         Painter::with_threads(&mut pixels, size.0, size.1, 4.try_into().unwrap()).unwrap();
     renderer.paint(

@@ -35,6 +35,14 @@ impl Foundry {
             let (hit, _) = input.pointer(p, PointerPhase::Move);
             (old, hit)
         };
+        self.pointer_moved(p, old, hit)
+    }
+    pub(super) fn pointer_moved(
+        &mut self,
+        p: (f64, f64),
+        old: Option<Action>,
+        hit: Option<Action>,
+    ) -> Damage {
         let old = old.filter(|action| self.filter_enabled(*action));
         let hit = hit.filter(|action| self.filter_enabled(*action));
         if self.component_open() {

@@ -9,9 +9,28 @@ pub(super) struct RowLayout {
 }
 
 impl RowLayout {
+    pub(super) fn label_width(&self, width: f32) -> f32 {
+        (width - 136.0 * self.scale).max(0.0)
+    }
+    pub(super) fn row_height(&self, labels: f32, button: f32) -> f32 {
+        labels.max(button) + 32.0 * self.scale
+    }
+    pub(super) fn at(&self, bounds: Bounds, child: LayoutSize, trailing: bool) -> Bounds {
+        let inset = 16.0 * self.scale;
+        Bounds::new(
+            if trailing {
+                bounds.x + bounds.width - inset - child.width
+            } else {
+                bounds.x + inset
+            },
+            bounds.y + (bounds.height - child.height) / 2.0,
+            child.width,
+            child.height,
+        )
+    }
     fn labels(&self, width: f32) -> Proposal {
         Proposal {
-            width: Available::Limit((width - 136.0 * self.scale).max(0.0)),
+            width: Available::Limit(self.label_width(width)),
             height: Available::Ideal,
         }
     }
@@ -49,7 +68,7 @@ impl Layout for RowLayout {
         };
         Ok(LayoutSize::new(
             width,
-            labels.height.max(button.height) + 32.0 * self.scale,
+            self.row_height(labels.height, button.height),
         ))
     }
 
@@ -60,29 +79,19 @@ impl Layout for RowLayout {
         _: &mut (),
     ) -> Result<(), LayoutError> {
         let labels = children.measure(0, self.labels(bounds.width))?;
-        let padding = 16.0 * self.scale;
         children.place(
             0,
-            Bounds::new(
-                bounds.x + padding,
-                bounds.y + (bounds.height - labels.height) / 2.0,
-                (bounds.width - 136.0 * self.scale).max(0.0),
-                labels.height,
+            self.at(
+                bounds,
+                LayoutSize::new(self.label_width(bounds.width), labels.height),
+                false,
             ),
         )?;
         if children.len() == 1 {
             return Ok(());
         }
         let button = children.measure(1, Proposal::IDEAL)?;
-        children.place(
-            1,
-            Bounds::new(
-                bounds.x + bounds.width - padding - button.width,
-                bounds.y + (bounds.height - button.height) / 2.0,
-                button.width,
-                button.height,
-            ),
-        )
+        children.place(1, self.at(bounds, button, true))
     }
 }
 

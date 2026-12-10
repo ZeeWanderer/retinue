@@ -1,9 +1,4 @@
 model {
-  extend ui {
-    viewSurface = component 'Retained view surface' { metadata { source 'crates/retinue-ui/src/runtime/surface.rs' } }
-  }
-  ui.viewSurface -> render.repair 'Records the retained scene into the surface snapshot'
-  ui.viewSurface -> render.packet 'Prepares a packet for the requested repair'
   desktop.shell -> ui.input 'Uses physical hit, capture target and release activation from one dispatch'
   desktop.shell -> desktop.page 'Delegates page and rail events to their ControlHosts'
   desktop.shell -> desktop.foundry 'Delegates Foundry events to its interactive graph'
@@ -14,11 +9,11 @@ model {
   desktop.demand -> desktop.foundry 'Combines demand and forwards changed or recovering descriptors'
   wf.surface -> wf.relic 'Forwards interaction while enabled; passive kiosk tooltip is not an input owner'
   wf.relic -> ui.input 'Publishes action regions when its static frame changes'
-  wf.relic -> ui.viewSurface 'Records the relic scene and prepares drawing'
+  wf.relic -> frameRuntime.ordered 'Resolve local relic ink and place it below transient HUD content'
   wf.media -> wf.relic 'Delivers decoded scene image handles'
   poe.evaluate -> ui.input 'Panel owns ordered semantic hits; layout graph publishes geometry only'
   poe.evaluate -> ui.graph 'Publishes an expansion change in one animation transaction; the item viewport and authored Search and Results branches inherit timing. Reads their presentation geometry and deadline'
-  poe.evaluate -> ui.viewSurface 'Records live named sections or reuses their published paint on departure; both follow the placement and clip projected by the graph'
+  poe.evaluate -> frameRuntime.ordered 'Record live named sections; a departure reads the last displayed local ink with its new placement and clip'
   poe.evaluate -> ui.inputRegion 'Publishes pointer regions for the visible panel and popups'
   poe.chrome -> poe.evaluate 'Cached local artwork at the requested size'
   poe.currencies -> poe.evaluate 'Publishes resolved currency images by request generation'

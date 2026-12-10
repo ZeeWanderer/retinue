@@ -1,18 +1,9 @@
 use super::*;
 use std::sync::Arc;
-mod background;
-mod coverage;
-mod deferred;
-mod fragments;
 mod properties;
-mod repair;
-mod residency;
 mod resolved;
-mod tiles;
 use crate::{
-    Bounds, Color, Command, ImageFit, LayerPolicy, PaintKey, RasterMode, Renderer,
-    painter::{Painter, RasterImage},
-    resources::ResourceCache,
+    Bounds, Color, Command, ImageFit, PaintKey, painter::RasterImage, resources::ResourceCache,
 };
 
 const SIZE: (u32, u32) = (160, 120);
@@ -50,47 +41,16 @@ fn item(id: u64, revision: u64, origin: (i32, i32), scale: f32) -> PaintInstance
     item
 }
 
-fn paint(frame: &PaintFrame, renderer: &mut Renderer, mode: RasterMode) -> Vec<u8> {
-    let mut pixels = vec![0; (SIZE.0 * SIZE.1 * 4) as usize];
-    renderer.prepare(frame, mode);
-    let mut painter = Painter::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
-    renderer.paint(frame, &mut painter, viewport(), Color::rgb(0x121419));
-    painter.finish().unwrap();
-    pixels
+fn placement(frame: &PaintFrame) -> Vec<(crate::ProgramId, (i32, i32), Rect)> {
+    frame
+        .instances()
+        .iter()
+        .map(|i| (i.program.id(), i.origin(), i.clip()))
+        .collect()
 }
 
 #[test]
-fn layout_free_frames_replay_after_producer_is_dropped() {
-    for scale in [1.0, 1.25, 2.0] {
-        let mut frame = PaintFrame::default();
-        let mut trace = Vec::new();
-        for step in 0..8 {
-            let mut items = vec![
-                item(1, u64::from(step >= 4), (10, 8 - step * 2), scale),
-                item(2, 0, (45, 35 - step * 2), scale),
-            ];
-            if step >= 6 {
-                items.reverse();
-            }
-            frame.replace(SIZE, scale, items, Vec::new()).unwrap();
-            trace.push(frame.snapshot());
-        }
-        drop(frame);
-        let mut direct = Renderer::new(crate::ResidencyPolicy::desktop(0));
-        direct.set_optimizations(false);
-        let mut cached = Renderer::new(crate::ResidencyPolicy::desktop(65536));
-        for snapshot in trace.iter().chain(trace.iter().rev()) {
-            assert_eq!(
-                paint(snapshot.frame(), &mut cached, RasterMode::Explicit),
-                paint(snapshot.frame(), &mut direct, RasterMode::Replay),
-                "scale {scale}"
-            );
-        }
-    }
-}
-
-#[test]
-fn placement_changes_share_programs_and_preserve_rasters() {
+fn placement_changes_share_programs_and_preserve_snapshots() {
     let mut frame = PaintFrame::default();
     let item = item(1, 0, (10, 10), 1.0);
     let commands = item.program.commands().clone();
@@ -98,58 +58,15 @@ fn placement_changes_share_programs_and_preserve_rasters() {
         .replace(SIZE, 1.0, vec![item.clone()], Vec::new())
         .unwrap();
     let snapshot = frame.snapshot();
-    let mut renderer = Renderer::new(crate::ResidencyPolicy::desktop(65536));
-    paint(&frame, &mut renderer, RasterMode::Explicit);
-    assert_eq!(renderer.stats.prepared_rasters, 1);
     let mut moved = item;
     moved.set_pixels((25, -10), moved.clip());
     frame.replace(SIZE, 1.0, vec![moved], Vec::new()).unwrap();
-    paint(&frame, &mut renderer, RasterMode::Explicit);
-    assert_eq!(renderer.stats.prepared_rasters, 0);
     assert!(Arc::ptr_eq(frame.chunks[0].program.commands(), &commands));
     assert!(Arc::ptr_eq(
         snapshot.frame().chunks[0].program.commands(),
         &commands
     ));
     assert_eq!(snapshot.frame().chunks[0].origin, (10, 10));
-}
-
-#[test]
-fn preparation_deduplicates_consumers_and_keeps_simultaneous_revisions_live() {
-    let mut frame = PaintFrame::default();
-    let original = item(1, 0, (0, 0), 1.0);
-    let mut second = original.clone();
-    second.key = 2.into();
-    second.set_pixels((50, 0), second.clip());
-    frame
-        .replace(SIZE, 1.0, vec![original.clone(), second], Vec::new())
-        .unwrap();
-    let mut cached = Renderer::new(crate::ResidencyPolicy::desktop(1));
-    paint(&frame, &mut cached, RasterMode::Explicit);
-    assert_eq!(cached.stats.preparation_tasks, 1);
-    assert_eq!(cached.stats.prepared_rasters, 1);
-    assert_eq!(
-        cached.execution_plan().cloned().collect::<Vec<_>>(),
-        vec![
-            crate::DrawStep::Item { instance: 0 },
-            crate::DrawStep::Item { instance: 1 },
-        ]
-    );
-    let mut changed = item(1, 1, (50, 0), 1.0);
-    changed.key = 2.into();
-    let mut direct = Renderer::new(crate::ResidencyPolicy::desktop(0));
-    for n in 0..5 {
-        let mut items = vec![original.clone(), changed.clone()];
-        if n % 2 == 1 {
-            items.reverse();
-        }
-        frame.replace(SIZE, 1.0, items, Vec::new()).unwrap();
-        let actual = paint(&frame, &mut cached, RasterMode::Explicit);
-        assert_eq!(cached.stats.prepared_rasters, usize::from(n == 0));
-        assert_eq!(actual, paint(&frame, &mut direct, RasterMode::Replay));
-    }
-    cached.clear_cache();
-    assert_eq!(cached.residency_stats().live_bytes, 0);
 }
 
 #[test]
@@ -182,16 +99,12 @@ fn snapshot_retains_image_lease_until_its_last_consumer_drops() {
             Vec::new(),
         )
         .unwrap();
-    let mut renderer = Renderer::new(crate::ResidencyPolicy::desktop(0));
-    let expected = paint(&frame, &mut renderer, RasterMode::Replay);
+    let expected = placement(&frame);
     let snapshot = frame.snapshot();
     drop(frame);
     assert_eq!(images.stats().cached_bytes, 0);
     assert!(images.stats().live_bytes > 0);
-    assert_eq!(
-        paint(snapshot.frame(), &mut renderer, RasterMode::Replay),
-        expected
-    );
+    assert_eq!(placement(snapshot.frame()), expected);
     drop(snapshot);
     assert_eq!(images.stats().live_bytes, 0);
 }
@@ -210,7 +123,7 @@ fn resizing_publishes_full_damage_and_preserves_the_previous_snapshot() {
             frame.replace(size, scale, vec![current.clone()], vec![]),
             Ok(Damage::Full)
         );
-        assert!(frame.changes_since(generation).unwrap().topology);
+        assert_eq!(frame.generation(), generation + 1);
         assert_eq!(frame.instances()[0].clip().width, size.0);
         assert_eq!(
             frame.replace(size, scale, vec![current], vec![]),
@@ -244,8 +157,7 @@ fn invalid_replacement_is_atomic() {
     ];
     frame.replace(SIZE, 1.0, items.clone(), Vec::new()).unwrap();
     let generation = frame.generation;
-    let mut renderer = Renderer::new(crate::ResidencyPolicy::desktop(0));
-    let before = paint(&frame, &mut renderer, RasterMode::Replay);
+    let before = placement(&frame);
     assert!(
         frame
             .replace(SIZE, 1.0, vec![items[0].clone(); 2], Vec::new())
@@ -281,7 +193,7 @@ fn invalid_replacement_is_atomic() {
     }];
     assert!(frame.replace(SIZE, 1.0, items, invalid).is_err());
     assert_eq!(frame.generation, generation);
-    assert_eq!(paint(&frame, &mut renderer, RasterMode::Replay), before);
+    assert_eq!(placement(&frame), before);
 }
 
 #[test]
@@ -341,7 +253,7 @@ fn replacement_reports_reorder_removal_and_paint_changes() {
 }
 
 #[test]
-fn frame_groups_drive_layers_without_a_layout_tree() {
+fn dropping_a_group_changes_generation_without_damaging_pixels() {
     let mut frame = PaintFrame::default();
     let items = vec![item(1, 0, (10, 10), 1.0), item(2, 0, (60, 10), 1.0)];
     let group = PaintGroup {
@@ -352,26 +264,12 @@ fn frame_groups_drive_layers_without_a_layout_tree() {
     frame
         .replace(SIZE, 1.0, items.clone(), vec![group])
         .unwrap();
-    let mut renderer = Renderer::with_layers(
-        crate::ResidencyPolicy::desktop(65536),
-        LayerPolicy {
-            stable_repaints: 1,
-            conditional_repaints: 2,
-            min_work: 1,
-            threads: 1,
-        },
-    );
-    paint(&frame, &mut renderer, RasterMode::Explicit);
-    paint(&frame, &mut renderer, RasterMode::Explicit);
-    assert_eq!(renderer.stats.promoted_layers, 1);
     let generation = frame.generation;
     assert_eq!(
         frame.replace(SIZE, 1.0, items, Vec::new()).unwrap(),
         Damage::None
     );
     assert!(frame.generation > generation);
-    paint(&frame, &mut renderer, RasterMode::Explicit);
-    assert_eq!(renderer.stats.layer_bytes, 0);
 }
 
 #[test]

@@ -7,7 +7,6 @@ mod layers;
 mod pixels;
 pub use animated::AnimatedDrawing;
 pub use commands::{DrawList, ExternalDrawing};
-pub(crate) use layers::PixelFrame;
 pub use layers::{LayeredDrawing, PixelLayers};
 pub use pixels::PixelCanvas;
 pub mod text;

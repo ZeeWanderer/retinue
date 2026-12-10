@@ -1,12 +1,10 @@
 mod dashboard;
 mod meter;
 mod model;
+#[path = "../support/offscreen.rs"]
+mod offscreen;
 
-use retinue_render::{
-    Color, RasterMode, Renderer, ResidencyPolicy,
-    damage::Damage,
-    painter::{Painter, straight_rgba},
-};
+use retinue_render::{Color, damage::Damage, painter::straight_rgba};
 use retinue_ui::ir::InstanceGraph;
 use serde_json::json;
 use std::{fs, path::PathBuf};
@@ -27,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Default::default(),
         )?;
         let size = ((300.0 * scale) as u32, (140.0 * scale) as u32);
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = offscreen::Offscreen::new(2.try_into().unwrap());
         for (name, filled, details) in [
             ("initial", 2, true),
             ("value", 4, true),
@@ -36,17 +34,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             model.filled.set(filled);
             model.details.set(details);
             let work = tree.update_inline(size, scale)?;
-            renderer.prepare(tree.frame(), RasterMode::Replay);
-            let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-            let mut painter =
-                Painter::with_threads(&mut pixels, size.0, size.1, 2.try_into().unwrap())?;
-            renderer.paint(
-                tree.frame(),
-                &mut painter,
-                Damage::Full.bounds(size).unwrap(),
+            let scene = renderer.resolve(tree.frame())?;
+            let pixels = renderer.draw(
+                &scene,
+                vec![0; size.0 as usize * size.1 as usize * 4],
+                size,
+                Damage::Full,
                 Color::rgb(0x171717),
-            );
-            painter.finish()?;
+            )?;
             straight_rgba(&pixels, size.0, size.1)?
                 .save(output.join(format!("retained-{}-{name}.png", (scale * 100.0) as u32)))?;
             report.push(

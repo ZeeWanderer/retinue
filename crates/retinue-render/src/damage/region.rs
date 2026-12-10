@@ -96,6 +96,38 @@ impl Region {
         )
     }
 
+    /// Disjoint pieces of self outside other. A physical copy cannot use the
+    /// usual conservative tile fallback: it would write back into the holes.
+    pub fn exact_difference(&self, other: &Self) -> Option<Vec<Rect>> {
+        let mut result = Vec::new();
+        let mut pieces = Vec::new();
+        let mut next = Vec::new();
+        for &r in self.rects() {
+            pieces.push(r);
+            for cut in other
+                .rects()
+                .iter()
+                .filter(|c| !r.intersection(**c).is_empty())
+            {
+                for p in pieces.drain(..) {
+                    next.extend(p.outside(*cut));
+                }
+                std::mem::swap(&mut next, &mut pieces);
+                if result.len() + pieces.len() > MAX_RECTS {
+                    return None;
+                }
+                if pieces.is_empty() {
+                    break;
+                }
+            }
+            result.append(&mut pieces);
+            if result.len() > MAX_RECTS {
+                return None;
+            }
+        }
+        Some(result)
+    }
+
     pub fn local(&self, origin: (i64, i64)) -> Self {
         if origin == (0, 0) {
             return self.clone();
@@ -289,6 +321,27 @@ mod tests {
         assert_eq!(region.union_rect(crossing), expected);
         assert_eq!(region.union(&crossing.into()), expected);
         assert_eq!(expected.area(), region.area() + 50);
+    }
+
+    #[test]
+    fn exact_difference_preserves_holes_and_can_decline_fragmented_writes() {
+        let stale = Region::new([rect(0, 2, 20, 9), rect(7, 1, 8, 16)]);
+        let redraw = Region::new([rect(3, 0, 8, 30), rect(12, 5, 20, 4)]);
+        let copy = stale.exact_difference(&redraw).unwrap();
+        for y in 0..20 {
+            for x in 0..32 {
+                let px = rect(x, y, 1, 1);
+                assert_eq!(
+                    copy.iter()
+                        .filter(|r| !px.intersection(**r).is_empty())
+                        .count(),
+                    usize::from(stale.intersects(px) && !redraw.intersects(px))
+                );
+            }
+        }
+        let vertical = Region::new((0..24).map(|x| rect(x * 2, 0, 1, 48)));
+        let horizontal = Region::new((0..24).map(|y| rect(0, y * 2, 48, 1)));
+        assert!(vertical.exact_difference(&horizontal).is_none());
     }
 
     #[test]

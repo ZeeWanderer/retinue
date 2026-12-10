@@ -54,7 +54,7 @@ impl ListingBar {
     }
 }
 
-impl EvaluatePanel {
+impl PanelArtwork {
     pub fn grab_listings(&self, interaction: &mut Interaction, y: f64) {
         interaction.listing_grab = self.listing_bar.map(|bar| bar.grab(y, interaction.scroll));
         self.scrub_listings(interaction, y);
@@ -237,7 +237,7 @@ fn trade_method_icon(p: &mut Canvas, cell: Rect, instant: bool, color: [u8; 4], 
     }
 }
 
-impl EvaluatePanel {
+impl PanelArtwork {
     pub(super) fn paint_results(
         &mut self,
         p: &mut Canvas,
@@ -822,8 +822,107 @@ fn listing_header_size(item: &Item, scale: f32) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fixture::PanelFixture;
     use super::*;
     use crate::data::evaluation::Results;
+
+    #[test]
+    fn frame_lab_evaluate_listing_scroll_trace() {
+        use retinue_render::frame_lab::{
+            Solid, Target as LabTarget,
+            scroll::{ScrollProgram, Track},
+        };
+        let mut model = fixture();
+        let rows = &mut model.results.as_mut().unwrap().listings;
+        *rows = rows.iter().cloned().cycle().take(180).collect();
+        let total = rows.len() as u32;
+        let mut panel = PanelFixture::new().unwrap();
+        let mut program = ScrollProgram::default();
+        let mut runs = [0; 2];
+        for scale in [1.0, 1.2] {
+            let frame = Frame {
+                size: (1300, 1600),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            let mut interaction = Interaction::default();
+            panel.present(frame, &model, &interaction).unwrap();
+            // Incoming slot from the host: the list viewport, not the stock thumb/track layout.
+            let list = panel
+                .hits
+                .iter()
+                .find(|h| h.target == Target::Results)
+                .unwrap()
+                .rect;
+            let width = px(6, scale);
+            let origin = (list.x + list.width - width, list.y);
+            let rail = Rect {
+                width,
+                height: list.height,
+                ..Default::default()
+            };
+            let visible = list.height / px(32, scale);
+            assert!(visible > 0 && visible < total);
+            let mut targets = [
+                LabTarget::new(width, rail.height),
+                LabTarget::new(width, rail.height),
+            ];
+            let mut reference = vec![0; (frame.size.0 * frame.size.1 * 4) as usize];
+            for (i, offset) in [0, 1, 1, 47, total - visible, 0].into_iter().enumerate() {
+                interaction.scroll = offset as usize;
+                panel
+                    .paint_region(
+                        &mut reference,
+                        frame,
+                        &model,
+                        &interaction,
+                        Damage::Full.regions(frame.size),
+                    )
+                    .unwrap();
+                let (scene, work) = program.resolve(
+                    Track {
+                        rail,
+                        hit: rail,
+                        visible_units: visible,
+                        total_units: total,
+                        minimum: px(12, scale),
+                        round_length: false,
+                        minimum_travel: 1,
+                    },
+                    offset,
+                    Solid {
+                        rect: rail,
+                        bgra: BORDER,
+                        ..Default::default()
+                    },
+                    Solid {
+                        bgra: MUTED,
+                        ..Default::default()
+                    },
+                );
+                for (n, ran) in runs.iter_mut().zip(work) {
+                    *n += u32::from(ran);
+                }
+                let target = &mut targets[i % 2];
+                target.issue(scene).unwrap().submitted();
+                target.check_crop(&reference, frame.size.0, origin);
+                for x in [-0.5, 0.5, f64::from(width) - 0.5, f64::from(width) + 0.5] {
+                    let y = f64::from(rail.height) * 0.5;
+                    assert_eq!(
+                        scene.hit.contains(x, y),
+                        panel.hit(f64::from(origin.0) + x, f64::from(origin.1) + y)
+                            == Some(Target::ResultsScrollbar)
+                    );
+                }
+            }
+        }
+        assert_eq!(runs, [2, 10]);
+        println!(
+            "Evaluate: 12 frames, {runs:?} measure/place calls, {} program bytes",
+            size_of_val(&program)
+        );
+    }
 
     #[test]
     fn scrollbar_hit_drag_release_and_wheel_share_the_listing_offset() {
@@ -834,18 +933,14 @@ mod tests {
             scroll: 511,
             ..Default::default()
         };
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let frame = Frame {
             size: (1280, 960),
             scale: 1.2,
             zoom: 1.2,
             phase: 0.,
         };
-        assert!(
-            view.poll_prepare(frame, &model, &interaction)
-                .unwrap()
-                .is_ready()
-        );
+        view.present(frame, &model, &interaction).unwrap();
         let bar = view.listing_bar.unwrap();
         let x = f64::from(bar.thumb.x + bar.thumb.width / 2);
         let y = f64::from(bar.thumb.y + 2);
@@ -867,10 +962,19 @@ mod tests {
     }
 
     #[test]
-    fn translated_results_keep_one_opacity_raster_at_the_surface_edge() {
+    fn translated_results_keep_local_ink_at_the_surface_edge() {
         let mut model = fixture();
-        let rows = model.results.take();
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut rows = model.results.take();
+        let listings = &mut rows.as_mut().unwrap().listings;
+        *listings = listings.iter().cloned().cycle().take(40).collect();
+        let mut evaluation = model.evaluation.as_deref().unwrap().clone();
+        let mods = evaluation.item.modifiers.clone();
+        evaluation
+            .item
+            .modifiers
+            .extend(mods.into_iter().cycle().take(24));
+        model.evaluated(model.generation, evaluation);
+        let mut view = PanelFixture::new().unwrap();
         let frame = Frame {
             size: (840, 640),
             scale: 1.,
@@ -879,42 +983,39 @@ mod tests {
         };
         let start = std::time::Instant::now();
         let mut tick = |model: &EvaluateModel, ms| {
-            assert!(
-                view.poll_prepare_at(
-                    frame,
-                    model,
-                    &Interaction::default(),
-                    Some(start + std::time::Duration::from_millis(ms))
-                )
-                .unwrap()
-                .is_ready()
-            );
-            view.composition
-                .frame()
-                .instances()
-                .iter()
-                .find(|i| i.key == Key::new("evaluate.results", 0))
-                .and_then(|i| match i.program.commands().as_slice() {
-                    [retinue_render::Command::Composite { group, .. }] => {
-                        Some((group.clone(), i.origin().1, i.program.size().1))
-                    }
-                    _ => None,
-                })
+            view.present_at(
+                frame,
+                model,
+                &Interaction::default(),
+                Some(start + std::time::Duration::from_millis(ms)),
+            )
+            .unwrap();
+            view.scene().clone()
         };
+        let results_key = Key::new("evaluate.results", 0);
         tick(&model, 0);
         model.results = rows;
-        let (raster, y, h) = tick(&model, 1000).unwrap();
-        assert!(y as f32 + h > 640.);
+        let first = tick(&model, 1000);
+        let (_, initial) = first.sources().find(|(k, _)| *k == results_key).unwrap();
+        let bounds = initial.product.bounds();
+        assert!(
+            i64::from(initial.origin.1) + i64::from(bounds.y) + i64::from(bounds.height) > 640,
+            "origin {:?} extent {:?} coverage {:?}",
+            initial.origin,
+            bounds,
+            initial.coverage
+        );
         for ms in [1033, 1067, 1100, 1150] {
-            let (current, new_y, _) = tick(&model, ms).unwrap();
-            assert!(new_y < y);
-            assert!(std::sync::Arc::ptr_eq(&current, &raster));
+            let next = tick(&model, ms);
+            let (_, current) = next.sources().find(|(k, _)| *k == results_key).unwrap();
+            assert!(current.origin.1 < initial.origin.1);
+            assert!(std::ptr::eq(current.product, initial.product));
         }
     }
 
     #[test]
     fn selected_text_includes_reference_side_shadows_without_expanding_the_row() {
-        let view = EvaluatePanel::new().unwrap();
+        let view = PanelFixture::new().unwrap();
         let row = Row {
             lines: vec!["Modifiable".into()],
             modifier: None,
@@ -929,15 +1030,14 @@ mod tests {
                 height: px(20, scale),
             };
             let draw = |selected| {
-                let mut pixels = vec![0; (rect.width * rect.height * 4) as usize];
                 let mut recording = Recording::new((rect.width, rect.height));
                 view.paint_item_row(&mut recording, rect, &row, "Rare", selected, scale);
-                let mut painter = Painter::new(&mut pixels, rect.width, rect.height).unwrap();
-                Surface::default()
-                    .draw(recording.finish(), &mut painter, rect, |_, _| {})
-                    .unwrap();
-                painter.finish().unwrap();
-                pixels
+                let scene = retinue_frame::sections::Sections::resolve(
+                    recording.finish(),
+                    None,
+                    &mut Default::default(),
+                );
+                super::motion_comparison::render(&scene, (rect.width, rect.height), rect)
             };
             let plain = draw(false);
             let selected = draw(true);
@@ -964,14 +1064,12 @@ mod tests {
 
     #[test]
     fn item_groups_and_profiles_match_reference_vertical_spacing() {
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let mut model = fixture();
         model.results = None;
         for scale in [1.0, 1.2, 1.25, 1.5] {
             let rows = view.rows(&model, scale);
-            let layout = view
-                .layout((2560, 1440), (0, 0), scale, &rows, 0, true, &model)
-                .unwrap();
+            let layout = view.layout((2560, 1440), (0, 0), scale, &rows, 0, true, &model);
             let search = layout.bounds(Node::Search);
             let profiles = layout.bounds(Node::Profiles);
             assert!((search.y as i32 - px(289, scale) as i32).abs() <= 1);
@@ -1045,29 +1143,26 @@ mod tests {
         reading.loading = true;
         let full = fixture();
         let interaction = Interaction::default();
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         view.preview_time = Some(100);
         let start = Instant::now();
-        let prepare = |view: &mut EvaluatePanel, model: &EvaluateModel, ms| match view
-            .poll_prepare_at(
+        let prepare = |view: &mut PanelFixture, model: &EvaluateModel, ms| {
+            view.present_at(
                 render,
                 model,
                 &interaction,
                 Some(start + Duration::from_millis(ms)),
             )
             .unwrap()
-        {
-            std::task::Poll::Ready(damage) => damage,
-            std::task::Poll::Pending => panic!("synchronous test layout suspended"),
         };
         prepare(&mut view, &reading, 0);
         let before = view.panel.height;
-        assert!(view.reveal_deadline().is_none());
+        assert!(view.deadline().is_none());
         prepare(&mut view, &full, 5);
         assert_eq!(view.panel.height, before);
         prepare(&mut view, &full, 65);
         let middle = view.panel.height;
-        assert!(before < middle && view.reveal_deadline().is_some());
+        assert!(before < middle && view.deadline().is_some());
         let edge = view.panel.y + middle;
         assert!(
             view.pointer_regions()
@@ -1080,19 +1175,19 @@ mod tests {
             ..Default::default()
         };
         let mut pixels = vec![0; (surface.width * surface.height * 4) as usize];
-        view.paint_prepared(&mut pixels, surface).unwrap();
+        view.paint_presented(&mut pixels, surface).unwrap();
         assert!(
             pixels[(edge * surface.width * 4) as usize..]
                 .iter()
                 .all(|&v| v == 0)
         );
         let damage = prepare(&mut view, &full, 200);
-        assert!(view.panel.height > middle && view.reveal_deadline().is_none());
+        assert!(view.panel.height > middle && view.deadline().is_none());
         assert!(view.pointer_regions().iter().any(|r| r.y + r.height > edge));
-        view.paint_prepared(&mut pixels, damage.regions(render.size))
+        view.paint_presented(&mut pixels, damage.regions(render.size))
             .unwrap();
         let mut settled = vec![0; pixels.len()];
-        let mut reference = EvaluatePanel::new().unwrap();
+        let mut reference = PanelFixture::new().unwrap();
         reference.preview_time = view.preview_time;
         reference
             .paint(&mut settled, render, &full, &interaction)
@@ -1118,20 +1213,17 @@ mod tests {
     fn check_modifier_disclosure(frame: Frame) {
         use std::time::{Duration, Instant};
         let mut model = fixture();
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         let start = Instant::now();
         let interaction = Interaction::default();
-        let sample = |v: &mut EvaluatePanel, m: &EvaluateModel, ms| {
-            assert!(
-                v.poll_prepare_at(
-                    frame,
-                    m,
-                    &interaction,
-                    Some(start + Duration::from_millis(ms))
-                )
-                .unwrap()
-                .is_ready()
-            );
+        let sample = |v: &mut PanelFixture, m: &EvaluateModel, ms| {
+            v.present_at(
+                frame,
+                m,
+                &interaction,
+                Some(start + Duration::from_millis(ms)),
+            )
+            .unwrap();
             v.panel.height
         };
         let expanded = sample(&mut view, &model, 0);
@@ -1142,7 +1234,7 @@ mod tests {
             ..Default::default()
         };
         let mut before = vec![0; (surface.width * surface.height * 4) as usize];
-        view.paint_prepared(&mut before, surface).unwrap();
+        view.paint_presented(&mut before, surface).unwrap();
         let mut after = vec![0; before.len()];
         let results = model.results.take();
         model.filters[0].enabled = !model.filters[0].enabled;
@@ -1153,37 +1245,39 @@ mod tests {
             "incoming Search has no visible area on the first exit frame"
         );
         assert!(view.field_rect(Target::Sort(ListingSort::Price)).is_none());
-        assert!(view.reveal_deadline().is_some());
-        view.paint_prepared(&mut after, surface).unwrap();
+        assert!(view.deadline().is_some());
+        view.paint_presented(&mut after, surface).unwrap();
         let row = ((heading.y + heading.height / 2) * surface.width + heading.x) as usize * 4;
         let range = row..row + heading.width as usize * 4;
         assert!(before[range.clone()].chunks_exact(4).any(|p| p[0] > 100));
         assert_eq!(before[range.clone()], after[range]);
         let halfway = sample(&mut view, &model, 70);
         assert!(halfway < expanded);
-        let layers = view.composition.frame().instances();
-        let layer = |k| layers.iter().find(|i| i.key == Key::new(k, 0)).unwrap();
-        let incoming = layer("evaluate.search-button").visible_bounds();
-        let outgoing = layer("evaluate.results").visible_bounds();
-        assert!(!incoming.is_empty() && !outgoing.is_empty());
+        let scene = view.scene().clone();
+        let layers = scene.sources().collect::<Vec<_>>();
+        let index = |k| {
+            layers
+                .iter()
+                .position(|(key, _)| *key == Key::new(k, 0))
+                .unwrap()
+        };
+        let incoming = layers[index("evaluate.search-button")].1.coverage;
+        let outgoing = layers[index("evaluate.results")].1.coverage;
         assert!(
             !incoming.intersection(outgoing).is_empty(),
             "replacement must share the layout slot"
         );
-        let alpha = |name| match layer(name).program.commands().as_slice() {
-            [retinue_render::Command::Composite { alpha, .. }] => *alpha,
-            _ => panic!("mid-transition section must composite isolated ink"),
-        };
+        let alpha = |name| layers[index(name)].1.opacity;
         let search_alpha = alpha("evaluate.search-button");
         let results_alpha = alpha("evaluate.results");
         assert!(search_alpha > 0 && results_alpha < 255);
         assert!((i32::from(search_alpha) + i32::from(results_alpha) - 255).abs() <= 1);
         let button_ink = super::motion_comparison::render(
-            std::slice::from_ref(layer("evaluate.search-button")),
+            &scene.select_local([index("evaluate.search-button")]),
             frame.size,
             surface,
         );
-        view.paint_prepared(&mut after, surface).unwrap();
+        view.paint_presented(&mut after, surface).unwrap();
         let mut hits = view.hits.iter().filter(|h| h.target == Target::Search);
         let button = hits.next().unwrap().rect;
         let caps: Vec<_> = hits.collect();
@@ -1203,7 +1297,7 @@ mod tests {
         }
         model.results = results;
         assert_eq!(sample(&mut view, &model, 70), halfway);
-        view.paint_prepared(&mut before, surface).unwrap();
+        view.paint_presented(&mut before, surface).unwrap();
         let overlap = incoming.intersection(outgoing);
         for y in overlap.y..overlap.y + overlap.height {
             let first = ((y * surface.width + overlap.x) * 4) as usize;
@@ -1218,23 +1312,21 @@ mod tests {
             "spring preserves velocity at reversal"
         );
         assert_eq!(sample(&mut view, &model, 950), expanded);
-        assert!(view.reveal_deadline().is_none());
+        assert!(view.deadline().is_none());
 
         model.invalidate();
         sample(&mut view, &model, 1000);
         let collapsed = sample(&mut view, &model, 1900);
         assert!(collapsed < halfway);
-        assert!(view.reveal_deadline().is_none());
+        assert!(view.deadline().is_none());
         assert!(
             !view
-                .composition
-                .frame()
-                .instances()
-                .iter()
-                .any(|i| i.key == Key::new("evaluate.results", 0))
+                .scene()
+                .sources()
+                .any(|(key, _)| key == Key::new("evaluate.results", 0))
         );
-        view.paint_prepared(&mut after, surface).unwrap();
-        let mut reference = EvaluatePanel::new().unwrap();
+        view.paint_presented(&mut after, surface).unwrap();
+        let mut reference = PanelFixture::new().unwrap();
         reference
             .paint(&mut before, frame, &model, &interaction)
             .unwrap();
@@ -1253,10 +1345,10 @@ mod tests {
             phase: 0.0,
         };
         let mut model = fixture();
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         for (method, count) in [("secure", 0), ("whisper", 3), ("secure", 0)] {
             model.results.as_mut().unwrap().listings[0].trade_type = method.into();
-            view.prepare(render, &model, &Interaction::default())
+            view.present(render, &model, &Interaction::default())
                 .unwrap();
             assert_eq!(
                 view.hits
@@ -1271,12 +1363,10 @@ mod tests {
     #[test]
     fn fetch_states_preserve_table_geometry_and_cooldown_disables_refresh() {
         let mut model = fixture();
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         for scale in [1.0, 1.25] {
             let rows = view.rows(&model, scale);
-            let base = view
-                .layout((1920, 1080), (100, 32), scale, &rows, 0, true, &model)
-                .unwrap();
+            let base = view.layout((1920, 1080), (100, 32), scale, &rows, 0, true, &model);
             for state in ["refreshing", "fetching", "failed", "cooldown", "ready"] {
                 model.loading = state == "refreshing";
                 model.fetching = state == "fetching";
@@ -1284,9 +1374,7 @@ mod tests {
                     matches!(state, "failed" | "cooldown").then(|| "rate limited".into());
                 model.retry_at = (state == "cooldown")
                     .then(|| std::time::Instant::now() + std::time::Duration::from_secs(30));
-                let layout = view
-                    .layout((1920, 1080), (100, 32), scale, &rows, 0, true, &model)
-                    .unwrap();
+                let layout = view.layout((1920, 1080), (100, 32), scale, &rows, 0, true, &model);
                 for node in [
                     Node::Status,
                     Node::ResultFilters,
@@ -1324,7 +1412,7 @@ mod tests {
     #[test]
     fn listing_preview_uses_fetched_item_and_has_no_editable_controls() {
         let model = fixture();
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         for s in [1.0, 1.25] {
             let size = (1920, 1080);
             let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
@@ -1398,7 +1486,7 @@ mod tests {
     fn error_plaque_precedes_search_and_wraps_without_clipping() {
         let mut model = fixture();
         model.results = None;
-        let mut view = EvaluatePanel::new().unwrap();
+        let mut view = PanelFixture::new().unwrap();
         for message in [
             "Trade service unavailable",
             "The trade service returned an error. Please wait for its rate limit to expire before trying this search again.",
@@ -1406,9 +1494,7 @@ mod tests {
             model.error = Some(message.into());
             for s in [1.0, 1.25] {
                 let rows = view.rows(&model, s);
-                let layout = view
-                    .layout((1920, 1080), (100, 32), s, &rows, 0, true, &model)
-                    .unwrap();
+                let layout = view.layout((1920, 1080), (100, 32), s, &rows, 0, true, &model);
                 let error = layout.bounds(Node::Error);
                 let search = layout.bounds(Node::Search);
                 let lines = wrap(&view.ui, message, 14.0 * s, px(348, s)).len();

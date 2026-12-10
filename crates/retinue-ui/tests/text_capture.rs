@@ -1,9 +1,9 @@
 use parley::{Alignment, AlignmentOptions, FontContext, LayoutContext, StyleProperty};
 use retinue_render::{
-    Color, PaintFrame, PaintInstance, ProgramStore, RasterMode, Rect, Renderer, ResidencyPolicy,
-    painter::Painter, text::Blob,
+    Color, PaintFrame, PaintInstance, ProgramStore, Rect, painter::Painter, text::Blob,
 };
 use retinue_ui::drawing::text::shaping::ShapedText;
+use retinue_ui::lowering::recorded::RecordedSurface;
 use std::{path::PathBuf, sync::Arc};
 
 #[test]
@@ -92,18 +92,20 @@ fn text_pipeline_capture() {
         frame
             .replace((width, height), scale, items, Vec::new())
             .unwrap();
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         for _ in 0..4 {
-            renderer.prepare(&frame, RasterMode::Explicit);
             let mut painter =
                 Painter::with_threads(&mut pixels, width, height, 4.try_into().unwrap()).unwrap();
             painter.fill_rounded_rect(0, 0, width, height, 0, [24, 24, 24, 255]);
-            renderer.draw_with(&frame, &mut painter, clip, |_, _| unreachable!());
+            renderer
+                .bind(&frame, &clip.into())
+                .unwrap()
+                .unwrap()
+                .composite(&mut painter);
             painter.finish().unwrap();
         }
         frames.push(
-            serde_json::json!({"scale":scale, "fragment_blits":renderer.stats.fragment_blits,
-            "retained_raster_bytes":renderer.residency_stats().live_bytes}),
+            serde_json::json!({"scale":scale, "surface_product_bytes":renderer.products.pixel_budget().0}),
         );
         for pixel in pixels.chunks_exact_mut(4) {
             pixel.swap(0, 2);
@@ -160,8 +162,7 @@ fn text_view_capture() {
         ).unwrap();
         let size = ((560.0 * scale) as u32, (300.0 * scale) as u32);
         tree.update_inline(size, scale).unwrap();
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-        renderer.prepare(tree.frame(), RasterMode::Replay);
+        let mut renderer = RecordedSurface::default();
         let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
         let mut painter =
             Painter::with_threads(&mut pixels, size.0, size.1, 4.try_into().unwrap()).unwrap();
@@ -196,7 +197,7 @@ fn text_view_capture() {
         assert_eq!(missing, 0);
         frames.push(
             serde_json::json!({"scale":scale, "size":size, "missing_glyphs":missing,
-            "prepared_fonts":renderer.stats.prepared_fonts}),
+            "surface_product_bytes":renderer.products.pixel_budget().0}),
         );
     }
     std::fs::write(

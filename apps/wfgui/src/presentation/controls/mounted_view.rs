@@ -1,11 +1,6 @@
 use super::view_host::Host;
 use crate::domain::media::image_store::ImageStore;
-use retinue_render::{
-    Key, LayerPolicy, PacketJob, RasterMode, Rect, RenderHost, Renderer, ResidencyPolicy, Wake,
-    damage::{Damage, Region},
-    painter::Painter,
-    surface::Snapshot,
-};
+use retinue_render::{Key, Rect, damage::Damage};
 use retinue_ui::{authoring::View, input::LocalInputGeometry, timeline::FrameTime};
 use std::{cell::RefCell, rc::Rc};
 
@@ -14,7 +9,6 @@ pub(crate) type Mount = Rc<RefCell<MountedView>>;
 /// A declarative subtree with its own paint frame, not a native surface or input root.
 pub(crate) struct MountedView {
     host: Host,
-    pub(super) renderer: Rc<RefCell<Renderer>>,
     size: (u32, u32),
     scale: f32,
     clip: Rect,
@@ -24,15 +18,9 @@ pub(crate) struct MountedView {
 }
 
 impl MountedView {
-    pub(super) fn new(view: impl View, images: ImageStore, host: RenderHost) -> Mount {
-        let mut renderer = Renderer::with_layers(
-            ResidencyPolicy::desktop(16 * 1024 * 1024),
-            LayerPolicy::desktop(),
-        );
-        renderer.set_host(host);
+    pub(super) fn new(view: impl View, images: ImageStore) -> Mount {
         Rc::new(RefCell::new(Self {
             host: Host::compiled_with_images(view, images),
-            renderer: Rc::new(RefCell::new(renderer)),
             size: (0, 0),
             scale: 1.,
             clip: Rect::default(),
@@ -179,6 +167,19 @@ impl MountedView {
         )
     }
 
+    pub(super) fn program(
+        &self,
+        db: &mut retinue_ui::lowering::programs::Programs,
+    ) -> Result<
+        (
+            std::sync::Arc<retinue_frame::sections::Sections>,
+            (i32, i32),
+        ),
+        String,
+    > {
+        Ok((db.leaf(self.host.scene().frame())?, self.slot_offset()))
+    }
+
     pub(super) fn update(&mut self) -> Damage {
         let time = FrameTime::now();
         if !self.host.needs_update() && !self.deadline().is_some_and(|d| d <= time.instant) {
@@ -197,52 +198,5 @@ impl MountedView {
 
     pub(super) fn deadline(&self) -> Option<std::time::Instant> {
         self.host.next_deadline()
-    }
-
-    pub(super) fn record(&self, scene: &mut Snapshot) {
-        scene.translated(self.slot_offset(), |scene| {
-            scene.record_rendered(
-                self.host.scene().frame(),
-                &self.renderer.borrow(),
-                RasterMode::Explicit,
-                |_, _| false,
-            )
-        });
-    }
-
-    pub(super) fn packet(&self, slot_repair: &Region, wake: Wake) -> Result<PacketJob, String> {
-        let offset = self.slot_offset();
-        let local = slot_repair.local((offset.0.into(), offset.1.into()));
-        PacketJob::prepare(
-            self.renderer.clone(),
-            self.host.scene().frame(),
-            RasterMode::Explicit,
-            &local,
-            wake,
-            |_, _, _| Err("unresolved nested mount".into()),
-        )
-        .map(|job| job.placed(offset))
-    }
-
-    pub(super) fn prepare_rasters(&self, page_repair: &Region) {
-        let local = page_repair
-            .intersection(self.clip)
-            .local((self.offset.0.into(), self.offset.1.into()));
-        self.renderer.borrow_mut().prepare_for(
-            self.host.scene().frame(),
-            RasterMode::Explicit,
-            &local,
-        );
-    }
-
-    pub(super) fn draw(&self, p: &mut Painter<'_>) {
-        p.translated(self.slot_offset(), |p| {
-            self.renderer.borrow_mut().draw_with(
-                self.host.scene().frame(),
-                p,
-                p.visible_bounds(),
-                |_, _| unreachable!("unresolved nested mount"),
-            );
-        });
     }
 }

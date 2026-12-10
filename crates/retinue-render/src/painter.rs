@@ -3,6 +3,7 @@ use std::num::NonZeroU32;
 
 pub(crate) mod blend2d;
 mod font;
+pub(crate) mod footprint;
 #[cfg(test)]
 mod repair_tests;
 
@@ -11,13 +12,10 @@ pub use font::{CachedFont, FontFaces};
 /// Blend2D painter borrowing a premultiplied BGRA buffer.
 pub struct Painter<'a> {
     context: blend2d::Context<'a>,
-    receipts: Vec<crate::renderer::PaintReceipt>,
     clip: crate::Rect,
     origin: (i64, i64),
-    text_fonts: Option<std::sync::Arc<crate::text::preparation::PreparedFonts>>,
 }
 
-pub(crate) use blend2d::ImageStorage;
 pub use blend2d::{
     Error as PainterError, ImageMemory, PixelSource, RuntimeResources, image_memory,
     runtime_resources,
@@ -73,9 +71,27 @@ impl<'a> Painter<'a> {
         height: u32,
         threads: NonZeroU32,
     ) -> Result<Self, PainterError> {
-        Ok(Self {
-            context: blend2d::Context::new(pixels, width, height, threads)?,
-            receipts: Vec::new(),
+        Ok(Self::from_context(blend2d::Context::new(
+            pixels, width, height, threads,
+        )?))
+    }
+
+    /// Borrow an admitted task's workers (including this caller) through the last native flush.
+    pub fn hosted(
+        pixels: &'a mut [u8],
+        width: u32,
+        height: u32,
+        workers: &'a mut crate::work::Parallelism,
+    ) -> Result<Self, PainterError> {
+        Ok(Self::from_context(blend2d::Context::hosted(
+            pixels, width, height, workers,
+        )?))
+    }
+
+    fn from_context(context: blend2d::Context<'a>) -> Self {
+        let (width, height) = (context.width(), context.height());
+        Self {
+            context,
             clip: crate::Rect {
                 x: 0,
                 y: 0,
@@ -83,8 +99,7 @@ impl<'a> Painter<'a> {
                 height,
             },
             origin: (0, 0),
-            text_fonts: None,
-        })
+        }
     }
 
     pub fn thread_count(&self) -> u32 {
@@ -96,6 +111,7 @@ impl<'a> Painter<'a> {
         self.context.copy_source(source, area, target);
     }
 
+    #[cfg(test)]
     pub(crate) fn seed_image(&mut self, image: &RasterImage) {
         self.context.seed_image(&image.native);
     }
@@ -136,44 +152,6 @@ impl<'a> Painter<'a> {
         );
     }
 
-    pub(crate) fn with_text_fonts<T>(
-        &mut self,
-        fonts: &std::sync::Arc<crate::text::preparation::PreparedFonts>,
-        paint: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let previous = self.text_fonts.replace(fonts.clone());
-        let result = paint(self);
-        self.text_fonts = previous;
-        result
-    }
-
-    pub(crate) fn draw_retained_glyph_run(
-        &mut self,
-        run: &crate::text::GlyphRun,
-        origin: (f64, f64),
-        scale: f64,
-        color: crate::Color,
-    ) {
-        let font = self
-            .text_fonts
-            .as_ref()
-            .ok_or_else(|| PainterError::invalid("unprepared glyph fonts"))
-            .and_then(|fonts| fonts.get(run));
-        match font {
-            Ok(font) => self.context.fill_glyph_run(
-                font,
-                run,
-                (
-                    origin.0 + self.origin.0 as f64,
-                    origin.1 + self.origin.1 as f64,
-                ),
-                scale,
-                u32::from_le_bytes(color.bgra()),
-            ),
-            Err(error) => self.context.fail(error),
-        }
-    }
-
     /// Restrict this target to disjoint repair regions in buffer coordinates.
     pub fn repair(&mut self, region: &crate::damage::Region) {
         let region = region.intersection_with(&self.context.regions(self.clip));
@@ -184,10 +162,6 @@ impl<'a> Painter<'a> {
     /// Disjoint visible bounds in the current local coordinate system.
     pub fn visible_regions(&self) -> crate::damage::Region {
         self.context.regions(self.clip).local(self.origin)
-    }
-
-    pub(crate) fn has_multiple_clips(&self) -> bool {
-        self.context.has_multiple_clips()
     }
 
     pub fn intersects(&self, rect: crate::Rect) -> bool {
@@ -413,16 +387,10 @@ impl<'a> Painter<'a> {
         );
     }
 
-    pub(crate) fn text_fonts(
-        &self,
-    ) -> Option<&std::sync::Arc<crate::text::preparation::PreparedFonts>> {
-        self.text_fonts.as_ref()
-    }
-
     pub fn draw_image(&mut self, image: &RasterImage, x: u32, y: u32, width: u32, height: u32) {
         self.draw_image_alpha(image, x, y, width, height, 255);
     }
-    pub(crate) fn draw_image_alpha(
+    pub fn draw_image_alpha(
         &mut self,
         image: &RasterImage,
         x: u32,
@@ -511,20 +479,8 @@ impl<'a> Painter<'a> {
         );
     }
 
-    pub(crate) fn observed(&mut self, receipt: crate::renderer::PaintReceipt) {
-        if let Some(previous) = self.receipts.iter_mut().find(|r| r.same_owner(&receipt)) {
-            previous.merge(receipt);
-        } else {
-            self.receipts.push(receipt);
-        }
-    }
-
     pub fn finish(self) -> Result<(), PainterError> {
-        self.context.finish()?;
-        for receipt in self.receipts {
-            receipt.complete();
-        }
-        Ok(())
+        self.context.finish()
     }
 
     #[cfg(test)]
@@ -607,6 +563,19 @@ impl RasterImage {
             native: blend2d::Image::new(pixels, width, height, false)?,
         })
     }
+    /// The native queue can outlive this Rust image. Drop the lease only
+    /// when the final native or Rust consumer releases the pixel allocation.
+    pub fn from_leased_bgra(
+        pixels: Vec<u8>,
+        width: u32,
+        height: u32,
+        lease: impl std::fmt::Debug + Send + Sync + 'static,
+    ) -> Result<Self, PainterError> {
+        Ok(Self {
+            id: crate::resources::ResourceId::next(),
+            native: blend2d::Image::leased(pixels, width, height, false, Some(Box::new(lease)))?,
+        })
+    }
 
     pub fn bgra(&self) -> &[u8] {
         self.native.pixels()
@@ -625,10 +594,6 @@ impl RasterImage {
 
     pub fn byte_len(&self) -> usize {
         self.native.byte_len()
-    }
-
-    pub(crate) fn storage(&self) -> ImageStorage {
-        self.native.storage()
     }
 
     pub fn to_rgba(&self) -> Result<image::RgbaImage, String> {

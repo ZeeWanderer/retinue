@@ -13,7 +13,7 @@ fn page_hash(pixels: &[u8], r: Rect) -> String {
 }
 
 #[test]
-#[ignore = "real catalog scrollbar drag through shell input, buffer repair and packet execution"]
+#[ignore = "real catalog scrollbar drag through shell input, buffer repair and frame graph execution"]
 fn shell_catalog_drag() {
     let scale: f32 = std::env::var("GUI_BENCH_SCALE")
         .unwrap_or_else(|_| "2".into())
@@ -81,8 +81,7 @@ fn shell_catalog_drag() {
             let mut sample = json!({"frame":i, "window":{"before":[before.start,before.end],
                 "after":[after.start,after.end], "offset_before":old_offset,"offset_after":offset}, "ns":times});
             if hash_pixels {
-                sample["page_hash"] =
-                    json!(page_hash(&buffers.pixels[(buffers.count - 1) % 3], center));
+                sample["page_hash"] = json!(page_hash(buffers.backings.latest(), center));
             }
             samples.push(sample);
         }
@@ -95,7 +94,7 @@ fn shell_catalog_drag() {
     );
     run.shell.pointer_button(false, Instant::now());
     let report = json!({"scale":scale,"threads":threads,"size":SIZE,"page_size":[center.width,center.height],
-        "listing_digest":digest,"catalog_items":catalog_items,"items":items,"columns":["total_ns","input_layout_ns","prepare_packet_ns","native_ns","repair_px","present_px"], "samples":samples});
+        "listing_digest":digest,"catalog_items":catalog_items,"items":items,"columns":["total_ns","input_layout_ns","prepare_output_ns","issue_through_fence_ns","repair_px","present_px"], "samples":samples});
     #[cfg(feature = "geometry-census")]
     let report = {
         let mut report = report;

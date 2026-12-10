@@ -32,17 +32,20 @@ struct Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use retinue_render::painter::Painter;
-    use retinue_ui::{drawing::PixelLayers as Recording, runtime::ViewSurface as Surface};
+    use retinue_ui::drawing::PixelLayers as Recording;
 
     fn render(recording: Recording, pixels: &mut [u8]) {
-        let mut painter = Painter::new(pixels, recording.width(), recording.height()).unwrap();
-        painter.clear();
-        let repair = painter.visible_bounds();
-        Surface::default()
-            .draw(recording.finish(), &mut painter, repair, |_, _| {})
+        use retinue_frame::sections::{IssueExecutor, Sections};
+        let size = (recording.width(), recording.height());
+        Sections::resolve(recording.finish(), None, &mut Default::default())
+            .issue_on(
+                pixels,
+                size,
+                IssueExecutor::NativeControl(std::num::NonZeroU32::MIN),
+                &Default::default(),
+                None,
+            )
             .unwrap();
-        painter.finish().unwrap();
     }
 
     #[test]

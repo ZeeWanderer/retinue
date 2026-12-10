@@ -1,18 +1,16 @@
-//! Shared view identities, update counters and paint surfaces.
+//! Shared view identities and update counters.
 
 #[cfg(any(test, feature = "reference-frontend"))]
 pub(crate) mod instance;
 pub(crate) mod profile;
 #[cfg(any(test, feature = "reference-frontend"))]
 pub mod reference;
-mod surface;
 
 pub use crate::scene::LayoutExecution;
 #[cfg(feature = "profiling")]
 pub use profile::UpdateProfile;
 #[cfg(any(test, feature = "reference-frontend"))]
 pub use reference::{AmbiguousKey, ViewInfo, ViewTree};
-pub use surface::ViewSurface;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewId(pub u64);

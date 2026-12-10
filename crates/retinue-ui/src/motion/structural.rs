@@ -48,6 +48,27 @@ struct Scope {
     next: Cell<Option<Instant>>,
 }
 impl PresentationScope {
+    /// Sample a resolved, parent-first layout without coupling motion to a
+    /// particular layout engine. Marked outgoing groups keep ink, not input.
+    pub fn sample_layout(
+        &self,
+        boxes: &[MotionBox],
+        t: Transaction,
+        now: Instant,
+        interval: Duration,
+    ) -> Vec<Presented> {
+        let mut motion = self.0.motion.borrow_mut();
+        let result = motion.present_scoped(
+            boxes.iter().copied(),
+            t,
+            now,
+            |k| self.0.groups.get(&k).copied(),
+            &Default::default(),
+            &Default::default(),
+        );
+        self.0.next.set(motion.deadline(now, interval));
+        result
+    }
     /// Names identifying separately recorded ink. Other named boxes participate
     /// in placement only and do not allocate intermediate images.
     pub fn new(keys: impl IntoIterator<Item = Key>) -> Self {
@@ -202,6 +223,25 @@ impl<const N: usize> Track<N> {
 }
 
 #[derive(Clone, Copy)]
+pub struct MotionBox {
+    pub key: Key,
+    pub parent: Option<Key>,
+    pub layout: Bounds,
+    pub clip: Bounds,
+    pub clip_axes: (bool, bool),
+}
+impl From<Geometry> for MotionBox {
+    fn from(g: Geometry) -> Self {
+        Self {
+            key: g.key,
+            parent: g.parent,
+            layout: g.layout,
+            clip: g.clip,
+            clip_axes: (false, false),
+        }
+    }
+}
+#[derive(Clone, Copy)]
 pub struct Presented {
     pub key: Key,
     pub parent: Option<Key>,
@@ -286,7 +326,7 @@ impl StructuralMotion {
     }
     fn present_scoped(
         &mut self,
-        targets: impl IntoIterator<Item = Geometry>,
+        targets: impl IntoIterator<Item = impl Into<MotionBox>>,
         transaction: Transaction,
         now: Instant,
         effect: impl Fn(Key) -> Option<InkEffect>,
@@ -301,6 +341,7 @@ impl StructuralMotion {
             e.seen = false;
         }
         for g in targets {
+            let g = g.into();
             let parent = g
                 .parent
                 .and_then(|p| self.entries.get(&p))
@@ -315,7 +356,7 @@ impl StructuralMotion {
                 .map_or((Bounds::default(), Bounds::default(), g.clip), |e| {
                     (e.target, e.displayed, e.presented_clip)
                 });
-            let axes = clips.get(&g.key).copied().unwrap_or_default();
+            let axes = clips.get(&g.key).copied().unwrap_or(g.clip_axes);
             let b = g.layout;
             let local = [
                 b.x - parent_target.x,

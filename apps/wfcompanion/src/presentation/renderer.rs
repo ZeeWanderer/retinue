@@ -1,17 +1,16 @@
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 use image::ImageFormat;
 
 use crate::presentation::geometry::{Rect, ScreenOutput};
-use retinue_render::Key;
-use retinue_render::painter::{
-    CachedFont, Painter, load_overlay_font, render_thread_budget, straight_rgba,
-};
+use retinue_frame::sections::{Mount, Sections, Target};
+use retinue_render::painter::{CachedFont, load_overlay_font, render_thread_budget, straight_rgba};
+use retinue_render::{Key, ink::text::FontBindings};
+use retinue_ui::drawing::PixelLayers as Recording;
 use retinue_ui::input::{Activation, ControlRegion, Controls, PointerPhase};
-use retinue_ui::{drawing::PixelLayers as Recording, runtime::ViewSurface as PaintSurface};
 
 use super::overlay_model::{RelicViewState, Scene};
 use super::screens::{self, Assets, mock_relic_scene};
@@ -23,8 +22,7 @@ pub(super) struct Renderer {
     assets: Assets,
     frame: Option<Frame>,
     render_budget: NonZeroU32,
-    static_paint: PaintSurface,
-    transient_paint: RefCell<PaintSurface>,
+    fonts: FontBindings,
     render_host: retinue_render::RenderHost,
     input: Controls<crate::presentation::geometry::HitTarget>,
 }
@@ -39,11 +37,8 @@ pub(super) struct FrameKey {
 
 pub(super) struct Frame {
     pub(super) key: FrameKey,
-    image: Arc<std::sync::OnceLock<Arc<retinue_render::painter::RasterImage>>>,
-    pub(super) output: ScreenOutput,
-    content: Rect,
-    #[cfg(test)]
-    render_threads: u32,
+    program: Arc<Sections>,
+    pub(super) output: Arc<ScreenOutput>,
 }
 
 #[derive(Clone, Copy)]
@@ -53,10 +48,28 @@ pub(super) enum SurfaceScene<'a> {
     Ducats(&'a crate::ducats::Scene),
 }
 
-impl Frame {
-    fn image(&self) -> &Arc<retinue_render::painter::RasterImage> {
-        self.image.get().expect("relic raster completed")
+#[derive(Default)]
+pub(super) struct Programs {
+    pub root: Arc<Sections>,
+    transient: Arc<Sections>,
+    tooltip: Option<Arc<Sections>>,
+    controls: Option<(Arc<ScreenOutput>, u32)>,
+}
+
+impl Programs {
+    pub fn accept(&self, previous: &Self, renderer: &mut Renderer) {
+        let same = match (&self.controls, &previous.controls) {
+            (None, None) => true,
+            (Some((a, sa)), Some((b, sb))) => sa == sb && Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same {
+            renderer.publish_controls(self.controls.as_ref());
+        }
     }
+}
+
+impl Frame {
     #[cfg(test)]
     pub(super) fn contains_surface_point(
         &self,
@@ -67,48 +80,118 @@ impl Frame {
         self.output
             .contains(target, (position.0 * scale, position.1 * scale))
     }
-
-    #[cfg(test)]
-    fn restore(&self, target: &mut [u8], bounds: Rect) {
-        if bounds.width == self.key.width && bounds.height == self.key.height {
-            target.copy_from_slice(self.image().bgra());
-            return;
-        }
-        let stride = self.key.width as usize * 4;
-        let row_bytes = bounds.width as usize * 4;
-        let x = bounds.x as usize * 4;
-        for row in bounds.y as usize..(bounds.y + bounds.height) as usize {
-            let start = row * stride + x;
-            target[start..start + row_bytes]
-                .copy_from_slice(&self.image().bgra()[start..start + row_bytes]);
-        }
-    }
 }
 
 impl Renderer {
-    pub(super) fn maintenance_deadline(&self) -> Option<std::time::Instant> {
-        self.render_host.maintenance_deadline()
+    pub(super) fn programs(
+        &mut self,
+        size: (u32, u32),
+        scene: SurfaceScene<'_>,
+        status: Option<screens::StatusParams<'_>>,
+        displayed: &Programs,
+    ) -> Result<Programs, String> {
+        let mut controls = None;
+        let mut tooltip = None;
+        let (base, animation) = match scene {
+            SurfaceScene::Relic(time, hover) => {
+                let f = self
+                    .frame
+                    .as_ref()
+                    .filter(|f| (f.key.width, f.key.height) == size)
+                    .ok_or("surface has no matching relic program")?;
+                controls = Some((f.output.clone(), f.key.scale));
+                (Some(f.program.clone()), Some((time, hover)))
+            }
+            SurfaceScene::Ducats(scene) => {
+                super::ducats::prepare(size, &self.font, &self.assets.ducats, scene);
+                let ink = Arc::new(super::ducats::program(
+                    &self.assets.ducats,
+                    displayed.tooltip.as_deref(),
+                    &mut self.fonts,
+                ));
+                tooltip = Some(ink.clone());
+                (Some(ink), None)
+            }
+            SurfaceScene::Empty => (None, None),
+        };
+        let drawing = self.transient_ink(size, animation, status);
+        let transient = Arc::new(Sections::resolve(
+            drawing,
+            Some(&displayed.transient),
+            &mut self.fonts,
+        ));
+        let clip = Rect {
+            width: size.0,
+            height: size.1,
+            ..Rect::default()
+        };
+        let root = Sections::compose(
+            base.into_iter()
+                .chain([transient.clone()])
+                .map(|p| Mount::new(p, (0, 0), clip)),
+        );
+        Ok(Programs {
+            root: Arc::new(root),
+            transient,
+            tooltip,
+            controls,
+        })
     }
 
-    pub(super) fn maintain(&self, now: std::time::Instant) {
-        self.render_host.maintain(now);
+    fn preview(
+        &mut self,
+        size: (u32, u32),
+        scene: SurfaceScene<'_>,
+        status: Option<screens::StatusParams<'_>>,
+    ) -> Result<Vec<u8>, String> {
+        let length = (size.0 as usize)
+            .checked_mul(size.1 as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or("preview dimensions overflow")?;
+        let program = self.programs(size, scene, status, &Programs::default())?;
+        self.draw_owned(&program, size, vec![0; length], None, &Default::default())
     }
 
+    fn draw_owned(
+        &self,
+        program: &Programs,
+        size: (u32, u32),
+        target: Vec<u8>,
+        repair: Option<&retinue_render::damage::Region>,
+        products: &retinue_frame::sections::SurfaceProducts,
+    ) -> Result<Vec<u8>, String> {
+        let mut graph = retinue_render::work::Graph::default();
+        let lanes = std::num::NonZeroUsize::new(
+            self.render_host.task_threads(self.render_budget).get() as usize,
+        )
+        .unwrap();
+        match program
+            .root
+            .enqueue_surface(&mut graph, target, size, repair, products, lanes)
+        {
+            Target::Unchanged(buf) => Ok(buf),
+            Target::Pending(mut out) => {
+                self.render_host
+                    .executor()
+                    .submit_frame(graph, || {})
+                    .map_err(|e| format!("preview admission: {e:?}"))?
+                    .wait()
+                    .map_err(|e| format!("preview completion: {e:?}"))?;
+                out.take()
+                    .ok_or("missing preview pixels")?
+                    .map_err(|e| format!("preview render: {e:?}"))
+            }
+        }
+    }
     pub(super) fn load() -> Result<Self, Box<dyn std::error::Error>> {
         let render_host = retinue_render::RenderHost::new(retinue_render::HostPolicy::overlay());
-        let mut assets = Assets::load()?;
-        assets.ducats.set_render_host(render_host.clone());
-        let mut static_paint = PaintSurface::default();
-        static_paint.set_render_host(render_host.clone());
-        let mut transient_paint = PaintSurface::default();
-        transient_paint.set_render_host(render_host.clone());
+        let assets = Assets::load()?;
         Ok(Self {
             font: Rc::new(load_overlay_font()?),
             assets,
             frame: None,
             render_budget: render_thread_budget(2),
-            static_paint,
-            transient_paint: RefCell::new(transient_paint),
+            fonts: Default::default(),
             render_host,
             input: Controls::default(),
         })
@@ -127,40 +210,6 @@ impl Renderer {
     pub(super) fn install_scene_assets(&mut self, assets: crate::domain::media::SceneAssets) {
         self.assets.set_relic_assets(assets);
         self.frame = None;
-        self.input.update([]);
-    }
-
-    pub(super) fn prepare_frame(&mut self, key: FrameKey) -> Result<bool, String> {
-        let changed = self.prepare_frame_layout(key)?;
-        let cached = self.frame.as_mut().unwrap();
-        if cached.image.get().is_none() {
-            let size = (cached.key.width, cached.key.height);
-            let host = self.static_paint.render_host();
-            let _pass = host.begin_pass(0);
-            let repair = Rect {
-                width: size.0,
-                height: size.1,
-                ..Rect::default()
-            };
-            self.static_paint.prepare_rasters(&repair.into());
-            let pass = host.begin_frame(self.render_budget);
-            let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-            let mut painter = Painter::with_threads(&mut pixels, size.0, size.1, pass.threads())
-                .map_err(|error| error.to_string())?;
-            self.static_paint
-                .draw_prepared(&mut painter, repair, |_, _| {});
-            #[cfg(test)]
-            {
-                cached.render_threads = painter.thread_count();
-            }
-            painter.finish().map_err(|error| error.to_string())?;
-            let image = Arc::new(
-                retinue_render::painter::RasterImage::from_bgra(pixels, size.0, size.1)
-                    .map_err(|error| error.to_string())?,
-            );
-            let _ = cached.image.set(image);
-        }
-        Ok(changed)
     }
 
     pub(super) fn prepare_relic_layout(
@@ -193,37 +242,39 @@ impl Renderer {
     }
 
     fn prepare_frame_layout(&mut self, key: FrameKey) -> Result<bool, String> {
-        let changed = ensure_frame(
+        ensure_frame(
             &mut self.frame,
             key,
             &self.font,
             &self.assets,
-            &mut self.static_paint,
-        )?;
-        if changed {
-            let frame = self.frame.as_ref().unwrap();
-            let scale = frame.key.scale as f32;
-            self.input
-                .update(frame.output.hit_regions.iter().map(|hit| {
-                    let mut region = ControlRegion::new(
-                        hit.target,
-                        retinue_ui::Bounds::new(
-                            hit.bounds.x as f32 / scale,
-                            hit.bounds.y as f32 / scale,
-                            hit.bounds.width as f32 / scale,
-                            hit.bounds.height as f32 / scale,
-                        ),
-                    );
-                    region.input.activation =
-                        if hit.target == crate::presentation::geometry::HitTarget::Close {
-                            Activation::Press
-                        } else {
-                            Activation::None
-                        };
-                    region
-                }));
-        }
-        Ok(changed)
+            &mut self.fonts,
+        )
+    }
+
+    pub(super) fn publish_controls(&mut self, hit_map: Option<&(Arc<ScreenOutput>, u32)>) {
+        let Some((output, scale)) = hit_map else {
+            self.input.update([]);
+            return;
+        };
+        let scale = *scale as f32;
+        self.input.update(output.hit_regions.iter().map(|hit| {
+            let mut region = ControlRegion::new(
+                hit.target,
+                retinue_ui::Bounds::new(
+                    hit.bounds.x as f32 / scale,
+                    hit.bounds.y as f32 / scale,
+                    hit.bounds.width as f32 / scale,
+                    hit.bounds.height as f32 / scale,
+                ),
+            );
+            region.input.activation =
+                if hit.target == crate::presentation::geometry::HitTarget::Close {
+                    Activation::Press
+                } else {
+                    Activation::None
+                };
+            region
+        }));
     }
 
     pub(super) fn hit(
@@ -262,85 +313,6 @@ impl Renderer {
         self.frame.as_ref()
     }
 
-    pub(super) fn paint_surface(
-        &self,
-        pixels: &mut [u8],
-        size: (u32, u32),
-        repair: impl Into<retinue_render::damage::Region>,
-        scene: SurfaceScene<'_>,
-        status: Option<screens::StatusParams<'_>>,
-    ) -> Result<(), String> {
-        self.prepare_surface(size, scene, status)?;
-        self.paint_prepared(pixels, size, repair, scene)
-    }
-
-    pub(super) fn prepare_surface(
-        &self,
-        size: (u32, u32),
-        surface: SurfaceScene<'_>,
-        status: Option<screens::StatusParams<'_>>,
-    ) -> Result<retinue_render::surface::Snapshot, String> {
-        let mut scene =
-            retinue_render::surface::Snapshot::new(size, retinue_render::Color::rgba(0, 0, 0, 0));
-        let animation = match surface {
-            SurfaceScene::Relic(elapsed, hovered) => {
-                let frame = self
-                    .frame()
-                    .filter(|f| (f.key.width, f.key.height) == size)
-                    .ok_or("surface has no matching relic frame")?;
-                self.static_paint.record_surface(&mut scene);
-                Some((elapsed, hovered))
-            }
-            SurfaceScene::Ducats(tooltip) => {
-                super::ducats::prepare(size, &self.font, &self.assets.ducats, tooltip);
-                super::ducats::record_surface(&self.assets.ducats, &mut scene);
-                None
-            }
-            SurfaceScene::Empty => None,
-        };
-        self.prepare_transients(size, animation, status)?;
-        self.transient_paint.borrow().record_surface(&mut scene);
-        Ok(scene)
-    }
-
-    pub(super) fn paint_prepared(
-        &self,
-        pixels: &mut [u8],
-        size: (u32, u32),
-        repair: impl Into<retinue_render::damage::Region>,
-        scene: SurfaceScene<'_>,
-    ) -> Result<(), String> {
-        let length = size
-            .0
-            .checked_mul(size.1)
-            .and_then(|pixels| pixels.checked_mul(4))
-            .and_then(|bytes| usize::try_from(bytes).ok());
-        if length != Some(pixels.len()) {
-            return Err("surface dimensions do not match buffer".to_owned());
-        }
-        let repair = repair.into().intersection(Rect {
-            x: 0,
-            y: 0,
-            width: size.0,
-            height: size.1,
-        });
-        if repair.is_empty() {
-            return Ok(());
-        }
-        let _pass = self.render_host.begin_pass(0);
-        self.prepare_rasters(&repair, scene);
-        let frame = self.surface_frame();
-        let mut painter = Painter::with_threads(pixels, size.0, size.1, frame.threads())
-            .map_err(|error| error.to_string())?;
-        painter.repair(&repair);
-        self.draw_surface(&mut painter, &repair, scene)?;
-        painter.finish().map_err(|error| error.to_string())
-    }
-
-    pub(super) fn surface_frame(&self) -> retinue_render::RenderPass {
-        self.render_host.begin_frame(self.render_budget)
-    }
-
     pub(super) fn render_host(&self) -> retinue_render::RenderHost {
         self.render_host.clone()
     }
@@ -349,135 +321,12 @@ impl Renderer {
         self.render_budget
     }
 
-    pub(super) fn prepare_rasters(
-        &self,
-        repair: &retinue_render::damage::Region,
-        scene: SurfaceScene<'_>,
-    ) {
-        if let SurfaceScene::Ducats(_) = scene {
-            super::ducats::prepare_rasters(&self.assets.ducats, repair);
-        }
-        self.transient_paint.borrow_mut().prepare_rasters(repair);
-    }
-
-    pub(super) fn draw_surface<'a>(
-        &'a self,
-        painter: &mut Painter<'a>,
-        repair: &retinue_render::damage::Region,
-        scene: SurfaceScene<'_>,
-    ) -> Result<(), String> {
-        if let SurfaceScene::Relic(..) = scene {
-            let cache = self
-                .frame()
-                .filter(|frame| {
-                    (frame.key.width, frame.key.height) == (painter.width(), painter.height())
-                })
-                .ok_or("surface has no matching relic frame")?;
-            let c = cache.content;
-            // Partition the restore: transparent exterior, exact cached interior.
-            for (x, y, width, height) in [
-                (0, 0, cache.key.width, c.y),
-                (
-                    0,
-                    c.y + c.height,
-                    cache.key.width,
-                    cache.key.height - c.y - c.height,
-                ),
-                (0, c.y, c.x, c.height),
-                (
-                    c.x + c.width,
-                    c.y,
-                    cache.key.width - c.x - c.width,
-                    c.height,
-                ),
-            ] {
-                painter.viewport(
-                    Rect {
-                        x,
-                        y,
-                        width,
-                        height,
-                    },
-                    (0, 0),
-                    |p| p.clear(),
-                );
-            }
-            let source = retinue_render::painter::PixelSource::new(
-                cache.image().bgra(),
-                cache.key.width,
-                cache.key.height,
-            )
-            .map_err(|e| e.to_string())?;
-            for &region in repair.intersection(cache.content).rects() {
-                painter.copy_source(&source, region, (region.x, region.y));
-            }
-        } else {
-            painter.clear();
-        }
-        if let SurfaceScene::Ducats(_) = scene {
-            super::ducats::draw_prepared(painter, &self.assets.ducats);
-        }
-        self.transient_paint
-            .borrow_mut()
-            .draw_prepared(painter, repair.bounds(), |_, _| {});
-        Ok(())
-    }
-
-    pub(super) fn prepare_packet(
-        &self,
-        repair: &retinue_render::damage::Region,
-        scene: SurfaceScene<'_>,
-        wake: retinue_render::Wake,
-    ) -> Result<retinue_render::PacketJob, String> {
-        let _pass = self.render_host.begin_pass(0);
-        let mut packets = Vec::new();
-        match scene {
-            SurfaceScene::Relic(..) => {
-                let frame = self.frame().ok_or("no prepared relic frame")?;
-                if let Some(image) = frame.image.get() {
-                    packets.push(retinue_render::PacketJob::ready(
-                        retinue_render::DrawPacket::image(image.clone(), (0, 0), frame.content),
-                    ));
-                } else {
-                    let size = (frame.key.width, frame.key.height);
-                    let full = Rect {
-                        width: size.0,
-                        height: size.1,
-                        ..Rect::default()
-                    };
-                    packets.push(
-                        self.static_paint
-                            .prepare_packet(&full.into(), wake.clone())?
-                            .rasterize(
-                                size,
-                                frame.image.clone(),
-                                frame.content,
-                                &self.render_host,
-                                self.render_budget,
-                                wake.clone(),
-                            ),
-                    );
-                }
-            }
-            SurfaceScene::Ducats(_) => {
-                packets.push(super::ducats::prepare_packet(
-                    &self.assets.ducats,
-                    repair,
-                    wake.clone(),
-                )?);
-            }
-            SurfaceScene::Empty => {}
-        }
-        packets.push(self.transient_paint.borrow().prepare_packet(repair, wake)?);
-        Ok(retinue_render::PacketJob::stack(packets))
-    }
-
-    fn prepare_transients(
+    fn transient_ink(
         &self,
         size: (u32, u32),
         animation: Option<(Duration, bool)>,
         status: Option<screens::StatusParams<'_>>,
-    ) -> Result<(), String> {
+    ) -> retinue_ui::drawing::LayeredDrawing {
         let mut recording = Recording::new(size);
         if let (Some(frame), Some((elapsed, hovered))) = (self.frame.as_ref(), animation) {
             screens::draw_animation(
@@ -506,33 +355,7 @@ impl Renderer {
             );
             screens::draw_status(&mut recording, &self.font, view);
         }
-        self.transient_paint
-            .borrow_mut()
-            .update(recording.finish(), size)?;
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn draw_transients(
-        &self,
-        painter: &mut Painter<'_>,
-        animation: Option<Duration>,
-        status: Option<screens::StatusParams<'_>>,
-    ) {
-        self.prepare_transients(
-            (painter.width(), painter.height()),
-            animation.map(|t| (t, false)),
-            status,
-        )
-        .unwrap();
-        self.transient_paint
-            .borrow_mut()
-            .prepare_rasters(&painter.visible_regions());
-        self.transient_paint.borrow_mut().draw_prepared(
-            painter,
-            painter.visible_bounds(),
-            |_, _| {},
-        );
+        recording.finish()
     }
 }
 
@@ -565,20 +388,8 @@ fn save_ducat_scene(
     path: &Path,
 ) -> Result<(), String> {
     let (width, height) = dimensions;
-    let mut pixels = vec![0; (width * height * 4) as usize];
-    let renderer = Renderer::load().map_err(|e| e.to_string())?;
-    renderer.paint_surface(
-        &mut pixels,
-        dimensions,
-        Rect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        },
-        SurfaceScene::Ducats(scene),
-        None,
-    )?;
+    let mut renderer = Renderer::load().map_err(|e| e.to_string())?;
+    let pixels = renderer.preview(dimensions, SurfaceScene::Ducats(scene), None)?;
     save_preview_image(straight_rgba(&pixels, width, height)?, path)
 }
 
@@ -679,7 +490,7 @@ fn render_relic_scene_preview_with_view(
     let mut renderer =
         Renderer::load().map_err(|error| format!("could not load overlay renderer: {error}"))?;
     let _ = renderer.cache_scene_assets(scene);
-    renderer.prepare_frame(FrameKey {
+    renderer.prepare_frame_layout(FrameKey {
         width,
         height,
         scale: 1,
@@ -688,19 +499,7 @@ fn render_relic_scene_preview_with_view(
             view,
         },
     })?;
-    let mut overlay = vec![0; renderer.frame().unwrap().image().byte_len()];
-    renderer.paint_surface(
-        &mut overlay,
-        dimensions,
-        Rect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        },
-        SurfaceScene::Relic(elapsed, false),
-        None,
-    )?;
+    let overlay = renderer.preview(dimensions, SurfaceScene::Relic(elapsed, false), None)?;
     straight_rgba(&overlay, width, height)
 }
 
@@ -711,18 +510,10 @@ fn suggestion_preview_offset(item_count: usize, elapsed: Duration) -> usize {
 }
 
 fn render_notification_preview(dimensions: (u32, u32)) -> Result<image::RgbaImage, String> {
-    let mut surface = vec![0; (screens::STATUS_WIDTH * screens::STATUS_HEIGHT * 4) as usize];
-    let renderer =
+    let mut renderer =
         Renderer::load().map_err(|error| format!("could not load overlay renderer: {error}"))?;
-    renderer.paint_surface(
-        &mut surface,
+    let surface = renderer.preview(
         (screens::STATUS_WIDTH, screens::STATUS_HEIGHT),
-        Rect {
-            x: 0,
-            y: 0,
-            width: screens::STATUS_WIDTH,
-            height: screens::STATUS_HEIGHT,
-        },
         SurfaceScene::Empty,
         Some(screens::StatusParams {
             scale: 1,
@@ -787,7 +578,7 @@ fn ensure_frame(
     key: FrameKey,
     font: &Rc<CachedFont>,
     assets: &Assets,
-    composition: &mut PaintSurface,
+    fonts: &mut FontBindings,
 ) -> Result<bool, String> {
     if cache.as_ref().is_some_and(|cached| cached.key == key) {
         return Ok(false);
@@ -800,25 +591,16 @@ fn ensure_frame(
         .ok_or_else(|| "relic frame dimensions overflow".to_owned())?;
     let mut recording = Recording::new((key.width, key.height));
     let output = screens::draw_static(&mut recording, font, assets, &key.scene, key.scale);
-    composition.update(recording.finish(), (key.width, key.height))?;
-    let content = composition
-        .frame()
-        .instances()
-        .iter()
-        .map(|instance| instance.visible_bounds())
-        .fold(Rect::default(), Rect::union)
-        .intersection(Rect {
-            width: key.width,
-            height: key.height,
-            ..Rect::default()
-        });
+    let drawing = recording.finish();
+    let program = Arc::new(Sections::resolve(
+        drawing,
+        cache.as_ref().map(|f| f.program.as_ref()),
+        fonts,
+    ));
     *cache = Some(Frame {
-        image: Default::default(),
+        program,
         key,
-        output,
-        content,
-        #[cfg(test)]
-        render_threads: 0,
+        output: Arc::new(output),
     });
     Ok(true)
 }
@@ -854,324 +636,227 @@ mod tests {
     }
 
     #[test]
-    fn async_relic_and_tooltip_packets_match_direct_rendering() {
-        use std::{sync::mpsc, time::Instant};
-        for size in [(1280, 720), (1920, 1080)] {
-            for relic in [false, true] {
-                let mut renderer = Renderer::load().unwrap();
-                let mut oracle = Renderer::load().unwrap();
-                if relic {
-                    let key = reading_key(size, 1);
-                    renderer.prepare_frame_layout(key.clone()).unwrap();
-                    assert!(renderer.frame().unwrap().image.get().is_none());
-                    oracle.prepare_frame(key).unwrap();
-                }
-                let tooltip = super::super::ducats::fixture(size);
-                let scene = if relic {
-                    SurfaceScene::Relic(Duration::from_millis(350), false)
-                } else {
-                    SurfaceScene::Ducats(&tooltip)
-                };
-                renderer.prepare_surface(size, scene, None).unwrap();
-                let repair = Damage::Full.regions(size);
-                let (wake, wakes) = mpsc::channel();
-                let mut job = renderer
-                    .prepare_packet(
-                        &repair,
-                        scene,
-                        Arc::new(move || {
-                            let _ = wake.send(());
-                        }),
-                    )
-                    .unwrap();
-                let deadline = Instant::now() + Duration::from_secs(10);
-                let packet = loop {
-                    if let Some(packet) = job.poll() {
-                        break packet.unwrap();
-                    }
-                    wakes
-                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                        .unwrap();
-                };
-                if relic {
-                    assert!(renderer.frame().unwrap().image.get().is_some());
-                }
-                drop(renderer);
-                let actual = std::thread::spawn(move || {
-                    let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
-                    let mut painter =
-                        Painter::with_threads(&mut pixels, size.0, size.1, NonZeroU32::MIN)
-                            .unwrap();
-                    packet.draw(&mut painter);
-                    painter.finish().unwrap();
-                    pixels
-                })
-                .join()
-                .unwrap();
-                let mut expected = vec![0; actual.len()];
-                oracle
-                    .paint_surface(&mut expected, size, repair, scene, None)
-                    .unwrap();
-                let mismatch = actual
-                    .iter()
-                    .zip(&expected)
-                    .position(|(a, b)| a.abs_diff(*b) > 1);
-                assert_eq!(mismatch, None, "size {size:?}, relic {relic}");
-            }
-        }
-    }
-
-    #[test]
-    fn frame_rect_copy_leaves_other_pixels_untouched() {
-        let frame = Frame {
-            key: reading_key((8, 6), 1),
-            image: Arc::new(std::sync::OnceLock::from(Arc::new(
-                retinue_render::painter::RasterImage::from_bgra(vec![7; 8 * 6 * 4], 8, 6).unwrap(),
-            ))),
-            output: ScreenOutput::default(),
-            content: Damage::Full.bounds((8, 6)).unwrap(),
-            render_threads: 1,
-        };
-        let mut target = vec![3; frame.image().byte_len()];
-        frame.restore(
-            &mut target,
-            Rect {
-                x: 2,
-                y: 1,
-                width: 3,
-                height: 2,
-            },
-        );
-        for y in 0..6 {
-            for x in 0..8 {
-                let value = if (2..5).contains(&x) && (1..3).contains(&y) {
-                    7
-                } else {
-                    3
-                };
-                assert_eq!(pixel(&target, 8, x, y), [value; 4]);
-            }
-        }
-        frame.restore(&mut target, Damage::Full.bounds((8, 6)).unwrap());
-        assert_eq!(target, frame.image().bgra());
-    }
-
-    #[test]
-    fn shared_surface_tooltip_motion_and_removal_match_full_paint() {
-        let size = (1920, 1080);
-        let renderer = Renderer::load().unwrap();
-        let mut surface = retinue_render::surface::Buffered::default();
-        let mut buffers = vec![vec![0; (size.0 * size.1 * 4) as usize]; 3];
-        for _ in &buffers {
-            surface.add_buffer();
-        }
-        let mut expected = vec![0; (size.0 * size.1 * 4) as usize];
-        for step in 0..12 {
-            let mut tooltip = super::super::ducats::fixture(size);
-            for n in [0, 2] {
-                tooltip.hover.panel[n] += step as f32 * 9.0;
-                tooltip.hover.price_label[n] += step as f32 * 9.0;
-            }
-            if step >= 5 {
-                tooltip.listed = false;
-            }
-            let scene = if step == 10 {
-                SurfaceScene::Empty
-            } else {
-                SurfaceScene::Ducats(&tooltip)
-            };
-            let snapshot = renderer.prepare_surface(size, scene, None).unwrap();
-            surface.invalidate(Damage::Full);
-            let slot = step % 3;
-            let pass = renderer.surface_frame();
-            let (target, source) = if step == 0 {
-                (&mut buffers[slot], None)
-            } else {
-                let from = (step - 1) % 3;
-                let (target, source) = if slot < from {
-                    let (left, right) = buffers.split_at_mut(from);
-                    (&mut left[slot], &right[0])
-                } else {
-                    let (left, right) = buffers.split_at_mut(slot);
-                    (&mut right[0], &left[from])
-                };
-                (target, Some((from, source.as_slice())))
-            };
-            let submission = surface
-                .render_queued(
-                    slot,
-                    size,
-                    Some(snapshot),
-                    target,
-                    source,
-                    pass.threads(),
-                    |painter, repair| {
-                        renderer.prepare_rasters(repair, scene);
-                        renderer.draw_surface(painter, repair, scene)
-                    },
-                )
-                .unwrap()
-                .unwrap();
-            renderer
-                .paint_surface(&mut expected, size, Damage::Full.regions(size), scene, None)
-                .unwrap();
-            assert!(
-                buffers[slot]
-                    .iter()
-                    .zip(&expected)
-                    .all(|(a, b)| a.abs_diff(*b) <= 1),
-                "tooltip step {step}"
-            );
-            surface.submitted(submission);
-        }
-    }
-
-    #[test]
-    fn loading_repairs_match_full_paint_with_rotating_buffers_and_hud() {
-        for (size, scale) in [((1920, 1080), 1), ((2560, 1440), 1), ((2560, 1440), 2)] {
-            let mut renderer = Renderer::load().unwrap();
-            let key = reading_key(size, scale);
-            renderer.prepare_frame(key.clone()).unwrap();
-            let pulse = renderer.frame().unwrap().output.animation_bounds.unwrap();
-            let mut buffers = vec![vec![0x71; (size.0 * size.1 * 4) as usize]; 3];
-            let mut repaint = RepaintTracker::default();
-            for _ in &buffers {
-                repaint.add_buffer();
-            }
-            let mut partial_repairs = 0;
-            for step in 0..16 {
-                let show_hud = (2..10).contains(&step);
-                if step == 2 || step == 10 {
-                    repaint.invalidate(Damage::Full);
-                }
-                if step == 6 {
-                    renderer.install_scene_assets(crate::domain::media::SceneAssets::default());
-                    assert!(renderer.prepare_frame(key.clone()).unwrap());
-                    repaint.invalidate(Damage::Full);
-                }
-                repaint.invalidate(Damage::rect(pulse));
-                let index = [0, 1, 0, 2, 1][step % 5];
-                let plan = repaint.plan(index, size).unwrap();
-                let elapsed = Duration::from_millis(step as u64 * 137);
-                let before = buffers[index].clone();
-                renderer
-                    .paint_surface(
-                        &mut buffers[index],
-                        size,
-                        &plan.repair,
-                        SurfaceScene::Relic(elapsed, false),
-                        show_hud.then(|| overlapping_status(scale, pulse)),
-                    )
-                    .unwrap();
-                repaint.submitted(index, plan.ticket);
-
-                let mut expected = renderer.frame().unwrap().image().bgra().to_vec();
-                let mut painter = Painter::new(&mut expected, size.0, size.1).unwrap();
-                renderer.draw_transients(
-                    &mut painter,
-                    Some(elapsed),
-                    show_hud.then(|| overlapping_status(scale, pulse)),
-                );
-                painter.finish().unwrap();
-                assert!(
-                    buffers[index]
-                        .iter()
-                        .zip(&expected)
-                        .all(|(a, b)| a.abs_diff(*b) <= 1),
-                    "full/partial mismatch: size={size:?} scale={scale} step={step}"
-                );
-                if plan.repair == pulse.into() {
-                    partial_repairs += 1;
-                    for y in 0..size.1 {
-                        for x in 0..size.0 {
-                            if !pulse.contains(f64::from(x), f64::from(y)) {
-                                assert_eq!(
-                                    pixel(&buffers[index], size.0, x, y),
-                                    pixel(&before, size.0, x, y),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            assert!(partial_repairs >= 3);
-        }
-    }
-
-    #[test]
-    fn surface_scene_transitions_erase_old_content() {
-        let size = (1920, 1080);
-        let full = Damage::Full.bounds(size).unwrap();
+    fn retained_relic_and_kiosk_paint_directly_and_only_presentation_changes_hits() {
+        let size = (1280, 720);
         let mut renderer = Renderer::load().unwrap();
-        let mut key = reading_key(size, 1);
-        let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
-        let mut repaint = RepaintTracker::default();
-        repaint.add_buffer();
-        let ducats = crate::presentation::ducats::fixture(size);
-        for step in 0..4 {
+        renderer
+            .prepare_relic_layout(
+                size,
+                1,
+                &crate::relic::suggestion_fixture().unwrap(),
+                RelicViewState {
+                    suggestion_offset: 0,
+                    interaction_active: true,
+                },
+            )
+            .unwrap();
+        let close = renderer.frame().unwrap().output.close_bounds().unwrap();
+        let point = (f64::from(close.x) + 1., f64::from(close.y) + 1.);
+        let mut displayed = Programs::default();
+        let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
+        let mut kiosk = super::super::ducats::fixture(size);
+        for step in 0..5 {
             let scene = match step {
-                0 => SurfaceScene::Ducats(&ducats),
-                1 | 2 => {
-                    if step == 2 {
-                        let Scene::Relic { content, .. } = &mut key.scene;
-                        *content = mock_relic_scene();
+                0 | 1 => SurfaceScene::Relic(Duration::ZERO, step == 1),
+                2 | 3 => {
+                    if step == 3 {
+                        kiosk.hover.price_label[1] += 12.;
+                        kiosk.hover.price_label[3] += 12.;
                     }
-                    assert!(renderer.prepare_frame(key.clone()).unwrap());
-                    SurfaceScene::Relic(Duration::from_millis(750), false)
+                    SurfaceScene::Ducats(&kiosk)
                 }
                 _ => SurfaceScene::Empty,
             };
-            repaint.invalidate(Damage::Full);
-            let plan = repaint.plan(0, size).unwrap();
-            assert_eq!(plan.repair, full.into());
+            let candidate = renderer.programs(size, scene, None, &displayed).unwrap();
+            assert_eq!(renderer.hit(point).is_some(), matches!(step, 1 | 2));
+            let repair = displayed.root.changes(&candidate.root).regions(size);
+            assert!(!repair.is_empty(), "step {step}");
+            let mut graph = retinue_render::work::Graph::default();
+            let Target::Pending(mut out) = candidate.root.enqueue(
+                &mut graph,
+                pixels,
+                size,
+                Some(&repair),
+                &Default::default(),
+                std::num::NonZeroUsize::MIN,
+            ) else {
+                panic!("expected repair");
+            };
+            assert_eq!(
+                graph.task_count(),
+                1,
+                "no image required by the authored content"
+            );
             renderer
-                .paint_surface(&mut pixels, size, plan.repair, scene, None)
+                .render_host
+                .executor()
+                .submit_frame(graph, || {})
+                .unwrap()
+                .wait()
                 .unwrap();
-            repaint.submitted(0, plan.ticket);
-            match step {
-                0 => assert!(pixels.iter().any(|byte| *byte != 0)),
-                2 => assert!(pixels == renderer.frame().unwrap().image().bgra()),
-                3 => assert!(pixels.iter().all(|byte| *byte == 0)),
-                _ => {}
+            pixels = out.take().unwrap().unwrap();
+            assert!(
+                pixels == renderer.preview(size, scene, None).unwrap(),
+                "partial vs full at step {step}"
+            );
+            if step == 4 {
+                assert!(pixels.iter().all(|b| *b == 0));
+            } else {
+                assert!(pixels.chunks_exact(4).any(|p| p[3] != 0));
             }
+            candidate.accept(&displayed, &mut renderer);
+            displayed = candidate;
+            assert_eq!(renderer.hit(point).is_some(), step < 2);
         }
     }
 
     #[test]
-    fn surface_rejects_mismatched_frames_before_copying() {
+    fn issued_relic_and_tooltip_keep_their_inputs_after_the_ui_drops() {
+        let size = (1280, 720);
+        for relic in [false, true] {
+            let mut renderer = Renderer::load().unwrap();
+            if relic {
+                renderer.prepare_frame_layout(reading_key(size, 1)).unwrap();
+            }
+            let tooltip = super::super::ducats::fixture(size);
+            let scene = if relic {
+                SurfaceScene::Relic(Duration::from_millis(350), false)
+            } else {
+                SurfaceScene::Ducats(&tooltip)
+            };
+            let expected = renderer.preview(size, scene, None).unwrap();
+            assert!(expected.chunks_exact(4).any(|p| p[3] != 0));
+            let program = renderer
+                .programs(size, scene, None, &Programs::default())
+                .unwrap();
+            let executor = renderer.render_host.executor();
+            let mut graph = retinue_render::work::Graph::default();
+            let Target::Pending(mut out) = program.root.enqueue_surface(
+                &mut graph,
+                vec![0; expected.len()],
+                size,
+                None,
+                &Default::default(),
+                std::num::NonZeroUsize::MIN,
+            ) else {
+                panic!("a visible scene must produce a target")
+            };
+            drop(program);
+            drop(renderer);
+            executor.submit_frame(graph, || {}).unwrap().wait().unwrap();
+            let pixels = out.take().unwrap().unwrap();
+            assert!(
+                pixels == expected,
+                "late issue changed the output (relic={relic})"
+            );
+        }
+    }
+
+    #[test]
+    fn rotating_slots_repair_loading_tooltip_motion_and_hud_against_full_replay() {
+        use retinue_frame::surface::mapped::Mapped;
+        use retinue_ui::presentation_buffers::mapped::SurfaceInk;
+        for (size, scale) in [((1920, 1080), 1), ((2560, 1440), 2)] {
+            let mut renderer = Renderer::load().unwrap();
+            let mut displayed = Programs::default();
+            let mut mapped = Mapped::default();
+            let mut buffers = vec![vec![0x71; (size.0 * size.1 * 4) as usize]; 3];
+            let mut partial = false;
+            let mut visible = None;
+            let key = reading_key(size, scale);
+            for step in 0..21 {
+                if step == 6 {
+                    renderer.install_scene_assets(Default::default());
+                }
+                renderer.prepare_frame_layout(key.clone()).unwrap();
+                let pulse = renderer.frame().unwrap().output.animation_bounds.unwrap();
+                let mut tooltip = super::super::ducats::fixture(size);
+                for n in [0, 2] {
+                    tooltip.hover.panel[n] += step as f32 * 9.;
+                    tooltip.hover.price_label[n] += step as f32 * 9.;
+                }
+                tooltip.listed = step < 14;
+                let scene = match step {
+                    0..=9 => SurfaceScene::Relic(Duration::from_millis(step as u64 * 137), false),
+                    10..=17 => SurfaceScene::Ducats(&tooltip),
+                    18 | 19 => SurfaceScene::Empty,
+                    _ => SurfaceScene::Relic(Duration::ZERO, false),
+                };
+                let status = || {
+                    (2..12)
+                        .contains(&step)
+                        .then(|| overlapping_status(scale, pulse))
+                };
+                let candidate = renderer
+                    .programs(size, scene, status(), &displayed)
+                    .unwrap();
+                let expected = renderer.preview(size, scene, status()).unwrap();
+                let slot = [0, 1, 0, 2, 1][step % 5];
+                let plan = mapped
+                    .resolve(
+                        size,
+                        SurfaceInk(candidate.root.clone(), [0; 4]),
+                        SurfaceInk::changes,
+                    )
+                    .map(|bind| bind(slot));
+                if let Some(plan) = plan {
+                    partial |= plan.repair().area() < u64::from(size.0) * u64::from(size.1);
+                    let done = plan
+                        .issue(|_, repair, dst| {
+                            buffers[*dst] = renderer.draw_owned(
+                                &candidate,
+                                size,
+                                std::mem::take(&mut buffers[*dst]),
+                                Some(repair),
+                                &Default::default(),
+                            )?;
+                            Ok::<_, String>(())
+                        })
+                        .ok()
+                        .unwrap();
+                    mapped.present(done, |_| Ok::<_, ()>(())).unwrap();
+                    visible = Some(slot);
+                }
+                let (byte, delta) = buffers[visible.expect("first frame must present")]
+                    .iter()
+                    .zip(&expected)
+                    .enumerate()
+                    .map(|(i, (a, b))| (i, a.abs_diff(*b)))
+                    .max_by_key(|v| v.1)
+                    .unwrap();
+                // Clipping a native analytic edge can round its coverage by one.
+                assert!(
+                    delta <= 1,
+                    "step={step} scale={scale} byte={byte} delta={delta}"
+                );
+                candidate.accept(&displayed, &mut renderer);
+                displayed = candidate;
+            }
+            assert!(partial, "test did not exercise partial repaint");
+        }
+    }
+
+    #[test]
+    fn mismatched_relic_program_is_rejected_before_native_issue() {
         let mut renderer = Renderer::load().unwrap();
         let size = (1920, 1080);
-        let full = Damage::Full.bounds(size).unwrap();
-        let mut pixels = vec![0x71; (size.0 * size.1 * 4) as usize];
-        assert!(
-            renderer
-                .paint_surface(
-                    &mut pixels,
-                    size,
-                    full,
-                    SurfaceScene::Relic(Duration::ZERO, false),
-                    None
-                )
-                .is_err()
-        );
-        renderer.prepare_frame(reading_key((1280, 720), 1)).unwrap();
-        assert!(
-            renderer
-                .paint_surface(
-                    &mut pixels,
-                    size,
-                    full,
-                    SurfaceScene::Relic(Duration::ZERO, false),
-                    None
-                )
-                .is_err()
-        );
-        assert!(
-            renderer
-                .paint_surface(&mut pixels[..4], size, full, SurfaceScene::Empty, None)
-                .is_err()
-        );
-        assert!(pixels.iter().all(|byte| *byte == 0x71));
+        for prepare in [false, true] {
+            if prepare {
+                renderer
+                    .prepare_frame_layout(reading_key((1280, 720), 1))
+                    .unwrap();
+            }
+            assert!(
+                renderer
+                    .programs(
+                        size,
+                        SurfaceScene::Relic(Duration::ZERO, false),
+                        None,
+                        &Programs::default()
+                    )
+                    .is_err()
+            );
+        }
     }
 
     #[test]
@@ -1184,7 +869,7 @@ mod tests {
     }
 
     #[test]
-    fn static_relic_frame_is_reused_until_scene_changes() {
+    fn unchanged_relic_layout_reuses_its_program_without_requiring_a_raster() {
         let mut renderer = Renderer::load().unwrap();
         let key = FrameKey {
             width: 2560,
@@ -1199,20 +884,14 @@ mod tests {
             },
         };
 
-        assert!(renderer.prepare_frame(key.clone()).unwrap());
-        let cached = renderer.frame().unwrap().image.get().unwrap().clone();
-        assert!(!renderer.prepare_frame(key.clone()).unwrap());
-        assert!(Arc::ptr_eq(
-            &cached,
-            renderer.frame().unwrap().image.get().unwrap()
-        ));
+        assert!(renderer.prepare_frame_layout(key.clone()).unwrap());
+        let cached = renderer.frame().unwrap().program.clone();
+        assert!(!renderer.prepare_frame_layout(key.clone()).unwrap());
+        assert!(Arc::ptr_eq(&cached, &renderer.frame().unwrap().program));
         assert!(renderer.frame().unwrap().output.animation_bounds.is_none());
         renderer.frame = None;
-        assert!(renderer.prepare_frame(key).unwrap());
-        assert!(!Arc::ptr_eq(
-            &cached,
-            renderer.frame().unwrap().image.get().unwrap()
-        ));
+        assert!(renderer.prepare_frame_layout(key).unwrap());
+        assert!(!Arc::ptr_eq(&cached, &renderer.frame().unwrap().program));
 
         let reading = FrameKey {
             width: 2560,
@@ -1226,7 +905,7 @@ mod tests {
                 },
             },
         };
-        assert!(renderer.prepare_frame(reading).unwrap());
+        assert!(renderer.prepare_frame_layout(reading).unwrap());
         assert!(renderer.frame().unwrap().output.animation_bounds.is_some());
     }
 
@@ -1243,32 +922,17 @@ mod tests {
                 interaction_active: true,
             };
             renderer
-                .prepare_frame(FrameKey {
-                    width: size.0,
-                    height: size.1,
-                    scale: 1,
-                    scene: Scene::Relic {
-                        content: content.clone(),
-                        view,
-                    },
-                })
+                .prepare_relic_layout(size, 1, &content, view)
                 .unwrap();
             let frame = renderer.frame().unwrap();
+            let base = frame.program.clone();
             assert!(frame.output.animation_bounds.is_none());
-            let image = frame.image().clone();
-            let full = Damage::Full.regions(size);
-            let mut surface = vec![0; image.byte_len()];
             let close = frame.output.close_bounds();
-            renderer
-                .paint_surface(
-                    &mut surface,
-                    size,
-                    full.clone(),
-                    SurfaceScene::Relic(Duration::ZERO, false),
-                    None,
-                )
+            let idle = renderer
+                .preview(size, SurfaceScene::Relic(Duration::ZERO, false), None)
                 .unwrap();
-            let idle = surface.clone();
+            let mut surface = idle.clone();
+            let bank = Default::default();
             for hovered in [true, false] {
                 assert!(
                     !renderer
@@ -1276,18 +940,16 @@ mod tests {
                         .unwrap()
                 );
                 let scene = SurfaceScene::Relic(Duration::from_secs(1), hovered);
-                let repair: retinue_render::damage::Region =
-                    close.map(Into::into).unwrap_or_default();
-                renderer
-                    .paint_surface(&mut surface, size, repair, scene, None)
+                let repair = close.map(Into::into).unwrap_or_default();
+                let candidate = renderer
+                    .programs(size, scene, None, &Programs::default())
                     .unwrap();
-                let mut reference = vec![0; image.byte_len()];
-                renderer
-                    .paint_surface(&mut reference, size, full.clone(), scene, None)
+                surface = renderer
+                    .draw_owned(&candidate, size, surface, Some(&repair), &bank)
                     .unwrap();
-                assert!(surface == reference);
+                assert!(surface == renderer.preview(size, scene, None).unwrap());
                 assert_eq!(surface != idle, hovered && close.is_some());
-                assert!(Arc::ptr_eq(&image, renderer.frame().unwrap().image()));
+                assert!(Arc::ptr_eq(&base, &renderer.frame().unwrap().program));
             }
         }
     }
@@ -1297,7 +959,7 @@ mod tests {
         let mut renderer = Renderer::load().unwrap();
         let content = crate::relic::suggestion_fixture().unwrap();
         renderer
-            .prepare_frame(FrameKey {
+            .prepare_frame_layout(FrameKey {
                 width: 2560,
                 height: 1440,
                 scale: 1,
@@ -1335,7 +997,7 @@ mod tests {
         let mut renderer = Renderer::load().unwrap();
         for scale in [1, 2] {
             renderer
-                .prepare_frame(FrameKey {
+                .prepare_frame_layout(FrameKey {
                     width: 1280 * scale,
                     height: 720 * scale,
                     scale,
@@ -1348,6 +1010,15 @@ mod tests {
                     },
                 })
                 .unwrap();
+            let shown = renderer
+                .programs(
+                    (1280 * scale, 720 * scale),
+                    SurfaceScene::Relic(Duration::ZERO, false),
+                    None,
+                    &Programs::default(),
+                )
+                .unwrap();
+            shown.accept(&Programs::default(), &mut renderer);
             let frame = renderer.frame().unwrap();
             for region in &frame.output.hit_regions {
                 let bounds = region.bounds;
@@ -1395,23 +1066,20 @@ mod tests {
 
     #[test]
     fn status_panel_can_be_composited_over_contextual_scene() {
-        let mut canvas = vec![0; 600 * 180 * 4];
-        let renderer = Renderer::load().unwrap();
-        let mut painter = Painter::new(&mut canvas, 600, 180).unwrap();
-        painter.clear();
-        renderer.draw_transients(
-            &mut painter,
-            None,
-            Some(screens::StatusParams {
-                scale: 1,
-                origin: (24, 24),
-                daemon: "DEV | retinue-daemon connected",
-                player: "Warframe running (pid 12345)",
-                detail: "DBWIN on | dbg 8 | relic rewards",
-            }),
-        );
-        painter.finish().unwrap();
-
+        let canvas = Renderer::load()
+            .unwrap()
+            .preview(
+                (600, 180),
+                SurfaceScene::Empty,
+                Some(screens::StatusParams {
+                    scale: 1,
+                    origin: (24, 24),
+                    daemon: "DEV | retinue-daemon connected",
+                    player: "Warframe running (pid 12345)",
+                    detail: "DBWIN on | dbg 8 | relic rewards",
+                }),
+            )
+            .unwrap();
         assert_eq!(pixel(&canvas, 600, 12, 12), [0, 0, 0, 0]);
         assert!(pixel(&canvas, 600, 40, 40)[3] > 0);
         assert_eq!(pixel(&canvas, 600, 580, 160), [0, 0, 0, 0]);
@@ -1419,19 +1087,11 @@ mod tests {
 
     #[test]
     fn status_text_updates_without_recreating_renderer() {
-        let renderer = Renderer::load().unwrap();
-        let mut canvas = vec![0; 600 * 180 * 4];
-        let paint = |canvas: &mut [u8], detail| {
+        let mut renderer = Renderer::load().unwrap();
+        let mut paint = |detail| {
             renderer
-                .paint_surface(
-                    canvas,
+                .preview(
                     (600, 180),
-                    Rect {
-                        x: 0,
-                        y: 0,
-                        width: 600,
-                        height: 180,
-                    },
                     SurfaceScene::Empty,
                     Some(screens::StatusParams {
                         scale: 1,
@@ -1441,14 +1101,11 @@ mod tests {
                         detail,
                     }),
                 )
-                .unwrap();
+                .unwrap()
         };
-        paint(&mut canvas, "DBWIN off | dbg 0 | relic none");
-        let stopped = canvas.clone();
-        paint(&mut canvas, "DBWIN on | dbg 4498 | relic suggestions");
-        assert_ne!(canvas, stopped);
-        paint(&mut canvas, "DBWIN off | dbg 0 | relic none");
-        assert_eq!(canvas, stopped);
+        let stopped = paint("DBWIN off | dbg 0 | relic none");
+        assert_ne!(paint("DBWIN on | dbg 4498 | relic suggestions"), stopped);
+        assert_eq!(paint("DBWIN off | dbg 0 | relic none"), stopped);
     }
 
     #[test]
@@ -1459,7 +1116,7 @@ mod tests {
                 let mut renderer = Renderer::load().unwrap();
                 renderer.render_budget = NonZeroU32::new(threads).unwrap();
                 renderer
-                    .prepare_frame(FrameKey {
+                    .prepare_frame_layout(FrameKey {
                         width,
                         height,
                         scale: 1,
@@ -1472,14 +1129,20 @@ mod tests {
                         },
                     })
                     .unwrap();
-                let pixels = renderer.frame().unwrap().image().bgra();
+                let pixels = renderer
+                    .preview(
+                        (width, height),
+                        SurfaceScene::Relic(Duration::ZERO, false),
+                        None,
+                    )
+                    .unwrap();
                 if let Some(reference) = &reference {
                     assert!(
-                        pixels == reference,
+                        &pixels == reference,
                         "pixel mismatch: size {width}x{height}, threads {threads}"
                     );
                 } else {
-                    reference = Some(pixels.to_vec());
+                    reference = Some(pixels);
                 }
             }
         }
@@ -1514,14 +1177,17 @@ mod tests {
                             "unchanged" => {}
                             _ => unreachable!(),
                         }
-                        (renderer, [a, b])
+                        (renderer, [a, b], Programs::default())
                     },
-                    |(renderer, states), index| {
-                        std::hint::black_box(renderer.prepare_surface(
+                    |(renderer, states, displayed), index| {
+                        let candidate = renderer.programs(
                             size,
                             SurfaceScene::Ducats(&states[index % 2]),
                             None,
-                        ).unwrap());
+                            displayed,
+                        ).unwrap();
+                        std::hint::black_box(displayed.root.changes(&candidate.root));
+                        *displayed = candidate;
                     },
                     |_| serde_json::json!({"scale_kind": "buffer scale; fixture fits output dimensions"}),
                 ));
@@ -1530,7 +1196,7 @@ mod tests {
         crate::render_bench::report_with_scope(
             "wf-tooltip",
             cases,
-            "Prepared kiosk state to retained surface snapshot. Excludes game reads, daemon, rasterization, buffer repair and presentation. Unchanged is a repeated preparation, not an idle frame.",
+            "Kiosk state to mounted programs and displayed ink delta. Excludes game reads, daemon, rasterization, buffer repair and presentation. Unchanged is a repeated preparation, not an idle frame.",
         );
     }
 
@@ -1539,152 +1205,62 @@ mod tests {
     fn overlay_benchmark() {
         let mut cases = Vec::new();
         for size in [(1920, 1080), (2560, 1440), (3840, 2160)] {
-            if crate::render_bench::selected("loading-buffer-cycle") {
-                cases.push(crate::render_bench::measure(
-                    "loading-buffer-cycle",
-                    size,
-                    1.0,
-                    || {
-                        let mut renderer = Renderer::load().unwrap();
-                        renderer.render_budget = crate::render_bench::render_threads();
-                        let buffers = vec![vec![0; (size.0 * size.1 * 4) as usize]; 3];
-                        let mut repaint = RepaintTracker::default();
-                        for _ in &buffers {
-                            repaint.add_buffer();
-                        }
-                        (renderer, buffers, repaint)
-                    },
-                    |(renderer, buffers, repaint), index| {
-                        if renderer.prepare_frame(reading_key(size, 1)).unwrap() {
-                            repaint.invalidate(Damage::Full);
-                        }
-                        repaint.invalidate(Damage::rect(
-                            renderer.frame().unwrap().output.animation_bounds.unwrap(),
-                        ));
-                        let buffer_index = index % 3;
-                        let plan = repaint.plan(buffer_index, size).unwrap();
-                        renderer
-                            .paint_surface(
-                                &mut buffers[buffer_index],
-                                size,
-                                plan.repair,
-                                SurfaceScene::Relic(
-                                    Duration::from_millis(index as u64 * 33),
-                                    false,
-                                ),
-                                None,
-                            )
-                            .unwrap();
-                        repaint.submitted(buffer_index, plan.ticket);
-                    },
-                    |(renderer, buffers, _)| {
-                        serde_json::json!({
-                            "canvas_bytes": buffers.iter().map(Vec::len).sum::<usize>(),
-                            "buffer_count": buffers.len(),
-                            "static_frame_bytes": renderer.frame().unwrap().image().byte_len(),
-                            "content_bounds": format!("{:?}", renderer.frame().unwrap().content),
-                            "render_threads": renderer.frame().unwrap().render_threads,
-                            "assets": "embedded UI; no daemon assets",
-                            "scale_kind": "buffer scale; layout uses output dimensions"
-                        })
-                    },
-                ));
-            }
-            let mut policies = [
-                ("static-frame-copy", false),
-                ("static-frame-copy-cpu", false),
-                ("scene-change", true),
-                ("suggestion-scroll", true),
+            let mut names = [
+                "loading-buffer-cycle",
+                "static-full-repaint",
+                "scene-change",
+                "suggestion-scroll",
             ];
             if std::env::var_os("RETINUE_BENCH_REVERSE").is_some() {
-                policies.reverse();
+                names.reverse();
             }
-            for (name, changing) in policies {
-                if !crate::render_bench::selected(name) {
-                    continue;
-                }
-                cases.push(crate::render_bench::measure(
-                    name,
-                    size,
-                    1.0,
-                    || {
-                        let mut renderer = Renderer::load().unwrap();
-                        renderer.render_budget = crate::render_bench::render_threads();
-                        (
-                            renderer,
-                            vec![0; (size.0 * size.1 * 4) as usize],
-                            if name == "suggestion-scroll" {
-                                crate::relic::suggestion_fixture().unwrap()
-                            } else {
-                                mock_relic_scene()
-                            },
-                        )
-                    },
-                    |(renderer, pixels, content), index| {
-                        renderer
-                            .prepare_frame(FrameKey {
-                                width: size.0,
-                                height: size.1,
-                                scale: 1,
-                                scene: Scene::Relic {
-                                    content: content.clone(),
-                                    view: RelicViewState {
-                                        suggestion_offset: if name == "suggestion-scroll" {
-                                            (index % 2) * 2
-                                        } else if changing {
-                                            index % 4
-                                        } else {
-                                            0
-                                        },
-                                        interaction_active: false,
-                                    },
-                                },
-                            })
-                            .unwrap();
-                        if name == "static-frame-copy-cpu" {
-                            let _pass = renderer.render_host.begin_frame(NonZeroU32::MIN);
-                            renderer
-                                .prepare_surface(size, SurfaceScene::Relic(Duration::ZERO, false), None)
-                                .unwrap();
-                            renderer
-                                .frame()
-                                .unwrap()
-                                .restore(pixels, Damage::Full.bounds(size).unwrap());
-                            let mut painter = Painter::new(pixels, size.0, size.1).unwrap();
-                            renderer.transient_paint.borrow_mut().prepare_rasters(&painter.visible_regions());
-                            renderer.transient_paint.borrow_mut().draw_prepared(
-                                &mut painter,
-                                Damage::Full.bounds(size).unwrap(),
-                                |_, _| {},
-                            );
-                            painter.finish().unwrap();
-                        } else {
-                            renderer
-                                .paint_surface(
-                                    pixels,
-                                    size,
-                                    Damage::Full.bounds(size).unwrap(),
-                                    SurfaceScene::Relic(Duration::ZERO, false),
-                                    None,
-                                )
-                                .unwrap();
-                        }
-                    },
-                    |(renderer, pixels, _)| {
-                        serde_json::json!({
-                            "canvas_bytes": pixels.len(),
-                            "final_pixels": crate::render_bench::pixel_fingerprint(pixels),
-                            "render_threads": if name == "static-frame-copy-cpu" { 1 } else { renderer.frame().unwrap().render_threads },
-                            "static_frame_bytes": renderer.frame().unwrap().image().byte_len(),
-                            "content_bounds": format!("{:?}", renderer.frame().unwrap().content),
-                            "assets": "embedded UI and mock scene; no daemon assets",
-                            "scale_kind": "buffer scale; layout uses output dimensions"
-                        })
-                    },
-                ));
+            for name in names
+                .into_iter()
+                .filter(|n| crate::render_bench::selected(n))
+            {
+                let cycling = name == "loading-buffer-cycle";
+                cases.push(crate::render_bench::measure(name, size, 1.0, || {
+                    let mut renderer = Renderer::load().unwrap();
+                    renderer.render_budget = crate::render_bench::render_threads();
+                    let buffers = vec![vec![0; (size.0 * size.1 * 4) as usize]; if cycling {3} else {1}];
+                    let mut repaint = RepaintTracker::default();
+                    for _ in &buffers { repaint.add_buffer(); }
+                    let content = if name == "suggestion-scroll" { crate::relic::suggestion_fixture().unwrap() } else { mock_relic_scene() };
+                    (renderer, Programs::default(), retinue_frame::sections::SurfaceProducts::default(), buffers, repaint, content)
+                }, |(renderer, displayed, bank, buffers, repaint, content), index| {
+                    let scene = if cycling || (name == "scene-change" && index % 2 == 1) {
+                        &crate::relic::Scene::Reading
+                    } else { &*content };
+                    let view = RelicViewState {
+                        suggestion_offset: if name == "suggestion-scroll" { (index % 2) * 2 } else { 0 },
+                        interaction_active: name == "suggestion-scroll",
+                    };
+                    renderer.prepare_relic_layout(size,1,scene,view).unwrap();
+                    let candidate = renderer.programs(size, SurfaceScene::Relic(Duration::from_millis(index as u64 * 33), false), None, displayed).unwrap();
+                    repaint.invalidate(displayed.root.changes(&candidate.root));
+                    if !cycling { repaint.invalidate(Damage::Full); }
+                    let slot = index % buffers.len();
+                    if let Some(plan) = repaint.plan(slot,size) {
+                        buffers[slot] = renderer.draw_owned(&candidate,size,std::mem::take(&mut buffers[slot]),Some(&plan.repair),bank).unwrap();
+                        repaint.submitted(slot, plan.ticket);
+                    }
+                    candidate.accept(displayed, renderer);
+                    *displayed = candidate;
+                }, |(renderer, _, bank, buffers, _, _)| serde_json::json!({
+                    "optional_pixel_bytes": bank.optional_pixel_bytes(),
+                    "canvas_bytes": buffers.iter().map(Vec::len).sum::<usize>(),
+                    "buffer_count": buffers.len(), "final_pixels": crate::render_bench::pixel_fingerprint(&buffers[0]),
+                    "render_threads": renderer.render_host.task_threads(renderer.render_budget).get(),
+                    "assets": "embedded UI and fixture; no daemon assets",
+                    "scale_kind": "buffer scale; layout uses output dimensions"
+                })));
             }
         }
-        crate::render_bench::report("warframe", cases);
+        crate::render_bench::report_with_scope(
+            "warframe",
+            cases,
+            "Fixture edit through program resolution, repair planning, admission and native completion into owned buffers. Excludes game, Wayland and scanout.",
+        );
     }
 
     fn pixel(canvas: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {

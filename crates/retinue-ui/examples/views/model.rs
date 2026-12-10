@@ -4,7 +4,7 @@ mod root;
 mod tab;
 
 use retinue_render::{
-    Color, Renderer, ResidencyPolicy,
+    Color,
     damage::Damage,
     painter::{RasterImage, load_overlay_font},
 };
@@ -40,7 +40,6 @@ struct Model {
 pub struct Demo {
     pub view: InstanceGraph,
     pub work: Work,
-    pub renderer: Renderer,
     pub size: (u32, u32),
     pub scale: f32,
     pub scroll: f32,
@@ -96,7 +95,6 @@ impl Demo {
         Self {
             view,
             work: Work::default(),
-            renderer: Renderer::new(ResidencyPolicy::desktop(16 * 1024 * 1024)),
             size: ((960.0 * scale) as u32, (680.0 * scale) as u32),
             scale,
             scroll: 0.0,

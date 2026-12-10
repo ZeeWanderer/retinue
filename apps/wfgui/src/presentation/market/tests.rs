@@ -45,12 +45,7 @@ fn render(pages: &Pages) -> Vec<u8> {
 }
 
 fn replay(pages: &Pages) {
-    let cached = render(pages);
-    pages.ui.with_full_replay(|| {
-        let full = render(pages);
-        let changed = cached.iter().zip(&full).filter(|(a, b)| a != b).count();
-        assert_eq!(changed, 0, "cached market painting differs");
-    });
+    crate::presentation::tests::assert_control_repair(&pages.ui, &pages.media, "market");
 }
 
 #[test]

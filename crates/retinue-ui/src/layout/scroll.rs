@@ -15,6 +15,15 @@ pub(crate) struct ScrollLayout {
     pub insets: Insets,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ScrollPort;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScrollPlacement {
+    pub clip: retinue_render::Rect,
+    pub content: (i32, i32),
+}
+
 impl ScrollLayout {
     fn proposal(&self, viewport: Proposal) -> Proposal {
         let inset = |value: Available, amount: f32| match value {
@@ -38,6 +47,9 @@ impl ScrollLayout {
 
 impl Layout for ScrollLayout {
     type Cache = ();
+    fn render_context(&self, _: &Subviews<'_, '_>) -> retinue_render::OptimizationContext {
+        retinue_render::OptimizationContext::default().with(ScrollPort)
+    }
     fn measure(
         &self,
         proposal: Proposal,

@@ -1,10 +1,14 @@
 use parley::{Alignment, AlignmentOptions, FontContext, LayoutContext, StyleProperty};
+use retinue_frame::sections::SurfaceProducts;
+use retinue_frame::surface::offscreen::Offscreen;
 use retinue_render::{
-    Color, HostPolicy, PaintFrame, PaintInstance, ProgramStore, RasterMode, Rect, RenderHost,
-    Renderer, ResidencyPolicy, painter::Painter, text::Blob,
+    Color, HostPolicy, PaintFrame, PaintInstance, ProgramStore, Rect, RenderHost, painter::Painter,
+    text::Blob,
 };
 use retinue_ui::drawing::text::shaping::ShapedText;
+use retinue_ui::lowering::programs::Programs;
 use serde_json::json;
+use std::num::NonZeroUsize;
 use std::{hint::black_box, sync::Arc, time::Instant};
 
 #[allow(dead_code)]
@@ -186,76 +190,56 @@ fn text_pipeline_benchmark() {
                     frame
                         .replace(SIZE, scale, states[0].clone(), Vec::new())
                         .unwrap();
-                    let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
-                    if let Some(policy) = host_policy {
-                        renderer.set_host(RenderHost::new(policy));
-                    }
-                    renderer.set_optimizations(reuse);
+                    let host = RenderHost::new(host_policy.unwrap_or(HostPolicy {
+                        threads: threads.get(),
+                        ..HostPolicy::desktop()
+                    }));
+                    let lanes =
+                        NonZeroUsize::new(host.task_threads(threads).get() as usize).unwrap();
+                    let target = Offscreen {
+                        size: SIZE,
+                        background: [0; 4],
+                        products: if reuse {
+                            SurfaceProducts::default()
+                        } else {
+                            SurfaceProducts::new(0, NonZeroUsize::MIN)
+                        },
+                    };
                     (
                         vec![0; (SIZE.0 * SIZE.1 * 4) as usize],
                         frame,
-                        renderer,
+                        (Programs::default(), target, host.executor(), lanes),
                         states,
                     )
                 },
-                |(pixels, frame, renderer, states), index| {
+                |(pixels, frame, (programs, target, pool, lanes), states), index| {
                     let started = (index <= warmup_frames).then(Instant::now);
                     if changing {
                         frame
                             .replace(SIZE, scale, states[index % 2].clone(), Vec::new())
                             .unwrap();
                     }
-                    renderer.prepare(frame, RasterMode::Explicit);
-                    let mut painter =
-                        Painter::with_threads(pixels, SIZE.0, SIZE.1, threads).unwrap();
-                    painter.clear();
-                    renderer.draw_with(frame, &mut painter, clip, |_, _| unreachable!());
-                    painter.finish().unwrap();
+                    let scene = programs.root(|db| db.leaf(frame)).unwrap();
+                    *pixels = target
+                        .draw(&scene, std::mem::take(pixels), None, pool, *lanes)
+                        .unwrap();
                     if let Some(started) = started {
-                        startup.push((
-                            started.elapsed().as_nanos() as u64,
-                            renderer.stats.prepared_fonts,
-                            renderer.stats.prepared_fragments,
-                            renderer.stats.fragment_blits,
-                            renderer.stats.deferred_preparations,
-                            renderer.host().stats().preparation_time.as_nanos() as u64,
-                        ));
+                        startup.push(started.elapsed().as_nanos() as u64);
                     }
                 },
-                |(_, _, renderer, _)| {
-                    assert!(
-                        !renderer.has_deferred(),
-                        "preparation did not settle during warm-up"
-                    );
-                    json!({"labels":labels.len(), "prepared_fonts":renderer.stats.prepared_fonts,
-                    "fragment_blits":renderer.stats.fragment_blits,
-                    "replayed_commands":renderer.stats.replayed_commands,
-                    "retained_raster_bytes":renderer.residency_stats().live_bytes,
-                    "reuse":reuse, "changing_labels": if changing { 4 } else { 0 }})
+                |(_, _, (_, target, _, lanes), _)| {
+                    json!({"labels":labels.len(), "participants":lanes.get(),
+                        "surface_product_bytes": target.products.pixel_budget().0,
+                        "reuse":reuse, "changing_labels": if changing { 4 } else { 0 }})
                 },
             );
-            measured["startup_frames"] = json!(
-                startup
-                    .iter()
-                    .map(
-                        |&(elapsed_ns, fonts, fragments, blits, deferred, task_ns)| {
-                            json!({"elapsed_ns":elapsed_ns, "prepared_fonts":fonts,
-                    "prepared_fragments":fragments, "fragment_blits":blits,
-                    "deferred_preparations":deferred, "task_ns":task_ns})
-                        }
-                    )
-                    .collect::<Vec<_>>()
-            );
-            measured["preparation_policy"] = host_policy.map_or(json!(null), |p| {
-                json!({"tasks":p.preparation_tasks, "pixels":p.preparation_pixels,
-                    "time_ns":p.preparation_time.as_nanos() as u64})
-            });
+            measured["startup_frame_ns"] = json!(startup);
             cases.push(measured);
         }
     }
     bench::report_with_scope(
         "text",
         cases,
-        "Text-only experiment, 48 labels, same strings and font. Shape case includes layout, ink bounds and run resolution. Native submission can auto-flush; completion is the final flush only. Retained cases include renderer preparation/publication/replay and automatic reuse, no cache hints; compilation is in setup. Changing cases alternate four precompiled labels every frame, excluding reshaping. Standalone retained cases have unlimited preparation; desktop/overlay cases use their real preparation budgets with longer recorded warm-up. All cases use BENCH_THREADS for the final pass, not the host's default final-pass count. Queued participants include caller. No Wayland or game.",
+        "Text-only experiment, 48 labels, same strings and font. Shape case includes layout, ink bounds and run resolution. Native submission can auto-flush; completion is the final flush only. Retained cases resolve immutable sections, admit the surface graph and finish native drawing. Reuse cases allow optional products; replay uses no retention. Changing cases alternate four precompiled labels, excluding reshaping. Desktop and overlay cases use the host participant cap. No presentation or game.",
     );
 }

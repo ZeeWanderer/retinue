@@ -729,16 +729,19 @@ fn truncate(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use retinue_render::painter::Painter;
-    use retinue_ui::runtime::ViewSurface as Surface;
 
     fn render(recording: Recording, pixels: &mut [u8]) {
-        let mut painter = Painter::new(pixels, 120, 80).unwrap();
-        let repair = painter.visible_bounds();
-        Surface::default()
-            .draw(recording.finish(), &mut painter, repair, |_, _| {})
+        use retinue_frame::sections::{IssueExecutor, Sections};
+        let size = (recording.width(), recording.height());
+        Sections::resolve(recording.finish(), None, &mut Default::default())
+            .issue_on(
+                pixels,
+                size,
+                IssueExecutor::NativeControl(std::num::NonZeroU32::MIN),
+                &Default::default(),
+                None,
+            )
             .unwrap();
-        painter.finish().unwrap();
     }
 
     #[test]

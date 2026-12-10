@@ -5,6 +5,212 @@ experiments and checks requiring a compositor, daemon, game or local assets.
 Native implementations remain with their owners; this directory supplies the
 catalog, process runner and report comparison. Python 3.11+ is required.
 
+## CPU Frame Program
+
+[Renderer compatibility](../../docs/developer/render-pipeline.md#renderer-compatibility)
+defines what these comparisons establish. Shipping screenshots are diagnostic
+references, not pixel goldens for a replacement architecture.
+
+`make test-frame-lab` exercises authored screens at 100% and 120%. It checks
+authored input targets and compares repaired frames with a fresh draw. It also covers abandoned
+frames, backing-buffer reuse and native worker output.
+
+For whole-page full repairs, use `bench-frame-lab-settings`,
+`bench-frame-lab-foundry` or `bench-frame-lab-evaluate` with the same
+`BENCH_OUTPUT`. Each writes a named JSON report with raw samples from 100% and
+120% scale. Four participants render an identical input trace. Preparation
+and input-to-completed-pixels are nested timings, not additive costs.
+Settings covers exposure, hover and width reflow. Foundry includes scroll,
+row admission, reorder, asset arrival and filtering. Evaluate alternates direct replay and optional raster reuse in both orders, with a fresh process per
+block. Its CPU time covers the trace, peak RSS covers the process, and PSS is
+sampled after dismissal. Each block runs the test binary from the current
+checkout. Rotating-target runs check that all three buffers start with a
+full repaint and later receive partial repairs. None of these timings
+measure idle, damage-only presentation or scanout latency.
+
+For an additive wall-time breakdown, prepare the `poe2-replacement` suite and
+run its saved binary with `evaluate_exposure_phases --ignored --test-threads=1`.
+Set `FRAME_LAB_REPORT` to a fresh JSON path and `FRAME_EXPOSURE` to `changes`
+(three rotating buffers), `full` (full exposure), `native-full` (same exposure
+and commands, Blend2D-owned destination workers). Each row records repair
+area and seven consecutive intervals from scene resolution to acceptance.
+Build separately with `BENCH_FEATURES=issue-census` for command counts; do
+not compare its timings with the ordinary build.
+
+`make bench-frame-lab-settings-target BENCH_OUTPUT=/path/to/run` writes
+`settings-target.json`. It compares full replay and per-backing repair on one or three reusable
+buffers. A control issues the repaired scene with Blend2D's own workers
+(`native-control`). Hover, scroll, modal changes and resize are separate traces. The
+report includes repaired pixels, time through preparation, and time from
+input to headless acceptance after native completion. The latter includes
+preparation; neither duration measures scanout.
+
+Use `bench-frame-lab-foundry-source` or `bench-frame-lab-evaluate-source`
+with `BENCH_OUTPUT` to compare full replay with source-aware repair on one reusable backing.
+Both paths run the same input trace. The
+reports include repair area as well as time from input to completed pixels;
+a smaller repair does not by itself mean a faster frame. Foundry rotates 18
+blocks per path and scale. Evaluate uses two order-balanced blocks per path
+and scale in separate processes, including trace CPU time, process peak RSS
+and PSS after dismissal. Both are headless, not measurements of compositor
+latency.
+
+`make frame-lab-attribution BENCH_OUTPUT=/path/to/run` runs untimed controls.
+Evaluate records which source sections contributed to each edit, including
+origin, opacity and coverage. Foundry counts exact pixel matches after
+translation of the previous stock viewport. A match is an upper bound on
+reuse, not evidence that a later frame can safely copy those pixels.
+
+`make bench-frame-lab-output BENCH_OUTPUT=/path/to/run` rotates three actual
+CPU backings: each comparison has the same age pattern. Foundry rotates repaint, transfer, and a whole-card transfer control
+across scroll, hover, row admission and resize. A separate asset trace varies
+zero, one and eight visible consumers of the same image. It compares local ink
+and whole-card damage, each with and without transfer, on arrival, subsequent
+exposure and eviction. Image decoding is outside that trace. The idle sample acquires a backing:
+it measures exposure, not the cost of an idle application. Compare copied and translated
+pixels with the area requiring new output. Repair area is not the number of shaded pixels: translucent layers can cover
+the same pixel repeatedly. Transfers seed the target before native repair.
+Evaluate compares per-backing repair with taking unchanged pixels from a distinct accepted backing. Its
+process CPU and memory figures cover the whole trace.
+For Evaluate, `repair_pixels` is the target's requested repair;
+`cleared_pixels` is the candidate's requested destination clear after clipping. It excludes offscreen group rasterization.
+
+`make bench-frame-lab-issue-width BENCH_OUTPUT=/path/to/run` uses the same
+Evaluate input and three rotating backings with no accepted-source copies.
+The pool always has four participants. Only the number admitted for the
+native issue job changes (one, two or four, including its caller). Compare
+motion latency and whole-trace CPU; peak memory includes the unchanged pool.
+
+`bench-frame-lab-issue-owner` holds that admission at four and replays the
+same candidate commands, isolation choices and repairs with either Retinue or
+Blend2D executing the native lanes. The Blend2D-owned variant is a control:
+its helper threads exist in addition to the pool, whose unused lanes stay idle.
+
+`make frame-lab-issue-census BENCH_OUTPUT=/path/to/run` counts successful
+Blend2D bridge calls on each of those Evaluate edits. The report separates
+destination from scratch contexts and actual clear area from requested damage. Clear area is not
+the number of pixels actually shaded. This separate build is for attribution,
+not timing.
+
+`make frame-lab-paint-edits BENCH_OUTPUT=/path/to/run` reports which paint
+operations within a replaced Evaluate recording changed. Pairs are by painter
+position, not guessed identity after a reorder. For Settings it compares
+content-label glyphs and positions across modal changes and resize, and
+counts leases retained across the edit. Unchanged glyphs do not by
+themselves prove that composited pixels can be reused.
+
+`make test-frame-lab-window` requires Cage with a headless wlroots backend.
+It moves and clicks a virtual pointer on a private compositor, opens and cancels
+the Settings dialog, and replaces an outstanding Wayland buffer mapping. Input
+continues to refer to the accepted screen until the replacement is submitted.
+It checks mapped pixels, host acceptance and a server roundtrip, not monitor
+scanout or game FPS.
+
+`make test-frame-desktop` checks Settings inside the normal GUI: real clicks
+open and cancel the dialog, then navigation leaves Settings and returns in
+a private headless Cage session. No daemon or game is required.
+
+`make bench-frame-desktop FRAME_CONTROL=/path/to/frozen/wfgui BENCH_OUTPUT=/path/to/new-run`
+writes `settings-window.json` with 12 paired blocks per scale (100%, 120%).
+The driver alternates the frozen control and the ordinary release build,
+using identical arguments and recording both SHA-256s. Cargo test features
+apply to the driver, not the app.
+First-visible and click-to-visible times end when an external Wayland client
+samples the expected pixel. They include compositor cadence and sampling;
+they are **not** render times. Per-process CPU is summed across 16 actions
+in kernel clock ticks, and PSS is measured after those actions.
+
+`make bench-frame-desktop-scroll` takes the same arguments. In each of six
+paired blocks per scale it sends eight wheel actions over the Foundry grid.
+A separate Wayland client waits for the card region to settle before sending
+each action and observes its first changed pixels away from the pointer.
+This measures response to individual scroll inputs, **not** continuous-scroll
+throughput. Raw times and both binary hashes are in `foundry-window-scroll.json`.
+
+`make bench-frame-desktop-burst` drives 96 wheel events at 60 Hz, reversing
+every four events. Input does not wait for painting or sampling. The report
+contains actual send times, observed changes in the grid, sample count, and
+client CPU ticks. Observed changes are a lower bound, not a count of all
+submitted frames. CPU time excludes the compositor and the sampling client.
+Before and after the timed interval the driver reads the GUI's resident and
+anonymous resident sizes, and its lifetime peak RSS, in KiB. The peak includes startup.
+Each burst also records the GUI PID and its start/end in monotonic nanoseconds.
+For external profiling use `perf record --clockid mono -e cycles:u --user-callchains`
+with the workload and filter samples to that PID (all its threads) and interval.
+Include sampled instruction pointers even when unwinding fails; dropping empty
+stacks disproportionately hides generated raster code. Profiled timings do not
+replace the uninstrumented comparison.
+
+Run `make bench-frame-lab-desktop BENCH_OUTPUT=/path/to/new-run` to measure the current desktop renderer.
+
+Each path runs in a fresh process, alternating order at 100% and 120%.
+Foundry measures ten distinct events on three rotating buffers; compare each
+event across processes. Settings records 64 warm frames per interaction per
+process. Compare per-process percentiles, not a mix of different interactions.
+Process CPU includes setup and warmup; live PSS includes the page and its
+remaining buffers at trace end. Peak RSS includes program startup. Timings
+end at headless acceptance, not compositor presentation.
+
+`make bench-frame-lab-foundry-output` compares accepted-buffer transfer and timed
+transfer in rotating order. For portrait arrival and reorder, the timed path
+splits post-plan wall time at worker entry, copy, painter setup, replay, native
+finish, return and acceptance. Each sample's intervals must sum to its post-plan
+time, and pixel traffic must match the untimed path. Compare total latency on
+the untimed path; individual phase medians need not sum to the median frame.
+These clocks are test-driver code.
+
+`make bench-frame-lab-foundry-copy` adds a matched trial that splits the same
+copies across the frame's already-admitted workers, then joins before native
+painting. It compares 30 fresh processes per path and scale, including
+untraced controls. Check the whole event and its tail: a shorter copy need
+not produce a faster frame.
+
+`make bench-frame-lab-outlines BENCH_OUTPUT=/path/to/run`
+compares direct glyphs with eagerly prepared vector outlines on the full
+Settings page, not a text microbenchmark. Both outline variants pin geometry
+while a label uses it. One releases unused paths immediately; the other allows
+1 MiB of warm retention. Compare the first accepted frame separately from the
+warm hover, scroll, modal and resize traces. Product bytes measure owned outline
+storage, not total process memory.
+
+With the same output directory, `make bench-frame-lab-sampled-text` compares the
+selected-outline control with sampled glyph coverage and direct glyphs.
+It samples on first visible use, on the calling lane; this measures the cost
+of producing the mask as well as its benefit on later frames. Each selected
+run admits one scale and fractional position, under a shared 1 MiB pixel
+budget. Incompatible or denied draws use direct text. The report includes
+live coverage bytes and successful builds; these exclude allocator overhead.
+For the alternating modal trace, also compare open against open and close
+against close using `action_p50_p95_ns`. The combined median obscures the
+cost of rebuilding dialog-only text on open.
+
+`make bench-frame-lab-deferred-text` takes the same arguments and compares
+direct glyphs, first-use sampling and post-acceptance sampling.
+All candidate paths have four participants in total. A background batch uses
+one of those lanes; a foreground issue does not wait to reclaim it. The report
+counts admitted batches, foreground issues with reduced width and time spent
+dispatching after acceptance. Frame latency excludes that post-accept work;
+process CPU includes it and completion of the last admitted batch.
+
+`make frame-lab-opportunity-index BENCH_OUTPUT=/path/to/run` compares two
+ways to count demand for glyphs: expand each issued run or expand each distinct
+run at its sampling phase once and weight its dependencies by actual use.
+Compare exact demand after each frame, every eight frames, and over the trace;
+only the first two model decisions made before the whole trace is known.
+The full histograms must agree for each interval. Counts include submitted glyphs without
+visible ink; they are neither cache hit rates nor time saved. This offline
+comparison does not allocate raster artifacts or change frame selection.
+
+`make bench-frame-lab-products BENCH_OUTPUT=/path/to/run` tests reuse at actual
+draw time. `evaluate-products.json` compares direct group painting, retaining
+one group, and looking up completed groups by source and crop. All three use
+the same target transfer. `evaluate-product-pressure.json` varies only the
+retention limit. When the largest budget has no evictions or denied requests,
+its final version and crop counts describe all distinct products in the trace.
+Retained bytes exclude in-flight leases and are not process memory. Compare
+frame tails and process CPU alongside hits; these headless timings end before
+compositor presentation.
+
 ## Shared UI Workloads
 
 Select by the change a user makes and by the stage being changed. There is no
@@ -16,7 +222,7 @@ answer different questions.
 | What does a quiet UI or a single ticking label cost? | `gui-rail-updates`: idle, one timer, visible timers | Events rail update; paint through native completion only if needed. Not an idle desktop event loop. |
 | Does the desktop gain or lose when it must paint? | `gui-execution`: Foundry repaint, reflow, scroll; Relic scroll | Shell through native completion; no compositor. |
 | Does membership churn disturb stationary siblings? | `scene-structure`: mounted and shifted; vary subtree size | Structural publication, not a frame. Pair with a host workload that actually edits membership. |
-| Does the same small overlay change need new geometry, content, or both? | `wf-tooltip`: unchanged, translate, price update, toggle price | Kiosk scene preparation to surface snapshot; no buffer, raster or game. |
+| Does the same small overlay change need new geometry, content, or both? | `wf-tooltip`: unchanged, translate, price update, toggle price | Kiosk scene preparation to mounted programs and displayed ink delta; no buffer, raster or game. |
 | What does a retained overlay cost to repair or change? | `wf-overlay`: loading buffer cycle, static copy, relic scene change | Relic fixture to native completion; not screen-open latency. |
 | What about pointer, scrolling, or resizing? | `poe2-overlay`: partial hover, listing scroll, scale change, warm repaint | Evaluate panel through native completion; not input-to-display or game FPS. |
 | What about keyboard editing? | `text-editor`: selection and insert | Isolated editable field; excludes filtering, application dispatch and presentation. |
@@ -50,8 +256,7 @@ python3 tools/benchmarks/scroll_phases.py drag-*.json
 
 The report compares the slowest 5% of complete frames with the middle 5% and
 with the same input positions in the other runs. It rejects mismatched listings
-or scroll sequences. `submit` ends when commands have been issued; `finish`
-includes native synchronous completion. This benchmark paints a whole page
+or scroll sequences. `issue_to_fence` includes native completion. This benchmark paints a whole page
 headlessly, not the window's damage regions or compositor.
 `scheduler` measures owner and process CPU time plus the owner's runnable delay;
 it does not attribute worker waits. Use `clocks` to omit the scheduler reads.
@@ -138,56 +343,6 @@ collect the same owner-thread counts in each whole-shell frame. Use these
 builds for counts, not normal-build timing. None of these counters are part
 of a normal build.
 
-The `listing-viewport-placement` experiment scrolls a Relic card grid with
-the production listing controller and pointer bindings. It compares rebuilding
-world-positioned draw packets with replaying a retained packet at a viewport
-offset. Both mount the same cards, repaint the same viewport and rotate three
-buffers; neither copies pixels to scroll. Samples separate input/update time
-from elapsed time through native drawing completion with four threads, and
-flag frames where the mounted range changes. The correctness test also checks
-row edits, pointer capture and keyboard navigation; keyboard traversal uses
-the eager path. This measures the card viewport, not the desktop shell or
-compositor. Both scales use the same 1000 x 700 physical target. Each sample
-reports mounted cards and replayed commands; `repaint-aa` compares two eager
-hosts to measure variation without changing strategies.
-
-`shell-viewport-placement` compares the normal Relic page with the same page
-delegating its grid to a retained packet. Both use the same 1680 x 1050
-physical window, page controls and rails. Timing starts at a supplied scroll
-offset and ends after native drawing to one of three rotating buffers. The
-same region is repaired on both paths: the center pane by default, the toolbar
-in `toolbar-live`, or one visible card in `card-live`. Compositor presentation and
-automatic damage discovery are not timed. A separate pixel check exercises
-computed damage and three-buffer repair. The shell report separates update
-and recording, packet preparation, and native drawing through completion.
-`-live` keeps local layout and recorded commands but prepares the child
-packet for the current repair. `-reuse` also retains the renderer's last
-leaf packet when the optimizer admits it. This can include ordered draws
-prepared for overlapping translated repairs, with use feedback from completed painting. Set
-`GUI_BENCH_COMPARE_PACKETS=1` to pair `-reuse` with `-live` directly
-instead of the eager layout. This pairing includes `offset-damage-reuse`
-and `crossings-damage-reuse`, which compute scene damage and buffer-age repairs
-inside each timed frame. Without `GUI_BENCH_COMPARE_PACKETS` these cases compare
-ordinary and retained layout, each with its own composed damage. The
-`hover-damage-reuse` case alternates the pointer between two cards, timing
-the page input and layout update as well. Set `GUI_BENCH_SCENARIOS` to a
-comma-separated list to run just those traces. When invoking a benchmark binary directly, set
-`RETINUE_BENCH_NO_PACKET_REUSE=1` to disable the packet pass. The standard
-benchmark driver clears these overrides. `repaint-primed` freezes the child during
-warm-up to test whether its first packet is representative. `repaint-aa`
-uses two eager hosts as a noise control.
-
-`shell-viewport-census` replays the same center-pane repairs and offsets on
-all three paths. Each row records actual membership changes, geometry work,
-new paint recordings and child updates. Leaf hits, builds and invalidations
-of an occupied packet are counted only on the reuse path. Local repair area
-and overlap with the preceding frame describe geometry, not reusable pixels
-or commands. On unchanged grid
-publications the report also counts retained, entering and leaving paint
-instances before renderer materialization. Exclude the twelve
-warm-up frames before comparing steady-state counts; use the uninstrumented
-placement benchmark for time.
-
 ## Maintained Workloads
 
 ```bash
@@ -197,22 +352,15 @@ make bench BENCH_SUITE=poe2-overlay BENCH_THREADS=4 BENCH_SAMPLES=120 \
   BENCH_OUTPUT=research/retinue/benchmarks/poe2-candidate
 ```
 
-Also available: `wf-overlay`, `poe2-drag`, `gui-foundry`, `gui-relics`, `gui-drag`,
-`gui-transfer`, and [optimizer quality](../../docs/developer/optimizer-quality.md) (`render-quality`).
-`poe2-drag` compares full repaint, damage repair and automatic relocation through
-the shared acquired-buffer renderer; it does not measure compositor or game FPS.
+Also available: `wf-overlay`, `gui-foundry`, `gui-relics` and `gui-drag`.
 `text-layout` compares native paragraph reflow with fresh shaping and run resolution;
 it excludes painting and platform presentation.
-`label-placement` isolates positioning glyph runs on a fresh label. `layer-repair`
-compares seeding a new layer from the previous raster with full replay for the same
-small edit, varying size and paint complexity. `gui-semantics` measures accessibility
+`label-placement` isolates positioning glyph runs on a fresh label. `gui-semantics` measures accessibility
 tree construction during pointer bursts, not delivery to an assistive client.
 `scene-structure` inserts or removes one leaf and counts the unchanged geometry
 and placement records republished alongside it. In `mounted-*` the untouched
 sibling comes first; in `shifted-*` its preorder position changes without a move
 on screen. Neither case measures scrolling or drawing.
-`packet-work` isolates packet construction for a one-pixel repair and the clip
-query used for each replayed program.
 `text-view` measures production `view::Text` updates: fresh trees, width changes, color-only
 changes and line-limit elision. It includes layout and command recording, not painting.
 `view-ir` is a representation experiment: the same Cycle display through retained
@@ -302,17 +450,7 @@ time overlaps native wait: do not add it again to this exclusive partition.
 Use uninstrumented runs for performance verdicts. Features are part of snapshot
 identity, so instrumented and ordinary builds cannot form a paired comparison.
 
-`poe2-overlay` compares inline and worker-eligible layout at 100/120/150%; both use the
-existing caller-side final paint path. The `-queued` cases offer the executor
-without forcing admission: small trees may run inline. Raw results report actual
-`layout_waits`. It does not measure platform presentation
-or the production host's final native-pass queue.
-
-`poe2-frozen-replay` freezes a warmed Evaluate panel once at 2560x1440, 100%.
-It times clearing the mapped target, replaying just the panel, and both together.
-Compare the single-frame pixel hashes and draw counts before comparing timings.
-The native finish time is included in the frame time. Panel-only samples do not
-clear between frames. Neither layout nor compositor presentation is timed.
+`poe2-overlay` measures settled Evaluate graphs at 100/120/150%, from panel preparation through native completion. Warm repaint, hover, partial hover, scrolling and changing scale use the same graph executor as the overlay. It does not measure compositor presentation.
 
 The runner builds one release test binary, verifies an exact ignored-test selector,
 saves it with source/binary/toolchain/fixture provenance, then runs independent
@@ -323,7 +461,7 @@ GUI traces do not represent a fully populated live artwork cache.
 The output contains `snapshot/`, `measurements/report.json`, per-run native JSON
 and process/build logs. Direct collection defaults to seven runs; fewer are useful
 smoke checks, not enough for a performance verdict. GUI traces have fixed lengths;
-`BENCH_SAMPLES` controls overlay warm frames or complete optimizer-quality traces.
+`BENCH_SAMPLES` controls overlay warm frames.
 
 Raw reports live in ignored `research/`. Selected compact measurements can be
 archived as [JSON records](history/records/). The [performance history](https://zeewanderer.github.io/retinue/research/benchmarks/) tracks the same test setup across code, compiler and system changes. Each session has an ID, UTC timestamps
@@ -455,50 +593,6 @@ The direct Make targets below retain the original detailed measurements and
 experiment knobs. They are not accepted as regression reports without the
 independent-run envelope above.
 
-`gui-transfer` compares repair, in-place relocation, independent previous buffers,
-full/partial scratch snapshots and an offscreen pair with final presentation copies.
-It rotates model buffers at 2560x1440 with desktop scale 1.0. GUI scale defaults
-to 90-130% in 5% steps, plus 150% as a higher-scale reference; 100% and 120% are
-the primary tuning cases. Each report records these dimensions separately.
-It does not measure compositor waits or present latency. The native test accepts
-`GUI_BENCH_SCALES=1,1.2,1.5` to select scale ratios (75-200%, rounded to whole
-percentages like the GUI),
-`GUI_BENCH_ARTWORK=<json>` with `{id,path,digest}` asset descriptors and
-`GUI_BENCH_REVERSE=1` to reverse candidate order. These extra experiment variables
-are not forwarded by the standard runner; use `make bench-gui` or a saved benchmark
-binary directly and retain its source manifest, exact environment and per-process output. Artwork
-is reused on synthetic cards and components, not presented as a live player dataset.
-All art must be warmed before timing; the test asserts this throughout the trace.
-`previous-3`, `previous-cpu` and `previous-cpu-parallel` compare queued native,
-serial and persistent row-parallel copies using the same source and plan. Workload
-7 uses the scrollbar's actual travel, verifies that every trace frame moves content,
-and retains the loaded static rail and equal per-frame copy/repair coverage checks.
-`GUI_BENCH_CASES` filters these experiment cases. The copy workers and overrides
-are test/benchmark-only.
-`GUI_BENCH_MATERIALIZATIONS=explicit|fragments|none` compares Foundry's authored
-instance rasters, automatic fragments only, or no optional rasters. Asset and glyph
-caches stay enabled. Reports include preparation work and raster residency;
-diagnostic collection occurs after the frame timer stops. These are experimental
-overrides, not application settings. `GUI_BENCH_FEATURES=profiling` on `make bench-gui`
-adds test phase attribution; keep those runs separate from unprofiled comparisons.
-
-For shared target repair, run `make bench-repair REPAIR_REPORT=research/repair.jsonl`.
-It alternates command-first regions (strategy 0), region-first replay (1),
-128x32-pixel coverage tiles (2), bounding rectangles (3) and full repaint (4).
-Cases 0..4 are separated corners, horizontal strips, vertical strips, a large
-continuous region and 192 small rectangles. Reports retain raw nanosecond samples,
-pixel coverage, logical commands/blits and requested/actual native thread counts.
-Preparation runs once per frame in every strategy. These are headless renderer
-measurements, not window presentation or game-impact measurements.
-
-`make bench-reuse REUSE_REPORT=research/reuse.jsonl` compares automatic discovery
-against direct replay of the same unhinted drawing. Cases cover one moving instance
-and 72 independent consumers at 100/125/200% scale with two/four rendering threads.
-It records preparation, submission, completion, process CPU, fragment blits and
-selected pixel bytes. Modes alternate within each process; repeat in independent
-processes before drawing conclusions. Pair the production `gui-transfer` snapshots
-separately to detect overhead outside this intentionally reuse-heavy experiment.
-
 For the actual GUI rail animation, compare `make bench-gui
 GUI_BENCH_CASE=rail_animation_benchmark
 GUI_BENCH_OUTPUT=research/rails.json` against the same command with
@@ -511,7 +605,7 @@ make bench-overlays BENCH_SAMPLES=120 BENCH_OUTPUT=research/retinue/benchmarks/r
 make bench-overlays BENCH_THREADS=2 BENCH_OUTPUT=research/retinue/benchmarks/render-queued
 make bench-overlays BENCH_THREADS=2 BENCH_HZ=60 BENCH_CASES=warm-repaint,scene-change
 make bench-overlays BENCH_THREADS=4 BENCH_HZ=60 BENCH_CASES=hover,hover-partial
-make bench-overlays BENCH_THREADS=2 BENCH_HZ=30 BENCH_CASES=static-frame-copy,scene-change,loading-buffer-cycle
+make bench-overlays BENCH_THREADS=2 BENCH_HZ=30 BENCH_CASES=static-full-repaint,scene-change,loading-buffer-cycle
 python3 -m unittest discover -s tools/benchmarks
 ```
 
@@ -545,8 +639,9 @@ budget to measure diminishing returns.
 `BENCH_HZ=0` runs without idle gaps to measure throughput. A positive value caps
 repaint cadence by sleeping between frames. `BENCH_CASES` selects exact case
 names separated by commas; an empty value runs all cases.
-Warframe's `loading-buffer-cycle` rotates three buffers through the same cached
-frame repair and transient paint path as its Wayland host.
+Warframe's `loading-buffer-cycle` rotates three owned buffers through program
+resolution, damage planning and native completion. `static-full-repaint`
+explicitly requests a full repaint of unchanged artwork; it does not measure idle.
 
 Latency excludes the sleep; CPU utilization includes the entire measured interval.
 `process_cpu_percent` uses 100% for one logical CPU and includes all native workers.
@@ -647,185 +742,13 @@ presentation only, not game impact. Game frame-time recording remains separate.
 
 ## GUI Memory And Motion
 
-### Paint Replay
-
-`make bench-gui GUI_BENCH_CASE=foundry_drag_benchmark
-GUI_BENCH_OUTPUT=research/drag.json` exercises scrollbar dragging with eight cursor
-events per paint, both over the track and across the grid, at 100%, 125% and 200%.
-It includes the native host's cursor queries and release routing; reports separate
-input, submission, completion and process CPU time. Fixture-only, no presentation
-timing or live account changes. Wheel/jump-only traces do not cover this workload.
-
-```bash
-make bench-gui GUI_BENCH_CASE=paint_replay_benchmark \
-  GUI_BENCH_OUTPUT=research/retinue/benchmarks/paint-replay.json
-GUI_BENCH_REVERSE=1 make bench-gui \
-  GUI_BENCH_CASE=paint_replay_benchmark \
-  GUI_BENCH_OUTPUT=research/retinue/benchmarks/paint-replay-reverse.json
-```
-
-Captures 32 immutable paint frames from a fixture Relic grid: forward/reverse
-scroll, a changed label and reordered items. Drops the producing page before
-replaying identical frames through raw commands, compiled commands, item caching
-and current layer admission. This does not compare row/tile policies yet.
-
-Capture, resource preparation and pixel oracles are outside timing. Each policy
-starts with an empty renderer cache; fixture glyphs and embedded icons are already
-prepared. Remote item artwork is absent, so this trace alone cannot choose the
-best cache policy for fully populated grids.
-Reports include the first cycle plus two subsequent cycles, preparation/submission/
-native completion, caller/process CPU, cache work/bytes and pixel error. Raw versus
-compiled must be exact; cached paths permit at most one channel step from existing
-premultiplied intermediate-image rounding, or three only inside known glow regions.
-A mismatch outside those bounds fails the run.
-The captured region must not depend on live callbacks. Reports exclude layout,
-presentation and game impact; use the end-to-end scroll benchmarks alongside them.
-
-### Frame Publication
-
-```bash
-RETINUE_BENCH_PUBLICATION=edits make bench-gui GUI_BENCH_CASE=publication_trial \
-  GUI_BENCH_OUTPUT=research/publication-edits.json
-```
-
-Compare `current`, `dense` (rebuild dependencies), `edits` (update changed
-consumers), `edits-fragments` (also reuse cached fragments), and `edits-items`
-(also retain explicitly cached items by stable instance key). These are
-benchmark policies, not app settings. The alternatives use the published paint
-order directly; layout and input are unchanged. They do not promote whole layers.
-With `edits-items`, set `RETINUE_BENCH_COMPACT_PACKET=1` to freeze only the
-intersecting image/program draws instead of passing the ordered frame to the
-worker. This control does not affect direct painting.
-
-For the production scroll path, build `gui-relics` with the `profiling`
-feature. Compare samples with the same offset change: `window.before` and
-`window.after` are half-open ranges in the fixture's fixed item order.
-`pointer_ms` measures input delivery; `tick_ms` includes the resulting UI
-update. `content_visits` counts resource/font bindings examined, not placement
-or draw work. Use uninstrumented binaries for frame-time comparisons.
-
-The fixture scrolls, edits and reorders relics at 125%. Each repaired image is
-checked against a full replay before timing. `prepare_ns` ends when the native
-packet is frozen; `replay_floor_ns` runs that packet through Blend2D completion
-with the same damage. It is a floor for **that packet**, not a universal raster
-cost: a cached fragment blit and an uncached glow are different native work.
-Use the same policy with the GUI execution and PoE overlay suites for frame
-latency, CPU and process memory. Compare repeated runs in alternating order.
-When a suite changes direction, repeat the affected case in a fresh process:
-process RSS can include allocations from earlier cases. The PoE overlay suite's
-`queued` cases queue layout, not paint submission; the scheduling suite exercises
-the mapped surface and packet handoff.
-
-### Completed-Target Reuse
-
-```bash
-GUI_BENCH_THREADS=4 make bench-gui GUI_BENCH_CASE=target_reuse_benchmark \
-  GUI_BENCH_OUTPUT=research/retinue/benchmarks/target-reuse.json
-```
-
-Uses the same Relic trace to compare ordinary viewport repair with translating
-completed target pixels, then repairing exposed strips and changed-content holes.
-Runs compiled commands, item caches and layer caches at 100/125/200%, with one or
-three backing buffers. There is no additional pixel allocation for reuse; metadata
-and existing renderer caches are reported separately. Each buffer tracks its own
-source state. Incompatible content/order/target falls back to repaint.
-
-This is benchmark-only, not a production admission policy. The scope must be an
-isolated recorded viewport over a constant backdrop. Copying happens after native
-completion, before creating the next context; it does not queue a self-blit.
-Planning, copying, preparation, submission and completion are timed separately.
-Pixel checks precede timing, including same-clip repair checks and the existing
-glow-only rounding tolerance. Current-frame presentation damage is not reduced by
-target reuse. Repeat in fresh processes and alternate `GUI_BENCH_REVERSE=1` before
-drawing conclusions; this measures neither input/layout nor compositor/game cost.
-
-For a synthetic control with substantial admitted row/viewport rasters:
-
-```bash
-GUI_BENCH_THREADS=4 make bench-gui GUI_BENCH_CASE=target_materialization_benchmark \
-  GUI_BENCH_OUTPUT=research/retinue/benchmarks/target-materialization.json
-```
-
-This deliberately primes caches before scrolling at 100/200%, then reports both
-target-reuse and ordinary-repair paths, with and without materialization. Exclude
-the first three motion frames from warm statistics. It isolates representation
-costs, not production admission frequency. The normal GUI tests verify pixels
-while target copying and substantial cached rasters coexist.
-
-### Native Cost Ranking
-
-```bash
-make bench-cost COST_REPORT=research/retinue/benchmarks/native-cost.csv
-```
-
-Alternates warm native replay and independent-source copies for fills, rounded
-fills/outlines, stroked circles, text, images and mixed programs at six sizes and
-1/2/4/8 requested threads. CSV rows
-include work descriptors, submission and completion times. Repeat in fresh
-processes; validate models on held-out sizes and mixtures. Compare selected-plan
-regret against the faster measured alternative, not predicted-time accuracy.
-This isolates native work. Whole-frame tests must still account for planning,
-remaining repairs, cache state and UI overhead.
-
-### Native Updates And Coefficients
-
-`cost::WARM_NATIVE` in [cost.rs](../../crates/retinue-render/src/cost.rs) holds the
-relative warm replay/transfer coefficients. It is not an exact timing table or
-the fragment-admission rule. `cost::cache::NATIVE` separately prices cold caller-only
-construction against warm replay/blit savings, including the target allocation and
-initialization. Native outline glyphs and cached masks are distinct work terms.
-Recheck their decisions after Blend2D, AsmJit,
-bridge or native build-option changes; do not scale every coefficient by an overall
-speedup. Rounded geometry, native glyphs, images and transfers can change differently.
-
-`promotion-cost` measures construction, replay and blit separately for solid and
-rounded fills, rounded outlines, stroked circles, glows, native glyph runs and mixed
-content. It covers three sizes/counts at 100/120%; reports include actual participant
-counts and the model's required reuse count. Compare that count against construction
-divided by measured replay-minus-blit, and inspect wrong promotion/rejection choices.
-Treat a nonpositive or noisy savings difference as inconclusive, not infinite speedup.
-The curved cases exercise the native geometry paths used by the app, not arbitrary
-conic paths or conic-gradient paints that the command API does not expose.
-
-Save the baseline **before** updating dependencies, then prepare the candidate:
-
-```bash
-make bench-prepare BENCH_SUITE=promotion-cost BENCH_OUTPUT=research/bench/native-before
-# Update native dependencies, then:
-make bench-prepare BENCH_SUITE=promotion-cost BENCH_OUTPUT=research/bench/native-after
-python3 tools/benchmarks/run.py pair research/bench/native-before research/bench/native-after \
-  --output research/bench/native-pair --threads 4 --repeats 7 --samples 180
-```
-
-Snapshots record the binary, source/build identity and native submodule revisions.
-Use clean native checkouts or retain their local patches separately. Repeat at one
-participant and the relevant host budget, with the same CPU affinity and no competing
-builds. Run an identical-binary A/A control. New workload versions intentionally
-require a new baseline; do not compare different fixtures as a library speedup.
-
-Fit relative choices on primitive cases; validate on held-out sizes/mixtures and the
-`render-quality`, GUI and overlay workloads. Minimize selected-plan regret against
-measured alternatives, not predicted-time error. Include construction payback,
-partial repair, CPU and memory. If one work category no longer distinguishes native
-paths with different costs, refine that descriptor instead of disguising the gap
-with another global constant. Update coefficients only with reviewed evidence;
-neither shipping auto-tuning nor a performance failure is inferred from a new pin.
-
-For opt-in recording-phase detail, `make bench-gui GUI_BENCH_FEATURES=profiling
-GUI_BENCH_CASE=independent_source_benchmark GUI_BENCH_OUTPUT=...` includes the
-existing SDK phase counters. Those results are diagnostic, not uninstrumented
-acceptance timings. Normal builds do not enable the profiling feature.
-
 ### Memory And Motion
 
 ```bash
 GUI_BENCH_CYCLES=6 make bench-gui \
   GUI_BENCH_CASE=interaction_residency_benchmark GUI_BENCH_LIVE=1 \
   GUI_BENCH_OUTPUT=research/retinue/benchmarks/gui-memory.json
-make bench-gui GUI_BENCH_CASE=subtree_motion_benchmark \
-  GUI_BENCH_OUTPUT=research/retinue/benchmarks/gui-motion.json
-make bench-gui GUI_BENCH_CASE=adaptive_motion_benchmark \
-  GUI_BENCH_OUTPUT=research/retinue/benchmarks/gui-adaptive-motion.json
+
 ```
 
 Memory cycles exercise filters, queries, scrolling, category/page changes, context
@@ -847,10 +770,3 @@ native Blend2D/AsmJit heap allocations. A Rust-only allocator replacement does n
 Keep allocator options explicit and compare RSS, live resources and latency;
 lower retained memory may cost more page faults. Never change the user's global
 allocator configuration for a benchmark.
-
-The motion case compares existing card rasters with an additional isolated grid
-layer at 100%, 125% and 200%, including creation and content invalidation. Reports
-include the first 12/20 frames, full-run latency, layer bytes and pixel equivalence.
-The adaptive case includes admission delay, promotion and content-change demotion.
-Use `GUI_BENCH_ADAPTIVE_FIRST=1` to reverse execution order in repeated comparisons.
-The GUI benchmark accepts `RETINUE_BENCH_NO_LAYERS=1` for other page traces too.

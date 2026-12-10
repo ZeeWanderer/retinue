@@ -145,7 +145,7 @@ impl ShapedText {
         &self.runs
     }
 
-    pub(super) fn shared_runs(&self) -> Arc<[GlyphRun]> {
+    pub fn shared_runs(&self) -> Arc<[GlyphRun]> {
         self.runs.clone()
     }
 

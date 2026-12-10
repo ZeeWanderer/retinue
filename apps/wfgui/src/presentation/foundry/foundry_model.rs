@@ -24,6 +24,14 @@ pub(super) struct Model {
     pub overlays_paint: State<DrawList>,
 }
 
+impl Model {
+    pub(super) fn content_extent(&self) -> (f32, f32) {
+        #[cfg(test)]
+        self.grid_builds.set(self.grid_builds.get() + 1);
+        self.extent.get()
+    }
+}
+
 impl Default for Model {
     fn default() -> Self {
         Self {

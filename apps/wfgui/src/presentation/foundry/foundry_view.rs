@@ -9,6 +9,7 @@ use retinue_ui::{authoring::*, layout::anchors::AnchorPoint};
 #[derive(PartialEq)]
 pub struct FoundryView(pub(super) Model);
 
+#[cfg_attr(test,retinue_frame::lower_with(super::frame_candidate::root => super::frame_candidate::root::Inputs))]
 #[retinue_ui::authoring::view]
 impl View for FoundryView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {

@@ -8,6 +8,7 @@ pub(super) struct LabelView {
     pub style: TextStyle,
 }
 
+#[retinue_frame::lower_with(super::frame::flow)]
 #[view]
 impl View for LabelView {
     fn body(&self, _: &mut ViewContext<'_>) -> impl Body {

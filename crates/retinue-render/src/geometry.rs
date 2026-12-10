@@ -7,6 +7,14 @@ pub struct Bounds {
 }
 
 impl Bounds {
+    pub fn contains(self, x: f64, y: f64) -> bool {
+        let (left, top) = (f64::from(self.x), f64::from(self.y));
+        left <= x
+            && x < left + f64::from(self.width)
+            && top <= y
+            && y < top + f64::from(self.height)
+    }
+
     pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self {
             x,
@@ -48,6 +56,40 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// Exact pieces of this rectangle outside `other`. Unlike a damage region,
+    /// these pieces are safe to use as positive copy permissions.
+    pub fn outside(self, other: Self) -> impl Iterator<Item = Self> {
+        let i = self.intersection(other);
+        let mut pieces = [Self::default(); 4];
+        if i.is_empty() {
+            pieces[0] = self;
+        } else {
+            let right = i.x.saturating_add(i.width);
+            let bottom = i.y.saturating_add(i.height);
+            pieces = [
+                Self {
+                    height: i.y - self.y,
+                    ..self
+                },
+                Self {
+                    y: bottom,
+                    height: self.y.saturating_add(self.height) - bottom,
+                    ..self
+                },
+                Self {
+                    x: self.x,
+                    width: i.x - self.x,
+                    ..i
+                },
+                Self {
+                    x: right,
+                    width: self.x.saturating_add(self.width) - right,
+                    ..i
+                },
+            ];
+        }
+        pieces.into_iter().filter(|r| !r.is_empty())
+    }
     pub fn is_empty(self) -> bool {
         self.width == 0 || self.height == 0
     }

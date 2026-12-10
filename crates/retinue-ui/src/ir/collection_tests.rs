@@ -1,6 +1,7 @@
 use super::{backend_tests::render, fixtures::*, graph::InstanceGraph, *};
+use crate::lowering::recorded::RecordedSurface;
 use crate::runtime::ViewTree;
-use retinue_render::{Color, Renderer, ResidencyPolicy, damage::Damage};
+use retinue_render::{Color, damage::Damage};
 use std::task::Poll;
 
 #[test]
@@ -19,7 +20,7 @@ fn combined_collection_and_property_edits_match_authored_layout_and_paint() {
             || {},
         );
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         for step in 0..7 {
             match step {
                 1 => {
@@ -69,14 +70,14 @@ fn combined_collection_and_property_edits_match_authored_layout_and_paint() {
             let mut expected = vec![0; pixels.len()];
             render(
                 views.scene(),
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut expected,
                 Damage::Full,
             );
             let mut actual = vec![0; pixels.len()];
             render(
                 graph.scene(),
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut actual,
                 Damage::Full,
             );

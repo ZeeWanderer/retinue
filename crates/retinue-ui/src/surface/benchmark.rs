@@ -17,9 +17,14 @@ const MAX_FRAMES: usize = 20_000;
 
 impl Surface {
     pub(super) fn prepare_commit_reference(&mut self) -> Result<(), String> {
-        if self.measurement.as_ref().is_some_and(|m| m.verify) {
+        if let Some(m) = self.measurement.as_ref().filter(|m| m.verify) {
             let size = crate::presentation_buffers::buffer_size(self.size, self.scale)?;
-            self.buffers.reference(self.app.full_reference(size)?);
+            // Direct-vs-direct transfer is exact. A finished translucent equivalent
+            // can round differently from direct blending into the destination.
+            self.buffers.reference(
+                self.app.full_reference(size)?,
+                if m.verify_direct { 0 } else { 2 },
+            );
         }
         Ok(())
     }
@@ -270,6 +275,7 @@ pub(super) struct Measurement {
     pub policy: Policy,
     pub transfer: Transfer,
     pub verify: bool,
+    pub verify_direct: bool,
     capture: Capture,
     presentation: wp_presentation::WpPresentation,
     pending: usize,
@@ -281,16 +287,16 @@ impl Measurement {
         s.report.peak_shm = s.report.peak_shm.max(bytes);
         s.report.chosen_latest += u64::from(latest);
     }
-    pub fn work(&self, frame: &retinue_render::surface::Submission) {
+    pub fn work(&self, frame: &crate::presentation_buffers::mapped::Work, damage: u64) {
         let mut s = self.capture.0.borrow_mut();
         if s.measurement.is_none() {
             return;
         }
-        s.report.copied_pixels += frame.copied_pixels;
-        s.report.repaired_pixels += frame.repaired_pixels;
-        s.report.damage_pixels += frame.damage.area();
-        s.report.planning_ns += frame.planning_ns;
-        s.report.native_finish_ns += frame.finish_ns;
+        s.report.copied_pixels += frame.copied;
+        s.report.repaired_pixels += frame.repaired;
+        s.report.damage_pixels += damage;
+        s.report.planning_ns += frame.planning.as_nanos() as u64;
+        s.report.native_finish_ns += frame.native_finish.as_nanos() as u64;
     }
     pub fn pointer_frame(
         &self,
@@ -327,6 +333,7 @@ impl Measurement {
             policy,
             transfer,
             verify,
+            verify_direct: verify && std::env::var_os("RETINUE_VERIFY_DIRECT").is_some(),
             capture,
             presentation,
             pending: 0,

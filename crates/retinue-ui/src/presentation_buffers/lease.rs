@@ -12,6 +12,14 @@ impl Lease {
     pub fn index(&self) -> usize {
         self.target.as_ref().unwrap().0
     }
+    pub fn source_index(&self) -> Option<usize> {
+        self.source.as_ref().map(|(index, _)| *index)
+    }
+    pub(crate) fn release_source(&mut self) {
+        if let Some(slot) = self.source.take() {
+            self.returned.lock().unwrap().push(slot);
+        }
+    }
 
     pub fn pixels(&mut self) -> Option<Pixels<'_>> {
         let target = &mut self.target.as_mut()?.1;
@@ -47,6 +55,10 @@ impl Buffers {
     }
 
     pub fn detach(&mut self, index: usize) -> Option<Lease> {
+        self.detach_with_source(index, true)
+    }
+
+    pub(crate) fn detach_with_source(&mut self, index: usize, read_latest: bool) -> Option<Lease> {
         self.collect();
         let slot = self.slots.get(index)?.as_ref()?;
         if slot.buffer.slot().has_active_buffers() {
@@ -60,7 +72,7 @@ impl Buffers {
         let target = Some((index, self.slots[index].take()?));
         let source = self
             .latest
-            .filter(|from| *from != index)
+            .filter(|from| read_latest && *from != index)
             .and_then(|from| self.slots[from].take().map(|slot| (from, slot)));
         Some(Lease {
             returned: self.returned.clone(),

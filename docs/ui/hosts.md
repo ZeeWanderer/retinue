@@ -7,8 +7,9 @@ visibility, focus, game lifecycle and workload policy.
 | Layer | Owns |
 | --- | --- |
 | `InstanceGraph` | Mounted views, observation, layout and actionable geometry |
-| `ViewSurface` | Publish already positioned paint layers and their damage without another layout |
-| `retinue-render` | Immutable drawing, cache decisions, repair and Blend2D execution |
+| [Ordered sections](../../crates/retinue-frame/src/sections.rs) | Bind local paint, child placement and isolation without another layout |
+| [Frame runtime](../../crates/retinue-frame/src/surface/mapped.rs) | Compare candidate and displayed ink, plan target repair and bind product reads |
+| `retinue-render` | Drawing primitives, worker admission and Blend2D execution |
 | `presentation_buffers::Buffers` | Wayland target/source leases, submission and buffer age |
 | Desktop or overlay adapter | Platform events, frame callbacks, flush and lifecycle |
 
@@ -25,8 +26,9 @@ view model, input router or renderer.
 
 ## Publish A Frame
 
-Update observed inputs and sample due timelines, acquire a valid target, prepare
-drawing and choose repairs from its buffer history. Native completion precedes
+Update observed inputs, sample due timelines and compare visible ink first. An
+input-only change needs no writable buffer. For a pixel update, acquire a target
+and plan repairs from its history. Native completion precedes
 presentation. Publish a successful submission only after native presentation
 succeeds; failed submission invalidates the relevant history.
 

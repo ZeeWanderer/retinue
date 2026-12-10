@@ -1,4 +1,5 @@
-use retinue_render::{RasterMode, Renderer, ResidencyPolicy, damage::Damage, painter::Painter};
+use crate::lowering::recorded::RecordedSurface;
+use retinue_render::{damage::Damage, painter::Painter};
 use retinue_ui::{runtime::ViewTree, runtime::reference::prelude::*};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -20,9 +21,8 @@ impl View for Panel {
     }
 }
 
-fn paint(tree: &ViewTree, renderer: &mut Renderer, data: &mut [u8], damage: Damage) {
+fn paint(tree: &ViewTree, renderer: &mut RecordedSurface, data: &mut [u8], damage: Damage) {
     let size = tree.frame().size();
-    renderer.prepare(tree.frame(), RasterMode::Replay);
     let mut painter = Painter::with_threads(data, size.0, size.1, 4.try_into().unwrap()).unwrap();
     let region = damage.regions(size);
     painter.repair(&region);
@@ -53,7 +53,7 @@ fn animated_partial_repair_matches_independent_layout_and_drawing_at_each_sample
             },
             || {},
         );
-        let mut renderer = Renderer::new(ResidencyPolicy::desktop(0));
+        let mut renderer = RecordedSurface::default();
         let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         tree.update_at(size, scale, time).unwrap();
         paint(&tree, &mut renderer, &mut pixels, Damage::Full);
@@ -84,14 +84,14 @@ fn animated_partial_repair_matches_independent_layout_and_drawing_at_each_sample
             let mut full = vec![0; pixels.len()];
             paint(
                 &expected,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut full,
                 Damage::Full,
             );
             let mut current = vec![0; pixels.len()];
             paint(
                 &tree,
-                &mut Renderer::new(ResidencyPolicy::desktop(0)),
+                &mut RecordedSurface::default(),
                 &mut current,
                 Damage::Full,
             );

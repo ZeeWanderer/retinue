@@ -1,6 +1,7 @@
 use crate::domain::{login, preferences, session, storage as data};
 use crate::presentation::{foundry, shell};
 pub(crate) mod diagnostics;
+pub(crate) mod offscreen;
 mod resources;
 use diagnostics as memory;
 #[cfg(test)]
@@ -8,11 +9,15 @@ pub(crate) mod benchmark;
 
 use clap::Parser;
 use retinue_client::paths::Paths;
-use retinue_render::{damage::Damage, painter::Painter, thumbnails::Key as ImageKey};
+use retinue_render::{damage::Damage, thumbnails::Key as ImageKey};
 use retinue_ui::{
-    desktop, desktop::Application, desktop::winit::dpi::LogicalSize,
-    desktop::winit::event::WindowEvent, desktop::winit::window::Window,
-    desktop::winit::window::WindowAttributes, preparation::Preparation,
+    desktop,
+    desktop::winit::dpi::LogicalSize,
+    desktop::winit::event::WindowEvent,
+    desktop::winit::window::Window,
+    desktop::winit::window::WindowAttributes,
+    desktop::{Application, SceneRequest},
+    preparation::Preparation,
 };
 use shell::{Page, Shell};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
@@ -152,7 +157,6 @@ fn start(args: Args) -> Result<(), String> {
     }
     let paths = Paths::from_env();
     let (preferences, preference_error) = args.preferences(&paths);
-    let scale = preferences.scale();
     let page = match args.page.as_str() {
         "mastery" => Page::Mastery,
         "inventory" => Page::Inventory,
@@ -177,7 +181,7 @@ fn start(args: Args) -> Result<(), String> {
                 ))
                 .snapshot
         };
-        let mut view = Shell::new(Some(snapshot), scale)?;
+        let mut view = Shell::with_preferences(Some(snapshot), preferences)?;
         view.resize(args.size, 1.0)?;
         view.set_collapsed(args.left_collapsed, args.right_collapsed);
         view.set_page(page);
@@ -205,15 +209,13 @@ fn start(args: Args) -> Result<(), String> {
                 view.sample_animation(animation != "right", animation != "left", elapsed);
             }
         }
-        let mut pixels = vec![0_u8; args.size.0 as usize * args.size.1 as usize * 4];
-        let frame = view.render_host().begin_frame(desktop::render_threads());
-        let mut painter =
-            Painter::with_threads(&mut pixels, args.size.0, args.size.1, frame.threads())
-                .map_err(|e| e.to_string())?;
-        painter.fill_rounded_rect(0, 0, args.size.0, args.size.1, 0, shell::BACKGROUND);
-        view.paint(&mut painter);
-        painter.finish().map_err(|e| e.to_string())?;
-        drop(frame);
+        let mut output = offscreen::ShellOutput::new(args.size);
+        let pixels = output.paint(
+            &view,
+            vec![0; args.size.0 as usize * args.size.1 as usize * 4],
+            None,
+            desktop::render_threads(),
+        )?;
         let image = retinue_render::image::RgbImage::from_fn(args.size.0, args.size.1, |x, y| {
             let index = (y as usize * args.size.0 as usize + x as usize) * 4;
             retinue_render::image::Rgb([pixels[index + 2], pixels[index + 1], pixels[index]])
@@ -697,8 +699,7 @@ impl Gui {
             self.memory_generation = self.view.settings.memory_generation;
             self.view.foundry.clear_images();
             self.view.pages.media.clear();
-            self.view.pages.ui.clear_rasters();
-            self.view.pages.rail.clear_rasters();
+            self.view.products = Default::default();
             self.image_keys = Some(Vec::new());
             self.images_ready = false;
             if let Err(error) = self.images.request(foundry::images::Input {
@@ -840,66 +841,50 @@ impl Application for Gui {
     fn close_requested(&self) -> bool {
         self.view.close_requested
     }
-    fn prepare(&mut self) -> Result<Option<retinue_render::surface::Snapshot>, String> {
-        self.view.prepare_paint();
-        self.prepare_resources();
-        Ok(Some(self.view.paint_scene()))
-    }
     fn set_waker(&mut self, wake: retinue_render::Wake) {
         let execution = retinue_ui::runtime::LayoutExecution::new(&self.view.render_host(), wake);
         self.view.pages.ui.set_layout_execution(execution.clone());
         self.view.pages.rail.set_layout_execution(execution.clone());
         self.view.foundry.set_layout_execution(execution);
     }
-    fn poll_prepare(
-        &mut self,
-    ) -> Result<std::task::Poll<Option<retinue_render::surface::Snapshot>>, String> {
+    fn poll_prepare(&mut self) -> Result<std::task::Poll<()>, String> {
         let pages = self.view.pages.poll_layout();
         let foundry = self.view.foundry.poll_layout();
         if !pages || !foundry {
             return Ok(std::task::Poll::Pending);
         }
-        self.prepare().map(std::task::Poll::Ready)
+        self.view.prepare_paint();
+        self.prepare_resources();
+        Ok(std::task::Poll::Ready(()))
     }
-    fn prepare_rasters(&mut self, repair: &retinue_render::damage::Region) -> Result<(), String> {
-        self.view.prepare_rasters(repair);
-        Ok(())
+    fn surface_products(&self) -> &retinue_frame::sections::SurfaceProducts {
+        &self.view.products
     }
-
-    fn prepare_packet(
-        &mut self,
-        repair: &retinue_render::damage::Region,
-        wake: retinue_render::Wake,
-    ) -> Result<Option<retinue_render::PacketJob>, String> {
-        self.view.prepare_packet(repair, wake).map(Some)
-    }
-
-    fn prepared(&mut self) {
-        self.view.prepared();
+    fn frame_program(
+        &self,
+        db: &mut retinue_ui::lowering::programs::Programs,
+    ) -> retinue_ui::lowering::programs::Output {
+        self.view.program(db)
     }
 
-    fn paint(&mut self, painter: &mut Painter<'_>) -> Result<(), String> {
-        self.view.draw_prepared(painter);
-        Ok(())
+    fn end_presentation(&mut self) {
+        self.view.settings.leave();
     }
-    fn tick(&mut self, now: Instant) -> Damage {
+    fn presentation_receipt(&self) -> Option<Box<dyn FnOnce()>> {
+        self.view.presentation_receipt()
+    }
+    fn tick(&mut self, now: Instant) -> SceneRequest {
         let damage = self.view.tick(now);
         self.dispatch();
-        damage
+        SceneRequest::when(damage != Damage::None)
     }
     fn deadline(&self) -> Option<Instant> {
         self.view.deadline()
     }
-    fn maintenance_deadline(&self) -> Option<Instant> {
-        self.view.maintenance_deadline()
+    fn render_host(&self) -> retinue_render::RenderHost {
+        self.view.render_host()
     }
-    fn maintain(&mut self, now: Instant) {
-        self.view.maintain(now);
-    }
-    fn render_host(&self) -> Option<retinue_render::RenderHost> {
-        Some(self.view.render_host())
-    }
-    fn message(&mut self, update: Message) -> Damage {
+    fn message(&mut self, update: Message) -> SceneRequest {
         let damage = match update {
             Message::Login(result) => {
                 self.login = None;
@@ -1004,19 +989,23 @@ impl Application for Gui {
         if let Err(error) = report_view(self.report.as_ref(), &self.view) {
             self.view.settings.error = Some(error);
         }
-        damage
+        SceneRequest::when(damage != Damage::None)
     }
     fn accessibility(&self) -> desktop::accesskit::TreeUpdate {
         self.view.accessibility()
     }
-    fn access(&mut self, request: desktop::accesskit::ActionRequest, window: &Window) -> Damage {
+    fn access(
+        &mut self,
+        request: desktop::accesskit::ActionRequest,
+        window: &Window,
+    ) -> SceneRequest {
         self.view.access(request);
         self.view.apply_window_action(window);
         self.dispatch();
-        Damage::Full
+        SceneRequest::Resolve
     }
 
-    fn event(&mut self, event: &WindowEvent, window: &Window) -> Damage {
+    fn event(&mut self, event: &WindowEvent, window: &Window) -> SceneRequest {
         let damage = self.view.event(event, window);
         self.dispatch();
         if matches!(
@@ -1029,9 +1018,9 @@ impl Application for Gui {
                 self.view.settings.error = Some(error);
             }
         }
-        damage
+        SceneRequest::when(damage != Damage::None)
     }
-    fn sync_input_method(&mut self, window: &Window) -> Damage {
-        self.view.sync_input_method(window)
+    fn sync_input_method(&mut self, window: &Window) -> SceneRequest {
+        SceneRequest::when(self.view.sync_input_method(window) != Damage::None)
     }
 }
