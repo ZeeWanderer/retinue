@@ -69,6 +69,10 @@ endif
 # These phases share build trees; their internal compiler jobs remain parallel.
 .NOTPARALLEL: check test
 
+.PHONY: bump-version
+bump-version:
+	python3 scripts/bump-version.py "$(NEW_VERSION)"
+
 gui-dev: sccache-setup
 	+$(CARGO) build --locked -p wfgui
 	./scripts/stage-gui dev

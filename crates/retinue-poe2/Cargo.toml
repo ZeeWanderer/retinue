@@ -1,6 +1,6 @@
 [package]
 name = "retinue-poe2"
-version = "0.4.0"
+version.workspace = true
 edition = "2024"
 license = "Apache-2.0"
 description = "Read-only Path of Exile 2 native observation"

@@ -67,6 +67,13 @@ changes trigger reconfiguration; no clean is normally needed after a toolchain
 update. Make selects Clang from `PATH`; use `LLVM_ROOT` for a particular LLVM
 installation, or set `CC` and `CXX` explicitly.
 
+## Release version
+
+Run `make bump-version NEW_VERSION=X.Y.Z`. All Rust packages inherit the workspace
+version. The command also updates `Cargo.lock` and the `VERSION` file used by
+Erlang and packaging, without upgrading external dependencies. Commit the bump
+before collecting release benchmarks; tag the measured commit.
+
 ## Tests
 
 See [testing](testing.md) for ownership, fixture rules and performance methodology.
