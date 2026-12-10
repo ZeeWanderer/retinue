@@ -18,11 +18,18 @@ class ReleaseTests(unittest.TestCase):
                 self.assertLessEqual(set(cases.split(",")), set(suites[suite]["cases"]))
 
     def test_failed_suite_never_archives_a_partial_release(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(release, "output", side_effect=["", "abc"]), \
+        version = (release.ROOT / "VERSION").read_text().strip()
+        with tempfile.TemporaryDirectory() as temp, patch.object(release, "output", side_effect=["", "abc", f"v{version}"]), \
                 patch.object(release.subprocess, "run", side_effect=[None, subprocess.CalledProcessError(1, "bench")]), \
                 patch.object(release, "read_json", return_value={"provenance": {
-                    "dirty": False, "revision": "abc", "version": (release.ROOT / "VERSION").read_text().strip()}}), \
+                    "dirty": False, "revision": "abc", "version": version}}), \
                 patch.object(release, "archive") as archive:
             with self.assertRaises(subprocess.CalledProcessError):
                 release.record(Path(temp) / "runs")
             archive.assert_not_called()
+
+    def test_untagged_revision_cannot_create_a_release_session(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(release, "output", side_effect=["", "abc", "v0.0.0"]):
+            with self.assertRaisesRegex(ValueError, "on the measured commit"):
+                release.record(Path(temp) / "runs")
+            self.assertFalse((Path(temp) / "runs").exists())

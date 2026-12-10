@@ -27,6 +27,8 @@ def record(destination):
         raise ValueError("release benchmarks require a clean checkout")
     revision = output(["git", "rev-parse", "HEAD"])
     version = (ROOT / "VERSION").read_text().strip()
+    if f"v{version}" not in output(["git", "tag", "--points-at", revision]).splitlines():
+        raise ValueError(f"release history requires v{version} on the measured commit; use make bench for pre-tag trials")
     destination.mkdir(parents=True, exist_ok=False)
     reports = []
     for suite, threads, repeats, cases in WORKLOADS:
