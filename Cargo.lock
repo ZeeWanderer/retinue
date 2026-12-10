@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "arccompanion"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "retinue-client",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "poe2companion"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "retinue-client",
@@ -2856,7 +2856,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "retinue-client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "libc",
@@ -2871,7 +2871,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-frame"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "lru",
  "retinue-frame-program",
@@ -2880,7 +2880,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-frame-program"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2889,7 +2889,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-inspect"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2905,7 +2905,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-native"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "memchr",
  "serde",
@@ -2916,7 +2916,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-poe2"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pelite",
  "retinue-native",
@@ -2929,7 +2929,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "prost",
@@ -2942,7 +2942,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-render"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "crossbeam-deque",
  "image",
@@ -2960,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -2996,7 +2996,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-ui-macros"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3007,7 +3007,7 @@ dependencies = [
 
 [[package]]
 name = "retinue-warframe"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "iced-x86",
  "libc",
@@ -4068,7 +4068,7 @@ dependencies = [
 
 [[package]]
 name = "wfcompanion"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ashpd",
  "bytes",
@@ -4097,7 +4097,7 @@ dependencies = [
 
 [[package]]
 name = "wfgui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "clap",
