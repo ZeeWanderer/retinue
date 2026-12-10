@@ -1,0 +1,53 @@
+"""Record the release history workloads serially at their established settings."""
+
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+from history import DEFAULT_ROOT, archive
+from reports import ROOT, read_json
+from run import output
+
+
+# suite, participants, independent runs, selected cases (empty means the entire suite)
+WORKLOADS = (
+    ("gui-execution", 4, 8, "foundry-repaint-desktop,foundry-reflow-desktop,foundry-scroll-desktop,relic-scroll-desktop"),
+    ("gui-foundry", 4, 8, ""),
+    ("gui-relics", 4, 8, ""),
+    ("gui-rails", 4, 8, ""),
+    ("gui-drag", 4, 12, ""),
+    ("wf-overlay", 2, 8, ""),
+    ("poe2-overlay", 4, 8, ""),
+)
+
+
+def record(destination):
+    if output(["git", "status", "--porcelain"]):
+        raise ValueError("release benchmarks require a clean checkout")
+    revision = output(["git", "rev-parse", "HEAD"])
+    version = (ROOT / "VERSION").read_text().strip()
+    destination.mkdir(parents=True, exist_ok=False)
+    reports = []
+    for suite, threads, repeats, cases in WORKLOADS:
+        path = destination / suite
+        subprocess.run([sys.executable, str(Path(__file__).with_name("run.py")), "record", suite,
+                        "--threads", str(threads), "--repeats", str(repeats), "--samples", "120",
+                        "--cases", cases, "--output", str(path)], cwd=ROOT, check=True)
+        report = path / "measurements/report.json"
+        provenance = read_json(report)["provenance"]
+        if (provenance["revision"], provenance["version"], provenance["dirty"]) != (revision, version, False):
+            raise ValueError(f"{suite}: release source changed during measurement")
+        reports.append(report)
+    # Archiving earlier would dirty the checkout for the remaining snapshots.
+    for report in reports:
+        print(archive(DEFAULT_ROOT, report))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("output", type=Path)
+    try:
+        record(cli.parse_args().output.resolve())
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        cli.exit(1, f"{error}\n")

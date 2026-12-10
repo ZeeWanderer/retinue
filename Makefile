@@ -478,6 +478,10 @@ bench-list:
 bench: sccache-setup
 	+python3 tools/benchmarks/run.py record $(BENCH_SUITE) --output "$(BENCH_OUTPUT)" --repeats $(BENCH_RUNS) --samples $(BENCH_SAMPLES) --threads $(BENCH_THREADS) --hz $(BENCH_HZ) --cases "$(BENCH_CASES)" $(if $(BENCH_FEATURES),--features "$(BENCH_FEATURES)")
 
+.PHONY: bench-release
+bench-release: sccache-setup
+	+python3 tools/benchmarks/release.py "$(BENCH_OUTPUT)"
+
 bench-prepare: sccache-setup
 	+python3 tools/benchmarks/run.py prepare $(BENCH_SUITE) --output "$(BENCH_OUTPUT)" $(if $(BENCH_FEATURES),--features "$(BENCH_FEATURES)")
 

@@ -72,7 +72,9 @@ installation, or set `CC` and `CXX` explicitly.
 Run `make bump-version NEW_VERSION=X.Y.Z`. All Rust packages inherit the workspace
 version. The command also updates `Cargo.lock` and the `VERSION` file used by
 Erlang and packaging, without upgrading external dependencies. Commit the bump
-before collecting release benchmarks; tag the measured commit.
+before running `make bench-release` on an idle machine. It records the desktop
+and overlay suites sequentially and archives their sessions only after all runs
+succeed. Commit the records separately and tag the measured commit.
 
 ## Tests
 
