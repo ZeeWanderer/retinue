@@ -65,7 +65,9 @@ pub fn measure<T>(
     paint: impl FnMut(&mut T, usize),
     resources: impl FnOnce(&T) -> Value,
 ) -> Value {
-    measure_with_warmup(name, size, scale, 5, prepare, paint, resources)
+    measure_with_warmup(name, size, scale, 5, prepare, paint, |context| {
+        resources(context)
+    })
 }
 
 pub fn measure_with_warmup<T>(
@@ -75,7 +77,7 @@ pub fn measure_with_warmup<T>(
     warmup_frames: usize,
     prepare: impl FnOnce() -> T,
     mut paint: impl FnMut(&mut T, usize),
-    resources: impl FnOnce(&T) -> Value,
+    resources: impl FnOnce(&mut T) -> Value,
 ) -> Value {
     let count: usize = std::env::var("RETINUE_BENCH_SAMPLES")
         .unwrap_or_else(|_| "60".into())
@@ -140,7 +142,7 @@ pub fn measure_with_warmup<T>(
             "frame_ns": samples
         },
         "process_memory_before": before, "process_memory_after": memory(),
-        "known_resources": resources(&context),
+        "known_resources": resources(&mut context),
         "native_images": {
             "images": native_images.images, "pixel_bytes": native_images.pixel_bytes
         }

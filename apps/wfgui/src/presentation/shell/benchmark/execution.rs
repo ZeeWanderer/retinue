@@ -220,28 +220,58 @@ fn frame(run: &mut Run, scenario: &str, index: usize) {
         .push([update, layout_wait, record, resolved, issued, total].map(|n| n.as_nanos() as u64));
 }
 
-fn verify(run: &Run) {
+fn verify(run: &mut Run) {
     if !run.offsets.is_empty() {
         assert!(
             run.offsets.windows(2).filter(|w| w[0] != w[1]).count() > run.offsets.len() / 2,
             "scroll benchmark must exercise moving content"
         );
     }
-    let mut fresh = ShellOutput::new(run.shell.size);
-    let expected = fresh
-        .paint(
-            &run.shell,
+    let host = run.shell.render_host();
+    let lanes =
+        NonZeroUsize::new(host.task_threads(bench::render_threads()).get() as usize).unwrap();
+    let retained = run.programs.root(|db| run.shell.program(db)).unwrap();
+    let fresh = Programs::default()
+        .root(|db| run.shell.program(db))
+        .unwrap();
+    let replay = |scene, products| {
+        Offscreen {
+            size: run.shell.size,
+            background: BACKGROUND,
+            products,
+        }
+        .draw(
+            scene,
             vec![0; run.pixels.len()],
             None,
-            bench::render_threads(),
+            &host.executor(),
+            lanes,
         )
-        .unwrap();
+        .unwrap()
+    };
+    let direct = replay(&retained, Default::default());
+    let expected = replay(&fresh, Default::default());
+    let warm = replay(&retained, run.target.products.clone());
+    let first_difference =
+        |a: &[u8], b: &[u8]| a.iter().zip(b).position(|(a, b)| a.abs_diff(*b) > 1);
+    assert_eq!(
+        first_difference(&direct, &expected),
+        None,
+        "retained vs fresh direct replay"
+    );
+    // A product can become ready between the measured frame and its replay.
+    // Accept a pixel from either rendering path, not a larger color tolerance.
+    let matches = |a: &[u8], b: &[u8]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 1);
     assert_eq!(
         run.pixels
-            .iter()
-            .zip(&expected)
-            .position(|(a, b)| a.abs_diff(*b) > 1),
-        None
+            .chunks_exact(4)
+            .zip(expected.chunks_exact(4))
+            .zip(warm.chunks_exact(4))
+            .position(
+                |((pixel, direct), sampled)| !matches(pixel, direct) && !matches(pixel, sampled)
+            ),
+        None,
+        "measured pixel matches neither direct nor sampled replay"
     );
 }
 
