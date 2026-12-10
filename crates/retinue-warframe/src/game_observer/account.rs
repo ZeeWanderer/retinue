@@ -70,20 +70,24 @@ impl Reader {
         }
         let (holder, profile, identity_offset) =
             selected.ok_or_else(|| invalid("primary player profile is not initialized"))?;
-        let platform = engine_string(
-            memory,
-            profile.saturating_add(self.layout.platform_id_offset),
-        )?;
-        let identifier = if platform.is_empty() {
-            engine_string(
-                memory,
-                profile.saturating_add(self.layout.primary_id_offset),
-            )?
-        } else {
-            platform
-        };
-        let value = seed(&identifier)
-            .ok_or_else(|| invalid("primary profile account identifier is not initialized"))?;
+        let (preferred, alternate) = self.layout.identifiers.offsets();
+        let value = match self.layout.identifiers {
+            layout::Identifiers::Text { .. } => {
+                let mut id = engine_string(memory, profile.saturating_add(preferred))?;
+                if id.is_empty() {
+                    id = engine_string(memory, profile.saturating_add(alternate))?;
+                }
+                seed(&id)
+            }
+            layout::Identifiers::Packed { .. } => {
+                let mut id = read::<12>(memory, profile.saturating_add(preferred))?;
+                if id == [0; 12] {
+                    id = read::<12>(memory, profile.saturating_add(alternate))?;
+                }
+                (id != [0; 12]).then(|| u32::from_be_bytes([0, id[1], id[2], id[3]]))
+            }
+        }
+        .ok_or_else(|| invalid("primary profile account identifier is not initialized"))?;
         if u64_at(&read::<8>(memory, holder)?) != profile
             || u64_at(&read::<8>(memory, profile.saturating_add(identity_offset))?) != 0
         {

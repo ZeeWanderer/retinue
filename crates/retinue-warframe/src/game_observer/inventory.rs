@@ -258,12 +258,19 @@ impl Vector {
 
 fn quantity(row: &[u8], address: u64, layout: InventoryLayout) -> Result<u32, String> {
     let encoded = u32_at(row, 12);
-    if u32_at(row, 8) != encoded ^ layout.check_mask {
+    let address_part = ((address + 12) >> layout.address_shift) as u32;
+    let rotated = encoded.rotate_left(layout.count_rotation);
+    let (check, decoded) = match layout.quantity_mode {
+        layout::QuantityMode::Xor => (encoded ^ layout.check_mask, rotated ^ address_part),
+        layout::QuantityMode::SubtractAddress => (
+            encoded.wrapping_add(layout.check_mask),
+            rotated.wrapping_sub(address_part),
+        ),
+    };
+    if u32_at(row, 8) != check {
         return Err("native inventory quantity check failed".into());
     }
-    let count = encoded.rotate_left(layout.count_rotation)
-        ^ ((address + 12) >> layout.address_shift) as u32
-        ^ layout.count_mask;
+    let count = decoded ^ layout.count_mask;
     if count > i32::MAX as u32 {
         return Err("negative native inventory quantity".into());
     }
@@ -358,6 +365,7 @@ mod tests {
             check_mask,
             count_rotation: 19,
             address_shift: 3,
+            quantity_mode: layout::QuantityMode::Xor,
         };
         let mut bytes = vec![0; 0x3000];
         vector(&mut bytes, 0x238, 0x400, 16);

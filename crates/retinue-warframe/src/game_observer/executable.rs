@@ -27,6 +27,14 @@ pub(super) fn read(path: &Path) -> Result<(String, Vec<u8>), String> {
     Ok((format!("{:x}", Sha256::digest(&bytes)), bytes))
 }
 
+pub(super) fn read_verified(identity: &super::ProcessIdentity) -> Result<Vec<u8>, String> {
+    let (hash, bytes) = read(&identity.executable.path)?;
+    if hash != identity.executable.sha256 {
+        return Err("Warframe executable changed since process identification".into());
+    }
+    Ok(bytes)
+}
+
 pub(super) fn registry(image: PeFile<'_>) -> Result<(u64, u64, u32), String> {
     let registry = signature::<4>(image, "game registry", GLOBAL_REGISTRY)?;
     if !image.headers().code_range().contains(&registry[3]) {
@@ -103,12 +111,22 @@ pub(super) fn signature_in<const N: usize>(
     source: &str,
     range: Range<u32>,
 ) -> Result<[u32; N], String> {
+    optional_signature_in(image, label, source, range)?
+        .ok_or_else(|| format!("{label} signature not found"))
+}
+
+pub(super) fn optional_signature_in<const N: usize>(
+    image: PeFile<'_>,
+    label: &str,
+    source: &str,
+    range: Range<u32>,
+) -> Result<Option<[u32; N]>, String> {
     let pattern = pattern::parse(source).map_err(|error| format!("{label} pattern: {error}"))?;
     let scanner = image.scanner();
     let mut matches = scanner.matches(&pattern, range);
     let mut first = [0; N];
     if !matches.next(&mut first) {
-        return Err(format!("{label} signature not found"));
+        return Ok(None);
     }
     let mut next = [0; N];
     while matches.next(&mut next) {
@@ -116,7 +134,7 @@ pub(super) fn signature_in<const N: usize>(
             return Err(format!("ambiguous {label} signature"));
         }
     }
-    Ok(first)
+    Ok(Some(first))
 }
 
 pub(super) fn function_range(image: PeFile<'_>, rva: u32) -> Result<Range<u32>, String> {

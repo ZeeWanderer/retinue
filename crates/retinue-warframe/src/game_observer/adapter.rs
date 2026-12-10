@@ -49,15 +49,16 @@ pub fn list() -> serde_json::Value {
 
 pub fn inspect_executable(path: &Path) -> Result<serde_json::Value, String> {
     let (hash, bytes) = super::executable::read(path)?;
+    let display = super::ui::layout::discover_with_base(&bytes);
     Ok(serde_json::json!({
         "executable_sha256": hash,
         "account": discovery(super::account::layout::discover(&bytes)),
         "http": discovery(super::gep::layout::discover(&bytes)),
         "inventory": discovery(super::inventory::layout::discover(&bytes)),
         "metadata": discovery(super::metadata::inspect_image(&bytes)),
-        "scaleform": discovery(super::ui::layout::discover(&bytes)),
-        "scaleform_geometry": discovery(super::ui::layout::discover(&bytes)
-            .and_then(|layout| super::ui::geometry::layout::discover(&bytes, layout))),
+        "scaleform": discovery(display.clone().map(|(layout, _)| layout)),
+        "scaleform_geometry": discovery(display
+            .and_then(|(layout, base)| super::ui::geometry::layout::discover(&bytes, layout, base))),
         "scaleform_adapter": resolve(&hash).map(|adapter| adapter.id),
     }))
 }
@@ -93,11 +94,7 @@ pub(crate) fn resolve_key(key: &str) -> Option<&'static GameAdapter> {
 }
 
 pub(crate) fn require_scaleform(identity: &ProcessIdentity) -> Result<ScaleformLayout, String> {
-    let (hash, bytes) = super::executable::read(&identity.executable.path)?;
-    if hash != identity.executable.sha256 {
-        return Err("Warframe executable changed since process identification".into());
-    }
-    super::ui::layout::discover(&bytes)
+    super::ui::layout::discover(&super::executable::read_verified(identity)?)
 }
 
 pub(crate) fn replay_scaleform(

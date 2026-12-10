@@ -4,9 +4,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use super::{DisplayNode, DisplayTree, Movie, geometry, registry};
-use crate::game_observer::{
-    ProcessIdentity, adapter::ScaleformLayout, memory, memory::ProcessMemory,
-};
+use crate::game_observer::{adapter::ScaleformLayout, executable, memory, memory::ProcessMemory};
 
 const SQUAD: &str = "/Lotus/Interface/ThemedSquadOverlay.swf";
 const INVENTORY: &str = "/Lotus/Interface/InventoryTest.swf";
@@ -52,10 +50,12 @@ pub struct DucatReader {
 }
 
 impl DucatReader {
-    pub fn open_for_identity(identity: &ProcessIdentity) -> Result<Self, String> {
-        let (display, geometry) = geometry::bindings(identity)?;
+    pub fn from_reader(reader: &super::Reader) -> Result<Self, String> {
+        let display = reader.layout;
+        let bytes = executable::read_verified(&reader.identity)?;
+        let geometry = geometry::layout::discover(&bytes, display, reader.display_base)?;
         Ok(Self {
-            pid: identity.pid,
+            pid: reader.identity.pid,
             display,
             geometry,
             cache: Cache::default(),

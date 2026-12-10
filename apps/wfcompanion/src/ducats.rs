@@ -392,7 +392,7 @@ pub(crate) fn spawn(
     let handle = std::thread::Builder::new()
         .name("wfcompanion-ducats".into())
         .spawn(move || {
-            let opened = session.read(DucatReader::open_for_identity);
+            let opened = session.read_ui(DucatReader::from_reader);
             session.record("ducat_bindings", &opened);
             let Ok(mut reader) = opened else {
                 return;

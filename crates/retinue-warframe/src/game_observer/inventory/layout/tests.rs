@@ -150,9 +150,56 @@ fn discovers_relocated_bindings_changed_fields_and_encoding() {
                 check_mask: 0x87654321 + fields,
                 count_rotation: 19,
                 address_shift: 3,
+                quantity_mode: QuantityMode::Xor,
             }
         );
     }
+}
+
+#[test]
+fn subtract_variant_requires_matching_zero_test_relocation_and_value_accessor() {
+    let mut b = fixture(0, 0);
+    emit(
+        &mut b,
+        0x1c40,
+        "4c 8d 5b 0c 90 41 8b 03 49 8b d3 48 c1 fa 04 c1 c0 10 2b c2 3d 22 00 00 00",
+    );
+    emit(
+        &mut b,
+        0x1c90,
+        "48 8b d0 45 8b 01 49 8b c9 48 c1 f9 04 41 c1 c0 10 48 c1 fa 04 2b d1 44 03 c2 41 c1 c8 10 44 89 00 41 8d 88 78 56 34 12 89 48 fc",
+    );
+    assert!(discover(&b).unwrap_err().contains("nonzero quantity"));
+    emit(
+        &mut b,
+        0x1680,
+        "8b 01 c1 c0 10 48 c1 f9 04 2b c1 35 22 00 00 00 c3",
+    );
+    let layout = discover(&b).unwrap();
+    assert_eq!(layout.quantity_mode, QuantityMode::SubtractAddress);
+    assert_eq!(layout.check_mask, 0x12345678);
+    let mut row = [0; 16];
+    row[12..].copy_from_slice(&0x0100_0000u32.to_le_bytes());
+    row[8..12].copy_from_slice(&0x1334_5678u32.to_le_bytes());
+    assert_eq!(super::super::quantity(&row, 0xff4, layout).unwrap(), 0x22);
+    row[8] ^= 1;
+    assert!(super::super::quantity(&row, 0xff4, layout).is_err());
+}
+
+#[test]
+fn accepts_reallocated_profile_but_not_mixed_objects() {
+    let mut bytes = fixture(0, 0);
+    let expected = discover(&bytes).unwrap();
+    for (at, modrm) in [(0x1900, 0x8f), (0x1930, 0x97), (0x1980, 0x97)] {
+        bytes[at..at + 4].copy_from_slice(&[0x90, 0x48, 0x8d, modrm]);
+    }
+    assert_eq!(discover(&bytes).unwrap(), expected);
+    bytes[0x1983] = 0x93;
+    assert!(
+        discover(&bytes)
+            .unwrap_err()
+            .contains("different profile objects")
+    );
 }
 
 #[test]
@@ -211,6 +258,18 @@ fn rejects_missing_anchors_wrong_calls_and_overlapping_fields() {
     let mut bytes = fixture(0, 0);
     put32(&mut bytes, 0x1904, 0x5d0);
     assert!(discover(&bytes).unwrap_err().contains("overlapping"));
+    let mut bytes = fixture(0, 0);
+    bytes.copy_within(0x1930..0x1940, 0x1950);
+    relative(&mut bytes, 0x195c, 0x1800);
+    bytes[0x1950..0x1954].copy_from_slice(&[0x90, 0x48, 0x8d, 0x95]);
+    assert_eq!(discover(&bytes).unwrap(), discover(&fixture(0, 0)).unwrap());
+    bytes[0x1950..0x1954].copy_from_slice(&[0x49, 0x8d, 0x94, 0x24]);
+    put32(&mut bytes, 0x1954, 0x540);
+    assert!(
+        discover(&bytes)
+            .unwrap_err()
+            .contains("ambiguous embedded inventory")
+    );
 }
 
 #[test]

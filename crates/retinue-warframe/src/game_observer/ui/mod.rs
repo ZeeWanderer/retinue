@@ -162,24 +162,28 @@ pub fn bounded_probe_for_identity(pid: u32, identity: &ProcessIdentity) -> Bound
 
 #[derive(Debug)]
 pub struct Reader {
-    pid: u32,
+    identity: ProcessIdentity,
     layout: adapter::ScaleformLayout,
+    display_base: u32,
 }
 
 impl Reader {
     pub fn open_for_identity(identity: &ProcessIdentity) -> Result<Self, String> {
+        let (layout, display_base) =
+            layout::discover_with_base(&super::executable::read_verified(identity)?)?;
         Ok(Self {
-            pid: identity.pid,
-            layout: adapter::require_scaleform(identity)?,
+            identity: identity.clone(),
+            layout,
+            display_base,
         })
     }
 
     pub fn relic_selection(&self) -> Result<RelicSelection, String> {
-        relic::selection(self.pid, self.layout)
+        relic::selection(self.identity.pid, self.layout)
     }
 
     pub fn relic_rewards(&self) -> Result<RelicRewardText, String> {
-        relic::rewards(self.pid, self.layout)
+        relic::rewards(self.identity.pid, self.layout)
     }
 }
 

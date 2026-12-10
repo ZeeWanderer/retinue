@@ -51,9 +51,12 @@ fn valid_rva(rva: u64) -> bool {
     (0x1000..0xffff_ff00).contains(&rva) && rva.is_multiple_of(8)
 }
 
-pub(crate) fn discover(bytes: &[u8], display: ScaleformLayout) -> Result<Layout, String> {
+pub(crate) fn discover(
+    bytes: &[u8],
+    display: ScaleformLayout,
+    base: u32,
+) -> Result<Layout, String> {
     let image = PeFile::from_bytes(bytes).map_err(|error| error.to_string())?;
-    let base = super::super::layout::display_base(image)?;
     let range = executable::function_range(image, base)?;
     let code = image
         .derva_slice::<u8>(range.start, (range.end - range.start) as usize)

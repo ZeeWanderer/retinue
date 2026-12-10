@@ -74,12 +74,9 @@ impl DisplayReader {
 pub(crate) fn bindings(
     identity: &ProcessIdentity,
 ) -> Result<(ScaleformLayout, layout::Layout), String> {
-    let (hash, bytes) = executable::read(&identity.executable.path)?;
-    if hash != identity.executable.sha256 {
-        return Err("executable changed since process identification".into());
-    }
-    let display = super::layout::discover(&bytes)?;
-    Ok((display, layout::discover(&bytes, display)?))
+    let bytes = executable::read_verified(identity)?;
+    let (display, base) = super::layout::discover_with_base(&bytes)?;
+    Ok((display, layout::discover(&bytes, display, base)?))
 }
 
 struct Node {

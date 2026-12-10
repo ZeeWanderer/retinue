@@ -1,4 +1,5 @@
-use pelite::pe64::PeFile;
+use iced_x86::{Code, Decoder, DecoderOptions, Register};
+use pelite::pe64::{Pe, PeFile};
 use serde::Serialize;
 
 use super::super::executable::{self, function_range, signature, signature_in};
@@ -17,18 +18,33 @@ pub(crate) struct InventoryLayout {
     pub(crate) check_mask: u32,
     pub(crate) count_rotation: u32,
     pub(crate) address_shift: u32,
+    #[serde(skip_serializing_if = "QuantityMode::is_xor")]
+    pub(crate) quantity_mode: QuantityMode,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum QuantityMode {
+    Xor,
+    SubtractAddress,
+}
+
+impl QuantityMode {
+    fn is_xor(&self) -> bool {
+        *self == Self::Xor
+    }
 }
 
 const PENDING: &str = r#"
-    49 8d 8c 24 u4 4c 8b c6
+    ' 4c 8b c6
     48 8d 15 ${ "PendingRecipes" 00 } e8 ${'}
 "#;
 const INVENTORY: &str = "
-    49 8d 94 24 u4 48 8b ce
+    ' 48 8b ce
     e8 ${ 48 8b c2 45 33 c9 48 8b d1 45 33 c0 48 8b c8 e9 ${'} }
 ";
 const SYNC: &str = r#"
-    49 8d 94 24 u4 48 8b ce e8 ???? 48 8b 06 48 8b ce ff 50 60
+    ' 48 8b ce e8 ???? 48 8b 06 48 8b ce ff 50 60
     [0-64] 48 8d 15 ${ "Processing *FULL* Inventory JSON" 0a 00 }
 "#;
 const COUNT: &str = "
@@ -39,6 +55,13 @@ const RELOCATE_COUNT: &str = "
     49 8b c8 41 8b 10 c1 c2 u1 48 c1 f9 u1 33 d1
     48 8b c8 48 c1 f9 u1 33 d1 49 8d 48 04 c1 ca u1
     89 10 81 f2 u4 89 50 fc
+";
+const SUB_COUNT: &str = "
+    4c 8d 5b 0c [0-16] 41 8b 03 49 8b d3 48 c1 fa u1 c1 c0 u1 2b c2 3d u4
+";
+const SUB_RELOCATE: &str = "
+    48 8b d0 45 8b 01 49 8b c9 48 c1 f9 u1 41 c1 c0 u1 48 c1 fa u1
+    2b d1 44 03 c2 41 c1 c8 u1 44 89 00 41 8d 88 u4 89 48 fc
 ";
 
 pub(crate) fn discover(bytes: &[u8]) -> Result<InventoryLayout, String> {
@@ -56,16 +79,33 @@ pub(crate) fn discover(bytes: &[u8]) -> Result<InventoryLayout, String> {
     }
     let pending = signature::<3>(image, "PendingRecipes", PENDING)?;
     let profile_function = function_range(image, pending[0])?;
-    let inventory = signature_in::<3>(
-        image,
-        "embedded inventory",
-        INVENTORY,
-        profile_function.clone(),
-    )?;
-    if inventory[2] != inventory_function.start {
-        return Err("profile does not call the named inventory serializer".into());
+    let sync = signature_in::<2>(image, "full inventory sync", SYNC, profile_function.clone())?;
+    let field = |site, dest| profile_field(image, profile_function.start, site, dest);
+    let (profile, pending_offset) = field(pending[0], Register::RCX)?;
+    let (sync_base, sync_offset) = field(sync[0], Register::RDX)?;
+    if profile != sync_base {
+        return Err("inventory fields use different profile objects".into());
     }
-    let sync = signature_in::<2>(image, "full inventory sync", SYNC, profile_function)?;
+    // This function can serialize a stack temporary using the very same helper.
+    // Only a field of the object that owns both named profile members is evidence.
+    let pattern = pelite::pattern::parse(INVENTORY).map_err(|e| e.to_string())?;
+    let scanner = image.scanner();
+    let mut matches = scanner.matches(&pattern, profile_function.clone());
+    let mut candidate = [0; 3];
+    let mut inventory_offset = None;
+    while matches.next(&mut candidate) {
+        if candidate[2] == inventory_function.start
+            && let Ok((base, offset)) = field(candidate[0], Register::RDX)
+            && base == profile
+            && inventory_offset
+                .replace(offset)
+                .is_some_and(|old| old != offset)
+        {
+            return Err("ambiguous embedded inventory fields".into());
+        }
+    }
+    let inventory_offset = inventory_offset
+        .ok_or("profile does not call the named inventory serializer for its own field")?;
 
     // The helper has separate unwind fragments. Bound matching from its verified
     // entry, and require both the zero test and address-dependent relocation.
@@ -77,30 +117,53 @@ pub(crate) fn discover(bytes: &[u8]) -> Result<InventoryLayout, String> {
         ..helper
             .checked_add(0x300)
             .ok_or("invalid stack helper range")?;
-    let count = signature_in::<4>(image, "stack quantity", COUNT, range.clone())?;
-    let relocated = signature_in::<6>(image, "stack quantity relocation", RELOCATE_COUNT, range)?;
-    if !(1..64).contains(&count[1])
-        || !(1..32).contains(&count[2])
-        || relocated[1] != count[2]
-        || relocated[2] != count[1]
-        || relocated[3] != count[1]
-        || relocated[4] != count[2]
-    {
+    let find = |pattern| {
+        executable::optional_signature_in::<4>(image, "stack quantity", pattern, range.clone())
+    };
+    let (count, quantity_mode, relocate) = match (find(COUNT)?, find(SUB_COUNT)?) {
+        (Some(old), None) => (old, QuantityMode::Xor, RELOCATE_COUNT),
+        (None, Some(new)) => (new, QuantityMode::SubtractAddress, SUB_RELOCATE),
+        (None, None) => return Err("stack quantity signature not found".into()),
+        _ => return Err("ambiguous stack quantity encoding".into()),
+    };
+    let relocated = signature_in::<6>(image, "stack quantity relocation", relocate, range)?;
+    let expected = match quantity_mode {
+        QuantityMode::Xor => [count[2], count[1], count[1], count[2]],
+        QuantityMode::SubtractAddress => [count[1], count[2], count[1], count[2]],
+    };
+    if !(1..64).contains(&count[1]) || !(1..32).contains(&count[2]) || relocated[1..5] != expected {
         return Err("inconsistent native quantity encoding".into());
+    }
+    if quantity_mode == QuantityMode::SubtractAddress {
+        // A zero test alone cannot tell how to decode nonzero counts.
+        let getter = pelite::pattern::parse("8b 01 c1 c0 u1 48 c1 f9 u1 2b c1 35 u4 c3")
+            .map_err(|e| e.to_string())?;
+        let scanner = image.scanner();
+        let mut getters = scanner.matches(&getter, image.headers().code_range());
+        let mut ops = [0; 4];
+        loop {
+            if !getters.next(&mut ops) {
+                return Err("no matching nonzero quantity accessor".into());
+            }
+            if ops[1..] == [count[2], count[1], count[3]] {
+                break;
+            }
+        }
     }
     let layout = InventoryLayout {
         global_registry_rva,
         global_registry_offset,
         resources,
         profile_descriptor_rva,
-        sync_offset: sync[1].into(),
-        misc_offset: u64::from(inventory[1]) + u64::from(misc[1]),
-        recipes_offset: u64::from(inventory[1]) + u64::from(recipes[1]),
-        pending_offset: pending[1].into(),
+        sync_offset,
+        misc_offset: inventory_offset + u64::from(misc[1]),
+        recipes_offset: inventory_offset + u64::from(recipes[1]),
+        pending_offset,
         count_mask: count[3],
         check_mask: relocated[5],
         count_rotation: count[2],
         address_shift: count[1],
+        quantity_mode,
     };
     let fields = [
         (layout.sync_offset, 12),
@@ -119,6 +182,46 @@ pub(crate) fn discover(bytes: &[u8]) -> Result<InventoryLayout, String> {
         }
     }
     Ok(layout)
+}
+
+fn profile_field(
+    image: PeFile<'_>,
+    start: u32,
+    site: u32,
+    dest: Register,
+) -> Result<(Register, u64), String> {
+    for len in [8u32, 7] {
+        let Some(at) = site.checked_sub(len).filter(|&v| v >= start) else {
+            continue;
+        };
+        let Ok(bytes) = image.derva_slice::<u8>(at, len as usize) else {
+            continue;
+        };
+        if !matches!(bytes[..2], [0x48 | 0x49, 0x8d]) {
+            continue;
+        }
+        let i = Decoder::new(64, bytes, DecoderOptions::NONE).decode();
+        if i.code() == Code::Lea_r64_m
+            && i.len() == len as usize
+            && i.op0_register() == dest
+            && i.memory_index() == Register::None
+            && matches!(
+                i.memory_base(),
+                Register::RBX
+                    | Register::RBP
+                    | Register::RSI
+                    | Register::RDI
+                    | Register::R12
+                    | Register::R13
+                    | Register::R14
+                    | Register::R15
+            )
+            && (0x18..0x10_0000).contains(&i.memory_displacement64())
+        {
+            return Ok((i.memory_base(), i.memory_displacement64()));
+        }
+    }
+    Err("missing profile field before inventory serializer argument".into())
 }
 
 fn stack(image: PeFile<'_>, name: &str) -> Result<[u32; 3], String> {

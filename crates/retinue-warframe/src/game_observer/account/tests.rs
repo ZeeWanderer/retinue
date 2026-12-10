@@ -68,12 +68,12 @@ fn fixture() -> (Reader, Vec<u8>) {
         put64(&mut bytes, object + 0x1d8, identity);
         string(
             &mut bytes,
-            object + layout.platform_id_offset as usize,
+            object + layout.identifiers.offsets().0 as usize,
             b"zzabcdef",
         );
         string(
             &mut bytes,
-            object + layout.primary_id_offset as usize,
+            object + layout.identifiers.offsets().1 as usize,
             b"zz123456",
         );
     }
@@ -90,15 +90,31 @@ fn selects_primary_profile_not_first_vector_entry() {
     let (reader, mut bytes) = fixture();
     string(
         &mut bytes,
-        0x5000 + reader.layout.platform_id_offset as usize,
+        0x5000 + reader.layout.identifiers.offsets().0 as usize,
         b"zz777777",
     );
     assert_eq!(reader.read(&memory(&bytes)).unwrap(), 0xabcdef);
     string(
         &mut bytes,
-        0x6000 + reader.layout.platform_id_offset as usize,
+        0x6000 + reader.layout.identifiers.offsets().0 as usize,
         b"",
     );
+    assert_eq!(reader.read(&memory(&bytes)).unwrap(), 0x123456);
+}
+
+#[test]
+fn packed_ids_use_the_preferred_nonempty_field_and_only_its_three_seed_bytes() {
+    let (mut reader, mut bytes) = fixture();
+    reader.layout.identifiers = layout::Identifiers::Packed {
+        preferred_offset: 0x220,
+        alternate_offset: 0x240,
+    };
+    assert!(reader.read(&memory(&bytes)).is_err());
+    bytes[0x6240..0x6245].copy_from_slice(&[0xff, 0xab, 0xcd, 0xef, 0xff]);
+    assert_eq!(reader.read(&memory(&bytes)).unwrap(), 0xabcdef);
+    bytes[0x622b] = 1; // The emptiness test includes bytes outside the seed.
+    assert_eq!(reader.read(&memory(&bytes)).unwrap(), 0);
+    bytes[0x6221..0x6224].copy_from_slice(&[0x12, 0x34, 0x56]);
     assert_eq!(reader.read(&memory(&bytes)).unwrap(), 0x123456);
 }
 
@@ -166,7 +182,7 @@ fn rejects_invalid_getters_and_pointer_overflow() {
 #[test]
 fn handles_inline_and_heap_strings_without_accepting_invalid_identifiers() {
     let (reader, mut bytes) = fixture();
-    let address = 0x6000 + reader.layout.platform_id_offset as usize;
+    let address = 0x6000 + reader.layout.identifiers.offsets().0 as usize;
     let identifier = b"zz654321-account-identifier";
     bytes[0x6800..0x6800 + identifier.len()].copy_from_slice(identifier);
     put64(&mut bytes, address, 0x6800);

@@ -28,6 +28,9 @@ const WARFRAME_RESOURCE_CLASS: &str = "steam_app_230410";
 const QIMAGE_FORMAT_RGB32: u32 = 4;
 const QIMAGE_FORMAT_ARGB32: u32 = 5;
 const QIMAGE_FORMAT_ARGB32_PREMULTIPLIED: u32 = 6;
+const QIMAGE_FORMAT_RGBX8888: u32 = 16;
+const QIMAGE_FORMAT_RGBA8888: u32 = 17;
+const QIMAGE_FORMAT_RGBA8888_PREMULTIPLIED: u32 = 18;
 static WARFRAME_WINDOW_ID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 type RunnerMatch = (
@@ -242,30 +245,28 @@ fn qimage_to_rgba(
     if cfg!(target_endian = "big") {
         return Err("KWin screenshot conversion does not support big-endian targets".to_owned());
     }
-    if !matches!(
-        format,
-        QIMAGE_FORMAT_RGB32 | QIMAGE_FORMAT_ARGB32 | QIMAGE_FORMAT_ARGB32_PREMULTIPLIED
-    ) {
-        return Err(format!("unsupported KWin QImage format {format}"));
-    }
+    let (red, blue, opaque, premultiplied) = match format {
+        QIMAGE_FORMAT_RGB32 => (2, 0, true, false),
+        QIMAGE_FORMAT_ARGB32 => (2, 0, false, false),
+        QIMAGE_FORMAT_ARGB32_PREMULTIPLIED => (2, 0, false, true),
+        QIMAGE_FORMAT_RGBX8888 => (0, 2, true, false),
+        QIMAGE_FORMAT_RGBA8888 => (0, 2, false, false),
+        QIMAGE_FORMAT_RGBA8888_PREMULTIPLIED => (0, 2, false, true),
+        _ => return Err(format!("unsupported KWin QImage format {format}")),
+    };
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     for row in raw.chunks_exact(stride as usize).take(height as usize) {
         for pixel in row[..width as usize * 4].chunks_exact(4) {
-            let alpha = if format == QIMAGE_FORMAT_RGB32 {
-                255
+            let alpha = if opaque { 255 } else { pixel[3] };
+            let (red, green, blue) = if premultiplied && alpha > 0 && alpha < 255 {
+                (
+                    unpremultiply(pixel[red], alpha),
+                    unpremultiply(pixel[1], alpha),
+                    unpremultiply(pixel[blue], alpha),
+                )
             } else {
-                pixel[3]
+                (pixel[red], pixel[1], pixel[blue])
             };
-            let (red, green, blue) =
-                if format == QIMAGE_FORMAT_ARGB32_PREMULTIPLIED && alpha > 0 && alpha < 255 {
-                    (
-                        unpremultiply(pixel[2], alpha),
-                        unpremultiply(pixel[1], alpha),
-                        unpremultiply(pixel[0], alpha),
-                    )
-                } else {
-                    (pixel[2], pixel[1], pixel[0])
-                };
             rgba.extend_from_slice(&[red, green, blue, alpha]);
         }
     }
@@ -395,6 +396,19 @@ mod tests {
         let image = qimage_to_rgba(raw, 1, 2, 8, QIMAGE_FORMAT_ARGB32_PREMULTIPLIED).unwrap();
         assert_eq!(image.get_pixel(0, 0).0, [199, 100, 50, 128]);
         assert_eq!(image.get_pixel(0, 1).0, [30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn converts_kwin_byte_ordered_capture_formats() {
+        for (format, expected) in [
+            (16, [100, 50, 25, 255]),
+            (17, [100, 50, 25, 128]),
+            (18, [199, 100, 50, 128]),
+        ] {
+            let image =
+                qimage_to_rgba(vec![100, 50, 25, 128, 1, 2, 3, 4], 1, 1, 8, format).unwrap();
+            assert_eq!(image.get_pixel(0, 0).0, expected);
+        }
     }
 
     #[test]

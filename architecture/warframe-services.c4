@@ -1,5 +1,7 @@
 model {
   extend wf {
+    sessionUi = component 'Session display bindings' { metadata { source 'apps/wfcompanion/src/runtime/session.rs' } }
+    scenes = component 'Relic scene acquisition' { metadata { source 'apps/wfcompanion/src/relic.rs' } }
     kiosk = component 'Ducat tooltip and quote state' { metadata { source 'apps/wfcompanion/src/ducats.rs' } }
     inventory = component 'Inventory collector' { metadata { source 'apps/wfcompanion/src/inventory.rs' } }
     outbox = component 'Daemon requests and publication' { metadata { source 'apps/wfcompanion/src/daemon.rs' replay 'apps/wfcompanion/src/daemon/replay.rs' } }
@@ -23,7 +25,10 @@ model {
     assets = service 'Asset resolution and delivery' { metadata { source 'apps/retinue_daemon/src/games/warframe/market/wf_asset_service.erl' } }
   }
   daemon.dispatch -> daemon.warframe.rpc 'Dispatches Warframe Erlang requests'
-  wf.kiosk -> adapters.warframeAdapter 'Reads current tooltip identity'
+  wf.scenes -> wf.sessionUi 'Reads selection or rewards; falls back to a window capture and OCR on failure'
+  wf.sessionUi -> adapters.warframeAdapter 'Resolves display bindings once for this process identity'
+  wf.kiosk -> wf.sessionUi 'Reuses the session display reader'
+  wf.kiosk -> adapters.warframeAdapter 'Resolves additional geometry and revalidates cached tooltip nodes'
   wf.kiosk -> wf.outbox 'Requests ducat inventory and quotes independently'
   wf.inventory -> wf.outbox 'Publishes observed inventory'
   wf.outbox -> daemon.socket 'Owns a reconnecting Unix socket and framed reader'

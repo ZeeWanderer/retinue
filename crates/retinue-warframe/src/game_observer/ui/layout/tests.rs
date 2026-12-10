@@ -109,12 +109,25 @@ fn fixture(shift: usize, vector: u32) -> Vec<u8> {
     }
     put32(&mut bytes, 0x104, 16);
     put32(&mut bytes, 0x120, 0x2e00);
-    put32(&mut bytes, 0x124, 3 * 12);
-    for (i, start) in [0x120, 0x300, 0x500].into_iter().enumerate() {
+    put32(&mut bytes, 0x124, 5 * 12);
+    for (i, start) in [0x120, 0x300, 0x500, 0xa00, 0xd00].into_iter().enumerate() {
         put32(&mut bytes, 0x2e00 + i * 12, (code + start) as u32);
         put32(&mut bytes, 0x2e04 + i * 12, (code + start + 0x80) as u32);
     }
     bytes
+}
+
+#[test]
+fn accepts_reallocated_zero_register_but_not_an_unrelated_store() {
+    let mut bytes = fixture(0, 0x80);
+    let expected = discover(&bytes).unwrap();
+    // Current build uses ESI/RSI rather than R14D/R14.
+    bytes.copy_within(0x1a17..0x1a2b, 0x1a16);
+    relative(&mut bytes, 0x1a1b, 0x2580);
+    bytes[0x1a23] = 0x48;
+    assert_eq!(discover(&bytes).unwrap(), expected);
+    bytes[0x1a23] = 0x4c;
+    assert!(discover(&bytes).is_err());
 }
 
 #[test]
@@ -149,6 +162,10 @@ fn rejects_wrong_manager_and_display_relationships() {
     assert!(discover(&bytes).unwrap_err().contains("registry vector"));
     let mut bytes = fixture(0, 0x80);
     relative(&mut bytes, 0x1a01, 0x1c10);
+    assert!(discover(&bytes).unwrap_err().contains("base class"));
+    let mut bytes = fixture(0, 0x80);
+    put32(&mut bytes, 0x2e00 + 3 * 12, 0x19ff);
+    bytes[0x19ff] = 0x68; // push imm32: the apparent call is inside its operand.
     assert!(discover(&bytes).unwrap_err().contains("base class"));
 }
 

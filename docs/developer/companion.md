@@ -68,6 +68,8 @@ games; see [Health evidence](health.md).
 Account seeds refresh once per second. The reader derives registry/profile fields
 and getter addresses from native code, validates live vtables, and selects the
 primary profile by its identity getter. It never calls game functions. Discovery
+distinguishes the hex-string getter from the packed identifier getter; a missing
+or contradictory representation does not produce a default seed. Discovery
 failures remain separate from HTTP capture. Reports include account availability,
 attempts and failures; incidents record failure/recovery transitions without identifiers.
 
@@ -97,7 +99,9 @@ executable once per reader. Named serializers must agree; ambiguous or changed
 structures produce a discovery error. Inventory and metadata share registry and
 resource layout discovery. Descriptor construction and independent native getters
 must agree on resource fields. The profile is selected by descriptor and
-holder backlink, not its registry key. Reads are bounded and checked for concurrent mutation. A refresh
+holder backlink, not its registry key. A serializer call on a temporary is not
+evidence for a profile field. Stack quantities must pass the check for the
+identified representation. Reads are bounded and checked for concurrent mutation. A refresh
 must match the full inventory's `LastInventorySync` and start after its capture.
 Companion publishes `inventory_http` and `inventory_native` separately; the daemon
 owns [canonical reconciliation](daemon.md#market-and-player-data). The decoder retains
@@ -215,6 +219,21 @@ Treat native discovery and UI interpretation as separate contracts:
 
 Verify discovery across retained executables and UI semantics across recorded
 captures separately. Executables do not contain all externally loaded SWF layout.
+For an offline preflight, run:
+
+```sh
+retinue-inspect warframe adapter --exe /path/to/Warframe.x64.exe
+```
+
+Check `scaleform.status` for relics and also `scaleform_geometry.status` for the
+kiosk. An available result verifies relationships in that executable, not a live
+read. For example, the text constructor must call the same base as the container,
+install both tables on one object, and initialize its text fields. The registers
+holding those values are not part of the contract.
+
+For an automated UI-only gate, pipe the report to
+`jq -e 'all(.scaleform, .scaleform_geometry; .status == "available")'`.
+
 Regression cases should include relocation, wrappers, tag/glyph changes,
 ambiguity, hidden retained text and incomplete reads. These tests improve update
 resilience; they cannot guarantee compatibility with an unseen game update.
@@ -232,9 +251,11 @@ limited to three seconds per blocking operation.
 
 Reward flow:
 
-Scaleform bindings are discovered from the executable on an owned worker at game
-attach and cached for that session. Missing or ambiguous bindings use OCR; a new
-session retries discovery. Captures store validated bindings for offline replay.
+Selection, rewards and the kiosk share Scaleform bindings discovered once per
+game session. The kiosk resolves geometry separately against the same executable;
+missing geometry does not disable relic reads. Missing or ambiguous relic bindings
+use OCR; a new session retries discovery. Captures store validated bindings for
+offline replay.
 
 1. Deduplicate reward debug events.
 2. Traverse the reward movie's typed Scaleform registry immediately.

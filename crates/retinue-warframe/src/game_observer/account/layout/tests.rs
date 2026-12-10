@@ -73,6 +73,36 @@ pub(in crate::game_observer::account) fn fixture(shift: usize, fields: u32) -> V
 }
 
 #[test]
+fn packed_seed_requires_the_empty_id_predicate_and_both_byte_sequences() {
+    let mut bytes = fixture(0, 0);
+    let at = 0x1408;
+    emit(
+        &mut bytes,
+        at,
+        "
+        48 8b d9 48 81 c1 20 01 00 00 e8 00 00 00 00
+        84 c0 b9 a1 01 00 00 ba 21 01 00 00 0f 45 d1
+        b9 a2 01 00 00 44 0f b6 04 1a ba 22 01 00 00
+        41 c1 e0 08 84 c0 0f 45 d1 0f b6 0c 1a ba a3 01 00 00
+        44 0b c1 b9 23 01 00 00 41 c1 e0 08 84 c0 0f 45 ca 0f b6 04 19 41 0b c0",
+    );
+    relative(&mut bytes, at + 11, 0x1700);
+    emit(&mut bytes, 0x1700, "8b 41 08 0b 41 04 0b 01 0f 94 c0 c3");
+    assert_eq!(
+        discover(&bytes).unwrap().identifiers.offsets(),
+        (0x120, 0x1a0)
+    );
+    put32(&mut bytes, at + 23, 0x22);
+    assert!(discover(&bytes).unwrap_err().contains("accessors disagree"));
+    bytes[0x1709] = 0x95;
+    assert!(
+        discover(&bytes)
+            .unwrap_err()
+            .contains("signature not found")
+    );
+}
+
+#[test]
 fn derives_relocated_code_registry_fields_and_vtable_slot() {
     for (shift, fields) in [(0, 0), (0x80, 0x40)] {
         let found = discover(&fixture(shift, fields)).unwrap();
@@ -81,8 +111,10 @@ fn derives_relocated_code_registry_fields_and_vtable_slot() {
         assert_eq!(found.selector_rva, 0x1800 + shift as u64);
         assert_eq!(found.seed_getter_rva, 0x1400 + shift as u64);
         assert_eq!(found.profiles_offset, 0x230 + u64::from(fields));
-        assert_eq!(found.primary_id_offset, 0x118 + u64::from(fields));
-        assert_eq!(found.platform_id_offset, 0x138 + u64::from(fields));
+        assert_eq!(
+            found.identifiers.offsets(),
+            (0x138 + u64::from(fields), 0x118 + u64::from(fields))
+        );
         assert_eq!(found.identity_slot, 0x18 + u64::from(fields));
     }
 }
