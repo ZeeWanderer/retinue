@@ -141,7 +141,9 @@ fn frame(run: &mut Run, scenario: &str, index: usize) {
     match scenario {
         "relic-scroll" => {
             let delta = if index % 60 < 30 { 24.0 } else { -24.0 };
-            shell.pages.wheel(false, delta, false);
+            shell
+                .pages
+                .scroll_by(false, ScrollInput::pixels(delta, Instant::now()));
             shell.pages.tick(Instant::now());
             run.offsets.push(shell.pages.relics.offset);
         }
@@ -152,7 +154,9 @@ fn frame(run: &mut Run, scenario: &str, index: usize) {
         }
         "foundry-scroll" => {
             let delta = if index % 60 < 30 { 24.0 } else { -24.0 };
-            shell.foundry.wheel(delta, false);
+            shell
+                .foundry
+                .scroll_by(ScrollInput::pixels(delta, Instant::now()));
             shell.foundry.tick(Instant::now());
             run.offsets.push(shell.foundry.offset);
         }

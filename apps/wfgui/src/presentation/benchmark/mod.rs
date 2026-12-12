@@ -159,7 +159,8 @@ fn measure_relic_scroll(eager: bool) {
                         pages.pointer(false, point);
                     }
                 } else {
-                    pages.wheel(false, if frame < frames / 2 { 5.0 } else { -5.0 }, false);
+                    let delta = if frame < frames / 2 { 5.0 } else { -5.0 };
+                    pages.scroll_by(false, ScrollInput::pixels(delta, Instant::now()));
                 }
                 #[cfg(feature = "profiling")]
                 let tick_start = Instant::now();

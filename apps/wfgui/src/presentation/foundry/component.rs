@@ -102,7 +102,7 @@ impl Foundry {
         self.component_panel.popup.is_open()
     }
 
-    fn component_target(&self) -> Option<(usize, usize)> {
+    pub(super) fn component_target(&self) -> Option<(usize, usize)> {
         let (parent, part, occurrence) = self.component_panel.target.as_ref()?;
         let row = self.snapshot.items.iter().position(|c| &c.id == parent)?;
         let part = self.snapshot.items[row]
@@ -238,25 +238,6 @@ impl Foundry {
         }
     }
 
-    pub(super) fn component_summary(&self) -> String {
-        let Some((r, p)) = self.component_target() else {
-            return String::new();
-        };
-        let c = &self.snapshot.items[r].components[p];
-        format!(
-            "{}: {} owned, {} required. {} blueprints owned. {}",
-            c.full_name,
-            c.owned,
-            c.required,
-            c.blueprint_owned,
-            if c.owned_relic {
-                "In owned relics."
-            } else {
-                ""
-            }
-        )
-    }
-
     pub(super) fn component_activate(&mut self, action: Action) {
         let Some((r, p)) = self.component_target() else {
             return;
@@ -318,7 +299,7 @@ impl Foundry {
                 };
                 self.focus_action(Some(controls[next].0));
             }
-            InputKey::Named(NamedKey::Enter | NamedKey::Space) | InputKey::Character(" ") => {
+            InputKey::Named(NamedKey::Enter) | InputKey::Character(" ") => {
                 if let Some(action) = self.focus {
                     self.component_activate(action);
                 }

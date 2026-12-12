@@ -19,10 +19,10 @@ use retinue_ui::{
         winit::{
             application::ApplicationHandler,
             dpi::PhysicalSize,
-            event::{ElementState, MouseButton, WindowEvent},
+            event::{ButtonSource, ElementState, MouseButton, WindowEvent},
             event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
             platform::wayland::EventLoopBuilderExtWayland,
-            window::{Window as NativeWindow, WindowId},
+            window::{Window as NativeWindow, WindowAttributes, WindowId},
         },
     },
     presentation_buffers::Lease,
@@ -37,15 +37,14 @@ struct Trial {
     pool: Executor,
     products: retinue_render::ink::text::SamplePreparation,
     width: NonZeroUsize,
-    proxy: EventLoopProxy<()>,
-    window: Option<(Arc<NativeWindow>, MappedWindow)>,
+    proxy: EventLoopProxy,
+    window: Option<(Arc<dyn NativeWindow>, MappedWindow)>,
     program: SettingsProgram,
     surface: RepairSurface<Epoch>,
     targets: HashMap<usize, Target<usize>>,
     target_size: Option<Size>,
     pending: Option<(Submission, OwnedOutput<Completion>)>,
     pointer: pointer::Pointer,
-    cursor: (u32, u32),
     input: Input,
     ready: bool,
     button_events: usize,
@@ -54,17 +53,17 @@ struct Trial {
     copied: u64,
 }
 impl ApplicationHandler for Trial {
-    fn resumed(&mut self, events: &ActiveEventLoop) {
+    fn can_create_surfaces(&mut self, events: &dyn ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
-        let window = Arc::new(
+        let window: Arc<dyn NativeWindow> = Arc::from(
             events
                 .create_window(
-                    NativeWindow::default_attributes()
+                    WindowAttributes::default()
                         .with_title("Retinue frame control")
                         .with_decorations(false)
-                        .with_inner_size(PhysicalSize::new(1000, 760)),
+                        .with_surface_size(PhysicalSize::new(1000, 760)),
                 )
                 .unwrap(),
         );
@@ -72,12 +71,12 @@ impl ApplicationHandler for Trial {
         window.request_redraw();
         self.window = Some((window, surface));
     }
-    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _: &dyn ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let now = std::time::Instant::now();
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = (position.x as u32, position.y as u32);
-                let (x, y) = self.cursor;
+            WindowEvent::PointerEntered { position, .. }
+            | WindowEvent::PointerMoved { position, .. } => {
+                let (x, y) = (position.x as u32, position.y as u32);
                 let accepted = self.surface.accepted();
                 self.input.event(accepted, Event::Move(x, y), now);
                 if self.step == 1 && accepted.and_then(|p| p.hit(x, y)) == Some(Action::ClearSource)
@@ -87,12 +86,13 @@ impl ApplicationHandler for Trial {
                 }
                 return;
             }
-            WindowEvent::MouseInput {
-                button: MouseButton::Left,
+            WindowEvent::PointerButton {
+                button: ButtonSource::Mouse(MouseButton::Left),
+                position,
                 state,
                 ..
             } if matches!(self.step, 2 | 3) => {
-                let (x, y) = self.cursor;
+                let (x, y) = (position.x as u32, position.y as u32);
                 let e = match state {
                     ElementState::Pressed => Event::Down(x, y),
                     ElementState::Released => Event::Up(x, y),
@@ -113,7 +113,7 @@ impl ApplicationHandler for Trial {
             return;
         }
         let (window, mapped) = self.window.as_mut().unwrap();
-        let size: Size = window.inner_size().into();
+        let size: Size = window.surface_size().into();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.0), NonZeroU32::new(size.1)) else {
             return;
         };
@@ -168,14 +168,23 @@ impl ApplicationHandler for Trial {
         let job = self
             .pool
             .submit(graph, Priority::Foreground, move || {
-                let _ = wake.send_event(());
+                wake.wake_up();
             })
             .unwrap();
         self.pending = Some((job, output));
     }
-    fn user_event(&mut self, events: &ActiveEventLoop, (): ()) {
-        let (job, mut output) = self.pending.take().unwrap();
-        job.try_complete().expect("wake follows native completion");
+    fn proxy_wake_up(&mut self, events: &dyn ActiveEventLoop) {
+        let Some((job, mut output)) = self.pending.take() else {
+            return;
+        };
+        match job.try_complete() {
+            Ok(_) => (),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.pending = Some((job, output));
+                return;
+            }
+            Err(error) => panic!("render job disconnected: {error}"),
+        }
         let (drawn, mut lease, copied) = output.take().unwrap().unwrap();
         let (window, mapped) = self.window.as_mut().unwrap();
         let slot = lease.index();
@@ -185,8 +194,7 @@ impl ApplicationHandler for Trial {
             NonZeroU32::new(size.1).unwrap(),
         );
         let old = self.surface.accepted_stamp();
-        let previous_tree =
-            (self.step == 3).then(|| self.surface.accepted().unwrap().accessibility());
+        let previous_buttons = (self.step == 3).then(|| self.surface.accepted().unwrap().buttons());
         if self.step == 3 {
             // Replace the native pool after issue, while this lease is detached.
             mapped.resize(NonZeroU32::new(w.get() + 1).unwrap(), h);
@@ -211,9 +219,10 @@ impl ApplicationHandler for Trial {
         if self.step == 3 {
             assert_eq!(outcome, Err(Rejection::Host("stale mapping")));
             assert_eq!(old, self.surface.accepted_stamp());
-            let still_visible = self.surface.accepted().unwrap().accessibility();
-            assert_eq!(still_visible.focus, Action::Cancel.id());
-            assert_eq!(Some(still_visible), previous_tree);
+            assert_eq!(
+                Some(self.surface.accepted().unwrap().buttons()),
+                previous_buttons
+            );
             assert_eq!(
                 self.surface.accepted().unwrap().modal,
                 Some(Action::ClearSource)
@@ -259,7 +268,7 @@ impl ApplicationHandler for Trial {
             }
             5 => {
                 assert_eq!(scene.modal, None);
-                assert_eq!(scene.focus, Some(Action::ClearSource));
+                assert_eq!(self.input.focus, Some(Action::ClearSource));
                 events.exit();
             }
             _ => unreachable!(),
@@ -270,9 +279,9 @@ impl ApplicationHandler for Trial {
 #[test]
 #[ignore = "run in a dedicated Wayland compositor via make test-frame-lab-window"]
 fn frame_lab_settings_mapped_window() {
-    let mut builder = EventLoop::with_user_event();
+    let mut builder = EventLoop::builder();
     builder.with_wayland().with_any_thread(true);
-    let events = builder.build().unwrap();
+    let mut events = builder.build().unwrap();
     let width = NonZeroUsize::new(4).unwrap();
     let faces = FontScope::default();
     let (fonts, products) = FontBindings::with_deferred_samples(1024 * 1024, 32);
@@ -297,14 +306,12 @@ fn frame_lab_settings_mapped_window() {
             0,
             None,
             Interaction::default(),
-            None,
         ),
         surface: RepairSurface::new(8),
         targets: HashMap::new(),
         target_size: None,
         pending: None,
         pointer: pointer::Pointer::headless(),
-        cursor: (0, 0),
         input: Input::default(),
         ready: true,
         button_events: 0,
@@ -312,7 +319,11 @@ fn frame_lab_settings_mapped_window() {
         commits: 0,
         copied: 0,
     };
-    events.run_app(&mut trial).unwrap();
+    events
+        .run_on_demand_ext()
+        .unwrap()
+        .run_app_on_demand(&mut trial)
+        .unwrap();
     assert_eq!((trial.step, trial.commits), (5, 4));
     assert_eq!(trial.button_events, 4);
     assert!(trial.copied > 0, "no accepted source mapping was exercised");

@@ -48,7 +48,6 @@ impl SettingsFrame {
                 0,
                 None,
                 Interaction::default(),
-                None,
             )),
             prepared: Default::default(),
             mounted: Default::default(),
@@ -72,7 +71,6 @@ impl SettingsFrame {
         let mut p = self.program.borrow_mut();
         p.set_offset(s.offset as u32);
         p.set_modal(s.modal);
-        p.set_focus(s.focus);
         p.set_interaction(Interaction {
             hover: s.hover,
             pressed: s.pressed,
@@ -132,12 +130,6 @@ impl SettingsFrame {
     pub(in crate::presentation::settings) fn center(&self) -> Option<Rect> {
         self.accepted.borrow().as_ref().map(|(r, _)| *r)
     }
-    pub(in crate::presentation::settings) fn published_modal(&self) -> bool {
-        self.accepted
-            .borrow()
-            .as_ref()
-            .is_some_and(|(_, e)| e.modal.is_some())
-    }
     pub(in crate::presentation::settings) fn group(&self, index: usize) -> Option<Rect> {
         let accepted = self.accepted.borrow();
         let (_, e) = accepted.as_ref()?;
@@ -188,12 +180,6 @@ impl SettingsFrame {
             .iter()
             .any(|b| b.action == target && b.enabled)
     }
-    pub(in crate::presentation::settings) fn accessibility(&self) -> super::super::TreeUpdate {
-        self.accepted.borrow().as_ref().map_or_else(
-            || super::super::accessibility_tree(None, None, Vec::new(), std::iter::empty()),
-            |(_, e)| e.accessibility(),
-        )
-    }
     pub(in crate::presentation::settings) fn control_bounds(&self, action: Action) -> Option<Rect> {
         self.accepted
             .borrow()
@@ -241,18 +227,14 @@ mod tests {
         let abandoned = s.presentation_receipt(center);
         s.activate(Action::Confirm);
         assert!(s.pending.is_none());
-        assert!(
-            !s.accessibility()
-                .nodes
-                .iter()
-                .any(|(id, _)| *id == Action::Confirm.id())
-        );
+        assert!(!s.buttons().iter().any(|(a, _, _)| *a == Action::Confirm));
         s.leave();
         abandoned();
         assert!(s.presented_center().is_none());
         s.prepare_paint(FocusVisible::default());
         s.presentation_receipt(center)();
-        assert_eq!(s.accessibility().focus, Action::Cancel.id());
+        assert_eq!(s.focus, Some(Action::Cancel));
+        assert!(s.buttons().iter().any(|(a, _, _)| *a == Action::Confirm));
         s.activate(Action::Cancel);
         assert!(s.modal.is_none());
     }

@@ -14,9 +14,9 @@ use content_view::{ContentView, Item};
 use label_view::LabelView;
 use retinue_render::{Bounds, Color, Key as ElementKey, damage::Damage, painter::CachedFont};
 use retinue_ui::{
-    Rect, desktop::accesskit, desktop::accesskit::ActionRequest, desktop::accesskit::Node,
-    desktop::accesskit::NodeId, desktop::accesskit::Role, desktop::accesskit::TreeInfo,
-    desktop::accesskit::TreeUpdate, focus_visible::FocusVisible, scroll::Scroll,
+    Rect,
+    focus_visible::FocusVisible,
+    scroll::{Scroll, ScrollInput},
 };
 use row_view::RowView;
 use section_view::SectionView;
@@ -47,9 +47,6 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn id(self) -> NodeId {
-        NodeId(100 + self as u64)
-    }
     fn label(self) -> &'static str {
         match self {
             Self::Refresh => "Refresh",
@@ -114,7 +111,7 @@ fn activation(
 enum Kind {
     Container,
     Group,
-    Text { heading: bool },
+    Text,
     Button { action: Action, enabled: bool },
     Separator,
 }
@@ -392,14 +389,14 @@ impl Settings {
                     if thumb.contains(position.0, position.1) {
                         self.dragging_scroll = Some(position.1 - thumb.y as f64);
                     } else {
-                        self.wheel(
+                        self.scroll_by(ScrollInput::step(
                             if position.1 < thumb.y as f64 {
                                 -(self.viewport.height as f32)
                             } else {
                                 self.viewport.height as f32
                             },
-                            true,
-                        );
+                            Instant::now(),
+                        ));
                     }
                     return Damage::rect(self.viewport);
                 }
@@ -487,9 +484,9 @@ impl Settings {
         }
     }
 
-    pub fn wheel(&mut self, delta: f32, smooth: bool) {
+    pub fn scroll_by(&mut self, input: ScrollInput) {
         if self.modal.is_none() {
-            self.scroll.by(delta, smooth, Instant::now());
+            self.scroll.apply(input);
         }
     }
 
@@ -517,12 +514,6 @@ impl Settings {
     pub(crate) fn program(&self) -> std::sync::Arc<retinue_frame::sections::Sections> {
         self.frame.mounted()
     }
-    pub fn accessibility(&self) -> TreeUpdate {
-        self.frame.accessibility()
-    }
-    pub fn published_modal(&self) -> bool {
-        self.frame.published_modal()
-    }
     #[cfg(test)]
     fn present(&self) {
         self.prepare_paint(FocusVisible::default());
@@ -531,71 +522,6 @@ impl Settings {
             height: self.size.1,
             ..Default::default()
         })();
-    }
-    pub fn access(&mut self, request: ActionRequest) {
-        if let Some((action, _, _)) = self
-            .buttons()
-            .into_iter()
-            .find(|(a, _, enabled)| a.id() == request.target_node && *enabled)
-        {
-            match request.action {
-                accesskit::Action::Click => self.activate(action),
-                accesskit::Action::Focus => {
-                    self.focus_action(action);
-                }
-                _ => (),
-            }
-        }
-    }
-}
-
-fn accessibility_tree<'a>(
-    modal: Option<Action>,
-    focus: Option<Action>,
-    buttons: impl IntoIterator<Item = (Action, Rect, bool)>,
-    labels: impl IntoIterator<Item = (u64, &'a str, bool, Rect)>,
-) -> TreeUpdate {
-    let mut nodes = Vec::new();
-    let mut children = Vec::new();
-    for (action, rect, enabled) in buttons {
-        let mut node = Node::new(Role::Button);
-        node.set_label(action.label());
-        node.set_bounds(access_rect(rect));
-        if enabled {
-            node.add_action(accesskit::Action::Click);
-            node.add_action(accesskit::Action::Focus);
-        } else {
-            node.set_disabled();
-        }
-        children.push(action.id());
-        nodes.push((action.id(), node));
-    }
-    if modal.is_none() {
-        for (index, value, heading, rect) in labels {
-            let id = NodeId(1000 + index);
-            let mut node = Node::new(if heading { Role::Heading } else { Role::Label });
-            node.set_label(value);
-            node.set_bounds(access_rect(rect));
-            children.push(id);
-            nodes.push((id, node));
-        }
-    }
-    let mut root = Node::new(if modal.is_some() {
-        Role::Dialog
-    } else {
-        Role::GenericContainer
-    });
-    root.set_label(modal.map_or("Warframe settings", Action::label));
-    if modal.is_some() {
-        root.set_modal();
-    }
-    root.set_children(children);
-    nodes.push((NodeId(2), root));
-    TreeUpdate {
-        nodes,
-        tree: Some(TreeInfo::new(NodeId(2))),
-        tree_id: accesskit::TreeId::ROOT,
-        focus: focus.map_or(NodeId(2), Action::id),
     }
 }
 
@@ -712,7 +638,7 @@ impl Builder<'_> {
     fn label(&mut self, value: &str, size: f32, color: [u8; 4], heading: bool) -> LabelView {
         let size = size * self.scale;
         let id = self.kinds.len();
-        self.kinds.push(Kind::Text { heading });
+        self.kinds.push(Kind::Text);
         LabelView {
             id: ElementKey::new("settings", id as u64),
             text: value.into(),
@@ -757,15 +683,6 @@ impl Builder<'_> {
             button,
             scale: self.scale,
         }
-    }
-}
-
-fn access_rect(rect: Rect) -> accesskit::Rect {
-    accesskit::Rect {
-        x0: rect.x as f64,
-        y0: rect.y as f64,
-        x1: (rect.x + rect.width) as f64,
-        y1: (rect.y + rect.height) as f64,
     }
 }
 
@@ -818,13 +735,6 @@ mod tests {
             view.hit(((after.x + 1).into(), (after.y + 1).into())),
             Some(Action::Refresh)
         );
-        let tree = view.accessibility();
-        let (_, node) = tree
-            .nodes
-            .iter()
-            .find(|(id, _)| *id == Action::Refresh.id())
-            .unwrap();
-        assert_eq!(node.bounds(), Some(access_rect(after)));
     }
 
     #[test]

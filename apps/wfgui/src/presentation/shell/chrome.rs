@@ -45,8 +45,8 @@ impl RecordingInputs {
                 Some(PressOwner::Chrome(c)) => Some(c),
                 _ => None,
             },
-            focused: match shell.focus {
-                Some(Focus::Chrome(c)) if shell.focus_visible.shows(true, false) => Some(c),
+            focused: match shell.keyboard {
+                KeyboardOwner::Chrome(c) if shell.focus_visible.shows(true, false) => Some(c),
                 _ => None,
             },
             tooltip: shell.tooltip,

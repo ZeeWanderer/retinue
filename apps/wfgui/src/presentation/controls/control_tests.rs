@@ -70,60 +70,31 @@ fn independent_children_share_page_order_not_local_key_names() {
 }
 
 #[test]
-fn accessible_selection_targets_only_the_focused_public_editor() {
-    use retinue_ui::desktop::accesskit::{
-        Action, ActionData, ActionRequest, Role, TextPosition, TextSelection, TreeId,
-    };
+fn space_edits_a_field_or_activates_the_focused_button_after_tab() {
     let mut ui = ControlHost::new().unwrap();
-    ui.begin((360, 200), 1.2);
-    let field = ui.rect(20.0, 12.0, 180.0, 36.0);
-    ui.field("query", field, "Ash Prime", "Search");
-    ui.password("password", Rect { y: 80, ..field }, "hidden");
+    ui.begin((360, 200), 1.0);
+    ui.field("query", ui.rect(10., 10., 120., 30.), "", "Query");
+    ui.button(
+        "disabled",
+        ui.rect(140., 10., 80., 30.),
+        "Unavailable",
+        false,
+        false,
+    );
+    ui.button("go", ui.rect(230., 10., 70., 30.), "Go", false, true);
     ui.finish();
-    ui.focus = Some("query".into());
-    let tree = ui.accessibility(2);
-    let find = |key| {
-        &tree
-            .nodes
-            .iter()
-            .find(|(id, _)| *id == access_id(2, key))
-            .unwrap()
-            .1
-    };
-    let query = find("query");
-    let run = query.children()[0];
-    assert_eq!(
-        tree.nodes
-            .iter()
-            .find(|(id, _)| *id == run)
-            .unwrap()
-            .1
-            .role(),
-        Role::TextRun
-    );
-    assert!(find("password").value().is_none());
-    assert!(find("password").children().is_empty());
-    let request = |key| ActionRequest {
-        action: Action::SetTextSelection,
-        target_tree: TreeId::ROOT,
-        target_node: access_id(2, key),
-        data: Some(ActionData::SetTextSelection(TextSelection {
-            anchor: TextPosition {
-                node: run,
-                character_index: 3,
-            },
-            focus: TextPosition {
-                node: run,
-                character_index: 0,
-            },
-        })),
-    };
-    assert!(!ui.access(request("password"), 2));
-    assert!(ui.access(request("query"), 2));
-    assert_eq!(
-        ui.fields["query"].borrow().selected_text().as_deref(),
-        Some("Ash")
-    );
+    let tab = Key::Named(NamedKey::Tab);
+    let plain = ModifiersState::empty();
+    ui.key(tab.clone(), plain);
+    assert_eq!(ui.focus.as_deref(), Some("query"));
+    ui.key(Key::Character(" "), plain);
+    assert_eq!(ui.signals.pop().unwrap().value.as_deref(), Some(" "));
+    ui.key(tab.clone(), plain);
+    assert_eq!(ui.focus.as_deref(), Some("go"));
+    ui.key(Key::Character(" "), plain);
+    assert_eq!(ui.signals.pop().unwrap().key, "go");
+    ui.key(tab, ModifiersState::SHIFT);
+    assert_eq!(ui.focus.as_deref(), Some("query"));
     assert!(ui.signals.is_empty());
 }
 
@@ -528,11 +499,6 @@ fn menu_with_only_disabled_actions_still_dismisses_and_has_menu_semantics() {
         false,
     );
     ui.finish();
-    let tree = ui.accessibility(10);
-    assert_eq!(
-        tree.nodes.last().unwrap().1.role(),
-        retinue_ui::desktop::accesskit::Role::Menu
-    );
     ui.key(Key::Named(NamedKey::ArrowDown), ModifiersState::empty());
     ui.key(Key::Named(NamedKey::Enter), ModifiersState::empty());
     assert!(ui.signals.is_empty());

@@ -24,8 +24,7 @@ A hybrid uses declared child slots, background/overlay drawing and shared anchor
 
 Canvas can expose stable drawing fragments without manufacturing child Views.
 These preserve useful invalidation/reuse boundaries. They are not mandatory raster
-caches. Conversely, interactive subregions and accessibility semantics must be
-declared explicitly when direct drawing replaces semantic child Views.
+caches. Declare interactive subregions explicitly when direct drawing replaces child Views.
 
 ## Drawing Context
 

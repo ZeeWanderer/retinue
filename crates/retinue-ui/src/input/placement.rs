@@ -67,7 +67,7 @@ impl LocalInputGeometry {
 }
 
 impl PlacedInputGeometry {
-    /// Visible device-pixel rectangle for a focus ring or accessibility node.
+    /// Visible device-pixel rectangle for a focus ring.
     /// A known but fully clipped key has empty bounds; an unknown key is absent.
     pub fn hit_bounds(&self, key: Key) -> Option<Rect> {
         let rect = self.local.0.get(&key)?.hit;

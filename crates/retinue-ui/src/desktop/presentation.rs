@@ -16,7 +16,7 @@ use winit::{
 
 pub(super) enum Surface {
     Wayland(Wayland),
-    Other(softbuffer::Surface<Arc<Window>, Arc<Window>>),
+    Other(softbuffer::Surface<Arc<dyn Window>, Arc<dyn Window>>),
 }
 
 impl Surface {
@@ -53,7 +53,7 @@ impl Surface {
         }
     }
 
-    pub fn new(window: Arc<Window>) -> Result<Self, String> {
+    pub fn new(window: Arc<dyn Window>) -> Result<Self, String> {
         if matches!(
             window.display_handle().map_err(|e| e.to_string())?.as_raw(),
             RawDisplayHandle::Wayland(_)
@@ -85,7 +85,7 @@ impl Surface {
     }
 }
 
-pub(super) struct Borrowed<'a>(softbuffer::Buffer<'a, Arc<Window>, Arc<Window>>);
+pub(super) struct Borrowed<'a>(softbuffer::Buffer<'a, Arc<dyn Window>, Arc<dyn Window>>);
 impl Borrowed<'_> {
     pub fn age(&self) -> u8 {
         self.0.age()
@@ -141,11 +141,11 @@ pub struct Wayland {
     state: State,
     connection: Connection,
     size: (u32, u32),
-    window: Arc<Window>,
+    window: Arc<dyn Window>,
 }
 
 impl Wayland {
-    pub fn new(window: Arc<Window>) -> Result<Self, String> {
+    pub fn new(window: Arc<dyn Window>) -> Result<Self, String> {
         let RawDisplayHandle::Wayland(display) =
             window.display_handle().map_err(|e| e.to_string())?.as_raw()
         else {

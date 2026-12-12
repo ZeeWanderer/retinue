@@ -1,6 +1,5 @@
 use super::super::surface::Backings;
 use super::*;
-use retinue_ui::desktop::winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 
 mod catalog_drag;
 
@@ -117,11 +116,11 @@ fn listing_phase_regression() {
                 #[cfg(all(feature = "geometry-census", feature = "profiling"))]
                 crate::app::benchmark::entry_cost::recurring::start();
                 let times = buffers.frame(&mut run, |shell| {
-                    let (dy, smooth) = shell.wheel_delta(MouseScrollDelta::PixelDelta(
-                        PhysicalPosition::new(0., -delta),
-                    ));
-                    shell.pages.wheel(false, dy, smooth);
-                    let damage = shell.pages.tick(Instant::now()).0;
+                    let now = Instant::now();
+                    shell
+                        .pages
+                        .scroll_by(false, ScrollInput::pixels(delta as f32, now));
+                    let damage = shell.pages.tick(now).0;
                     shell.page_damage(damage)
                 });
                 let new_offset = run.shell.pages.listing().offset;

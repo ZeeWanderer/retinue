@@ -8,6 +8,7 @@ mod icons;
 mod identity;
 mod ime;
 mod input;
+mod keyboard;
 mod navigation_view;
 mod paint_view;
 pub mod shell_model;
@@ -25,16 +26,15 @@ use crate::{
 };
 use icons::{Icon, Icons};
 use input::PressOwner;
+use keyboard::{Focus, KeyboardOwner};
 #[cfg(test)]
 use retinue_render::painter::Painter;
 use retinue_render::{ImageFit, damage::Damage, painter::TextLine};
 use retinue_ui::drawing::text::text_width;
+use retinue_ui::scroll::ScrollInput;
 use retinue_ui::{
-    Rect, desktop::accesskit, desktop::accesskit::ActionRequest, desktop::accesskit::Node,
-    desktop::accesskit::NodeId, desktop::accesskit::Role, desktop::accesskit::TreeInfo,
-    desktop::accesskit::TreeUpdate, desktop::winit::keyboard::ModifiersState,
-    desktop::winit::window::ResizeDirection, drawing::PixelCanvas as Canvas,
-    focus_visible::FocusVisible,
+    Rect, desktop::winit::keyboard::ModifiersState, desktop::winit::window::ResizeDirection,
+    drawing::PixelCanvas as Canvas, focus_visible::FocusVisible,
 };
 use std::{time::Duration, time::Instant};
 
@@ -63,9 +63,6 @@ pub enum Control {
 }
 
 impl Control {
-    fn id(self) -> NodeId {
-        NodeId(10 + self as u64)
-    }
     fn icon(self, maximized: bool) -> Icon {
         match self {
             Self::Left => Icon::Left,
@@ -98,13 +95,6 @@ impl Control {
             _ => return None,
         })
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Focus {
-    Chrome(Control),
-    Page(settings::Action),
-    Foundry(foundry::Action),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,8 +141,7 @@ pub struct Shell {
     modifiers: ModifiersState,
     hover: Option<Control>,
     press: Option<PressOwner>,
-    rail_focus: bool,
-    focus: Option<Focus>,
+    keyboard: KeyboardOwner,
     focus_visible: FocusVisible,
     window_focused: bool,
     ime: ime::Session,
@@ -220,8 +209,7 @@ impl Shell {
             modifiers: ModifiersState::empty(),
             hover: None,
             press: None,
-            rail_focus: false,
-            focus: None,
+            keyboard: KeyboardOwner::Page,
             focus_visible: FocusVisible::default(),
             window_focused: false,
             hover_since: Instant::now(),
@@ -260,6 +248,9 @@ impl Shell {
         self.compact_left = self.size.0 < self.px(720.0);
         let right_fits = self.size.0 >= self.px(142.0 + 400.0 + 520.0 + 26.0);
         self.right_available = right_fits || self.force_right;
+        if self.keyboard == KeyboardOwner::Rail && !self.rail_focusable() {
+            self.take_keyboard(KeyboardOwner::Page);
+        }
         let previous = self.geometry;
         let mut damage = self.composition.update_at(
             composition::Layout {
@@ -334,7 +325,6 @@ impl Shell {
         self.foundry.set_active(page == Page::Foundry);
         self.page = page;
         self.pages.set_page(page);
-        self.rail_focus = false;
         self.settings.modal = None;
         self.set_focus(None);
         self.reflow(Instant::now());
@@ -470,7 +460,7 @@ impl Shell {
             Control::Close => self.close_requested = true,
             Control::Settings => {
                 self.set_page(Page::Settings);
-                self.set_focus(Some(Focus::Page(settings::Action::Refresh)));
+                self.set_focus(Some(Focus::Settings(settings::Action::Refresh)));
             }
             Control::Foundry => {
                 self.set_page(Page::Foundry);
@@ -821,7 +811,7 @@ impl Shell {
         if enabled
             && self
                 .focus_visible
-                .shows(self.focus == Some(Focus::Chrome(control)), false)
+                .shows(self.keyboard == KeyboardOwner::Chrome(control), false)
         {
             focus_ring(painter, rect, self.scale());
         }
@@ -952,7 +942,7 @@ impl Shell {
             if control.page().is_some()
                 && self
                     .focus_visible
-                    .shows(self.focus == Some(Focus::Chrome(control)), false)
+                    .shows(self.keyboard == KeyboardOwner::Chrome(control), false)
             {
                 focus_ring(
                     painter,
@@ -1025,122 +1015,8 @@ impl Shell {
             color,
         );
     }
-
-    pub fn accessibility(&self) -> TreeUpdate {
-        let mut update = match self.page {
-            Page::Settings => self.settings.accessibility(),
-            Page::Foundry => self.foundry.accessibility(),
-            _ => self.pages.ui.accessibility(2),
-        };
-        let center = self.page_input_center();
-        for (_, node) in &mut update.nodes {
-            if let Some(r) = node.bounds() {
-                node.set_bounds(accesskit::Rect {
-                    x0: r.x0 + center.x as f64,
-                    y0: r.y0 + center.y as f64,
-                    x1: r.x1 + center.x as f64,
-                    y1: r.y1 + center.y as f64,
-                });
-            }
-        }
-        let mut children = Vec::new();
-        if !self.settings.published_modal() && !self.foundry.popup_open() {
-            for (control, rect, enabled) in self.controls() {
-                let mut node = Node::new(Role::Button);
-                node.set_label(self.label(control));
-                node.set_bounds(access_rect(rect));
-                if enabled {
-                    node.add_action(accesskit::Action::Click);
-                    node.add_action(accesskit::Action::Focus);
-                } else {
-                    node.set_disabled();
-                }
-                children.push(control.id());
-                update.nodes.push((control.id(), node));
-            }
-            if let Some(Focus::Chrome(control)) = self.focus {
-                update.focus = control.id();
-            }
-        }
-        children.push(NodeId(2));
-        let mut rail = self.pages.rail.accessibility(3);
-        for (_, node) in &mut rail.nodes {
-            if let Some(r) = node.bounds() {
-                node.set_bounds(accesskit::Rect {
-                    x0: r.x0 + self.geometry.right.x as f64,
-                    y0: r.y0 + self.geometry.right.y as f64,
-                    x1: r.x1 + self.geometry.right.x as f64,
-                    y1: r.y1 + self.geometry.right.y as f64,
-                });
-            }
-        }
-        if self.rail_focus {
-            update.focus = rail.focus;
-        }
-        update.nodes.extend(rail.nodes);
-        children.push(NodeId(3));
-        let mut root = Node::new(Role::Window);
-        root.set_label("Warframe");
-        root.set_children(children);
-        update.nodes.push((NodeId(1), root));
-        update.tree = Some(TreeInfo::new(NodeId(1)));
-        update
-    }
-
-    pub fn access(&mut self, request: ActionRequest) {
-        if matches!(
-            request.action,
-            accesskit::Action::Focus | accesskit::Action::Click | accesskit::Action::SetValue
-        ) {
-            self.focus_visible.keyboard_input();
-        }
-        if let Some((control, _, enabled)) = self
-            .controls()
-            .into_iter()
-            .find(|(c, _, _)| c.id() == request.target_node)
-        {
-            if enabled
-                && self.settings.modal.is_none()
-                && !self.settings.published_modal()
-                && !self.foundry.popup_open()
-            {
-                match request.action {
-                    accesskit::Action::Click => self.activate(control, Instant::now()),
-                    accesskit::Action::Focus => self.set_focus(Some(Focus::Chrome(control))),
-                    _ => (),
-                }
-            }
-        } else {
-            if self.pages.rail.access(request.clone(), 3) {
-                self.rail_focus = true;
-                return;
-            }
-            match self.page {
-                Page::Settings => {
-                    self.settings.access(request);
-                    self.focus = self.settings.focus.map(Focus::Page);
-                }
-                Page::Foundry => {
-                    self.foundry.access(request);
-                    self.focus = self.foundry.focus.map(Focus::Foundry);
-                }
-                _ => {
-                    self.pages.ui.access(request, 2);
-                }
-            }
-        }
-    }
 }
 
 fn fill(p: &mut Canvas, r: Rect, radius: u32, color: [u8; 4]) {
     p.fill_rounded_rect(r.x, r.y, r.width, r.height, radius, color);
-}
-
-fn access_rect(r: Rect) -> accesskit::Rect {
-    accesskit::Rect {
-        x0: r.x as f64,
-        y0: r.y as f64,
-        x1: (r.x + r.width) as f64,
-        y1: (r.y + r.height) as f64,
-    }
 }

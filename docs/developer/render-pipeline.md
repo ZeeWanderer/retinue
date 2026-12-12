@@ -9,7 +9,7 @@ commands. Only the host presents the finished buffer.
 
 **Pixel-perfect reproduction of the previous renderer has never been a
 requirement of the replacement architecture.** The reference is the authored
-screen: its content, visual hierarchy, interaction, accessibility and motion.
+screen: its content, visual hierarchy, interaction and motion.
 The old renderer's rounding, antialiasing and cache-dependent edge colors are
 implementation choices, not specifications. Compare captures to find missing
 content or visible regressions; do not design a layout, clip or replay path
@@ -260,7 +260,7 @@ Paint-only changes can also keep the table. Check the scene's input revision
 and the published set of named controls; an unchanged clip does not prove
 that the same actions are still mounted.
 The page still publishes visible controls to its router. It owns modal hit
-order, keyboard navigation, capture and accessibility even when the grid moves.
+order, keyboard navigation and capture even when the grid moves.
 
 ## Execution
 
@@ -296,7 +296,7 @@ writable slot. A page-only timing does not include host backpressure.
 
 Input, timers and model updates request a scene comparison, not a repaint.
 Only changed ink or actual surface exposure invalidates pixels. When the new
-ink matches what is already displayed, input or accessibility changes can
+ink matches what is already displayed, input changes can
 take effect without drawing or advancing buffer history.
 
 The [shared mapped-frame owner](../../crates/retinue-ui/src/presentation_buffers/mapped.rs)
@@ -316,7 +316,7 @@ X11 uses compositor-reported buffer age
 against the same accepted-frame history. An unknown age requires full backing
 repair; it does not imply that the entire window changed for presentation.
 
-Settings resolves one [page projection](../../apps/wfgui/src/presentation/settings/frame.rs) for layout, ink and controls on both Wayland and X11. Button bounds and accessibility become current only after the window accepts the matching frame; a late completion cannot restore controls from a previous visit. Text draws directly until optional coverage is ready.
+Settings resolves one [page projection](../../apps/wfgui/src/presentation/settings/frame.rs) for layout, ink and controls on both Wayland and X11. Button bounds become current only after the window accepts the matching frame; a late completion cannot restore controls from a previous visit. Text draws directly until optional coverage is ready.
 The [desktop projection](../../crates/retinue-ui/src/lowering/programs.rs) binds
 chrome, active page, right rail and their slots in authored paint order. An
 unchanged parent can mount a changed child without recording its own ink

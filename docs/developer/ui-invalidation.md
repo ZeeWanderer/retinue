@@ -34,7 +34,7 @@ general-purpose tree-diff algorithm. [SwiftUI performance](https://developer.app
 | Layout style, measured text/font, intrinsic image size, child order | Layout and dependent placement; paint when local dimensions change |
 | Color, selection, timer text in a fixed box, image pixels of unchanged size | Paint/resource revision only |
 | Scroll or presentation translation | Placement, clipping, visibility, hit regions and display damage |
-| Hit/semantic state | Interaction/accessibility; paint only if a visual changes |
+| Hit state | Update interaction; paint only if a visual changes |
 | Physical scale | Geometry resolution, glyphs, image derivatives and eligible rasters |
 
 Custom measurement must expose every changing input or a revision covering those
@@ -61,7 +61,7 @@ Update discipline:
    Keep custom layout conservative until measurement dependencies are explicit.
 3. Retain local geometry and separate placement/clip properties. Scroll updates
    update those properties rather than re-reading every Taffy node. Resolve the
-   same properties for paint, input, captures and accessibility.
+   same properties for paint, input and captures.
 4. Test against a fresh full tree: changed intrinsic sizes, wrapping, parent resize,
    reparenting, reorder, resource replacement, hidden nodes and interrupted motion.
 

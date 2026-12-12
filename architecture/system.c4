@@ -13,10 +13,13 @@ model {
   }
   desktop = application 'Warframe desktop GUI' {
     metadata { source 'apps/wfgui/src' guide 'docs/gui.md' }
-    shell = component 'Window input routing' { metadata { source 'apps/wfgui/src/presentation/shell/input.rs' graph 'apps/wfgui/src/presentation/shell/composition/mod.rs' } }
+    shell = component 'Window input routing' {
+      description 'Routes Winit pointer coordinates before activation. Selects one keyboard owner for keys and IME: chrome, page or rail. Each page keeps its own focused control. Pointer capture lasts independently through release.'
+      metadata { source 'apps/wfgui/src/presentation/shell/input.rs' graph 'apps/wfgui/src/presentation/shell/composition/mod.rs' keyboard 'apps/wfgui/src/presentation/shell/keyboard.rs' ime 'apps/wfgui/src/presentation/shell/ime.rs' }
+    }
     foundry = component 'Foundry interaction' { metadata { source 'apps/wfgui/src/presentation/foundry/composition.rs' } }
     page = component 'Page host' {
-      description 'Owns back-to-front control order, pointer capture, keyboard focus, accessibility and the page image store.'
+      description 'Owns back-to-front control order, pointer capture, local keyboard focus and the page image store.'
       metadata { source 'apps/wfgui/src/presentation/controls/mod.rs' }
     }
     mount = component 'Mounted child view' {

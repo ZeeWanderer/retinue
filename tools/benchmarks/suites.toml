@@ -192,19 +192,6 @@ cases = ["foundry-repaint-owner", "foundry-repaint-packet", "foundry-repaint-dag
 workload = 3
 fixtures = ["apps/wfgui/src/data/storage.rs", "apps/wfgui/src/data/foundry.rs", "apps/wfgui/src/presentation/fixtures.rs", "assets/fonts/roboto/*"]
 
-[suite.gui-semantics]
-description = "Measures the cost of constructing accessibility updates for one or eight Relic card pointer transitions, without platform transport."
-owner = "wfgui"
-package = "wfgui"
-target = ["--bin", "wfgui"]
-test = "presentation::shell::benchmark::semantics::accessibility_producer_benchmark"
-source = "apps/wfgui/src/presentation/shell/benchmark/semantics.rs"
-adapter = "overlay"
-raw = "gui-semantics.json"
-cases = ["one-inactive", "one-active", "eight-inactive", "eight-active"]
-workload = 1
-fixtures = ["apps/wfgui/src/presentation/fixtures.rs", "assets/fonts/roboto/*"]
-
 [suite.label-placement]
 description = "Compares one-pass and two-pass native glyph placement for an uncached label, with and without wrapping."
 owner = "retinue-ui"

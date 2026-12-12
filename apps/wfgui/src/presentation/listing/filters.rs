@@ -208,16 +208,14 @@ impl Pages {
         true
     }
 
-    pub(in crate::presentation) fn listing_filter_wheel(&mut self, delta: f32, smooth: bool) {
+    pub(in crate::presentation) fn scroll_listing_filter(&mut self, input: ScrollInput) {
         if self
             .listing()
             .filters
             .bounds
             .contains(self.ui.pointer().0, self.ui.pointer().1)
         {
-            self.listing_mut()
-                .filter_scroll
-                .by(delta, smooth, Instant::now());
+            self.listing_mut().filter_scroll.apply(input);
         }
     }
 }

@@ -56,7 +56,6 @@ fn component_search_uses_daemon_full_name_not_abbreviated_label() {
     .unwrap();
     v.snapshot.items[0].components[0] = component;
     v.open_component(0, 0);
-    assert!(v.component_summary().contains("Ash Prime Blueprint"));
     v.activate(Action::ComponentSearch);
     assert_eq!(v.query(), "Ash Prime Blueprint");
     assert_eq!(v.count(), 1);
@@ -226,11 +225,11 @@ fn duplicate_recipe_slots_keep_their_own_availability() {
     v.snapshot.items[0].components[0].owned = 1;
     v.snapshot.items[0].components[1] = model::Component { owned: 0, ..first };
     v.open_component(0, 1);
-    assert!(v.component_summary().contains("0 owned"));
+    assert_eq!(v.component_target(), Some((0, 1)));
     let mut snapshot = v.snapshot.clone();
     snapshot.items.swap(0, 1);
     v.update(snapshot);
-    assert!(v.component_summary().contains("0 owned"));
+    assert_eq!(v.component_target(), Some((1, 1)));
     v.close_component();
     assert_eq!(v.focus, Some(Action::Component(1, 1)));
     let mut snapshot = v.snapshot.clone();
@@ -294,8 +293,10 @@ fn component_focus_tracks_updates_and_removing_last_favorite_closes_popup() {
     v.activate(Action::ComponentFavorite);
     assert_eq!(v.count(), 0);
     assert!(!v.popup_open());
-    let tree = v.accessibility();
-    assert!(tree.nodes.iter().any(|(id, _)| *id == tree.focus));
+    assert!(!matches!(
+        v.focus,
+        Some(Action::Component(..) | Action::Favorite(_))
+    ));
 }
 
 #[test]

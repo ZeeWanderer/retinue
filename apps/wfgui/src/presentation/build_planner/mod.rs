@@ -103,15 +103,15 @@ impl Builds {
             .chain(self.preview.deadline(now))
             .min()
     }
-    pub fn wheel(&mut self, point: (f64, f64), delta: f32, smooth: bool) {
+    pub fn scroll_by(&mut self, point: (f64, f64), input: ScrollInput) {
         self.preview.clear();
         if self
             .list_viewport
             .is_some_and(|r| r.contains(point.0, point.1))
         {
-            self.list_scroll.by(delta, smooth, Instant::now());
+            self.list_scroll.apply(input);
         } else {
-            self.scroll.by(delta, smooth, Instant::now());
+            self.scroll.apply(input);
         }
     }
     pub fn tick(&mut self, now: Instant) -> bool {

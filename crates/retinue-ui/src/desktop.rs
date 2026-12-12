@@ -1,24 +1,33 @@
 pub use crate::schedule::SceneRequest;
-pub use accesskit;
 pub use winit;
 pub mod clipboard;
 
 mod frame_clock;
 mod issue;
+mod wheel;
 use crate::presentation_buffers::mapped::{MappedIssue, SurfaceInk};
+pub use wheel::scroll_input;
 mod presentation;
 use frame_clock::FrameClock;
 #[cfg(feature = "profiling")]
 pub use presentation::Wayland as MappedWindow;
 
-use accesskit::{ActionRequest, TreeUpdate};
-use accesskit_winit::{Adapter, WindowEvent as AccessEvent};
 use presentation::Surface;
 use retinue_render::{
     damage::Damage,
     painter::{Painter, render_thread_budget},
 };
-use std::{num::NonZeroU32, path::PathBuf, sync::Arc, task::Poll, time::Instant};
+use std::{
+    num::NonZeroU32,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    task::Poll,
+    time::Instant,
+};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -29,10 +38,11 @@ use winit::{
 
 pub trait Application {
     type Message: Send + 'static;
+    const APP_ID: &'static str;
     fn attributes(&self) -> WindowAttributes;
     fn resize(&mut self, size: (u32, u32), display_scale: f64);
-    fn event(&mut self, event: &WindowEvent, window: &Window) -> SceneRequest;
-    fn sync_input_method(&mut self, _window: &Window) -> SceneRequest {
+    fn event(&mut self, event: &WindowEvent, window: &dyn Window) -> SceneRequest;
+    fn sync_input_method(&mut self, _window: &dyn Window) -> SceneRequest {
         SceneRequest::Idle
     }
     fn message(&mut self, message: Self::Message) -> SceneRequest;
@@ -51,8 +61,6 @@ pub trait Application {
         None
     }
     fn background(&self) -> [u8; 4];
-    fn accessibility(&self) -> TreeUpdate;
-    fn access(&mut self, request: ActionRequest, window: &Window) -> SceneRequest;
     fn tick(&mut self, _now: Instant) -> SceneRequest {
         SceneRequest::Idle
     }
@@ -74,30 +82,27 @@ pub trait Application {
     }
 }
 
-pub enum Event<M> {
-    Message(M),
-    Accessibility(accesskit_winit::Event),
-    RenderComplete,
-    PrepareComplete,
+pub struct Sender<M> {
+    messages: mpsc::Sender<M>,
+    proxy: EventLoopProxy,
 }
 
-impl<M> From<accesskit_winit::Event> for Event<M> {
-    fn from(event: accesskit_winit::Event) -> Self {
-        Self::Accessibility(event)
-    }
-}
-
-pub struct Sender<M: Send + 'static>(EventLoopProxy<Event<M>>);
-
-impl<M: Send + 'static> Clone for Sender<M> {
+impl<M> Clone for Sender<M> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            messages: self.messages.clone(),
+            proxy: self.proxy.clone(),
+        }
     }
 }
 
-impl<M: Send + 'static> Sender<M> {
+impl<M> Sender<M> {
     pub fn send(&self, message: M) -> bool {
-        self.0.send_event(Event::Message(message)).is_ok()
+        if self.messages.send(message).is_err() {
+            return false;
+        }
+        self.proxy.wake_up();
+        true
     }
 }
 
@@ -115,18 +120,25 @@ pub fn run<A: Application>(
     create: impl FnOnce(Sender<A::Message>) -> Result<A, String>,
     options: Options,
 ) -> Result<(), String> {
-    let events = EventLoop::<Event<A::Message>>::with_user_event()
-        .build()
-        .map_err(|e| e.to_string())?;
+    let mut events = EventLoop::new().map_err(|e| e.to_string())?;
     let proxy = events.create_proxy();
-    let mut app = create(Sender(proxy.clone()))?;
+    let (tx, messages) = mpsc::channel();
+    let mut app = create(Sender {
+        messages: tx,
+        proxy: proxy.clone(),
+    })?;
+    let prepare_ready = Arc::new(AtomicBool::new(false));
+    let ready = prepare_ready.clone();
     let wake = proxy.clone();
     app.set_waker(Arc::new(move || {
-        let _ = wake.send_event(Event::PrepareComplete);
+        ready.store(true, Ordering::Release);
+        wake.wake_up();
     }));
     let mut host = Host {
         app,
-        proxy,
+        messages,
+        prepare_ready,
+        render_wake: Arc::new(move || proxy.wake_up()),
         native: None,
         damage: issue::Output::new(false),
         options,
@@ -138,21 +150,26 @@ pub fn run<A: Application>(
         preparation: Default::default(),
         programs: Default::default(),
     };
-    events.run_app(&mut host).map_err(|e| e.to_string())?;
+    events
+        .run_on_demand_ext()
+        .ok_or("desktop event loop does not support on-demand execution")?
+        .run_app_on_demand(&mut host)
+        .map_err(|e| e.to_string())?;
     host.failure.take().map_or(Ok(()), Err)
 }
 
 struct NativeWindow {
-    adapter: Adapter,
     surface: Surface,
-    window: Arc<Window>,
+    window: Arc<dyn Window>,
     size: winit::dpi::PhysicalSize<u32>,
 }
 
 struct Host<A: Application> {
     programs: crate::lowering::programs::Programs,
     app: A,
-    proxy: EventLoopProxy<Event<A::Message>>,
+    messages: mpsc::Receiver<A::Message>,
+    prepare_ready: Arc<AtomicBool>,
+    render_wake: retinue_render::Wake,
     native: Option<NativeWindow>,
     damage: issue::Output,
     preparation: crate::schedule::FramePreparation,
@@ -177,25 +194,16 @@ impl<A: Application> Drop for Host<A> {
 }
 
 impl<A: Application> Host<A> {
-    fn fail(&mut self, events: &ActiveEventLoop, error: impl ToString) {
+    fn fail(&mut self, events: &dyn ActiveEventLoop, error: impl ToString) {
         self.failure = Some(error.to_string());
         events.exit();
-    }
-
-    fn request(&mut self, request: SceneRequest) {
-        if request == SceneRequest::Resolve {
-            if let Some(native) = &mut self.native {
-                native.adapter.update_if_active(|| self.app.accessibility());
-            }
-        }
-        self.preparation.request(request);
     }
 
     fn resize(&mut self) -> Result<(), String> {
         let Some(native) = &mut self.native else {
             return Ok(());
         };
-        let size = native.window.inner_size();
+        let size = native.window.surface_size();
         if let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
         {
@@ -207,12 +215,11 @@ impl<A: Application> Host<A> {
         native.size = size;
         self.app
             .resize((size.width, size.height), native.window.scale_factor());
-        native.adapter.update_if_active(|| self.app.accessibility());
         self.damage.reset();
         Ok(())
     }
 
-    fn draw(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
+    fn draw(&mut self, events: &dyn ActiveEventLoop) -> Result<(), String> {
         if self.rendering.is_some() || self.preparation.waiting() {
             return Ok(());
         }
@@ -248,7 +255,6 @@ impl<A: Application> Host<A> {
             let Some(bind) = owner.resolve(size, scene, SurfaceInk::changes) else {
                 if let Some(accept) = self.app.presentation_receipt() {
                     accept();
-                    native.adapter.update_if_active(|| self.app.accessibility());
                 }
                 return Ok(());
             };
@@ -257,10 +263,6 @@ impl<A: Application> Host<A> {
                 return Ok(());
             };
             let plan = bind(lease.index());
-            let proxy = self.proxy.clone();
-            let wake: retinue_render::Wake = Arc::new(move || {
-                let _ = proxy.send_event(Event::RenderComplete);
-            });
             let job = MappedIssue::submit(
                 owner,
                 plan,
@@ -268,7 +270,7 @@ impl<A: Application> Host<A> {
                 &host,
                 self.threads,
                 self.app.surface_products(),
-                wake,
+                self.render_wake.clone(),
             )?;
             self.rendering = Some(PendingWindow {
                 job,
@@ -285,7 +287,6 @@ impl<A: Application> Host<A> {
         let Some(bind) = owner.resolve(size, scene, SurfaceInk::changes) else {
             if let Some(accept) = self.app.presentation_receipt() {
                 accept();
-                native.adapter.update_if_active(|| self.app.accessibility());
             }
             return Ok(());
         };
@@ -339,7 +340,6 @@ impl<A: Application> Host<A> {
             .map_err(|e| format!("desktop presentation: {e:?}"))?;
         if let Some(accepted) = receipt {
             accepted();
-            native.adapter.update_if_active(|| self.app.accessibility());
         }
         if capture.is_some() {
             self.options.capture = None;
@@ -350,7 +350,7 @@ impl<A: Application> Host<A> {
         Ok(())
     }
 
-    fn finish_render(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
+    fn finish_render(&mut self, events: &dyn ActiveEventLoop) -> Result<(), String> {
         let Some(result) = self
             .rendering
             .as_mut()
@@ -367,7 +367,7 @@ impl<A: Application> Host<A> {
         mut rendered: crate::presentation_buffers::render::Rendered,
         capture: Option<PathBuf>,
         receipt: Option<Box<dyn FnOnce()>>,
-        events: &ActiveEventLoop,
+        events: &dyn ActiveEventLoop,
     ) -> Result<(), String> {
         let Some(native) = &mut self.native else {
             return Ok(());
@@ -402,7 +402,6 @@ impl<A: Application> Host<A> {
             Ok(()) => {
                 if let Some(accepted) = receipt {
                     accepted();
-                    native.adapter.update_if_active(|| self.app.accessibility());
                 }
                 if capture.is_some() {
                     self.options.capture = None;
@@ -416,18 +415,30 @@ impl<A: Application> Host<A> {
     }
 }
 
-impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
-    fn resumed(&mut self, events: &ActiveEventLoop) {
+impl<A: Application> ApplicationHandler for Host<A> {
+    fn can_create_surfaces(&mut self, events: &dyn ActiveEventLoop) {
+        use winit::platform::{
+            wayland::{ActiveEventLoopExtWayland, WindowAttributesWayland},
+            x11::WindowAttributesX11,
+        };
         if self.native.is_some() {
             return;
         }
         let result = (|| {
-            let window = Arc::new(
-                events
-                    .create_window(self.app.attributes().with_visible(false))
-                    .map_err(|e| e.to_string())?,
-            );
-            let adapter = Adapter::with_event_loop_proxy(events, &window, self.proxy.clone());
+            let attrs = self.app.attributes();
+            let attrs = if events.is_wayland() {
+                attrs.with_platform_attributes(Box::new(
+                    WindowAttributesWayland::default().with_name(A::APP_ID, A::APP_ID),
+                ))
+            } else {
+                attrs.with_platform_attributes(Box::new(
+                    WindowAttributesX11::default().with_name(A::APP_ID, A::APP_ID),
+                ))
+            };
+            let window: Arc<dyn Window> = events
+                .create_window(attrs.with_visible(false))
+                .map_err(|e| e.to_string())?
+                .into();
             match window.display_handle().map_err(|e| e.to_string())?.as_raw() {
                 RawDisplayHandle::Wayland(_)
                 | RawDisplayHandle::Xlib(_)
@@ -438,7 +449,6 @@ impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
             self.damage = issue::Output::new(surface.leases());
             crate::drawing::text::prepare_host_fonts(&self.app.render_host());
             self.native = Some(NativeWindow {
-                adapter,
                 surface,
                 window: window.clone(),
                 size: winit::dpi::PhysicalSize::new(0, 0),
@@ -453,71 +463,50 @@ impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
         }
     }
 
-    fn suspended(&mut self, _events: &ActiveEventLoop) {
+    fn destroy_surfaces(&mut self, _events: &dyn ActiveEventLoop) {
         self.rendering.take();
         self.app.end_presentation();
         self.native = None;
         self.damage.reset();
     }
 
-    fn user_event(&mut self, events: &ActiveEventLoop, event: Event<A::Message>) {
-        let request = match event {
-            Event::RenderComplete => {
-                if let Err(error) = self.finish_render(events) {
-                    self.fail(events, error);
-                }
-                SceneRequest::Idle
-            }
-            Event::PrepareComplete => {
-                self.preparation.wake();
-                SceneRequest::Idle
-            }
-            Event::Message(message) => self.app.message(message),
-            Event::Accessibility(event) => {
-                let Some(native) = &mut self.native else {
-                    return;
-                };
-                if event.window_id != native.window.id() {
-                    return;
-                }
-                match event.window_event {
-                    AccessEvent::InitialTreeRequested => {
-                        native.adapter.update_if_active(|| self.app.accessibility());
-                        SceneRequest::Idle
-                    }
-                    AccessEvent::ActionRequested(request) => {
-                        self.app.access(request, &native.window)
-                    }
-                    AccessEvent::AccessibilityDeactivated => SceneRequest::Idle,
-                }
-            }
-        };
-        self.request(request);
+    fn proxy_wake_up(&mut self, events: &dyn ActiveEventLoop) {
+        // Winit coalesces wakes and can wake spuriously. The job owns render
+        // readiness, layout has one pending bit, and messages must stay ordered.
+        if let Err(error) = self.finish_render(events) {
+            self.fail(events, error);
+            return;
+        }
+        if self.prepare_ready.swap(false, Ordering::Acquire) {
+            self.preparation.wake();
+        }
+        for message in self.messages.try_iter() {
+            self.preparation.request(self.app.message(message));
+        }
     }
 
-    fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, events: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(native) = &mut self.native else {
             return;
         };
         if native.window.id() != id {
             return;
         }
-        native.adapter.process_event(&native.window, &event);
         match &event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::SurfaceResized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let Err(error) = self.resize() {
                     self.fail(events, error);
                 } else if let Some(native) = &self.native {
-                    let request = self.app.event(&event, &native.window);
-                    self.request(request);
+                    let request = self.app.event(&event, native.window.as_ref());
+                    self.preparation.request(request);
                 }
             }
             WindowEvent::RedrawRequested => {
                 self.frames.frame_started();
                 if self.preparation.can_sample() && self.rendering.is_none() {
                     let request = self.app.tick(Instant::now());
-                    self.request(request);
+                    self.preparation.request(request);
                 }
                 self.frames.schedule(self.app.deadline());
                 if let Err(error) = self.draw(events) {
@@ -532,16 +521,16 @@ impl<A: Application> ApplicationHandler<Event<A::Message>> for Host<A> {
                 }
             }
             _ => {
-                let request = self.app.event(&event, &native.window);
-                self.request(request);
+                let request = self.app.event(&event, native.window.as_ref());
+                self.preparation.request(request);
             }
         }
     }
 
-    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, events: &dyn ActiveEventLoop) {
         if let Some(native) = &self.native {
-            let request = self.app.sync_input_method(&native.window);
-            self.request(request);
+            let request = self.app.sync_input_method(native.window.as_ref());
+            self.preparation.request(request);
         }
         if self.app.close_requested() {
             events.exit();

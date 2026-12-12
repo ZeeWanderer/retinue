@@ -59,7 +59,6 @@ fn frame_lab_settings_leaf_edits() {
             0,
             None,
             Interaction::default(),
-            None,
         );
         let mut prior = page.resolve().0.clone();
         for (event, width, modal) in [
@@ -80,27 +79,34 @@ fn frame_lab_settings_leaf_edits() {
             };
             let mut counts = std::collections::BTreeMap::new();
             let mut leased = 0;
-            for e in &next.content.0.elements {
-                let Element::Label(b, l, m) = e else { continue };
-                let old = prior.content.0.elements.iter().find_map(|e| match e {
-                    Element::Label(a, k, p) if p.key == m.key => Some((a, k)),
-                    _ => None,
-                });
-                let status = match old {
-                    None => "admitted",
-                    Some((a, k)) => {
-                        let (x, y) = (k.runs.as_ref().unwrap(), l.runs.as_ref().unwrap());
-                        leased += usize::from(Arc::ptr_eq(x, y));
-                        if x.len() != y.len()
-                            || k.ink != l.ink
-                            || !x.iter().zip(y.iter()).all(|(i, j)| i.same_glyphs(j))
-                        {
-                            "different runs"
-                        } else if a.x.round() != b.x.round() || a.y.round() != b.y.round() {
-                            "same runs moved"
-                        } else {
-                            "same runs stationary"
-                        }
+            // Neither a resize nor a modal changes the fixture's authored slot order.
+            assert_eq!(
+                prior.content.0.elements.len(),
+                next.content.0.elements.len()
+            );
+            for (previous, e) in prior
+                .content
+                .0
+                .elements
+                .iter()
+                .zip(&next.content.0.elements)
+            {
+                let Element::Label(b, l) = e else { continue };
+                let Element::Label(a, k) = previous else {
+                    panic!("label slot changed")
+                };
+                let status = {
+                    let (x, y) = (k.runs.as_ref().unwrap(), l.runs.as_ref().unwrap());
+                    leased += usize::from(Arc::ptr_eq(x, y));
+                    if x.len() != y.len()
+                        || k.ink != l.ink
+                        || !x.iter().zip(y.iter()).all(|(i, j)| i.same_glyphs(j))
+                    {
+                        "different runs"
+                    } else if a.x.round() != b.x.round() || a.y.round() != b.y.round() {
+                        "same runs moved"
+                    } else {
+                        "same runs stationary"
                     }
                 };
                 *counts.entry(status).or_insert(0usize) += 1;
@@ -197,7 +203,6 @@ fn run_observed(
             0,
             None,
             Interaction::default(),
-            None,
         );
         let mut surface = RepairSurface::<Epoch>::new(8);
         let mut buffers: Vec<_> = (0..count)

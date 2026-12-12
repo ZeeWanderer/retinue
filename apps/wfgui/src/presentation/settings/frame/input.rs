@@ -1,7 +1,7 @@
 use super::super::{Effect, activation};
 use super::{Action, Data, Epoch, Interaction, SettingsProgram};
 use retinue_frame::pointer::Press;
-use retinue_ui::{desktop::accesskit, focus_visible::FocusVisible, scroll::Scroll};
+use retinue_ui::{focus_visible::FocusVisible, scroll::Scroll};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug)]
@@ -11,7 +11,6 @@ pub(super) enum Event {
     Up(u32, u32),
     Tab(bool),
     Enter,
-    Access(accesskit::Action, accesskit::NodeId),
     CancelPointer,
     Wheel(f32),
 }
@@ -20,7 +19,7 @@ pub(super) enum Event {
 pub(super) struct Input {
     press: Press<Action>,
     hover: Option<Action>,
-    focus: Option<Action>,
+    pub(super) focus: Option<Action>,
     modal: Option<Action>,
     modality: FocusVisible,
     scroll: Scroll,
@@ -88,7 +87,8 @@ impl Input {
             }
             Event::Wheel(delta) => {
                 if self.modal.is_none() {
-                    self.scroll.by(delta, false, now);
+                    self.scroll
+                        .apply(retinue_ui::scroll::ScrollInput::pixels(delta, now));
                     self.hover = None;
                 }
                 None
@@ -119,21 +119,6 @@ impl Input {
                 self.reveal_focus(scene, now);
                 None
             }
-            Event::Access(action, id) => {
-                let target = scene
-                    .buttons()
-                    .into_iter()
-                    .find(|(a, _, enabled)| a.id() == id && *enabled);
-                match (action, target) {
-                    (accesskit::Action::Focus, Some((a, _, _))) if self.modal == scene.modal => {
-                        self.focus = Some(a);
-                        self.reveal_focus(scene, now);
-                        None
-                    }
-                    (accesskit::Action::Click, Some((a, _, _))) => Some(a),
-                    _ => None,
-                }
-            }
             Event::Enter => {
                 self.modality.keyboard_input();
                 self.focus
@@ -149,7 +134,6 @@ impl Input {
         }
     }
     pub(super) fn publish(&self, p: &mut SettingsProgram, now: Instant) {
-        p.set_focus(self.focus);
         p.set_offset(self.scroll.offset(now).round() as u32);
         p.set_modal(self.modal);
         p.set_interaction(Interaction {
@@ -180,7 +164,6 @@ fn frame_lab_settings_events_drive_actions_and_capture() {
         0,
         None,
         Interaction::default(),
-        None,
     );
     let mut surface = retinue_frame::surface::Surface::default();
     let mut input = Input::default();
@@ -200,7 +183,6 @@ fn frame_lab_settings_events_drive_actions_and_capture() {
         Some(Tab(false)),
         Some(Tab(false)),
         Some(Enter),
-        Some(Access(accesskit::Action::Click, Action::ClearMemory.id())),
         Some(Tab(true)),
         Some(Tab(false)),
         Some(Enter),
@@ -209,10 +191,6 @@ fn frame_lab_settings_events_drive_actions_and_capture() {
         Some(Enter),
         Some(Wheel(80.)),
         Some(Wheel(-80.)),
-        Some(Access(accesskit::Action::Focus, Action::ClearMemory.id())),
-        Some(Access(accesskit::Action::Click, Action::ClearMemory.id())),
-        Some(Access(accesskit::Action::Click, Action::Refresh.id())),
-        Some(Access(accesskit::Action::Focus, accesskit::NodeId(999))),
     ] {
         if let Some(e) = event {
             match e {
@@ -223,12 +201,6 @@ fn frame_lab_settings_events_drive_actions_and_capture() {
                     page.pointer_button((x.into(), y.into()), matches!(e, Down(..)));
                 }
                 CancelPointer => page.cancel_pointer(),
-                Access(action, target_node) => page.access(accesskit::ActionRequest {
-                    action,
-                    target_node,
-                    target_tree: accesskit::TreeId::ROOT,
-                    data: None,
-                }),
                 Tab(rev) => page.focus_next(rev),
                 Enter => {
                     if let Some(a) = page.focus {
@@ -236,7 +208,7 @@ fn frame_lab_settings_events_drive_actions_and_capture() {
                     }
                 }
                 Wheel(d) => {
-                    page.wheel(d, false);
+                    page.scroll_by(retinue_ui::scroll::ScrollInput::pixels(d, now));
                     page.tick(Instant::now());
                 }
             }
@@ -287,11 +259,6 @@ fn frame_lab_settings_events_drive_actions_and_capture() {
             "{event:?} placement or enabled"
         );
         assert_eq!(data.busy, page.busy);
-        assert_eq!(
-            super::semantics(scene.accessibility()),
-            super::semantics(page.accessibility()),
-            "{event:?} semantics"
-        );
     }
     assert_eq!(actual_events, page.memory_generation);
     assert!(matches!(&jobs[..], [Job::ClearSource]));

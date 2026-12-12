@@ -14,8 +14,6 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-#[cfg(feature = "desktop")]
-mod accessibility;
 mod composition;
 mod drawing;
 
@@ -52,8 +50,6 @@ pub struct LineEdit {
     resources: EditResources,
     editor: PlainEditor<()>,
     composition: Option<Box<composition::Original>>,
-    #[cfg(feature = "desktop")]
-    access_runs: Vec<accessibility::Span>,
     ime_bounds: std::cell::Cell<Option<(Rect, Rect)>>,
     frame: Option<(f32, f32)>,
     size: f32,
@@ -82,8 +78,6 @@ impl LineEdit {
             resources,
             editor,
             composition: None,
-            #[cfg(feature = "desktop")]
-            access_runs: Vec::new(),
             ime_bounds: Default::default(),
             frame: None,
             size: 12.0,
@@ -432,8 +426,6 @@ impl LineEdit {
     fn changed(&mut self, text: bool) {
         self.ime_bounds.set(None);
         if text {
-            #[cfg(feature = "desktop")]
-            self.access_runs.clear();
             self.glyphs = None;
             if self.masked.is_none() {
                 let family = self.resources.face.families(self.editor.raw_text());

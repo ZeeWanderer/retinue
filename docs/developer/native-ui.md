@@ -19,7 +19,7 @@ the content. Mouse routing and wheel handling prioritize that drawer.
 
 - `retinue-ui`: authoring, Taffy layout, scrolling, transitions and window hosts.
 - `retinue-render`: retained drawing, painter, resources, caches and damage repair.
-- `desktop` feature: Winit windows/events/accessibility, owned Wayland SHM buffers,
+- `desktop` feature: Winit windows and events, owned Wayland SHM buffers,
   and Softbuffer for X11.
 - `overlay` feature: existing layer-shell, game focus, portals and clipboard.
 - App: screens, styles and asynchronous daemon/filesystem work. Daemon retains
@@ -60,6 +60,10 @@ the Gaussian edge with queued vector bands. Repeated component glows are named
 paint fragments; the shared planner controls their optional rasterization and
 retention. Do not add widget-owned glow caches or raster contexts per card.
 
+Winit may combine multiple wakeups. The desktop host checks the pending
+render job, consumes the layout-ready flag and drains application messages in
+order. A wake by itself does not signal completion or require a repaint.
+
 Sample transitions at redraw, not on every event-loop wake. Keep one redraw pending
 while Winit waits for the compositor; measure the next deadline before painting so
 render time does not extend the interval. A late wake must still paint the final
@@ -86,19 +90,20 @@ for another task in its pool. Immutable pixel leases keep encoding inputs alive 
 cloning their backing allocation.
 Layout changes invalidate geometry; scrolling and
 moving a width-capped page translate its existing geometry without rebuilding it.
-Paint, hit testing, captures and accessibility must use the same translation.
-Keep controls keyboard-operable and expose their semantics through AccessKit.
+Use the same translation for paint, hit testing and captures.
+Route a primary pointer button at its event position even without a prior move.
+Tab and Shift+Tab traverse controls. F6 switches focus groups unless a modal is open.
 Do not activate controls from synthesized held-key presses on focus gain.
 Keep logical focus separate from its visible indicator. The window owns one
 `FocusVisible` modality state; pointer presses hide button rings, non-shortcut
 keyboard input restores them, and hover does not change modality. Modifier-only
 and synthesized keys do not enable rings. Text fields retain an editing indicator;
 inactive windows hide indicators without discarding focus. Programmatic focus
-transfers preserve modality, and accessibility focus uses keyboard presentation.
+transfers preserve modality.
 All native controls use `style::focus_ring` or `style::focus_capsule`; do not add page-specific outlines.
 This follows the [focus-visible heuristics](https://www.w3.org/TR/selectors/#the-focus-visible-pseudo)
 with no automatic mouse-triggered button ring when opening a dialog.
-Taffy supplies geometry, not widgets, focus, accessibility or virtualization.
+Taffy supplies geometry, not widgets, focus or virtualization.
 Time-based easing lives in the shared transition module. App compositions use the
 shared keyed scene; custom layout/paint remains supported. Do not add a framebuffer conversion or copy without a demonstrated
 consumer requirement and a measured cost.
@@ -154,10 +159,10 @@ Text fields share `EditResources` and loaded font bytes with other text consumer
 cursor/selection/text remain per editor. Parley supplies editing geometry and
 Blend2D paints the matching native glyphs, selection and caret.
 Do not allocate a font database per field or duplicate full dataset arrays.
-Share validated native faces through application-scoped `FontFaces`. Focused
-public fields expose Parley's cluster bounds and directed selection to AccessKit;
-passwords expose neither. Hidden layout and accessibility queries must
-not prepare paint resources. Test resize and scale changes while a page is hidden,
+Share validated native faces through application-scoped `FontFaces`. Supply
+the focused editor's caret rectangle when enabling the input method and update
+it as the caret moves. Hidden layout must not prepare paint resources.
+Test resize and scale changes while a page is hidden,
 not only the page-switch event.
 
 Hit-testing must not materialize raster caches, including on visible pages. Prepare
@@ -224,7 +229,7 @@ Foundry owns its paired toggle choices, scrollable content and runtime state.
 Keep Tab traversal inside while open, reveal focused rows, close on Escape or
 actual focus loss, and restore the trigger. A dismissing press must not activate
 the card or window control underneath. The initial unfocused-window event is not
-focus loss. Input, paint and accessibility use the same popup geometry.
+focus loss. Input and paint use the same popup geometry.
 These follow the [dialog](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
 and [toggle button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) interaction
 patterns; this lightweight popup is not advertised as a modal dialog.
@@ -430,6 +435,5 @@ currently refreshes cache status on request; its Available
 label describes that check, not a persistent connection. Do not claim full Qt
 parity or better performance than Qt from these ports.
 
-Windowing references: [Winit](https://docs.rs/winit/0.30.13/winit/),
-[Softbuffer](https://docs.rs/softbuffer/0.4.8/softbuffer/struct.Buffer.html),
-[AccessKit](https://docs.rs/accesskit_winit/0.34.1/accesskit_winit/).
+Windowing references: [Winit](https://docs.rs/winit/0.31.0-beta.5/winit/),
+[Softbuffer](https://docs.rs/softbuffer/0.4.8/softbuffer/struct.Buffer.html).

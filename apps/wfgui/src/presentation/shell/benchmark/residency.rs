@@ -222,7 +222,9 @@ impl Residency {
                 Page::Builds => {
                     for tab in ["equipment", "discover", "groups", "equipment"] {
                         self.signal(&format!("build:tab:{tab}"), None);
-                        self.shell.pages.wheel(false, 160.0, false);
+                        self.shell
+                            .pages
+                            .scroll_by(false, ScrollInput::pixels(160.0, Instant::now()));
                         self.present("scroll");
                     }
                     for query in ["Boar", "Mesa", ""] {

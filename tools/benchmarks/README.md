@@ -362,8 +362,7 @@ make bench BENCH_SUITE=poe2-overlay BENCH_THREADS=4 BENCH_SAMPLES=120 \
 Also available: `wf-overlay`, `gui-foundry`, `gui-relics` and `gui-drag`.
 `text-layout` compares native paragraph reflow with fresh shaping and run resolution;
 it excludes painting and platform presentation.
-`label-placement` isolates positioning glyph runs on a fresh label. `gui-semantics` measures accessibility
-tree construction during pointer bursts, not delivery to an assistive client.
+`label-placement` isolates positioning glyph runs on a fresh label.
 `scene-structure` inserts or removes one leaf and counts the unchanged geometry
 and placement records republished alongside it. In `mounted-*` the untouched
 sibling comes first; in `shifted-*` its preorder position changes without a move

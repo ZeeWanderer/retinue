@@ -1,6 +1,61 @@
 use crate::transition::ScalarTransition;
 use std::time::{Duration, Instant};
 
+mod wheel;
+use wheel::WheelMotion;
+
+/// Relative motion with the input timestamp shared by routing and sampling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollInput {
+    delta: f32,
+    at: Instant,
+    source: Source,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Pixels,
+    Step,
+    Wheel(Duration),
+}
+
+impl ScrollInput {
+    pub fn timestamp(self) -> Instant {
+        self.at
+    }
+
+    pub fn is_direct(self) -> bool {
+        matches!(self.source, Source::Pixels)
+    }
+
+    /// Direct manipulation, e.g. a touchpad that supplies its own momentum.
+    pub fn pixels(delta: f32, at: Instant) -> Self {
+        Self {
+            delta,
+            at,
+            source: Source::Pixels,
+        }
+    }
+
+    /// A discrete keyboard or scrollbar track action.
+    pub fn step(delta: f32, at: Instant) -> Self {
+        Self {
+            delta,
+            at,
+            source: Source::Step,
+        }
+    }
+
+    /// Wheel travel in viewport pixels, including fractions of a detent.
+    pub fn wheel(delta: f32, at: Instant, interval: Duration) -> Self {
+        Self {
+            delta,
+            at,
+            source: Source::Wheel(interval),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Padding {
     pub top: u32,
@@ -48,9 +103,20 @@ impl Viewport {
 
 #[derive(Default)]
 pub struct Scroll {
-    position: ScalarTransition,
+    position: Position,
     target: f32,
     maximum: f32,
+}
+
+enum Position {
+    Step(ScalarTransition),
+    Wheel(WheelMotion),
+}
+
+impl Default for Position {
+    fn default() -> Self {
+        Self::Step(ScalarTransition::default())
+    }
 }
 
 impl Scroll {
@@ -62,30 +128,57 @@ impl Scroll {
     }
 
     pub fn offset(&self, now: Instant) -> f32 {
-        self.position.value(now).clamp(0.0, self.maximum)
+        match &self.position {
+            Position::Step(step) => step.value(now),
+            Position::Wheel(wheel) => wheel.sample(now).0,
+        }
+        .clamp(0.0, self.maximum)
     }
     pub fn maximum(&self) -> f32 {
         self.maximum
     }
 
-    pub fn by(&mut self, delta: f32, smooth: bool, now: Instant) {
-        self.to(self.target + delta, smooth, now);
+    pub fn apply(&mut self, input: ScrollInput) {
+        let ScrollInput { delta, at, source } = input;
+        if !delta.is_finite() || delta == 0.0 {
+            return;
+        }
+        match source {
+            Source::Pixels => self.to(self.offset(at) + delta, false, at),
+            Source::Step => self.to(self.target + delta, true, at),
+            Source::Wheel(interval) => {
+                let target = (self.target + delta).clamp(0.0, self.maximum);
+                if target == self.target {
+                    return;
+                }
+                let (position, velocity) = match &self.position {
+                    Position::Wheel(wheel) => wheel.sample(at),
+                    Position::Step(_) => (self.offset(at), 0.0),
+                };
+                self.target = target;
+                self.position =
+                    Position::Wheel(WheelMotion::new(position, velocity, target, at, interval));
+            }
+        }
     }
 
     pub fn to(&mut self, position: f32, smooth: bool, now: Instant) {
         if !position.is_finite() {
             return;
         }
-        self.target = position.clamp(0.0, self.maximum);
-        self.position.set(
-            self.target,
-            now,
-            if smooth {
-                Duration::from_millis(120)
-            } else {
-                Duration::ZERO
-            },
-        );
+        let target = position.clamp(0.0, self.maximum);
+        if smooth && target == self.target {
+            return;
+        }
+        let mut step = ScalarTransition::default();
+        if smooth {
+            step.set(self.offset(now), now, Duration::ZERO);
+            step.set(target, now, Duration::from_millis(120));
+        } else {
+            step.set(target, now, Duration::ZERO);
+        }
+        self.target = target;
+        self.position = Position::Step(step);
     }
 
     pub fn reveal(&mut self, top: f32, bottom: f32, viewport: f32, now: Instant) {
@@ -97,13 +190,94 @@ impl Scroll {
     }
 
     pub fn deadline(&self, now: Instant) -> Option<Instant> {
-        self.position.deadline(now, Duration::from_millis(16))
+        match &self.position {
+            Position::Step(step) => step.deadline(now, Duration::from_millis(16)),
+            Position::Wheel(wheel) => wheel.deadline(now),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn list(start: Instant) -> Scroll {
+        let mut scroll = Scroll::default();
+        scroll.resize(10_400., 400., start);
+        scroll
+    }
+
+    #[test]
+    fn repeated_turns_maintain_speed_and_conserve_travel() {
+        let start = Instant::now();
+        let interval = Duration::from_millis(16);
+        for (period, pixels) in [(96, 60.), (128, 60.), (12, 7.5)] {
+            let mut scroll = list(start);
+            let mut previous = 0.;
+            let mut total = 0.;
+            for ms in 0..1920 {
+                let now = start + Duration::from_millis(ms);
+                if ms % period == 0 {
+                    scroll.apply(ScrollInput::wheel(pixels, now, interval));
+                    total += pixels;
+                }
+                if ms % 16 == 0 {
+                    let y = scroll.offset(now).round();
+                    if ms >= 480 {
+                        let mean = pixels * 16. / period as f32;
+                        let step = y - previous;
+                        assert!((step - mean).abs() <= mean * 0.35, "{period} ms: {step} px");
+                    }
+                    previous = y;
+                }
+            }
+            let end = start + Duration::from_millis(2200);
+            assert_eq!(scroll.offset(end), total);
+            assert_eq!(scroll.deadline(end), None);
+        }
+    }
+
+    #[test]
+    fn wheel_interruption_uses_the_presented_offset_and_stops_waking() {
+        let start = Instant::now();
+        let mut scroll = list(start);
+        let interval = Duration::from_millis(6);
+        scroll.apply(ScrollInput::wheel(60., start, interval));
+        assert_eq!(scroll.deadline(start), Some(start + interval));
+        let at = start + Duration::from_millis(96);
+        let before = scroll.offset(at);
+        scroll.apply(ScrollInput::wheel(-60., at, interval));
+        assert_eq!(scroll.offset(at), before);
+        let after = at + Duration::from_millis(32);
+        let moving = scroll.offset(after);
+        assert!(moving < before);
+        scroll.apply(ScrollInput::pixels(3.25, after));
+        assert_eq!(scroll.offset(after), moving + 3.25);
+        assert_eq!(scroll.deadline(after), None);
+        scroll.apply(ScrollInput::wheel(60., after, interval));
+        scroll.to(17., false, after);
+        assert_eq!(scroll.deadline(after), None);
+        assert_eq!(scroll.offset(after + Duration::from_secs(1)), 17.);
+    }
+
+    #[test]
+    fn clamped_wheel_does_not_extend_motion_and_resize_cancels_it() {
+        let start = Instant::now();
+        let mut scroll = list(start);
+        let interval = Duration::from_millis(8);
+        scroll.apply(ScrollInput::wheel(-60., start, interval));
+        assert_eq!(scroll.deadline(start), None);
+        scroll.apply(ScrollInput::wheel(11_000., start, interval));
+        let end = start + Duration::from_millis(100);
+        let tick = end - Duration::from_millis(2);
+        scroll.apply(ScrollInput::wheel(15., tick, interval));
+        assert_eq!(scroll.deadline(tick), Some(end));
+        assert_eq!(scroll.offset(end), 10_000.);
+        scroll.apply(ScrollInput::wheel(-60., end, interval));
+        scroll.resize(500., 400., end);
+        assert_eq!(scroll.offset(end), 100.);
+        assert_eq!(scroll.deadline(end), None);
+    }
 
     #[test]
     fn padding_scrolls_with_content_instead_of_insetting_the_clip() {
@@ -157,7 +331,7 @@ mod tests {
         let now = Instant::now();
         let mut scroll = Scroll::default();
         scroll.resize(1200.0, 400.0, now);
-        scroll.by(300.0, true, now);
+        scroll.apply(ScrollInput::step(300.0, now));
         assert_eq!(scroll.offset(now), 0.0);
         assert!(scroll.offset(now + Duration::from_millis(60)) > 200.0);
         let settled = now + Duration::from_secs(1);

@@ -1,7 +1,7 @@
 model {
   extend desktop {
     settingsPage = component 'Settings page and accepted controls' {
-      description 'Distinct from the mounted grid page host. A single page projection owns layout and ink. Its presentation receipt publishes the same epoch for hit testing and accessibility.'
+      description 'A single page projection owns layout, controls and ink. Presentation publishes matching hit bounds. The controller owns focus; only a visible focus ring affects frame input.'
       metadata { source 'apps/wfgui/src/presentation/settings/mod.rs' dispatch 'apps/wfgui/src/presentation/shell/input.rs' }
     }
   }
@@ -20,8 +20,15 @@ model {
       metadata { source 'crates/retinue-ui/src/view/text.rs' paragraph 'crates/retinue-ui/src/drawing/text/paragraph.rs' }
     }
     input = component 'Input routing and placed geometry' { metadata { source 'crates/retinue-ui/src/input' guide 'docs/ui/input.md' } }
+    scroll = component 'Scroll position and motion' {
+      description 'Retains a bounded target per viewport. Wheel input preserves velocity when retargeting. Direct pixels and absolute positioning interrupt motion. The scroll deadline uses the display interval for wheel samples.'
+      metadata { source 'crates/retinue-ui/src/scroll.rs' wheel 'crates/retinue-ui/src/scroll/wheel.rs' guide 'docs/ui/input.md' }
+    }
     surface = component 'Presentation and buffer leases' { metadata { source 'crates/retinue-ui/src/presentation_buffers.rs' } }
-    desktopSurface = component 'Desktop redraw and acceptance' { metadata { source 'crates/retinue-ui/src/desktop.rs' } }
+    desktopSurface = component 'Desktop redraw and acceptance' {
+      description 'Hosts the native window and coalesced Winit wakes. An ordered inbox carries application messages. Layout readiness and render completion are independent of message counts.'
+      metadata { source 'crates/retinue-ui/src/desktop.rs' wheel 'crates/retinue-ui/src/desktop/wheel.rs' }
+    }
     overlaySurface = component 'Overlay redraw and acceptance' { metadata { source 'crates/retinue-ui/src/surface.rs' } }
     nativeJob = component 'Leased render job' {
       description 'Holds the target and any sampled images through the native fence. Completion returns the lease and a proposed submission, not an accepted frame.'
@@ -146,7 +153,7 @@ views {
   }
   dynamic view settingsPointerRoute {
     title 'Shipping Settings: where pointer motion repopulates input geometry'
-    ui.desktopSurface -> desktop.settingsPage 'Publish button bounds and accessibility from the accepted page epoch'
+    ui.desktopSurface -> desktop.settingsPage 'Publish button bounds from the accepted page epoch'
     desktop.shell -> desktop.settingsPage 'A later pointer move arrives; layout may be unchanged'
     desktop.settingsPage -> ui.input 'Project the accepted controls through the page viewport into input regions'
     desktop.settingsPage -> ui.input 'Route the move against updated targets and query the physical hit'
@@ -161,7 +168,7 @@ views {
   }
   dynamic view settingsLeasedFrame {
     title 'Mapped Settings: from page preparation to desktop acceptance'
-    ui.desktopSurface -> desktop.shell 'Coalesce input and clock requests; resume layout without treating the request as a repaint'
+    ui.desktopSurface -> desktop.shell 'Drain ordered application messages on proxy wake; resume layout only on its own readiness signal'
     desktop.shell -> desktop.settingsPage 'Prepare one Settings epoch for content, chrome and controls; mount its native ink'
     desktop.shell -> frameRuntime.ordered 'Resolve local ink and place independently revised child programs before acquiring a mapping'
     ui.desktopSurface -> frameRuntime.mapped 'Resolve accepted ink and pending exposure before acquisition; unchanged pixels need no mapping'

@@ -1,6 +1,5 @@
 use super::surface::Backings;
 use super::*;
-use retinue_ui::desktop::winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 use std::{num::NonZeroU32, sync::Arc};
 
 const SIZE: (u32, u32) = (1680, 1050);
@@ -30,10 +29,7 @@ fn click(shell: &mut Shell, control: Control) -> (Damage, Duration) {
 }
 
 fn scroll(shell: &mut Shell, pixels: f64) -> Damage {
-    shell.center_wheel(
-        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., -pixels)),
-        Instant::now(),
-    )
+    shell.center_wheel(ScrollInput::pixels(pixels as f32, Instant::now()))
 }
 
 impl Trial {

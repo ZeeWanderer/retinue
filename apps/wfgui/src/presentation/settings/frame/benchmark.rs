@@ -44,7 +44,6 @@ fn run(case: &str, scale: f32, mut sample: impl FnMut(u128, u128)) {
             0,
             None,
             Interaction::default(),
-            None,
         );
         let pool = Executor::new(Limits {
             participants: lanes,

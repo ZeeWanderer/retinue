@@ -1,4 +1,4 @@
-//! Settings projection. Hit targets, semantics and paint share one resolved epoch.
+//! Settings projection. Hit targets and paint share one resolved epoch.
 use super::{
     Action, TEXT,
     art::{self, Interaction, px},
@@ -120,13 +120,8 @@ struct Button {
 }
 enum Element {
     Panel(BoxF, art::Panel),
-    Label(BoxF, Label, LabelMeaning),
+    Label(BoxF, Label),
     Button(usize),
-}
-struct LabelMeaning {
-    key: u64,
-    heading: bool,
-    text: Arc<str>,
 }
 struct Content {
     elements: Vec<Element>,
@@ -173,7 +168,6 @@ struct Epoch {
     placement: root::Plan,
     scale: f32,
     modal: Option<Action>,
-    focus: Option<Action>,
     interaction: Interaction,
     chrome: Chrome,
     dialog: Option<Dialog>,
@@ -187,19 +181,6 @@ fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
     }
 }
 impl Epoch {
-    fn accessibility(&self) -> super::TreeUpdate {
-        let layer = self.placement.viewport();
-        let labels = self.content.0.elements.iter().filter_map(|e| match e {
-            Element::Label(bounds, _, label) => Some((
-                label.key,
-                label.text.as_ref(),
-                label.heading,
-                layer.visible(bounds.rect()),
-            )),
-            _ => None,
-        });
-        super::accessibility_tree(self.modal, self.focus, self.buttons(), labels)
-    }
     fn modal_buttons(&self) -> [(Action, Rect, bool); 2] {
         art::modal_buttons(art::modal_bounds(self.window.size, self.scale), self.scale)
             .map(|(a, r)| (a, r, true))
@@ -265,7 +246,6 @@ fn settings_frame(
     offset: &u32,
     modal: &Option<Action>,
     interaction: &Interaction,
-    focus: &Option<Action>,
 ) -> Epoch {
     let view: Window = window(size, scale);
     let width: u32 = view.width;
@@ -281,18 +261,10 @@ fn settings_frame(
         placement,
         scale: *scale,
         modal: *modal,
-        focus: *focus,
         interaction: *interaction,
         chrome: captions.clone(),
         dialog: confirmation.clone(),
     }
-}
-#[cfg(test)]
-fn semantics(mut tree: super::TreeUpdate) -> super::TreeUpdate {
-    for (_, node) in &mut tree.nodes {
-        node.clear_bounds();
-    }
-    tree
 }
 #[cfg(test)]
 fn actions(buttons: Vec<(Action, Rect, bool)>) -> Vec<(Action, bool, bool)> {
@@ -315,7 +287,6 @@ fn frame_lab_settings_geometry_and_change_propagation() {
         0,
         None,
         Interaction::default(),
-        None,
     );
     for (w, h, scale) in [
         (1000, 760, 1.),
@@ -419,7 +390,6 @@ fn check_pixels_and_input(
         0,
         None,
         Interaction::default(),
-        None,
     );
     let steps = [
         ("open", (1000, 760), 1.),
@@ -466,7 +436,6 @@ fn check_pixels_and_input(
             _ => Interaction::default(),
         };
         program.set_interaction(interaction);
-        program.set_focus(interaction.keyboard_focus);
         let eager = settings_frame(
             &FontScope::default(),
             &size,
@@ -479,7 +448,6 @@ fn check_pixels_and_input(
             }),
             &((step == "modal").then_some(Action::ClearSource)),
             &interaction,
-            &interaction.keyboard_focus,
         );
         let mut eager_pixels = vec![0; size.0 as usize * size.1 as usize * 4];
         let mut painter = Painter::with_threads(
@@ -515,11 +483,6 @@ fn check_pixels_and_input(
                 eager.buttons(),
                 "{step} projection hit rectangles"
             );
-            assert_eq!(
-                epoch.accessibility(),
-                eager.accessibility(),
-                "{step} semantics"
-            );
             retinue_frame::control::check_native_repair(got, &eager_pixels, step);
             if step == "rejected" { Err(()) } else { Ok(()) }
         });
@@ -528,8 +491,8 @@ fn check_pixels_and_input(
             assert!(outcome.is_err());
             assert_eq!(surface.accepted().unwrap().modal, Some(Action::ClearSource));
             assert_eq!(
-                surface.accepted().unwrap().accessibility().focus,
-                Action::Cancel.id()
+                surface.accepted().unwrap().interaction.keyboard_focus,
+                Some(Action::Cancel)
             );
         } else {
             assert!(outcome.is_ok());

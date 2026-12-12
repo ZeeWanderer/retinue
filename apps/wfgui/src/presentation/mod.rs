@@ -25,7 +25,10 @@ use retinue_render::{
     damage::Damage, painter::RasterImage, resources::Resource, thumbnails::Key,
     thumbnails::Request as ImageRequest,
 };
-use retinue_ui::{Rect, scroll::Scroll};
+use retinue_ui::{
+    Rect,
+    scroll::{Scroll, ScrollInput},
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap, collections::HashSet, collections::VecDeque, time::Duration,
@@ -60,9 +63,3 @@ pub(crate) mod settings;
 pub(crate) mod shell;
 pub(crate) mod style;
 pub(crate) mod widgets;
-fn text_run_id() -> retinue_ui::desktop::accesskit::NodeId {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    // Below hashed control IDs (bit 63), above the item and chrome ranges.
-    static NEXT: AtomicU64 = AtomicU64::new(1 << 62);
-    retinue_ui::desktop::accesskit::NodeId(NEXT.fetch_add(1, Ordering::Relaxed))
-}

@@ -99,10 +99,10 @@ impl Shell {
                 )
             });
         }
-        if self
-            .focus_visible
-            .shows(self.focus == Some(Focus::Chrome(Control::Player)), false)
-        {
+        if self.focus_visible.shows(
+            self.keyboard == KeyboardOwner::Chrome(Control::Player),
+            false,
+        ) {
             focus_ring(p, panel, self.scale());
         }
     }

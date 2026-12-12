@@ -1,7 +1,11 @@
 model {
   desktop.shell -> ui.input 'Uses physical hit, capture target and release activation from one dispatch'
-  desktop.shell -> desktop.page 'Delegates page and rail events to their ControlHosts'
-  desktop.shell -> desktop.foundry 'Delegates Foundry events to its interactive graph'
+  desktop.shell -> ui.desktopSurface 'Convert the Winit delta once using the scaled distance per notch and input timestamp'
+  desktop.page -> ui.scroll 'Route to the page, popup or rail viewport'
+  desktop.foundry -> ui.scroll 'Retarget the grid or filter viewport'
+  desktop.settingsPage -> ui.scroll 'Apply motion to the settings viewport'
+  desktop.shell -> desktop.page 'Route keys to the owning page or rail ControlHost, without fallthrough'
+  desktop.shell -> desktop.foundry 'Read local focus for traversal; clear it when leaving the page'
   desktop.foundry -> ui.input 'Dispatch supplies the current hit for hover, hints and presses'
   desktop.mount -> desktop.media 'Uses its page image-store leases; no separate loader'
   desktop.page -> desktop.media 'Asks for visible assets and observes local image content'
@@ -21,6 +25,25 @@ model {
 }
 views {
   view inputAssetOwnership {
-    include desktop.*, wf.surface, wf.relic, wf.media, poe.evaluate, poe.chrome, poe.currencies, ui.input, ui.inputRegion, ui.overlaySurface
+    include desktop.*, wf.surface, wf.relic, wf.media, poe.evaluate, poe.chrome, poe.currencies, ui.input, ui.inputRegion, ui.overlaySurface, ui.desktopSurface, ui.scroll
+  }
+  dynamic view desktopKeyboardTransfer {
+    ui.desktopSurface -> desktop.shell 'Click the right rail while editing Foundry search'
+    desktop.shell -> desktop.foundry 'End page focus before transferring keyboard ownership'
+    desktop.shell -> desktop.page 'Give the rail the press and let it choose its own local focus'
+    ui.desktopSurface -> desktop.shell 'Synchronize IME with the current owner before waiting'
+    desktop.shell -> desktop.page 'Query the rail for an active input field'
+    ui.desktopSurface -> desktop.shell 'Deliver a key'
+    desktop.shell -> desktop.page 'Dispatch only to the rail, even if it declines the key'
+  }
+  dynamic view desktopWheel {
+    ui.desktopSurface -> desktop.shell 'Deliver a fractional wheel or direct pixel delta'
+    desktop.shell -> desktop.foundry 'Route one timestamped scroll action by pointer position'
+    desktop.foundry -> ui.scroll 'Extend the target without rebuilding layout per wheel event'
+    ui.scroll -> desktop.foundry 'Supply the next sample deadline until settled'
+    desktop.foundry -> desktop.shell 'Merge with other active deadlines'
+    desktop.shell -> ui.desktopSurface 'Coalesce the redraw and respect the pending frame'
+    ui.desktopSurface -> desktop.shell 'Sample at redraw with the current clock'
+    desktop.shell -> desktop.foundry 'Invalidate the viewport only when its displayed offset changes'
   }
 }

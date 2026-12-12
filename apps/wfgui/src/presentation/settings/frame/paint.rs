@@ -116,7 +116,7 @@ impl Epoch {
                                     b.enabled,
                                 )?;
                             }
-                            Element::Label(r, l, _) => label(p, l, r.x, r.y, l.ink)?,
+                            Element::Label(r, l) => label(p, l, r.x, r.y, l.ink)?,
                         }
                     }
                     Ok(())

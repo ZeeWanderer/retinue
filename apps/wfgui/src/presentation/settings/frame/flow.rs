@@ -4,7 +4,7 @@
 #![allow(non_snake_case)]
 
 use super::super::{Kind, row_layout::RowLayout};
-use super::{BoxF, Button, Content, Element, FontScope, Label, LabelMeaning, Measured, art::Panel};
+use super::{BoxF, Button, Content, Element, FontScope, Label, Measured, art::Panel};
 use retinue_frame::flow::{Lane, Stack};
 use retinue_render::{Bounds, Color, Key, painter::CachedFont};
 use retinue_ui::{
@@ -184,12 +184,7 @@ impl Node for TextLeaf {
         self
     }
     fn place(self, o: &mut Output<'_>, l: Lane) -> f32 {
-        let key = self
-            .2
-            .expect("Settings labels declare their semantic identity");
-        let Kind::Text { heading, .. } = o.kinds[key.value as usize] else {
-            unreachable!()
-        };
+        let key = self.2.expect("Settings labels require a text layout key");
         let value: Arc<str> = self.0.into();
         let retinue_ui::lowering::text::MeasuredText { height, runs } = o
             .text
@@ -206,11 +201,6 @@ impl Node for TextLeaf {
                 runs,
                 height,
                 ink: self.1.color.bgra(),
-            },
-            LabelMeaning {
-                key: key.value,
-                heading,
-                text: value,
             },
         ));
         height
@@ -315,7 +305,7 @@ pub(crate) fn LayoutView(
         let origin = row.at(bounds, LayoutSize::new(width, labels_h), false);
         for e in &mut o.elements[before..] {
             let (x, y) = match e {
-                Element::Label(r, _, _) | Element::Panel(r, _) => (&mut r.x, &mut r.y),
+                Element::Label(r, _) | Element::Panel(r, _) => (&mut r.x, &mut r.y),
                 Element::Button(index) => {
                     let r = &mut o.controls[*index].bounds;
                     (&mut r.x, &mut r.y)

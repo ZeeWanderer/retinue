@@ -790,21 +790,18 @@ impl Gui {
 
 impl Application for Gui {
     type Message = Message;
+    const APP_ID: &'static str = "wfgui";
     fn attributes(&self) -> WindowAttributes {
-        use desktop::{
-            winit::platform::wayland::WindowAttributesExtWayland,
-            winit::platform::x11::WindowAttributesExtX11,
-        };
         let minimum = self.view.minimum_size();
-        let attributes = Window::default_attributes()
+        let attributes = WindowAttributes::default()
             .with_active(!self.capture)
             .with_title("Warframe")
             .with_decorations(false)
-            .with_inner_size(LogicalSize::new(
+            .with_surface_size(LogicalSize::new(
                 self.size.0.max(minimum.0),
                 self.size.1.max(minimum.1),
             ))
-            .with_min_inner_size(LogicalSize::new(minimum.0, minimum.1));
+            .with_min_surface_size(LogicalSize::new(minimum.0, minimum.1));
         let icon = retinue_render::image::load_from_memory(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/resources/app/wfgui-256.png"
@@ -812,11 +809,11 @@ impl Application for Gui {
         .expect("embedded app icon")
         .into_rgba8();
         let (width, height) = icon.dimensions();
-        let attributes = attributes.with_window_icon(
-            desktop::winit::window::Icon::from_rgba(icon.into_raw(), width, height).ok(),
-        );
-        let attributes = WindowAttributesExtWayland::with_name(attributes, "wfgui", "wfgui");
-        WindowAttributesExtX11::with_name(attributes, "wfgui", "wfgui")
+        attributes.with_window_icon(
+            desktop::winit::icon::RgbaIcon::new(icon.into_raw(), width, height)
+                .ok()
+                .map(Into::into),
+        )
     }
     fn resize(&mut self, size: (u32, u32), display_scale: f64) {
         if let Err(error) = self.view.resize(size, display_scale) {
@@ -991,27 +988,13 @@ impl Application for Gui {
         }
         SceneRequest::when(damage != Damage::None)
     }
-    fn accessibility(&self) -> desktop::accesskit::TreeUpdate {
-        self.view.accessibility()
-    }
-    fn access(
-        &mut self,
-        request: desktop::accesskit::ActionRequest,
-        window: &Window,
-    ) -> SceneRequest {
-        self.view.access(request);
-        self.view.apply_window_action(window);
-        self.dispatch();
-        SceneRequest::Resolve
-    }
-
-    fn event(&mut self, event: &WindowEvent, window: &Window) -> SceneRequest {
+    fn event(&mut self, event: &WindowEvent, window: &dyn Window) -> SceneRequest {
         let damage = self.view.event(event, window);
         self.dispatch();
         if matches!(
             event,
             WindowEvent::KeyboardInput { .. }
-                | WindowEvent::MouseInput { .. }
+                | WindowEvent::PointerButton { .. }
                 | WindowEvent::Ime(_)
         ) {
             if let Err(error) = report_view(self.report.as_ref(), &self.view) {
@@ -1020,7 +1003,7 @@ impl Application for Gui {
         }
         SceneRequest::when(damage != Damage::None)
     }
-    fn sync_input_method(&mut self, window: &Window) -> SceneRequest {
+    fn sync_input_method(&mut self, window: &dyn Window) -> SceneRequest {
         SceneRequest::when(self.view.sync_input_method(window) != Damage::None)
     }
 }

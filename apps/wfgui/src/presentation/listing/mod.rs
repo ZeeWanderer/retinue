@@ -157,8 +157,8 @@ impl Listing {
         self.error = None;
         self.reorder_anchored(quotes, false, anchor);
     }
-    pub fn wheel(&mut self, delta: f32, smooth: bool) {
-        self.scroll.by(delta, smooth, Instant::now());
+    pub fn scroll_by(&mut self, input: ScrollInput) {
+        self.scroll.apply(input);
     }
     fn content_height(&self) -> u32 {
         self.grid.content_height(self.visible.len())

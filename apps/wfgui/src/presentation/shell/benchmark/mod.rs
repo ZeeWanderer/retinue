@@ -6,7 +6,6 @@ mod drag;
 mod entry;
 mod execution;
 mod residency;
-mod semantics;
 mod surface;
 
 #[test]

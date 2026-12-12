@@ -732,26 +732,27 @@ fn explicit_market_navigation_opens_a_drawer_when_the_rail_does_not_fit() {
 }
 
 #[test]
-fn wheel_step_scales_but_touchpad_pixels_do_not() {
-    use retinue_ui::{
-        desktop::winit::dpi::PhysicalPosition, desktop::winit::event::MouseScrollDelta,
-    };
-    for scale in [1.0, 1.25, 2.0] {
-        let shell = view(scale, (2560, 1440));
-        assert_eq!(
-            shell.wheel_delta(MouseScrollDelta::LineDelta(0.0, -1.0)),
-            (60.0 * scale, true)
-        );
-        assert_eq!(
-            shell.wheel_delta(MouseScrollDelta::LineDelta(0.0, 0.5)),
-            (-30.0 * scale, true)
-        );
-        assert_eq!(
-            shell.wheel_delta(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-                0.0, -7.25
-            ))),
-            (7.25, false)
-        );
+fn fractional_wheel_retargets_until_redraw_and_pixels_apply_immediately() {
+    for scale in [1.0, 1.2, 2.0] {
+        let mut shell = view(scale, (1280, 720));
+        shell.set_page(Page::Foundry);
+        shell.foundry.update(crate::data::foundry::fixture());
+        let now = Instant::now();
+        let interval = Duration::from_millis(6);
+        for i in 0..8 {
+            let at = now + Duration::from_millis(12 * i);
+            let input = ScrollInput::wheel(shell.wheel_step() / 8., at, interval);
+            assert_eq!(shell.center_wheel(input), Damage::None);
+        }
+        assert_eq!(shell.foundry.offset, 0);
+        assert!(shell.foundry.deadline().is_some());
+        shell.tick(now + Duration::from_millis(100));
+        assert!((1..(60. * scale) as u32).contains(&shell.foundry.offset));
+        let end = now + Duration::from_millis(300);
+        shell.tick(end);
+        assert_eq!(shell.foundry.offset, (60. * scale) as u32);
+        shell.center_wheel(ScrollInput::pixels(7.25, end));
+        assert_eq!(shell.foundry.offset, (60. * scale) as u32 + 7);
     }
 }
 
@@ -785,7 +786,10 @@ fn filter_dismissal_consumes_chrome_press_and_release() {
         assert_eq!(shell.page, Page::Foundry);
         assert!(!shell.left_collapsed);
         assert_eq!(shell.scale(), 1.25);
-        assert_eq!(shell.focus, Some(Focus::Foundry(foundry::Action::Filters)));
+        assert_eq!(
+            shell.focus(),
+            Some(Focus::Foundry(foundry::Action::Filters))
+        );
     }
 }
 
@@ -848,21 +852,24 @@ fn listing_menu_dismisses_across_rails_without_activating_the_background() {
 #[test]
 fn context_menu_takes_keyboard_focus_from_the_chrome_or_other_rail() {
     for page in [Page::Inventory, Page::Mastery, Page::Relics] {
-        for rail_focus in [false, true] {
+        for owner in [
+            KeyboardOwner::Chrome(Control::Settings),
+            KeyboardOwner::Rail,
+        ] {
             let mut shell = view(1.25, (1920, 1080));
             shell.pages.fixture();
             shell.set_page(page);
-            shell.set_focus(Some(Focus::Chrome(Control::Settings)));
-            shell.rail_focus = rail_focus;
-            shell.pages.rail.focus = Some("rail:tab:market".into());
+            shell.take_keyboard(owner);
+            if owner == KeyboardOwner::Rail {
+                shell.pages.rail.focus = Some("rail:tab:market".into());
+            }
             let card = shell.pages.ui.bounds("page.card").unwrap();
             shell.pointer_move((
                 (shell.geometry.center.x + card.x + 5) as f64,
                 (shell.geometry.center.y + card.y + 5) as f64,
             ));
             assert!(shell.open_context_menu(false));
-            assert_eq!(shell.focus, None);
-            assert!(!shell.rail_focus);
+            assert_eq!(shell.keyboard, KeyboardOwner::Page);
             assert_eq!(shell.pages.rail.focus, None);
             assert!(shell.pages.ui.modal_open());
         }
@@ -989,7 +996,7 @@ fn pointer_focus_is_invisible_and_keyboard_rings_are_shared_across_pages() {
         let mut shell = view(scale, (1920, 1080));
         for (name, focus) in [
             ("title", Focus::Chrome(Control::Close)),
-            ("settings", Focus::Page(settings::Action::ClearMemory)),
+            ("settings", Focus::Settings(settings::Action::ClearMemory)),
             ("foundry", Focus::Foundry(foundry::Action::Filters)),
         ] {
             if matches!(focus, Focus::Foundry(_)) {
@@ -1066,7 +1073,7 @@ fn keyboard_modality_survives_hover_and_focus_transfer_but_ignores_shortcuts() {
     for modifiers in [
         ModifiersState::CONTROL,
         ModifiersState::ALT,
-        ModifiersState::SUPER,
+        ModifiersState::META,
     ] {
         shell.modifiers = modifiers;
         shell.note_keyboard(Key::Character("r"));
@@ -1076,7 +1083,7 @@ fn keyboard_modality_survives_hover_and_focus_transfer_but_ignores_shortcuts() {
     shell.note_keyboard(Key::Named(NamedKey::Tab));
     assert!(shell.focus_visible.shows(true, false));
     shell.pointer_move((400.0, 40.0));
-    shell.set_focus(Some(Focus::Page(settings::Action::ClearRendered)));
+    shell.set_focus(Some(Focus::Settings(settings::Action::ClearRendered)));
     assert!(shell.focus_visible.shows(true, false));
     shell.settings.activate(settings::Action::ClearRendered);
     assert_eq!(shell.settings.focus, Some(settings::Action::Cancel));
@@ -1343,25 +1350,37 @@ fn scaled_chrome_does_not_overlap_and_edges_survive_restore() {
 }
 
 #[test]
-fn shell_accessibility_uses_window_coordinates_and_modal_focus_is_isolated() {
+fn settings_confirmation_blocks_chrome_and_keeps_focus_inside_the_modal() {
     let mut shell = view(1.25, (1920, 1080));
-    shell.set_focus(Some(Focus::Page(settings::Action::ClearRendered)));
+    shell.set_focus(Some(Focus::Settings(settings::Action::ClearRendered)));
     present_settings(&shell);
-    let tree = shell.accessibility();
-    assert_eq!(tree.tree.unwrap().root, NodeId(1));
-    let node = tree
-        .nodes
-        .iter()
-        .find(|(id, _)| *id == settings::Action::ClearRendered.id())
-        .unwrap();
-    assert!(node.1.bounds().unwrap().x0 >= shell.geometry.center.x as f64);
     shell.settings.activate(settings::Action::ClearRendered);
     shell.activate(Control::Left, Instant::now());
     assert!(!shell.left_collapsed);
     present_settings(&shell);
-    let tree = shell.accessibility();
-    assert!(!tree.nodes.iter().any(|(id, _)| *id == Control::Left.id()));
-    assert_eq!(tree.focus, settings::Action::Cancel.id());
+    assert_eq!(shell.settings.focus, Some(settings::Action::Cancel));
+    shell.focus_next_group();
+    assert_eq!(shell.keyboard, KeyboardOwner::Page);
+    assert_eq!(shell.settings.focus, Some(settings::Action::Cancel));
+    shell.focus_next(false);
+    assert_eq!(shell.settings.focus, Some(settings::Action::Confirm));
+    shell.focus_next(true);
+    assert_eq!(shell.settings.focus, Some(settings::Action::Cancel));
+}
+
+#[test]
+fn group_navigation_enters_foundry_and_does_not_escape_filters() {
+    let mut shell = view(1.0, (1440, 900));
+    shell.set_page(Page::Foundry);
+    shell.set_focus(Some(Focus::Chrome(Control::Foundry)));
+    shell.focus_next_group();
+    assert!(matches!(shell.focus(), Some(Focus::Foundry(_))));
+    shell.foundry.activate(foundry::Action::Filters);
+    let first = shell.foundry.focus;
+    assert!(shell.foundry.popup_open() && first.is_some());
+    shell.focus_next_group();
+    assert_eq!(shell.foundry.focus, first);
+    assert_eq!(shell.keyboard, KeyboardOwner::Page);
 }
 
 #[test]
@@ -1383,7 +1402,49 @@ fn chrome_release_on_page_does_not_activate_and_disabled_controls_do_not_focus()
     shell.set_focus(None);
     shell.pointer_move((rect.x as f64 + 3.0, rect.y as f64 + 3.0));
     shell.pointer_button(true, now);
-    assert_eq!(shell.focus, None);
+    assert_eq!(shell.focus(), None);
+}
+
+#[test]
+fn rail_click_ends_page_editing_and_never_forwards_unhandled_keys() {
+    use retinue_ui::desktop::winit::keyboard::{Key, NamedKey};
+    let mut shell = view(1.0, (1440, 900));
+    shell.set_page(Page::Foundry);
+    shell.set_focus(Some(Focus::Foundry(foundry::Action::Search)));
+    shell.key_pressed(Key::Character("a"), false);
+    assert_eq!(shell.foundry.query(), "a");
+    let rail = shell.geometry.right;
+    let tab = shell.pages.rail.bounds("rail:tab:market").unwrap();
+    shell.pointer_move((
+        (rail.x + tab.x + tab.width / 2) as f64,
+        (rail.y + tab.y + tab.height / 2) as f64,
+    ));
+    shell.pointer_button(true, Instant::now());
+    shell.pointer_button(false, Instant::now());
+    assert_eq!(shell.keyboard, KeyboardOwner::Rail);
+    assert_eq!(shell.foundry.focus, None);
+    shell.key_pressed(Key::Character("b"), false);
+    assert_eq!(shell.foundry.query(), "a");
+    shell.resize((960, 720), 1.).unwrap();
+    assert_eq!(shell.keyboard, KeyboardOwner::Page);
+    assert_eq!(shell.pages.rail.focus, None);
+    shell.key_pressed(Key::Named(NamedKey::F6), false);
+    assert_eq!(shell.keyboard, KeyboardOwner::Chrome(Control::Foundry));
+}
+
+#[test]
+fn tab_continues_from_the_current_page_selection() {
+    use retinue_ui::desktop::winit::keyboard::{Key, NamedKey};
+    let mut shell = view(1.0, (1440, 900));
+    shell.set_page(Page::Foundry);
+    shell.foundry.update(crate::data::foundry::fixture());
+    let controls = shell.foundry.controls();
+    shell.foundry.focus_action(Some(controls[0].0));
+    shell.key_pressed(Key::Named(NamedKey::Tab), false);
+    assert_eq!(shell.foundry.focus, Some(controls[1].0));
+    shell.modifiers = ModifiersState::SHIFT;
+    shell.key_pressed(Key::Named(NamedKey::Tab), false);
+    assert_eq!(shell.foundry.focus, Some(controls[0].0));
 }
 
 #[test]

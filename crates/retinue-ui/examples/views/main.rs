@@ -15,10 +15,9 @@ use retinue_ui::{
     desktop,
     desktop::{
         Application, SceneRequest,
-        accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeInfo, TreeUpdate},
         winit::{
             dpi::LogicalSize,
-            event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+            event::{ButtonSource, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
             keyboard::{Key, NamedKey},
             window::{Window, WindowAttributes},
         },
@@ -198,7 +197,6 @@ struct App {
     products: retinue_frame::sections::SurfaceProducts,
     demo: Demo,
     host: retinue_render::RenderHost,
-    cursor: (f64, f64),
     focus: u64,
     started: Instant,
     arrived: bool,
@@ -213,33 +211,32 @@ impl App {
 impl Application for App {
     type Message = ();
 
+    const APP_ID: &'static str = "retinue-views";
     fn attributes(&self) -> WindowAttributes {
-        Window::default_attributes()
+        WindowAttributes::default()
             .with_title("Retinue view demo")
-            .with_inner_size(LogicalSize::new(self.demo.size.0, self.demo.size.1))
-            .with_min_inner_size(LogicalSize::new(640, 480))
+            .with_surface_size(LogicalSize::new(self.demo.size.0, self.demo.size.1))
+            .with_min_surface_size(LogicalSize::new(640, 480))
     }
     fn resize(&mut self, size: (u32, u32), _: f64) {
         self.demo.size = size;
         self.refresh(Instant::now());
     }
-    fn event(&mut self, event: &WindowEvent, _: &Window) -> SceneRequest {
+    fn event(&mut self, event: &WindowEvent, _: &dyn Window) -> SceneRequest {
         let now = Instant::now();
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = (position.x, position.y);
-                return SceneRequest::Idle;
-            }
-            WindowEvent::MouseInput {
+            WindowEvent::PointerButton {
+                primary: true,
+                position,
                 state: ElementState::Pressed,
-                button: MouseButton::Left,
+                button: ButtonSource::Mouse(MouseButton::Left) | ButtonSource::Touch { .. },
                 ..
             } => {
                 if let Some(key @ 10..=13) = self
                     .demo
                     .view
                     .scene()
-                    .hit_test(self.cursor)
+                    .hit_test((position.x, position.y))
                     .and_then(|key| self.demo.view.enclosing_name(key))
                     .map(|key| key.value)
                 {
@@ -250,6 +247,7 @@ impl Application for App {
             WindowEvent::MouseWheel { delta, .. } => self.demo.scroll_by(match delta {
                 MouseScrollDelta::LineDelta(_, y) => -y * 48.0,
                 MouseScrollDelta::PixelDelta(p) => -p.y as f32 / self.demo.scale,
+                _ => return SceneRequest::Idle,
             }),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 match &event.logical_key {
@@ -261,7 +259,7 @@ impl Application for App {
                         self.focus = 10 + (self.focus - 10 + 3) % 4;
                         self.demo.selected.set(self.focus);
                     }
-                    Key::Named(NamedKey::Space) => self.demo.counter += 1,
+                    Key::Character(text) if text == " " => self.demo.counter += 1,
                     Key::Character(key) if key == "r" => {
                         self.demo.replacement = !self.demo.replacement
                     }
@@ -289,48 +287,6 @@ impl Application for App {
     }
     fn background(&self) -> [u8; 4] {
         BACKGROUND.bgra()
-    }
-    fn accessibility(&self) -> TreeUpdate {
-        let mut nodes = Vec::new();
-        for geometry in self
-            .demo
-            .view
-            .named_geometry()
-            .into_iter()
-            .filter(|g| g.interactive && (10..=13).contains(&g.key.value))
-        {
-            let key = geometry.key;
-            let mut node = Node::new(Role::Button);
-            node.set_label(
-                ["Warframes", "Primary", "Secondary", "Melee"][(key.value - 10) as usize],
-            );
-            node.add_action(Action::Click);
-            node.set_bounds(desktop::accesskit::Rect {
-                x0: geometry.hit.x as f64,
-                y0: geometry.hit.y as f64,
-                x1: (geometry.hit.x + geometry.hit.width) as f64,
-                y1: (geometry.hit.y + geometry.hit.height) as f64,
-            });
-            nodes.push((NodeId(key.value), node));
-        }
-        let mut root = Node::new(Role::Window);
-        root.set_children(nodes.iter().map(|(id, _)| *id).collect::<Vec<_>>());
-        nodes.push((NodeId(1), root));
-        TreeUpdate {
-            nodes,
-            tree: Some(TreeInfo::new(NodeId(1))),
-            focus: NodeId(self.focus),
-            tree_id: desktop::accesskit::TreeId::ROOT,
-        }
-    }
-    fn access(&mut self, request: ActionRequest, _: &Window) -> SceneRequest {
-        if request.action == Action::Click && (10..=13).contains(&request.target_node.0) {
-            self.focus = request.target_node.0;
-            self.demo.selected.set(self.focus);
-            SceneRequest::when(self.refresh(Instant::now()) != Damage::None)
-        } else {
-            SceneRequest::Idle
-        }
     }
     fn tick(&mut self, now: Instant) -> SceneRequest {
         if !self.arrived && now >= self.started + Duration::from_secs(2) {
@@ -369,7 +325,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     products: Default::default(),
                     demo: Demo::new(args.scale),
                     host: retinue_render::RenderHost::new(retinue_render::HostPolicy::desktop()),
-                    cursor: (0.0, 0.0),
                     focus: 10,
                     started: Instant::now(),
                     arrived: false,

@@ -29,7 +29,7 @@ impl Foundry {
                 true
             }
             Ime::Disabled => self.search.borrow_mut().cancel_preedit(),
-            Ime::Enabled => false,
+            Ime::Enabled | Ime::DeleteSurrounding { .. } => false,
         };
         if changed {
             self.layout_search(Instant::now(), true);

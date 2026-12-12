@@ -259,7 +259,7 @@ impl Foundry {
                 self.close_filters();
                 self.focus = Some(Action::Search);
             }
-            InputKey::Named(NamedKey::Enter | NamedKey::Space) | InputKey::Character(" ") => {
+            InputKey::Named(NamedKey::Enter) | InputKey::Character(" ") => {
                 if let Some(action) = self.focus.filter(|a| self.filter_enabled(*a)) {
                     self.activate(action);
                 }

@@ -11,15 +11,12 @@ use retinue_render::{
 };
 use retinue_ui::drawing::text::text_width;
 use retinue_ui::{
-    Rect, desktop::winit::keyboard::Key, desktop::winit::keyboard::ModifiersState,
-    desktop::winit::keyboard::NamedKey, desktop::winit::window::CursorIcon,
+    Rect, desktop::winit::cursor::CursorIcon, desktop::winit::keyboard::Key,
+    desktop::winit::keyboard::ModifiersState, desktop::winit::keyboard::NamedKey,
     focus_visible::FocusVisible, input::ControlRegion, input::Controls, input::FocusPolicy,
     input::HitShape, input::PointerPhase, line_edit::Colors, line_edit::LineEdit,
 };
-use std::{
-    cell::RefCell, collections::HashMap, hash::Hash, hash::Hasher, rc::Rc, time::Duration,
-    time::Instant,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration, time::Instant};
 
 #[cfg(test)]
 mod control_tests;
@@ -146,7 +143,6 @@ pub struct ControlHost {
     scroll_grab: f32,
     regions: HashMap<String, Rect>,
     numbers: HashMap<String, (u32, u32)>,
-    toggles: HashMap<String, bool>,
     composition: RefCell<render_host::Composition>,
 }
 
@@ -248,7 +244,6 @@ impl ControlHost {
             scroll_grab: 0.0,
             regions: HashMap::new(),
             numbers: HashMap::new(),
-            toggles: HashMap::new(),
             composition: RefCell::new(render_host::Composition::default()),
         })
     }
@@ -272,7 +267,6 @@ impl ControlHost {
         self.scrollbars.clear();
         self.regions.clear();
         self.numbers.clear();
-        self.toggles.clear();
         self.context_keys.clear();
     }
     pub fn set_scale(&mut self, scale: f32) {
@@ -927,8 +921,6 @@ impl ControlHost {
         self.hit(key, r, label, enabled);
     }
     pub fn toggle(&mut self, key: impl Into<String>, r: Rect, label: &str, on: bool) {
-        let key = key.into();
-        self.toggles.insert(key.clone(), on);
         let box_ = Rect {
             x: r.x,
             y: r.y + r.height.saturating_sub(self.px(18.0)) / 2,
@@ -1722,7 +1714,7 @@ impl ControlHost {
                 true
             }
             Ime::Disabled => editor.cancel_preedit(),
-            Ime::Enabled => false,
+            Ime::Enabled | Ime::DeleteSurrounding { .. } => false,
         }
     }
     pub fn key(&mut self, key: Key<&str>, mods: ModifiersState) -> bool {
@@ -1751,7 +1743,7 @@ impl ControlHost {
                 }
                 Key::Named(NamedKey::Home) => self.focus = self.context_keys.first().cloned(),
                 Key::Named(NamedKey::End) => self.focus = self.context_keys.last().cloned(),
-                Key::Named(NamedKey::Enter | NamedKey::Space) if count > 0 => {
+                Key::Named(NamedKey::Enter) | Key::Character(" ") if count > 0 => {
                     let id = self.context_keys[current].clone();
                     self.activate(&id);
                 }
@@ -1872,7 +1864,7 @@ impl ControlHost {
             }
             return true;
         }
-        if matches!(key, Key::Named(NamedKey::Enter | NamedKey::Space)) {
+        if matches!(key, Key::Named(NamedKey::Enter) | Key::Character(" ")) {
             self.activate(&id);
             return true;
         }
@@ -1980,157 +1972,6 @@ impl ControlHost {
             .chain(self.input_changed.then(Instant::now))
             .min()
     }
-
-    pub fn accessibility(&self, root: u64) -> retinue_ui::desktop::accesskit::TreeUpdate {
-        use retinue_ui::{
-            desktop::accesskit::Action, desktop::accesskit::Node, desktop::accesskit::NodeId,
-            desktop::accesskit::Role, desktop::accesskit::TreeUpdate,
-        };
-        let menu = self.regions.contains_key("page.menu");
-        let mut nodes = Vec::new();
-        let mut children = Vec::new();
-        let mut focus = NodeId(root);
-        for button in self.active_buttons() {
-            let id = access_id(root, &button.key);
-            let mut node = Node::new(if menu {
-                Role::MenuItem
-            } else if self.toggles.contains_key(&button.key) {
-                Role::CheckBox
-            } else if self.choices.contains_key(&button.key) {
-                Role::ComboBox
-            } else if button.field && self.fields[&button.key].borrow().is_password() {
-                Role::PasswordInput
-            } else if button.field {
-                Role::TextInput
-            } else {
-                Role::Button
-            });
-            node.set_label(&button.label);
-            if let Some(&on) = self.toggles.get(&button.key) {
-                node.set_toggled(if on {
-                    retinue_ui::desktop::accesskit::Toggled::True
-                } else {
-                    retinue_ui::desktop::accesskit::Toggled::False
-                });
-            }
-            if let Some(options) = self.choices.get(&button.key)
-                && let Some(&index) = self.selected_choices.get(&button.key)
-                && let Some((_, label)) = options.get(index)
-            {
-                node.set_value(label);
-            }
-            let r = button.rect;
-            node.set_bounds(retinue_ui::desktop::accesskit::Rect {
-                x0: r.x as f64,
-                y0: r.y as f64,
-                x1: (r.x + r.width) as f64,
-                y1: (r.y + r.height) as f64,
-            });
-            if button.enabled {
-                node.add_action(Action::Click);
-                node.add_action(Action::Focus);
-            } else {
-                node.set_disabled();
-            }
-            if button.field && !self.fields[&button.key].borrow().is_password() {
-                let mut edit = self.fields[&button.key].borrow_mut();
-                if self.focus.as_ref() == Some(&button.key) {
-                    edit.accessible_text(
-                        &mut node,
-                        &mut nodes,
-                        self.field_rect(r, &button.key),
-                        14.0 * self.scale,
-                        self.scale,
-                        super::text_run_id,
-                    );
-                } else {
-                    node.set_value(edit.text());
-                }
-                node.add_action(Action::SetValue);
-            }
-            if self.focus.as_ref() == Some(&button.key) {
-                focus = id;
-            }
-            children.push(id);
-            nodes.push((id, node));
-        }
-        let mut node = Node::new(if menu {
-            Role::Menu
-        } else {
-            Role::GenericContainer
-        });
-        node.set_children(children);
-        nodes.push((NodeId(root), node));
-        TreeUpdate {
-            nodes,
-            tree: None,
-            focus,
-            tree_id: retinue_ui::desktop::accesskit::TreeId::ROOT,
-        }
-    }
-    pub fn access(
-        &mut self,
-        request: retinue_ui::desktop::accesskit::ActionRequest,
-        root: u64,
-    ) -> bool {
-        use retinue_ui::{desktop::accesskit::Action, desktop::accesskit::ActionData};
-        let Some(button) = self
-            .active_buttons()
-            .iter()
-            .find(|b| access_id(root, &b.key) == request.target_node && b.enabled)
-        else {
-            return false;
-        };
-        let key = button.key.clone();
-        if request.action == Action::SetTextSelection {
-            let Some(ActionData::SetTextSelection(selection)) = request.data else {
-                return false;
-            };
-            return self.focus.as_ref() == Some(&key)
-                && self
-                    .fields
-                    .get_mut(&key)
-                    .is_some_and(|field| field.get_mut().select_accessible_text(&selection));
-        }
-        if request.action == Action::SetValue
-            && self
-                .fields
-                .get(&key)
-                .is_none_or(|field| field.borrow().is_password())
-        {
-            return false;
-        }
-        self.focus = Some(key.clone());
-        self.focus_visible.keyboard_input();
-        match request.action {
-            Action::Click => self.activate(&key),
-            Action::SetValue => {
-                if let Some(ActionData::Value(value)) = request.data
-                    && let Some(edit) = self.fields.get(&key)
-                {
-                    if !value.chars().any(char::is_control) {
-                        edit.borrow_mut().set_text(&value, false);
-                        self.signals.push(Signal {
-                            key,
-                            value: Some(value.into()),
-                        });
-                    }
-                }
-            }
-            _ => (),
-        }
-        true
-    }
-}
-
-fn identity_hash(value: impl Hash) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
-fn access_id(root: u64, key: &str) -> retinue_ui::desktop::accesskit::NodeId {
-    retinue_ui::desktop::accesskit::NodeId(identity_hash((root, key)) | 1 << 63)
 }
 
 #[cfg(test)]
@@ -2138,8 +1979,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn field_privacy_controls_paint_and_accessibility_independently_of_its_key() {
-        use retinue_ui::desktop::accesskit::Role;
+    fn field_privacy_controls_paint_independently_of_its_key() {
         let mut ui = ControlHost::new().unwrap();
         let value = "e\u{301}x";
         for masked in [false, true, false] {
@@ -2151,21 +1991,7 @@ mod tests {
                 ui.field("credential", r, value, "Account");
             }
             ui.finish();
-            let tree = ui.accessibility(1);
-            let (_, node) = tree
-                .nodes
-                .iter()
-                .find(|(id, _)| *id == access_id(1, "credential"))
-                .unwrap();
-            assert_eq!(
-                node.role(),
-                if masked {
-                    Role::PasswordInput
-                } else {
-                    Role::TextInput
-                }
-            );
-            assert_eq!(node.value(), (!masked).then_some(value));
+            assert_eq!(ui.fields["credential"].borrow().is_password(), masked);
             let expected = if masked { "**" } else { value };
             let mut oracle = ControlHost::new().unwrap();
             oracle.begin((300, 100), 1.0);
@@ -2521,7 +2347,7 @@ mod tests {
     }
 
     #[test]
-    fn modal_blocks_underlying_clicks_focus_and_accessibility() {
+    fn modal_blocks_underlying_clicks_and_focus() {
         let mut ui = ControlHost::new().unwrap();
         modal(&mut ui);
         ui.pointer_move((20.0, 20.0));
@@ -2531,10 +2357,9 @@ mod tests {
         ui.focus_next(false);
         assert_eq!(ui.focus.as_deref(), Some("choice"));
         assert!(
-            !ui.accessibility(1)
-                .nodes
+            !ui.active_buttons()
                 .iter()
-                .any(|(id, _)| *id == access_id(1, "behind"))
+                .any(|button| button.key == "behind")
         );
     }
 

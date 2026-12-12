@@ -43,7 +43,7 @@ The [mask dispatch][mask-transform] implements the pixel-aligned path; fractiona
 placement and more general transforms reach explicit TODOs.
 
 **Current workaround:** keep animation state fractional but snap displayed scroll
-origins to physical pixels. Paint, hit testing and accessibility share that origin.
+origins to physical pixels. Paint and hit testing share that origin.
 Rasterize fonts/assets at the final scale instead of scaling the context transform.
 
 **Upstream:** ask about transformed mask support; do not report it as a regression

@@ -1,10 +1,9 @@
 use super::*;
 use retinue_ui::{
+    desktop::scroll_input, desktop::winit::cursor::CursorIcon, desktop::winit::event::ButtonSource,
     desktop::winit::event::ElementState, desktop::winit::event::MouseButton,
-    desktop::winit::event::MouseScrollDelta, desktop::winit::event::TouchPhase,
-    desktop::winit::event::WindowEvent, desktop::winit::keyboard::Key,
-    desktop::winit::keyboard::NamedKey, desktop::winit::window::CursorIcon,
-    desktop::winit::window::Window, input::Button, input::PointerPhase,
+    desktop::winit::event::WindowEvent, desktop::winit::window::Window, input::Button,
+    input::PointerPhase,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,33 +14,31 @@ pub(super) enum PressOwner {
 }
 
 impl Shell {
-    pub(super) fn wheel_delta(&self, delta: MouseScrollDelta) -> (f32, bool) {
-        match delta {
-            MouseScrollDelta::LineDelta(_, y) => (-y * 60.0 * self.scale(), true),
-            MouseScrollDelta::PixelDelta(delta) => (-delta.y as f32, false),
-        }
+    pub(super) fn wheel_step(&self) -> f32 {
+        60.0 * self.scale()
     }
 
-    pub(super) fn center_wheel(&mut self, delta: MouseScrollDelta, now: Instant) -> Damage {
-        let (delta, smooth) = self.wheel_delta(delta);
+    pub(super) fn center_wheel(&mut self, input: ScrollInput) -> Damage {
+        match self.page {
+            Page::Settings => self.settings.scroll_by(input),
+            Page::Foundry => self.foundry.scroll_by(input),
+            _ => self.pages.scroll_by(false, input),
+        }
+        // Several fractional wheel updates can arrive before one redraw.
+        // Only direct manipulation needs a new layout in the input handler.
+        if !input.is_direct() {
+            return Damage::None;
+        }
+        let now = input.timestamp();
         let damage = match self.page {
-            Page::Settings => {
-                self.settings.wheel(delta, smooth);
-                self.settings.tick(now)
-            }
-            Page::Foundry => {
-                self.foundry.wheel(delta, smooth);
-                self.foundry.tick(now)
-            }
-            _ => {
-                self.pages.wheel(false, delta, smooth);
-                self.pages.tick(now).0
-            }
+            Page::Settings => self.settings.tick(now),
+            Page::Foundry => self.foundry.tick(now),
+            _ => self.pages.tick(now).0,
         };
         self.page_damage(damage)
     }
 
-    fn chrome_blocked(&self) -> bool {
+    pub(super) fn chrome_blocked(&self) -> bool {
         self.settings.modal.is_some() || self.foundry.popup_open() || self.pages.ui.modal_open()
     }
 
@@ -86,9 +83,6 @@ impl Shell {
             || (self.page == Page::Foundry && self.foundry.dismiss_popup_at(self.page_position()))
         {
             self.cancel_pointer();
-            if self.page == Page::Foundry {
-                self.focus = self.foundry.focus.map(Focus::Foundry);
-            }
             true
         } else {
             false
@@ -97,7 +91,7 @@ impl Shell {
 
     pub(super) fn open_context_menu(&mut self, keyboard: bool) -> bool {
         let opened = if keyboard {
-            if self.rail_focus {
+            if self.keyboard != KeyboardOwner::Page {
                 return false;
             }
             if self.page == Page::Foundry {
@@ -116,100 +110,9 @@ impl Shell {
                 }
         };
         if opened {
-            self.rail_focus = false;
-            self.pages.rail.focus = None;
-            self.focus = if self.page == Page::Foundry {
-                self.foundry.focus.map(Focus::Foundry)
-            } else {
-                None
-            };
+            self.take_keyboard(KeyboardOwner::Page);
         }
         opened
-    }
-
-    pub(super) fn set_focus(&mut self, focus: Option<Focus>) {
-        self.focus = focus;
-        if focus.is_some() {
-            self.rail_focus = false;
-            self.pages.ui.focus = None;
-            self.pages.rail.focus = None;
-        }
-        match focus {
-            Some(Focus::Page(action)) => self.settings.focus_action(action),
-            _ => self.settings.focus = None,
-        }
-        self.foundry.focus_action(match focus {
-            Some(Focus::Foundry(action)) => Some(action),
-            _ => None,
-        });
-    }
-
-    fn focus_next(&mut self, backwards: bool) {
-        self.focus_visible.keyboard_input();
-        if self.settings.modal.is_some() {
-            self.settings.focus_next(backwards);
-            return;
-        }
-        if self.pages.ui.modal_open() {
-            self.pages.ui.focus_next(backwards);
-            return;
-        }
-        let controls = self.controls();
-        let mut order: Vec<_> = [
-            Control::Left,
-            Control::Smaller,
-            Control::Larger,
-            Control::Right,
-            Control::Minimize,
-            Control::Maximize,
-            Control::Close,
-            Control::Settings,
-            Control::Foundry,
-            Control::Player,
-            Control::Mastery,
-            Control::Inventory,
-            Control::Relics,
-            Control::Market,
-            Control::Builds,
-        ]
-        .into_iter()
-        .filter(|c| {
-            controls
-                .iter()
-                .any(|(control, _, enabled)| control == c && *enabled)
-        })
-        .map(Focus::Chrome)
-        .collect();
-        if self.page == Page::Settings {
-            order.extend(
-                self.settings
-                    .buttons()
-                    .into_iter()
-                    .filter(|(_, _, enabled)| *enabled)
-                    .map(|(a, _, _)| Focus::Page(a)),
-            );
-        } else if self.page == Page::Foundry {
-            order.extend(
-                self.foundry
-                    .controls()
-                    .into_iter()
-                    .map(|(a, _)| Focus::Foundry(a)),
-            );
-            order.extend(
-                self.foundry
-                    .item_controls()
-                    .into_iter()
-                    .map(|(a, _)| Focus::Foundry(a)),
-            );
-        }
-        let index = order.iter().position(|f| Some(*f) == self.focus);
-        let next = match (index, backwards) {
-            (Some(i), true) => (i + order.len() - 1) % order.len(),
-            (Some(i), false) => (i + 1) % order.len(),
-            (None, true) => order.len() - 1,
-            (None, false) => 0,
-        };
-        self.set_focus(Some(order[next]));
     }
 
     pub fn resize_direction(&self, position: (f64, f64)) -> Option<ResizeDirection> {
@@ -378,10 +281,11 @@ impl Shell {
             return Damage::None;
         }
         if self.geometry.right.contains(self.pointer.0, self.pointer.1) {
-            self.rail_focus = true;
+            if !self.rail_focusable() {
+                return Damage::None;
+            }
+            self.take_keyboard(KeyboardOwner::Rail);
             self.press = Some(PressOwner::Rail);
-            self.focus = None;
-            self.pages.ui.focus = None;
             self.pages.pointer(true, self.rail_position());
             self.pages.button(true, true);
             return Damage::Full;
@@ -393,8 +297,7 @@ impl Shell {
                 .contains(self.pointer.0, self.pointer.1)
         {
             self.press = Some(PressOwner::Page);
-            self.rail_focus = false;
-            self.pages.rail.focus = None;
+            self.take_keyboard(KeyboardOwner::Page);
             return self.page_button(true);
         }
         let dispatch = self
@@ -413,18 +316,9 @@ impl Shell {
 
     fn page_button(&mut self, down: bool) -> Damage {
         let damage = match self.page {
-            Page::Settings => {
-                let damage = self.settings.pointer_button(self.page_position(), down);
-                self.focus = self.settings.focus.map(Focus::Page);
-                damage
-            }
-            Page::Foundry => {
-                let damage = self.foundry.pointer_button(self.page_position(), down);
-                self.focus = self.foundry.focus.map(Focus::Foundry);
-                damage
-            }
+            Page::Settings => self.settings.pointer_button(self.page_position(), down),
+            Page::Foundry => self.foundry.pointer_button(self.page_position(), down),
             _ => {
-                self.focus = None;
                 self.pages.pointer(false, self.page_position());
                 self.pages.button(false, down);
                 Damage::Full
@@ -433,21 +327,24 @@ impl Shell {
         self.page_damage(damage)
     }
 
-    pub fn apply_window_action(&mut self, window: &Window) {
+    fn apply_window_action(&mut self, window: &dyn Window) {
         match self.window_action.take() {
             Some(Control::Minimize) => window.set_minimized(true),
             Some(Control::Maximize) => window.set_maximized(!window.is_maximized()),
             Some(Control::Smaller | Control::Larger) => {
                 let (width, height) = self.minimum_size();
                 let minimum = retinue_ui::desktop::winit::dpi::LogicalSize::new(width, height);
-                window.set_min_inner_size(Some(minimum));
-                let size = window.inner_size().to_logical::<u32>(window.scale_factor());
+                window.set_min_surface_size(Some(minimum.into()));
+                let size = window
+                    .surface_size()
+                    .to_logical::<u32>(window.scale_factor());
                 if !window.is_maximized() && (size.width < width || size.height < height) {
-                    let _ = window.request_inner_size(
+                    let _ = window.request_surface_size(
                         retinue_ui::desktop::winit::dpi::LogicalSize::new(
                             size.width.max(width),
                             size.height.max(height),
-                        ),
+                        )
+                        .into(),
                     );
                 }
             }
@@ -455,119 +352,84 @@ impl Shell {
         }
     }
 
-    pub fn event(&mut self, event: &WindowEvent, window: &Window) -> Damage {
+    pub fn event(&mut self, event: &WindowEvent, window: &dyn Window) -> Damage {
         if let WindowEvent::Ime(event) = event {
             return self.input_method_event(event);
         }
         let previous = self.focus_visible;
+        let keyboard = self.keyboard;
         match event {
             WindowEvent::Focused(active) => {
                 if self.window_focused && !active {
                     self.foundry.close_popup();
                     self.pages.dismiss_context_menu();
-                    if self.page == Page::Foundry {
-                        self.focus = self.foundry.focus.map(Focus::Foundry);
-                    }
                 }
                 self.window_focused = *active;
                 self.focus_visible.set_active(*active);
                 self.pages.ui.focus_visible.set_active(*active);
                 self.pages.rail.focus_visible.set_active(*active);
             }
-            WindowEvent::MouseInput {
+            WindowEvent::PointerButton {
+                primary: true,
                 state: ElementState::Pressed,
                 ..
             } => self.focus_visible.pointer_down(),
-            WindowEvent::Touch(touch) if touch.phase == TouchPhase::Started => {
-                self.focus_visible.pointer_down()
-            }
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic: false,
-                ..
-            } if event.state == ElementState::Pressed => {
-                if event.logical_key.as_ref() == Key::Named(NamedKey::F6) {
-                    if self.pages.ui.modal_open() {
-                        self.rail_focus = false;
-                        self.focus = None;
-                        self.pages.ui.focus_next(false);
-                        return Damage::Full;
-                    }
-                    if self.rail_focus {
-                        self.set_focus(Some(Focus::Chrome(Control::Foundry)));
-                    } else if self.focus.is_some_and(|f| matches!(f, Focus::Chrome(_))) {
-                        self.set_focus(None);
-                        match self.page {
-                            Page::Foundry => {
-                                self.foundry
-                                    .key(Key::Named(NamedKey::Tab), Default::default());
-                                self.focus = self.foundry.focus.map(Focus::Foundry);
-                            }
-                            Page::Settings => {
-                                self.settings.focus_next(false);
-                                self.focus = self.settings.focus.map(Focus::Page);
-                            }
-                            _ => self.pages.ui.focus_next(false),
-                        }
-                    } else {
-                        self.set_focus(None);
-                        self.rail_focus = true;
-                        self.pages.ui.focus = None;
-                        self.pages.rail.focus_next(false);
-                    }
-                    return Damage::Full;
-                }
-                self.note_keyboard(event.logical_key.as_ref())
-            }
             _ => (),
         }
         let damage = self.handle_event(event, window);
-        if previous != self.focus_visible {
+        if previous != self.focus_visible || keyboard != self.keyboard {
             Damage::Full
         } else {
             damage
         }
     }
 
-    pub(super) fn note_keyboard(&mut self, key: Key<&str>) {
-        if !self
-            .modifiers
-            .intersects(ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SUPER)
-            && !matches!(
-                key,
-                Key::Named(
-                    NamedKey::Shift
-                        | NamedKey::Control
-                        | NamedKey::Alt
-                        | NamedKey::AltGraph
-                        | NamedKey::Super
-                        | NamedKey::Meta
-                )
-            )
-        {
-            self.focus_visible.keyboard_input();
-        }
-    }
-
-    fn handle_event(&mut self, event: &WindowEvent, window: &Window) -> Damage {
-        let now = Instant::now();
-        self.maximized = window.is_maximized();
-        self.fullscreen = window.fullscreen().is_some();
-        let damage = match event {
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                window.set_cursor(self.cursor());
-                Damage::Full
+    fn handle_event(&mut self, event: &WindowEvent, window: &dyn Window) -> Damage {
+        // Button events carry their own position, even without a preceding move.
+        let motion = match event {
+            WindowEvent::PointerEntered {
+                primary: true,
+                position,
+                ..
             }
-            WindowEvent::CursorMoved { position, .. } => {
+            | WindowEvent::PointerMoved {
+                primary: true,
+                position,
+                ..
+            }
+            | WindowEvent::PointerButton {
+                primary: true,
+                position,
+                ..
+            } if self.pointer != (position.x, position.y)
+                || matches!(event, WindowEvent::PointerEntered { .. }) =>
+            {
                 let cursor = self.cursor();
                 let damage = self.pointer_move((position.x, position.y));
-                if cursor != self.cursor() {
-                    window.set_cursor(self.cursor());
+                if cursor != self.cursor() || matches!(event, WindowEvent::PointerEntered { .. }) {
+                    window.set_cursor(self.cursor().into());
                 }
                 damage
             }
-            WindowEvent::MouseInput {
-                button: MouseButton::Right,
+            _ => Damage::None,
+        };
+        let damage = self.dispatch_event(event, window);
+        self.apply_window_action(window);
+        motion.union(damage)
+    }
+
+    fn dispatch_event(&mut self, event: &WindowEvent, window: &dyn Window) -> Damage {
+        let now = Instant::now();
+        self.maximized = window.is_maximized();
+        self.fullscreen = window.fullscreen().is_some();
+        match event {
+            WindowEvent::SurfaceResized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                window.set_cursor(self.cursor().into());
+                Damage::Full
+            }
+            WindowEvent::PointerButton {
+                primary: true,
+                button: ButtonSource::Mouse(MouseButton::Right),
                 state: ElementState::Pressed,
                 ..
             } => {
@@ -580,7 +442,7 @@ impl Shell {
                     Damage::None
                 }
             }
-            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+            WindowEvent::PointerLeft { primary: true, .. } | WindowEvent::Focused(false) => {
                 if matches!(event, WindowEvent::Focused(false)) {
                     self.modifiers = ModifiersState::empty();
                 }
@@ -592,9 +454,10 @@ impl Shell {
                 self.modifiers = modifiers.state();
                 Damage::None
             }
-            WindowEvent::MouseInput {
+            WindowEvent::PointerButton {
                 state,
-                button: MouseButton::Left,
+                primary: true,
+                button: ButtonSource::Mouse(MouseButton::Left) | ButtonSource::Touch { .. },
                 ..
             } => {
                 let down = *state == ElementState::Pressed;
@@ -645,119 +508,28 @@ impl Shell {
                     .contains(self.pointer.0, self.pointer.1)
                     && !self.geometry.right.contains(self.pointer.0, self.pointer.1) =>
             {
-                self.center_wheel(*delta, now)
+                self.center_wheel(scroll_input(*delta, self.wheel_step(), now, window))
             }
             WindowEvent::MouseWheel { delta, .. }
                 if self.geometry.right.contains(self.pointer.0, self.pointer.1) =>
             {
-                let (delta, smooth) = self.wheel_delta(*delta);
-                self.pages.wheel(true, delta, smooth);
-                self.pages.tick(now);
-                Damage::rect(self.geometry.right)
+                let input = scroll_input(*delta, self.wheel_step(), now, window);
+                self.pages.scroll_by(true, input);
+                if input.is_direct() {
+                    self.pages.tick(now);
+                    Damage::rect(self.geometry.right)
+                } else {
+                    Damage::None
+                }
             }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
-                if event.logical_key.as_ref() == Key::Named(NamedKey::ContextMenu)
-                    || (self.modifiers.shift_key()
-                        && event.logical_key.as_ref() == Key::Named(NamedKey::F10))
-                {
-                    return if self.open_context_menu(true) {
-                        Damage::rect(self.geometry.center)
-                    } else {
-                        Damage::None
-                    };
-                }
-                if (self.rail_focus
-                    || (!matches!(self.page, Page::Foundry | Page::Settings)
-                        && self.focus.is_none()))
-                    && self
-                        .pages
-                        .key(self.rail_focus, event.logical_key.as_ref(), self.modifiers)
-                {
-                    return Damage::Full;
-                }
-                if event.repeat
-                    && self.foundry.popup_open()
-                    && matches!(
-                        event.logical_key.as_ref(),
-                        Key::Named(NamedKey::Enter | NamedKey::Space) | Key::Character(" ")
-                    )
-                {
-                    return Damage::None;
-                }
-                if self.page == Page::Foundry
-                    && self.foundry.key(event.logical_key.as_ref(), self.modifiers)
-                {
-                    self.focus = self.foundry.focus.map(Focus::Foundry);
-                    return self.page_damage(Damage::Full);
-                }
-                match event.logical_key.as_ref() {
-                    Key::Named(NamedKey::Tab) => self.focus_next(self.modifiers.shift_key()),
-                    Key::Named(NamedKey::Enter | NamedKey::Space) if !event.repeat => {
-                        if self.settings.modal.is_some() {
-                            if let Some(action) = self.settings.focus {
-                                self.settings.activate(action);
-                            }
-                        } else {
-                            match self.focus {
-                                Some(Focus::Chrome(control)) => self.activate(control, now),
-                                Some(Focus::Page(action)) => self.settings.activate(action),
-                                Some(Focus::Foundry(action)) => {
-                                    self.foundry.activate(action);
-                                    self.focus = self.foundry.focus.map(Focus::Foundry);
-                                }
-                                _ => (),
-                            }
-                        }
-                    }
-                    Key::Named(NamedKey::Escape) => {
-                        self.settings.activate(settings::Action::Cancel)
-                    }
-                    Key::Named(
-                        NamedKey::PageDown
-                        | NamedKey::PageUp
-                        | NamedKey::ArrowDown
-                        | NamedKey::ArrowUp
-                        | NamedKey::Home
-                        | NamedKey::End,
-                    ) if self.page == Page::Foundry => {
-                        let delta = match event.logical_key.as_ref() {
-                            Key::Named(NamedKey::PageDown) => {
-                                self.geometry.center.height as f32 * 0.8
-                            }
-                            Key::Named(NamedKey::PageUp) => {
-                                -(self.geometry.center.height as f32) * 0.8
-                            }
-                            Key::Named(NamedKey::ArrowDown) => 48.0 * self.scale(),
-                            Key::Named(NamedKey::ArrowUp) => -48.0 * self.scale(),
-                            Key::Named(NamedKey::Home) => -f32::MAX,
-                            _ => f32::MAX,
-                        };
-                        self.foundry.wheel(delta, true);
-                    }
-                    Key::Named(NamedKey::PageDown) => self
-                        .settings
-                        .wheel(self.geometry.center.height as f32 * 0.8, true),
-                    Key::Named(NamedKey::PageUp) => self
-                        .settings
-                        .wheel(-(self.geometry.center.height as f32) * 0.8, true),
-                    Key::Character("r") if self.modifiers.control_key() => {
-                        if self.page == Page::Foundry {
-                            self.foundry.activate(foundry::Action::Refresh);
-                        } else {
-                            self.settings.activate(settings::Action::Refresh);
-                        }
-                    }
-                    _ => return Damage::None,
-                }
-                Damage::Full
+                self.key_pressed(event.logical_key.as_ref(), event.repeat)
             }
             _ => Damage::None,
-        };
-        self.apply_window_action(window);
-        damage
+        }
     }
 }

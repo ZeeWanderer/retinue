@@ -151,7 +151,7 @@ fn popup_is_bounded_keyboard_scrolls_and_escape_restores_trigger() {
             .unwrap();
         assert_eq!(r.height, view.px(32.0));
         assert_eq!(view.offset, offset);
-        view.key(InputKey::Named(NamedKey::Space), ModifiersState::empty());
+        view.key(InputKey::Character(" "), ModifiersState::empty());
         assert_eq!(view.filters.get(Filter::Incarnon), Some(false));
         view.key(
             InputKey::Named(NamedKey::ArrowLeft),
@@ -229,31 +229,6 @@ fn declared_choices_preserve_fractional_geometry_and_scroll_without_relayout() {
 }
 
 #[test]
-fn accessibility_exposes_toggle_state_and_reveals_offscreen_options() {
-    let mut view = view(2.0);
-    view.open_filters();
-    let first = NodeId(301);
-    view.access(accesskit::ActionRequest {
-        action: accesskit::Action::Click,
-        target_node: first,
-        target_tree: accesskit::TreeId::ROOT,
-        data: None,
-    });
-    let tree = view.accessibility();
-    let node = &tree.nodes.iter().find(|(id, _)| *id == first).unwrap().1;
-    assert_eq!(node.toggled(), Some(accesskit::Toggled::True));
-    assert_eq!(tree.focus, first);
-    assert!(!tree.nodes.iter().any(|(id, _)| id.0 >= 1000));
-    view.access(accesskit::ActionRequest {
-        action: accesskit::Action::Focus,
-        target_node: NodeId(320),
-        target_tree: accesskit::TreeId::ROOT,
-        data: None,
-    });
-    assert!(view.filter_panel.offset > 0);
-}
-
-#[test]
 fn filter_scroll_and_live_card_update_damage_match_full_paint() {
     for scale in [1.0, 1.25, 2.0] {
         let mut view = view(scale);
@@ -277,7 +252,7 @@ fn filter_scroll_and_live_card_update_damage_match_full_paint() {
         for stage in 0..3 {
             let damage = match stage {
                 0 => {
-                    view.wheel(200.0, false);
+                    view.scroll_by(ScrollInput::pixels(200.0, Instant::now()));
                     view.tick(Instant::now())
                 }
                 1 => {

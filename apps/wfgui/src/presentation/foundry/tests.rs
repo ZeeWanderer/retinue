@@ -167,7 +167,7 @@ fn scrollbar_drag_keeps_hover_damage_but_defers_scene_updates_until_paint() {
         view.pointer_move(((card.x + 10) as f64, point.1 + event as f64));
         assert_eq!(
             view.cursor(),
-            retinue_ui::desktop::winit::window::CursorIcon::Default
+            retinue_ui::desktop::winit::cursor::CursorIcon::Default
         );
     }
     assert_eq!(geometry(&view), before);
@@ -1254,7 +1254,7 @@ fn recycled_buffers_repair_scroll_and_changed_card_pixels_like_full_paint() {
     let mut tracker = AgeRepaintTracker::default();
     for frame in 0..12 {
         if frame % 3 != 0 {
-            view.wheel(31.0, false);
+            view.scroll_by(ScrollInput::pixels(31.0, Instant::now()));
             tracker.invalidate(view.tick(Instant::now()));
         }
         let mut snapshot = view.snapshot.clone();

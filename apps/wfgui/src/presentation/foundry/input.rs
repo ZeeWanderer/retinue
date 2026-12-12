@@ -2,8 +2,8 @@ use super::*;
 use retinue_ui::{input::Button, input::PointerPhase};
 
 impl Foundry {
-    pub fn cursor(&self) -> retinue_ui::desktop::winit::window::CursorIcon {
-        use retinue_ui::desktop::winit::window::CursorIcon;
+    pub fn cursor(&self) -> retinue_ui::desktop::winit::cursor::CursorIcon {
+        use retinue_ui::desktop::winit::cursor::CursorIcon;
         if self.drag.is_some() || self.filter_panel.drag.is_some() {
             return CursorIcon::Default;
         }
@@ -305,15 +305,15 @@ impl Foundry {
         self.hover = None;
         self.tooltip = false;
     }
-    pub fn wheel(&mut self, delta: f32, smooth: bool) {
+    pub fn scroll_by(&mut self, input: ScrollInput) {
         if self.component_open() {
             return;
         }
         if self.filters_open() {
-            self.filter_panel.scroll.by(delta, smooth, Instant::now());
+            self.filter_panel.scroll.apply(input);
             return;
         }
-        self.scroll.by(delta, smooth, Instant::now());
+        self.scroll.apply(input);
         self.hover = None;
         self.tooltip = false;
     }
@@ -442,209 +442,5 @@ impl Foundry {
         .into_iter()
         .flatten()
         .min()
-    }
-
-    pub fn accessibility(&self) -> TreeUpdate {
-        let mut nodes = Vec::new();
-        let mut children = Vec::new();
-        let (base, controls) = self.accessible_controls();
-        for (i, (action, r)) in controls.iter().enumerate() {
-            let id = NodeId(base + i as u64);
-            let mut node = Node::new(if *action == Action::Search {
-                Role::TextInput
-            } else {
-                Role::Button
-            });
-            node.set_label(match action {
-                Action::Category(i) => CATEGORIES[*i].to_owned(),
-                Action::Search => "Search Foundry".into(),
-                Action::ClearSearch => "Clear search".into(),
-                Action::Filters => "Filter Foundry".into(),
-                Action::CloseFilters => "Close filters".into(),
-                Action::ClearFilters => "Clear filters".into(),
-                Action::FilterChoice(filter, value) => {
-                    format!("{}: {}", filter.title(), filter.label(*value))
-                }
-                Action::Refresh => "Refresh".into(),
-                Action::ComponentFavorite
-                | Action::ComponentSearch
-                | Action::ComponentMarket
-                | Action::ComponentRelics => self.component_label(*action),
-                _ => "Foundry".into(),
-            });
-            node.set_bounds(accesskit::Rect {
-                x0: r.x as f64,
-                y0: r.y as f64,
-                x1: (r.x + r.width) as f64,
-                y1: (r.y + r.height) as f64,
-            });
-            if self.filter_enabled(*action) {
-                node.add_action(accesskit::Action::Click);
-                node.add_action(accesskit::Action::Focus);
-            } else {
-                node.set_disabled();
-            }
-            if let Action::FilterChoice(filter, value) = action {
-                node.set_toggled(if self.filters.get(*filter) == Some(*value) {
-                    accesskit::Toggled::True
-                } else {
-                    accesskit::Toggled::False
-                });
-            }
-            if *action == Action::Search {
-                let mut search = self.search.borrow_mut();
-                if self.focus == Some(Action::Search) {
-                    search.accessible_text(
-                        &mut node,
-                        &mut nodes,
-                        self.search_field,
-                        14.0 * self.scale,
-                        self.scale,
-                        crate::presentation::text_run_id,
-                    );
-                } else {
-                    node.set_value(search.text());
-                }
-                node.add_action(accesskit::Action::SetValue);
-            }
-            children.push(id);
-            nodes.push((id, node));
-        }
-        for i in self.visible(0).filter(|_| !self.popup_open()) {
-            let c = &self.snapshot.items[self.filtered[i]];
-            let id = NodeId(1000 + self.filtered[i] as u64);
-            let mut node = Node::new(Role::Label);
-            node.set_label(format!(
-                "{}{}{}",
-                c.name,
-                if c.owned { ", owned" } else { "" },
-                if c.mastered { ", mastered" } else { "" }
-            ));
-            children.push(id);
-            nodes.push((id, node));
-        }
-        if !self.popup_open() {
-            for (action, r) in self.item_controls() {
-                let (row, part) = match action {
-                    Action::Favorite(row) => (row, 0),
-                    Action::Component(row, part) => (row, part + 1),
-                    _ => continue,
-                };
-                let id = NodeId(1_000_000 + row as u64 * 16 + part as u64);
-                let c = &self.snapshot.items[row];
-                let mut node = Node::new(Role::Button);
-                if part == 0 {
-                    node.set_label(format!("Favorite {}", c.name));
-                    node.set_toggled(if self.preferences.is_favorite(&c.id) {
-                        accesskit::Toggled::True
-                    } else {
-                        accesskit::Toggled::False
-                    });
-                } else {
-                    node.set_label(format!(
-                        "{}: component details for {}",
-                        c.components[part - 1].full_name,
-                        c.name
-                    ));
-                }
-                node.set_bounds(accesskit::Rect {
-                    x0: r.x as f64,
-                    y0: r.y as f64,
-                    x1: (r.x + r.width) as f64,
-                    y1: (r.y + r.height) as f64,
-                });
-                node.add_action(accesskit::Action::Focus);
-                node.add_action(accesskit::Action::Click);
-                children.push(id);
-                nodes.push((id, node));
-            }
-        }
-        let mut root = Node::new(if self.popup_open() {
-            Role::Dialog
-        } else {
-            Role::GenericContainer
-        });
-        root.set_label(if self.component_open() {
-            self.component_summary()
-        } else if self.filters_open() {
-            "Foundry filters".into()
-        } else {
-            "Foundry".into()
-        });
-        root.set_children(children);
-        nodes.push((NodeId(2), root));
-        TreeUpdate {
-            nodes,
-            tree: Some(TreeInfo::new(NodeId(2))),
-            tree_id: accesskit::TreeId::ROOT,
-            focus: match self.focus.filter(|_| !self.popup_open()) {
-                Some(Action::Favorite(row)) => NodeId(1_000_000 + row as u64 * 16),
-                Some(Action::Component(row, part)) => {
-                    NodeId(1_000_001 + row as u64 * 16 + part as u64)
-                }
-                _ => controls
-                    .iter()
-                    .position(|(a, _)| Some(*a) == self.focus)
-                    .map_or(NodeId(2), |i| NodeId(base + i as u64)),
-            },
-        }
-    }
-    pub fn access(&mut self, request: accesskit::ActionRequest) {
-        if let Some(id) = request.target_node.0.checked_sub(1_000_000) {
-            let row = (id / 16) as usize;
-            let part = (id % 16) as usize;
-            let action = if part == 0 {
-                Action::Favorite(row)
-            } else {
-                Action::Component(row, part - 1)
-            };
-            if !self.popup_open() && self.item_controls().iter().any(|(a, _)| *a == action) {
-                self.focus_action(Some(action));
-                if request.action == accesskit::Action::Click {
-                    self.activate(action);
-                }
-            }
-            return;
-        }
-        let (base, controls) = self.accessible_controls();
-        let Some(index) = request.target_node.0.checked_sub(base) else {
-            return;
-        };
-        let Some((action, _)) = controls.get(index as usize).copied() else {
-            return;
-        };
-        if !self.filter_enabled(action) {
-            return;
-        }
-        match request.action {
-            accesskit::Action::Focus => self.focus_filter(action),
-            accesskit::Action::Click => {
-                self.focus_filter(action);
-                self.activate(action);
-            }
-            accesskit::Action::SetValue if action == Action::Search => {
-                if let Some(accesskit::ActionData::Value(value)) = request.data {
-                    self.set_search(&value);
-                }
-            }
-            accesskit::Action::SetTextSelection
-                if action == Action::Search && self.focus == Some(action) =>
-            {
-                if let Some(accesskit::ActionData::SetTextSelection(selection)) = request.data {
-                    self.search.borrow_mut().select_accessible_text(&selection);
-                }
-            }
-            _ => (),
-        }
-    }
-
-    fn accessible_controls(&self) -> (u64, Vec<(Action, Rect)>) {
-        if self.component_open() {
-            (400, self.component_controls())
-        } else if self.filters_open() {
-            (300, self.filter_controls())
-        } else {
-            (200, self.controls())
-        }
     }
 }

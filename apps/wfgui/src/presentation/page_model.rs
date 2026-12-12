@@ -634,17 +634,17 @@ impl Pages {
             Key::Named(NamedKey::End) => f32::MAX,
             _ => return false,
         };
-        self.wheel(rail, delta, true);
+        self.scroll_by(rail, ScrollInput::step(delta, Instant::now()));
         true
     }
     pub fn cancel_pointer(&mut self) {
         self.ui.cancel_pointer();
         self.rail.cancel_pointer();
     }
-    pub fn wheel(&mut self, rail: bool, delta: f32, smooth: bool) {
+    pub fn scroll_by(&mut self, rail: bool, input: ScrollInput) {
         if self.listing_filters_open() {
             if !rail {
-                self.listing_filter_wheel(delta, smooth);
+                self.scroll_listing_filter(input);
             }
             return;
         }
@@ -652,14 +652,14 @@ impl Pages {
             return;
         }
         if rail {
-            self.rail_scroll.by(delta, smooth, Instant::now());
+            self.rail_scroll.apply(input);
         } else {
             match self.page {
-                Page::Inventory => self.inventory.wheel(delta, smooth),
-                Page::Mastery => self.mastery.wheel(delta, smooth),
-                Page::Relics => self.relics.wheel(delta, smooth),
-                Page::Market => self.market.scroll.by(delta, smooth, Instant::now()),
-                Page::Builds => self.builds.wheel(self.ui.pointer(), delta, smooth),
+                Page::Inventory => self.inventory.scroll_by(input),
+                Page::Mastery => self.mastery.scroll_by(input),
+                Page::Relics => self.relics.scroll_by(input),
+                Page::Market => self.market.scroll.apply(input),
+                Page::Builds => self.builds.scroll_by(self.ui.pointer(), input),
                 _ => (),
             }
         }
@@ -860,7 +860,7 @@ impl Pages {
         Ok(())
     }
     pub fn capture_scroll(&mut self, offset: u32) {
-        self.wheel(false, offset as f32, false);
+        self.scroll_by(false, ScrollInput::pixels(offset as f32, Instant::now()));
         self.tick(Instant::now());
     }
     pub fn settle_capture(&mut self) {
