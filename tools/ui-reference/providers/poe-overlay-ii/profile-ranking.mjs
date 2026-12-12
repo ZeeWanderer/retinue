@@ -6,14 +6,14 @@ export default async function exercise(page) {
     "../../../../test/fixtures/poe2_trade_ranking.json", import.meta.url), "utf8"));
   const actual = await page.evaluate(async cases => {
     const {require, store} = window.reference;
-    require(46443).O.instance.set(require(42712).Bj, {});
-    const enrich = require(61465).rU;
-    const build = require(64012).gQ;
+    require(46443).O.instance.set(require(42712).U, {});
+    const enrich = require(61465).r;
+    const build = require(64012).g;
     const results = [];
     for (const test of cases) {
       const item = structuredClone(store.getState().evaluate.item);
       item.category = test.category;
-      item.frameTypeId = require(47746).y9[test.rarity ?? "Rare"];
+      item.frameTypeId = require(47746).y[test.rarity ?? "Rare"];
       item.extended = {hashes: {explicit: []}, mods: {explicit: []}};
       const groups = new Map();
       for (const [index, row] of test.rows.entries()) {
@@ -41,7 +41,7 @@ export default async function exercise(page) {
       for (const [index, row] of test.rows.entries()) {
         const mod = groups.get(row.decorator?.group ?? row.key);
         if (mod.enriched.ranking) scores[row.key] = mod.enriched.ranking.score;
-        const path = require(64012).u2(query)({stat: `explicit.stat_${index + 1}`}, false);
+        const path = require(64012).u(query)({stat: `explicit.stat_${index + 1}`}, false);
         const filter = path?.split(/[.[\]]/).filter(Boolean).reduce((node, key) => node?.[key], query);
         if (filter && !filter.disabled) selected.push(row.key);
       }
@@ -56,5 +56,5 @@ export default async function exercise(page) {
     }
     assert.deepEqual(actual[index].selected, test.selected, test.name);
   }
-  return {source: "PoE Overlay II 1.70.0 ranking and query builder", cases: actual};
+  return {source: "PoE Overlay II 1.73.0 ranking and query builder", cases: actual};
 }

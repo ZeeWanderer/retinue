@@ -107,6 +107,15 @@ off on unavailable models, rate limits and failures. Prediction waits do not hol
 the trade or session workers. Replies contain `estimate` (or null with a reason),
 with optional low/high/confidence uncertainty. No raw clipboard/account data leaves
 the daemon; only allowlisted item fields go to the fixed prediction host.
+Expanding the estimate requests price factors separately. Only supported item
+filters can become suggestions. A failed details request preserves the estimate.
+
+For a currency with one matching static trade ID, `retinue_poe2_exchange` builds
+a stock-filtered exchange query. Its response already includes offers, so the
+daemon returns the rows without a follow-up fetch. `retinue_poe2_prices` handles
+the optional history independently: it caches one league overview for five
+minutes, backs off for a minute on failure, and returns no estimate if it
+cannot validate the series. The feed receives only a league-derived key.
 
 `retinue_paths` owns platform XDG roots and per-game namespaces. Warframe's `wf_paths` remains
 an adapter. `RETINUE_BUILD_FLAVOR`, `RETINUE_INSTALL_ROOT`, and `RETINUE_UPDATE_ROOT` identify

@@ -1244,14 +1244,7 @@ impl PointerHandler for Overlay {
                 PointerEventKind::Axis { vertical, .. } => {
                     self.update_pointer(connection, event.position);
                     if self.hit_target(HitTarget::Scroll, event.position) {
-                        let delta = if vertical.value120 != 0 {
-                            f64::from(vertical.value120) / 120.0
-                        } else if vertical.discrete != 0 {
-                            f64::from(vertical.discrete)
-                        } else {
-                            vertical.absolute / 15.0
-                        };
-                        self.scroll_suggestions(delta);
+                        self.scroll_suggestions(retinue_ui::surface::wheel_steps(vertical));
                     }
                 }
                 _ => {}

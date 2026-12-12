@@ -65,7 +65,11 @@ case "$*" in
 esac
 `, { mode: 0o755 });
     await writeFile(path.join(directory, "dev/bin/poe2companion"), `#!/usr/bin/env bash
-[[ "$*" != *'--state results'* ]]
+if [[ "$*" == *'evaluate-exchange.json'* ]]; then
+    [[ "$*" == *'--state results'* ]]
+else
+    [[ "$*" != *'--state results'* ]]
+fi
 `, { mode: 0o755 });
     await writeFile(path.join(directory, "node"), `#!/usr/bin/env bash
 if [[ "$1" == */currencies.mjs ]]; then
@@ -101,7 +105,7 @@ fi
         ...["1920x1080", "2560x1440"].flatMap(resolution =>
           ["evaluate", "evaluate-predicting", "evaluate-estimate", "evaluate-estimate-error",
             "evaluate-searching", "evaluate-fetching", "evaluate-listing-preview", "evaluate-empty",
-            "evaluate-search-error", "evaluate-fetch-error", "evaluate-cooldown"].map(scene =>
+            "evaluate-search-error", "evaluate-fetch-error", "evaluate-cooldown", "evaluate-exchange"].map(scene =>
             `poe2/${resolution}/side-by-side/${scene}`)),
       ];
       assert.deepEqual(comparisons, expectedPairs.map(pair => `comparison:${directory}/previews/${pair}`));

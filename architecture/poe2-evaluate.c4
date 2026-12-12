@@ -11,13 +11,14 @@ model {
     trade = boundary 'Official trade API'
     repo = boundary 'RePoE catalog'
     estimate = boundary 'PoE Overlay prediction service'
+    history = boundary 'PoE Overlay exchange price feed'
     images = boundary 'PoE image CDN'
   }
   poe.observer -> adapters.poeAdapter 'Polls session observations'
   poe.observer -> client.wire 'Publishes changes to the daemon'
   extend daemon.poe2 {
     handler = boundary 'PoE2 connection handler' {
-      description 'Runs on the native connection, not as a sixth game service. Correlates asynchronous replies with request IDs.'
+      description 'Runs on the native connection and correlates asynchronous replies with request IDs.'
       metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_handler.erl' }
     }
     session = service 'Observed session' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_service.erl' } }
@@ -27,6 +28,7 @@ model {
     }
     catalog = service 'Trade catalog' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_catalog.erl' } }
     prediction = service 'Price estimates' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_prediction.erl' } }
+    prices = service 'League currency history' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_prices.erl' tests 'apps/retinue_daemon/test/retinue_poe2_prediction_eunit.erl' } }
     assets = service 'Currency artwork' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_assets.erl' } }
   }
   poe.evaluate -> poe.jobs 'Submits work for the current item'
@@ -37,7 +39,9 @@ model {
   daemon.poe2.handler -> daemon.poe2.assets 'Resolves currency images independently of trade'
   daemon.poe2.trade -> daemon.poe2.catalog 'Enriches item data; uses cached metadata on restore'
   daemon.poe2.trade -> daemon.poe2.prediction 'Delegates eligible normalized items without holding the trade worker'
-  daemon.poe2.trade -> poeProviders.trade 'Requests sorted IDs, missing listing details and metadata subject to rate budgets'
+  daemon.poe2.trade -> daemon.poe2.prices 'Requests an optional series for a resolved exchange ID'
+  daemon.poe2.prices -> poeProviders.history 'Caches one league overview independently of trade searches'
+  daemon.poe2.trade -> poeProviders.trade 'Requests sorted IDs, listing details, exchange offers and metadata subject to rate budgets'
   daemon.poe2.catalog -> poeProviders.repo 'Populates catalog on demand'
   daemon.poe2.prediction -> poeProviders.estimate 'Requests an estimate for eligible items'
   daemon.poe2.assets -> poeProviders.trade 'Resolves currency identifiers from static trade data'
@@ -51,7 +55,7 @@ views {
   }
   view poeDataSources of daemon.poe2 {
     title 'Which upstream services does PoE2 depend on?'
-    include daemon.poe2.trade, daemon.poe2.catalog, daemon.poe2.prediction, daemon.poe2.assets, poeProviders.*
+    include daemon.poe2.trade, daemon.poe2.catalog, daemon.poe2.prediction, daemon.poe2.prices, daemon.poe2.assets, poeProviders.*
   }
   dynamic view poeEvaluateRestore {
     title 'Restore a cached Evaluate search while trade work is in flight'

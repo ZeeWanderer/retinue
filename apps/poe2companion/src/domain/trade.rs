@@ -214,7 +214,7 @@ async fn perform(
         }
         Job::Evaluate(id, text) => (
             id,
-            serde_json::json!({"op":"trade_item","text":text}),
+            serde_json::json!({"op":"trade_item","text":text,"exchange":true}),
             "item",
         ),
         Job::Search(id, request) => (id, request, "search"),
@@ -223,7 +223,9 @@ async fn perform(
         Job::Predict(..) => unreachable!(),
         Job::Open(url) => {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            if url.starts_with("https://www.pathofexile.com/trade2/search/poe2/") {
+            if url.starts_with("https://www.pathofexile.com/trade2/search/poe2/")
+                || url.starts_with("https://www.pathofexile.com/trade2/exchange/poe2/")
+            {
                 let mut command = tokio::process::Command::new("xdg-open");
                 command
                     .arg(url)

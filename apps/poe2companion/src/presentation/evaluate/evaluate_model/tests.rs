@@ -3,6 +3,96 @@ use crate::domain::trade::validate_item_text;
 use serde_json::{Value, json};
 
 #[test]
+fn ambiguous_unique_needs_a_valid_selection() {
+    let mut model = fixture();
+    let item = &mut model.edit_evaluation().item;
+    item.rarity = "Unique".into();
+    item.name.clear();
+    item.variants = vec!["First".into(), "Second".into()];
+    assert!(model.restore().is_none());
+    assert!(!model.choose_variant(2));
+    assert!(model.choose_variant(1));
+    assert_eq!(model.restore().unwrap()["variant"], "Second");
+}
+
+#[test]
+fn exchange_is_independent_of_equipment_preferences_and_history() {
+    let data: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/evaluate-exchange.json"
+    )))
+    .unwrap();
+    let mut model = EvaluateModel::new("Standard".into());
+    model.currency = Some("divine".into());
+    model.evaluated(
+        0,
+        serde_json::from_value(data["evaluation"].clone()).unwrap(),
+    );
+    let (id, request) = model.predict().unwrap();
+    assert!(!model.predicting);
+    assert_eq!(request["currency"], "exalted");
+    assert_eq!(request["exchange"], true);
+    let request = model.query().unwrap();
+    assert_eq!(request["filters"], json!([{"id":"stock", "min":5.0}]));
+    assert_eq!(request["status"], "online");
+    assert_eq!(request["currency"], "exalted");
+    assert!(request.get("indexed").is_none());
+    assert_eq!(model.exchange_quantity(), 5);
+    model.filters[0].min = "3".into();
+    assert_eq!(model.exchange_quantity(), 3);
+    assert_eq!(model.query().unwrap()["filters"][0]["min"], 3.0);
+    model.filters[0].min = "1.2".into();
+    assert!(model.query().is_err());
+    model.filters[0].min.clear();
+    assert_eq!(model.exchange_quantity(), 1);
+    model.results = Some(serde_json::from_value(data["results"].clone()).unwrap());
+    assert_eq!(model.price_note(0).as_deref(), Some("~price 95/2 exalted"));
+    model.results.as_mut().unwrap().listings[0].amount = 96.;
+    assert_eq!(model.price_note(0).as_deref(), Some("~price 48/1 exalted"));
+    assert!(model.price_note(2).is_none());
+    model.predicted(id, None);
+    model.sort_by(ListingSort::Stock);
+    assert_eq!(model.query().unwrap()["sort_by"], "stock");
+    model.copy();
+    model.predicted(
+        id,
+        Some(serde_json::from_value(data["estimate"].clone()).unwrap()),
+    );
+    assert!(model.estimate.is_none());
+    assert_eq!(model.status, "securable");
+    assert_eq!(model.currency.as_deref(), Some("divine"));
+}
+
+#[test]
+fn estimate_details_preserve_quote_and_edited_bounds() {
+    let mut model = fixture();
+    model.estimate = Some(Estimate {
+        amount: 40.,
+        ..Default::default()
+    });
+    model.filters[0].enabled = false;
+    model.filters[0].min = "38".into();
+    let (id, request) = model.toggle_estimate().unwrap();
+    assert_eq!(request["details"], true);
+    assert!(model.details_pending && model.expanded_estimate);
+    model.predicted(
+        id,
+        Some(Estimate {
+            suggested_filters: vec!["explicit.stat_3299347043".into()],
+            ..Default::default()
+        }),
+    );
+    assert!(model.apply_suggestions());
+    assert_eq!(model.filters[0].min, "38");
+    assert_eq!(model.estimate.as_ref().unwrap().amount, 40.);
+    assert!(model.toggle_estimate().is_none());
+    assert!(!model.expanded_estimate);
+    assert!(model.toggle_estimate().is_none());
+    model.clear_prediction();
+    assert!(!model.expanded_estimate);
+}
+
+#[test]
 fn currency_request_tracks_results_estimate_scale_and_generation() {
     let mut model = EvaluateModel {
         generation: 4,
@@ -17,7 +107,7 @@ fn currency_request_tracks_results_estimate_scale_and_generation() {
         estimate: Some(Estimate {
             currency: "divine".into(),
             amount: 2.0,
-            uncertainty: None,
+            ..Default::default()
         }),
         ..Default::default()
     };
@@ -246,7 +336,7 @@ fn prediction_survives_search_edits_but_not_a_new_item_league_or_close() {
         Some(Estimate {
             amount: 40.0,
             currency: "exalted".into(),
-            uncertainty: None,
+            ..Default::default()
         })
     };
     m.predicted(first, estimate());
@@ -834,7 +924,7 @@ fn late_identity_invalidates_old_prices_but_read_failures_do_not() {
         Some(Estimate {
             amount: 2.0,
             currency: "exalted".into(),
-            uncertainty: None,
+            ..Default::default()
         }),
     );
     assert!(model.results.is_none());

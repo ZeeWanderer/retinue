@@ -10,7 +10,7 @@ import { states, exerciseState } from "./states.mjs";
 import { prepareCurrencies } from "./currencies.mjs";
 
 const { values } = parseArgs({ options: {
-  source: { type: "string", default: path.join(root, "research/retinue/providers/extracted/app-poe-overlay-ii-1.70.0/dist") },
+  source: { type: "string", default: path.join(root, "research/retinue/providers/extracted/app-poe-overlay-ii-1.73.0/dist") },
   output: { type: "string" },
   scale: { type: "string", default: "1" },
   width: { type: "string", default: "1920" },
@@ -30,7 +30,9 @@ if (!Number.isInteger(screen.width) || !Number.isInteger(screen.height) ||
 }
 if (!states.includes(values.state)) throw new Error(`Unknown state: ${values.state}`);
 const output = values.output ?? path.join(root, `previews/poe2/${screen.width}x${screen.height}/reference/evaluate`);
-const sample = JSON.parse(await readFile(path.join(root, "apps/poe2companion/tests/fixtures/evaluate-reference.json"), "utf8"));
+const exchange = values.state === "exchange";
+const itemFixture = exchange ? "evaluate-exchange.json" : "evaluate-reference.json";
+const sample = JSON.parse(await readFile(path.join(root, "apps/poe2companion/tests/fixtures", itemFixture), "utf8"));
 await mkdir(path.dirname(output), { recursive: true });
 const currencies = await prepareCurrencies();
 const browser = await chromium.launch({ headless: true, args: ["--allow-file-access-from-files"] });
@@ -65,8 +67,8 @@ try {
             } };
           };
         }
-        if (chunk[1]?.[36154]) {
-          chunk[1][36154] = (module, exports, require) => {
+        if (chunk[1]?.[86278]) {
+          chunk[1][86278] = (module, exports, require) => {
             exports.bootstrap = async options => {
               const reducer = options.redux.reducer;
               let state = structuredClone(reducer(undefined, { type: "@@init" }));
@@ -85,29 +87,48 @@ try {
                 { id: "fuzzy", name: "Broad (-10%)", categories: ["nonunique", "unique", "unmodifiable", "relic-flask", "base"], modsConfig: { minRange: .1, selectedTypes: [], copySelectedFromPrevious: true } },
               ];
               const item = sample.evaluation.item;
-              state.evaluate.item = {
-                name: item.name, type: item.base, typeLine: item.base, baseType: item.base,
-                nameAlt: "", category: "accessory.ring",
-                rarity: "Rare", frameTypeId: require(47746).y9.Rare, itemLevel: 82, ilvl: 82, identified: true,
-                variants: [], sockets: [], properties: [], requirements: [],
-                explicitMods: item.modifiers.map(mod => mod.text),
-                extended: {
-                  hashes: { explicit: item.modifiers.map((mod, i) => [mod.id, [i]]) },
-                  mods: { explicit: item.modifiers.map(mod => ({ magnitudes: [
-                    { hash: mod.id, value: mod.min, min: mod.min, max: mod.min },
-                  ] })) },
-                },
-                raw: "Item Class: Rings\nRarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82\n--------\n+80 to maximum Life\n+35% to Fire Resistance\n+28% to Cold Resistance",
-              };
-              if (scenario === "gem-auto") {
+              if (scenario === "exchange") {
+                const property = require(29924);
+                state.pricing.currencies = ["exalted", "divine"];
+                state.pricingData.league = state.webTradeConfig.league;
+                state.pricingData.latestTimestamp = Date.now();
+                const history = sample.estimate.history;
+                state.pricingData.prices = {[item.exchange_id]: {[sample.estimate.currency]: history.map((price, i) => ({
+                  price, stock: 10, timestamp: sample.estimate.sample_times[i],
+                }))}};
+                const count = `${item.stack_size}/10`;
+                state.evaluate.item = {
+                  name: "", type: item.base, typeLine: item.base, baseType: item.base,
+                  nameAlt: "", category: "currency", frameTypeId: require(47746).y.Currency,
+                  identified: true, variants: [], sockets: [], requirements: [], explicitMods: [],
+                  properties: [{name: "Stack Size", type: property.l.StackSize, values: [[count, 0]], displayMode: 0}],
+                  extended: {hashes: {}, mods: {}},
+                  raw: `Item Class: Stackable Currency\nRarity: Currency\n${item.base}\n--------\nStack Size: ${count}`,
+                };
+              } else if (scenario === "gem-auto") {
                 const property = require(29924);
                 state.evaluate.item = {
                   name: "", type: "Tame Beast", typeLine: "Tame Beast", baseType: "Tame Beast",
-                  nameAlt: "", category: "gem.activegem", frameTypeId: require(47746).y9.Gem,
+                  nameAlt: "", category: "gem.activegem", frameTypeId: require(47746).y.Gem,
                   identified: true, variants: [], sockets: [], requirements: [], explicitMods: [],
-                  properties: [{name: "Level", type: property.lr.GemLevel, values: [["13", 0]], displayMode: 0}],
+                  properties: [{name: "Level", type: property.l.GemLevel, values: [["13", 0]], displayMode: 0}],
                   extended: {hashes: {}, mods: {}},
                   raw: "Item Class: Skill Gems\nRarity: Gem\nTame Beast\n--------\nLevel: 13",
+                };
+              } else {
+                state.evaluate.item = {
+                  name: item.name, type: item.base, typeLine: item.base, baseType: item.base,
+                  nameAlt: "", category: "accessory.ring",
+                  rarity: "Rare", frameTypeId: require(47746).y.Rare, itemLevel: 82, ilvl: 82, identified: true,
+                  variants: [], sockets: [], properties: [], requirements: [],
+                  explicitMods: item.modifiers.map(mod => mod.text),
+                  extended: {
+                    hashes: { explicit: item.modifiers.map((mod, i) => [mod.id, [i]]) },
+                    mods: { pseudo: [], explicit: item.modifiers.map(mod => ({ magnitudes: [
+                      { hash: mod.id, value: mod.min, min: mod.min, max: mod.min },
+                    ] })) },
+                  },
+                  raw: "Item Class: Rings\nRarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82\n--------\n+80 to maximum Life\n+35% to Fire Resistance\n+28% to Cold Resistance",
                 };
               }
               if (scenario === "cooldown") {
@@ -126,7 +147,7 @@ try {
                 dispatch: action => {
                   actions.push(action);
                   const trigger = action.meta?.trigger;
-                  state = reducer(state, action.type === "ALIASED" && ["webTrade/search", "webTrade/fetch"].includes(trigger)
+                  state = reducer(state, action.type === "ALIASED" && ["webTrade/search", "webTrade/exchange", "webTrade/fetch"].includes(trigger)
                     ? {type: `${trigger}/pending`, meta: {arg: action.payload[0]}} : action);
                   listeners.forEach(fn => fn());
                   return action;

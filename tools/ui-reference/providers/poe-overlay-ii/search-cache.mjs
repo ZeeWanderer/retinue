@@ -26,7 +26,7 @@ export default async function exercise(page) {
   const reducer = await page.evaluate(() => {
     const {store, require} = window.reference;
     const slice = require(62859).z;
-    const key = require(98185).Yj;
+    const key = require(98185).Y;
     const request = {request: {query: {type: "Gold Ring"}}, league: "Standard", language: "en"};
     const keys = [key(request), key({...request, league: "Hardcore"}), key({...request, language: "de"})];
     let state = slice.reducer(undefined, {type: "@@init"});
@@ -60,7 +60,7 @@ export default async function exercise(page) {
   assert.equal(reducer.revisitedOrder.length, 1);
 
   const base = await page.evaluate(original => ({...original,
-    rarity: "Normal", frameTypeId: window.reference.require(47746).y9.Normal,
+    rarity: "Normal", frameTypeId: window.reference.require(47746).y.Normal,
     name: "", explicitMods: [], extended: {hashes: {}, mods: {}},
     raw: "Item Class: Rings\nRarity: Normal\nGold Ring\n--------\nItem Level: 82",
   }), original);

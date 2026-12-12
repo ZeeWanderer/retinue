@@ -100,8 +100,8 @@ done
 case "$game" in
     warframe) ;;
     poe2)
-        poe_scenes=(evaluate evaluate-predicting evaluate-estimate evaluate-estimate-error evaluate-searching evaluate-fetching evaluate-results evaluate-listing-preview evaluate-empty evaluate-search-error evaluate-fetch-error evaluate-cooldown evaluate-gem-auto)
-        poe_companion_scenes=(evaluate evaluate-predicting evaluate-estimate evaluate-estimate-error evaluate-searching evaluate-fetching evaluate-results evaluate-listing-preview evaluate-empty evaluate-search-error evaluate-fetch-error evaluate-cooldown)
+        poe_companion_scenes=(evaluate evaluate-predicting evaluate-estimate evaluate-estimate-error evaluate-searching evaluate-fetching evaluate-results evaluate-listing-preview evaluate-empty evaluate-search-error evaluate-fetch-error evaluate-cooldown evaluate-exchange)
+        poe_scenes=("${poe_companion_scenes[@]}" evaluate-gem-auto)
         for requested in $scenes; do
             if [[ "$requested" != all ]] && ! contains_word "$requested" "${poe_scenes[@]}"; then
                 printf 'unknown PoE2 preview scene: %s\n' "$requested" >&2
@@ -134,10 +134,16 @@ case "$game" in
                 if contains_word companion $sets && contains_word "$scene" "${poe_companion_scenes[@]}"; then
                     mkdir -p "$output/$resolution/companion"
                     native_label="poe2/$resolution/companion/$scene"
+                    native_state="$state"
+                    fixture=evaluate-reference
+                    if [[ "$scene" == evaluate-exchange ]]; then
+                        native_state=results
+                        fixture=evaluate-exchange
+                    fi
                     run_preview "$native_label" \
                         "$root/dev/bin/poe2companion" preview --scale "${PREVIEW_SCALE:-1}" \
-                        --width "${resolution%x*}" --height "${resolution#*x}" --full-frame --state "$state" \
-                        --input "$root/apps/poe2companion/tests/fixtures/evaluate-reference.json" \
+                        --width "${resolution%x*}" --height "${resolution#*x}" --full-frame --state "$native_state" \
+                        --input "$root/apps/poe2companion/tests/fixtures/$fixture.json" \
                         "${currency_args[@]}" \
                         --output "$output/$resolution/companion/$scene.png"
                 fi

@@ -886,6 +886,69 @@ empty_and_deleted_listings_test() ->
         #{<<"id">> => <<"../escape">>, <<"total">> => 0, <<"result">> => []}, <<"Standard">>)),
     ?assertMatch({error, _}, retinue_poe2_trade_query:listings(#{<<"result">> => lists:duplicate(11, null)})).
 
+unique_variants_are_base_scoped_test() ->
+    Http = fun
+        (get, <<"/api/trade2/data/items">>, _, _) ->
+            Entries = [#{<<"name">> => Name, <<"type">> => Base, <<"flags">> => #{<<"unique">> => true}}
+                || {Name, Base} <- [{<<"One">>, <<"Gold Ring">>}, {<<"Two">>, <<"Gold Ring">>},
+                                   {<<"Other">>, <<"Gold Amulet">>}]],
+            {ok, 200, #{}, iolist_to_binary(json:encode(#{<<"result">> => [#{<<"entries">> => Entries}]}))};
+        (Method, Path, Headers, Body) -> http(Method, Path, Headers, Body)
+    end,
+    with_service(fun(Server, _, _) ->
+        Text = <<"Item Class: Rings\nRarity: Unique\nGold Ring\n--------\nUnidentified">>,
+        {ok, #{<<"item">> := Item, <<"prediction_available">> := false}} =
+            retinue_poe2_trade:request(Server, #{<<"op">> => <<"trade_item">>, <<"text">> => Text}),
+        ?assertEqual([<<"One">>, <<"Two">>], maps:get(<<"variants">>, Item)),
+        Request = #{<<"league">> => <<"Standard">>},
+        ?assertMatch({ok, #{<<"query">> := #{<<"name">> := <<"Two">>}}},
+            build(Request#{<<"variant">> => <<"Two">>}, Item, leagues())),
+        ?assertMatch({error, _}, build(Request#{<<"variant">> => <<"Other">>}, Item, leagues()))
+    end, Http).
+
+exchange_and_restore_test() ->
+    Offer = fun(Id, Amount, Lot) ->
+        #{<<"id">> => Id, <<"listing">> => #{<<"account">> => #{<<"name">> => <<"Trader">>},
+            <<"indexed">> => <<"2026-12-11T10:00:00Z">>,
+            <<"offers">> => [#{<<"exchange">> => #{<<"amount">> => Amount, <<"currency">> => <<"exalted">>},
+                <<"item">> => #{<<"currency">> => <<"divine">>, <<"amount">> => Lot, <<"stock">> => 18}}]}}
+    end,
+    Http = fun
+        (get, <<"/api/trade2/data/static">>, _, _) ->
+            Data = #{<<"result">> => [#{<<"entries">> => [
+                #{<<"id">> => <<"divine">>, <<"text">> => <<"Divine Orb">>}]}]},
+            {ok, 200, #{<<"cache-control">> => <<"max-age=60">>}, iolist_to_binary(json:encode(Data))};
+        (post, <<"/api/trade2/exchange/poe2/Standard">>, [], Payload) ->
+            #{<<"engine">> := <<"new">>, <<"query">> := #{<<"have">> := [<<"exalted">>],
+                <<"want">> := [<<"divine">>], <<"stock">> := #{<<"min">> := 5}}} = json:decode(Payload),
+            Offers = #{<<"a">> => Offer(<<"a">>, 12, 1), <<"b">> => Offer(<<"b">>, 20, 2),
+                       <<"c">> => Offer(<<"c">>, 0, 0)},
+            {ok, 200, #{}, iolist_to_binary(json:encode(#{<<"id">> => <<"abc">>,
+                <<"total">> => 3, <<"result">> => Offers}))};
+        (get, <<"/api/trade2/data/leagues">> = Path, Headers, Body) -> http(get, Path, Headers, Body)
+    end,
+    with_service(fun(Server, Calls, _) ->
+        Text = <<"Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 5/10">>,
+        Base = #{<<"op">> => <<"trade_item">>, <<"text">> => Text, <<"exchange">> => true},
+        {ok, #{<<"item">> := Item, <<"prediction_available">> := true}} = retinue_poe2_trade:request(Server, Base),
+        ?assertMatch(#{<<"exchange_id">> := <<"divine">>, <<"stack_size">> := 5}, Item),
+        Query = Base#{<<"op">> => <<"trade_search">>, <<"league">> => <<"Standard">>,
+          <<"status">> => <<"any">>, <<"currency">> => <<"exalted">>,
+          <<"filters">> => [#{<<"id">> => <<"stock">>, <<"min">> => 5.0}]},
+        ?assertMatch({error, _}, retinue_poe2_trade:request(Server, Query#{<<"currency">> => <<"divine">>})),
+        {ok, #{<<"listings">> := Listings, <<"next_offset">> := null}} = retinue_poe2_trade:request(Server, Query),
+        ?assertMatch([#{<<"lot">> := 2, <<"stock">> := 18, <<"indexed_at">> := 1796983200},
+                      #{<<"lot">> := 1}], Listings),
+        ?assertMatch({ok, #{<<"results">> := #{<<"listings">> := Listings}}},
+            retinue_poe2_trade:request(Server, Query#{<<"op">> => <<"trade_restore">>})),
+        ?assertEqual(3, atomics:get(Calls, 1))
+    end, Http).
+
+exchange_names_preserve_ambiguity_test() ->
+    Catalog = #{<<"result">> => [#{<<"entries">> =>
+        [#{<<"id">> => Id, <<"text">> => <<"Orb">>} || Id <- [<<"x">>, <<"y">>, <<"x">>]]}]},
+    ?assertEqual({ok, #{<<"Orb">> => [<<"x">>, <<"y">>]}}, retinue_poe2_exchange:catalog(Catalog)).
+
 with_service(Test, HTTP) ->
     Calls = atomics:new(1, []),
     Clock = atomics:new(1, []),

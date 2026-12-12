@@ -7,22 +7,10 @@ use retinue_render::Key;
 use retinue_ui::{authoring::*, layout::Insets, transition::Animation};
 use std::time::Duration;
 
-const SEARCH: &[(Node, f32)] = &[(Node::Search, 40.0)];
-const RESULTS: &[(Node, f32)] = &[
-    (Node::Status, 21.0),
-    (Node::ResultFilters, 33.0),
-    (Node::Table, 32.0),
-    (Node::Listings, 268.0),
-];
-
-#[retinue_frame::lower_body(super::lowering => direct_sections)]
-pub(super) fn trade_sections(sections: &'static [(Node, f32)], s: f32) -> impl Body {
-    ui! { VStack(0.0) {
-        ForEach(sections.iter().copied(), |(node,_)|Key::from(*node)) { |(node,height)|
-            slot(node,CONTENT*s,height*s).padding(Insets {top: if node==Node::Listings {0.0} else {8.0*s},..Insets::default()})
-        }
-    } }
-}
+pub(super) const STATUS_HEIGHT: f32 = 21.0;
+pub(super) const FILTER_HEIGHT: f32 = 33.0;
+pub(super) const TABLE_HEADER: f32 = 32.0;
+pub(super) const SECTION_GAP: f32 = 8.0;
 
 #[derive(Default, PartialEq)]
 pub(super) struct EvaluateView {
@@ -30,8 +18,10 @@ pub(super) struct EvaluateView {
     pub origin: (u32, u32),
     pub rows: Vec<(usize, f32)>,
     pub viewport: [f32; 2],
+    pub listings: f32,
     pub expanded: bool,
     pub header: f32,
+    pub profiles: bool,
     pub estimate: f32,
     pub error: f32,
     pub budget: bool,
@@ -51,6 +41,10 @@ impl View for EvaluateView {
     fn body(&self, _cx: &mut ViewContext<'_>) -> impl Body {
         let s = self.scale;
         let viewport = self.viewport[usize::from(self.expanded)];
+        let gap = Insets {
+            top: SECTION_GAP * s,
+            ..Insets::default()
+        };
         let mut used = 0.0;
         let count = self
             .rows
@@ -68,7 +62,9 @@ impl View for EvaluateView {
                         VStack(0.0) {
                             slot(Node::Header, CONTENT * s, self.header)
                             item_view(s, &self.rows[..count], viewport).named(Key::from(Node::Item))
-                            slot(Node::Profiles, CONTENT * s, 41.0 * s)
+                            if self.profiles {
+                                slot(Node::Profiles, CONTENT * s, 41.0 * s)
+                            }
                         }.named(Key::from(Node::Card))
                         if self.estimate > 0.0 {
                             slot(Node::Estimate, CONTENT * s, self.estimate)
@@ -79,9 +75,16 @@ impl View for EvaluateView {
                                 .padding(Insets { top: 8.0 * s, ..Insets::default() })
                         }
                         if !self.expanded {
-                            trade_sections(SEARCH,s).named(Key::from(Node::SearchBranch))
+                            VStack(0.0) {
+                                slot(Node::Search, CONTENT * s, 40.0 * s).padding(gap)
+                            }.named(Key::from(Node::SearchBranch))
                         } else {
-                            trade_sections(RESULTS,s).named(Key::from(Node::ResultsBranch))
+                            VStack(0.0) {
+                                slot(Node::Status, CONTENT * s, STATUS_HEIGHT * s).padding(gap)
+                                slot(Node::ResultFilters, CONTENT * s, FILTER_HEIGHT * s).padding(gap)
+                                slot(Node::Table, CONTENT * s, TABLE_HEADER * s).padding(gap)
+                                slot(Node::Listings, CONTENT * s, self.listings)
+                            }.named(Key::from(Node::ResultsBranch))
                         }
                         if self.budget {
                             slot(Node::RateBudget, CONTENT * s, 3.0 * s)

@@ -21,6 +21,8 @@ supervised_restart(Config) ->
         ?assertEqual(retinue_poe2_sup, retinue_sup:owner(retinue_poe2_trade)),
         ?assert(is_pid(whereis(retinue_poe2_prediction))),
         ?assertEqual(retinue_poe2_sup, retinue_sup:owner(retinue_poe2_prediction)),
+        ?assert(is_pid(whereis(retinue_poe2_prices))),
+        ?assertEqual(retinue_poe2_sup, retinue_sup:owner(retinue_poe2_prices)),
         Ref = monitor(process, Trade),
         exit(Trade, kill),
         receive {'DOWN', Ref, process, Trade, killed} -> ok after 1000 -> error(not_stopped) end,

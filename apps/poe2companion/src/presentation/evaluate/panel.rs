@@ -1,6 +1,6 @@
 use super::artwork::Artwork;
 use super::evaluate_model::{EvaluateModel, number};
-use super::evaluate_view::EvaluateView;
+use super::evaluate_view::{EvaluateView, FILTER_HEIGHT, SECTION_GAP, STATUS_HEIGHT, TABLE_HEADER};
 use crate::data::evaluation::{Evaluation, Item, ListingSort, Profile};
 #[cfg(test)]
 use retinue_render::painter::Painter;
@@ -69,10 +69,13 @@ pub enum Target {
     Trade,
     TradeLink,
     Listing(usize),
+    CopyPrice(usize),
     Results,
     ResultsScrollbar,
     ItemScroll,
     EstimateInfo,
+    ApplySuggestions,
+    Variant(usize),
     EstimateAmount,
     RateBudget,
     ListingCurrency(usize),
@@ -164,6 +167,7 @@ pub struct Interaction {
     pub menu_scroll: usize,
     pub scroll: usize,
     pub listing_grab: Option<f64>,
+    wheel: Option<(Target, f64)>,
     pub item_scroll: usize,
     pub position: Option<(u32, u32)>,
     pub drag: Option<(f64, f64, u32, u32)>,
@@ -251,6 +255,9 @@ impl Layout {
 impl Interaction {
     pub fn close_popup(&mut self) -> bool {
         let open = self.menu.is_some();
+        if open {
+            self.wheel = None;
+        }
         self.menu = None;
         self.menu_anchor = None;
         self.menu_scroll = 0;
@@ -281,6 +288,7 @@ impl Interaction {
     }
 
     pub fn leave_panel(&mut self) {
+        self.wheel = None;
         self.hover = None;
         self.focus = None;
         self.selecting = false;
@@ -323,6 +331,59 @@ pub struct PanelArtwork {
 }
 
 impl PanelArtwork {
+    pub fn scroll_rows(
+        &self,
+        input: &mut Interaction,
+        model: &EvaluateModel,
+        hit: Target,
+        amount: f64,
+    ) -> bool {
+        let (owner, offset, max) = match hit {
+            Target::Popup | Target::Option(_, _) => {
+                let count = input.menu.map_or(0, |menu| menu.choices(model).count());
+                (
+                    Target::Popup,
+                    &mut input.menu_scroll,
+                    count.saturating_sub(self.visible_options),
+                )
+            }
+            Target::Results
+            | Target::ResultsScrollbar
+            | Target::CopyPrice(_)
+            | Target::ListingCurrency(_)
+            | Target::TradeMethod(_)
+            | Target::Listing(_) => {
+                let Some(bar) = self.listing_bar else {
+                    return false;
+                };
+                (Target::Results, &mut input.scroll, bar.max)
+            }
+            Target::ItemScroll
+            | Target::Modifier(_)
+            | Target::ReadOnlyModifier(_)
+            | Target::Include(_) => (
+                Target::ItemScroll,
+                &mut input.item_scroll,
+                self.item_rows.saturating_sub(1),
+            ),
+            _ => return false,
+        };
+        let remainder = input
+            .wheel
+            .filter(|(last, rest)| *last == owner && rest.signum() == amount.signum())
+            .map_or(0., |(_, rest)| rest);
+        let sum = remainder + amount;
+        // Some wheels deliver one detent as many 1/120 steps.
+        let rows = (sum + sum.signum() * 1e-9).trunc() as isize;
+        let next = (*offset).min(max).saturating_add_signed(rows).min(max);
+        input.wheel = if (next == 0 && sum < 0.) || (next == max && sum > 0.) {
+            None
+        } else {
+            Some((owner, sum - rows as f64))
+        };
+        std::mem::replace(offset, next) != next
+    }
+
     pub fn pointer_regions(&self) -> Vec<Rect> {
         std::iter::once(self.panel)
             .chain(self.hits.iter().map(|hit| hit.rect))
@@ -717,9 +778,10 @@ impl PanelArtwork {
 
         let item = layout.bounds(Node::Item);
         p.section(Key::new("evaluate.item", 0), item);
-        if rows
-            .iter()
-            .any(|r| r.modifier.is_some() || r.query.is_some())
+        if !item_data.selecting_variant()
+            && rows
+                .iter()
+                .any(|r| r.modifier.is_some() || r.query.is_some())
         {
             let rail = Rect {
                 x: main.x + main.width,
@@ -743,6 +805,20 @@ impl PanelArtwork {
                 break;
             };
             shown += 1;
+            if let Some(Target::Variant(first)) = row.query {
+                for (column, name) in item_data.variants.iter().skip(first).take(3).enumerate() {
+                    let bounds = cell(r, column as f32 / 3., (column + 1) as f32 / 3.);
+                    self.button(
+                        &mut p,
+                        bounds,
+                        Target::Variant(first + column),
+                        name,
+                        interaction,
+                        s,
+                    );
+                }
+                continue;
+            }
             if row.separator {
                 self.artwork.divider(
                     &mut p,
@@ -819,14 +895,16 @@ impl PanelArtwork {
                 let modifier = &model.evaluation.as_ref().unwrap().item.modifiers[mod_index];
                 let filter = &model.filters[mod_index];
                 if modifier.supported {
-                    self.hits.push(Hit {
-                        target: Target::Modifier(mod_index),
-                        rect: r,
-                    });
+                    if item_data.exchange_id.is_none() {
+                        self.hits.push(Hit {
+                            target: Target::Modifier(mod_index),
+                            rect: r,
+                        });
+                    }
                     selected =
                         interaction.hover == Some(Target::Modifier(mod_index)) || filter.enabled;
                     let field_y = r.y + (r.height.saturating_sub(px(20, s))) / 2;
-                    if modifier.min.is_some() {
+                    if modifier.min.is_some() && item_data.exchange_id.is_none() {
                         self.hits.push(Hit {
                             target: Target::Include(mod_index),
                             rect: Rect {
@@ -891,62 +969,62 @@ impl PanelArtwork {
                 MUTED,
             );
         }
-        let profiles = layout.bounds(Node::Profiles);
-        p.section(Key::new("evaluate.profiles", 0), profiles);
-        self.artwork.divider(
-            &mut p,
-            Rect {
-                y: profiles.y + u(s),
-                height: px(8, s),
-                ..profiles
-            },
-            rarity,
-            s,
-        );
-        let segments = &item_data.profiles;
-        let widths: Vec<_> = segments
-            .iter()
-            .map(|profile| {
-                text_width(&self.ui, profile.label(), 14.0 * s).ceil() as u32 + px(24, s)
-            })
-            .collect();
-        // Each reference label has a -11px leading and 24px trailing margin.
-        let mut x = (profiles.x
-            + profiles
-                .width
-                .saturating_sub(widths.iter().sum::<u32>() + px(13 * segments.len() as u32, s))
-                / 2)
-        .saturating_sub(px(11, s));
-        for (&profile, width) in segments.iter().zip(widths) {
-            let target = Target::Profile(profile);
-            let label = profile.label();
-            let rect = Rect {
-                x,
-                y: profiles.y + px(ITEM_SEPARATOR, s),
-                height: px(24, s),
-                width,
-                ..profiles
-            };
-            x += width + px(13, s);
-            self.hits.push(Hit { target, rect });
-            let selected = model.profile == Some(profile);
-            self.artwork.profile_radio(
+        if let Some(profiles) = layout.find_bounds(Node::Profiles) {
+            p.section(Key::new("evaluate.profiles", 0), profiles);
+            self.artwork.divider(
                 &mut p,
                 Rect {
-                    x: rect.x + px(4, s),
-                    y: rect.y + px(4, s),
-                    width: px(16, s),
-                    height: px(16, s),
+                    y: profiles.y + u(s),
+                    height: px(8, s),
+                    ..profiles
                 },
-                selected,
+                rarity,
+                s,
             );
-            p.draw_text_vertically_centered(
-                &self.ui,
-                TextLine::new(rect.x + px(24, s), rect.y, rect.height),
-                14.0 * s,
-                label,
-                MUTED,
-            );
+            let segments = &item_data.profiles;
+            let widths: Vec<_> = segments
+                .iter()
+                .map(|profile| {
+                    text_width(&self.ui, profile.label(), 14.0 * s).ceil() as u32 + px(24, s)
+                })
+                .collect();
+            // Each reference label has a -11px leading and 24px trailing margin.
+            let mut x = (profiles.x
+                + profiles.width.saturating_sub(
+                    widths.iter().sum::<u32>() + px(13 * segments.len() as u32, s),
+                ) / 2)
+                .saturating_sub(px(11, s));
+            for (&profile, width) in segments.iter().zip(widths) {
+                let target = Target::Profile(profile);
+                let label = profile.label();
+                let rect = Rect {
+                    x,
+                    y: profiles.y + px(ITEM_SEPARATOR, s),
+                    height: px(24, s),
+                    width,
+                    ..profiles
+                };
+                x += width + px(13, s);
+                self.hits.push(Hit { target, rect });
+                let selected = model.profile == Some(profile);
+                self.artwork.profile_radio(
+                    &mut p,
+                    Rect {
+                        x: rect.x + px(4, s),
+                        y: rect.y + px(4, s),
+                        width: px(16, s),
+                        height: px(16, s),
+                    },
+                    selected,
+                );
+                p.draw_text_vertically_centered(
+                    &self.ui,
+                    TextLine::new(rect.x + px(24, s), rect.y, rect.height),
+                    14.0 * s,
+                    label,
+                    MUTED,
+                );
+            }
         }
         for x in [body.x, body.x + body.width - u(s)] {
             fill(
@@ -1001,9 +1079,11 @@ impl PanelArtwork {
                             _ => "No matching trade filter for this modifier",
                         })
                     }
-                    Target::EstimateInfo => Some(
-                        "Based on recent similar trades. Higher reliability with more consistent market data.",
-                    ),
+                    Target::EstimateInfo => Some("Show or hide price factors"),
+                    Target::Variant(index) => item_data.variants.get(index).map(String::as_str),
+                    Target::EstimateAmount if model.exchange_id().is_some() => {
+                        Some("Exchange history over the last 7 days")
+                    }
                     Target::EstimateAmount => {
                         Some("Estimated asking price; not a guaranteed sale price")
                     }
@@ -1012,6 +1092,7 @@ impl PanelArtwork {
                     } else {
                         "Trade request usage. A full bar requires a short cooldown."
                     }),
+                    Target::CopyPrice(_) => Some("Copy price for a trade note"),
                     Target::ListingCurrency(index) => model
                         .results
                         .as_ref()
@@ -1159,7 +1240,15 @@ impl PanelArtwork {
             self.paint_error(p, rect, model.error.as_deref().unwrap_or_default(), s);
         }
         if let Some(footer) = layout.find_bounds(Node::Footer) {
-            self.paint_unlisted_footer(p, footer, s);
+            if model
+                .evaluation
+                .as_ref()
+                .is_some_and(|e| e.item.selecting_variant())
+            {
+                self.label(p, footer, "Select Item", 14.0 * s, INK, false);
+            } else {
+                self.paint_unlisted_footer(p, footer, s);
+            }
         }
     }
 
@@ -1406,13 +1495,16 @@ impl PanelArtwork {
                 self.artwork.icon(p, refresh, "refresh", false);
             }
             let filters = layout.bounds(Node::ResultFilters);
+            let count = if model.exchange_id().is_some() { 1 } else { 3 };
+            let step = 408 / count;
             for (i, menu) in [Menu::Currency, Menu::Status, Menu::Indexed]
                 .into_iter()
+                .take(count as usize)
                 .enumerate()
             {
                 let rect = Rect {
-                    x: filters.x + px(i as u32 * 136, s),
-                    width: px(128, s),
+                    x: filters.x + px(i as u32 * step, s),
+                    width: px(step - 8, s),
                     height: px(32, s),
                     ..filters
                 };
@@ -1469,11 +1561,31 @@ impl PanelArtwork {
             },
             u(s),
         );
+        let mut label = rect;
+        if menu == Menu::Currency
+            && model.exchange_id().is_some()
+            && let Some(id) = model.quote.as_deref().filter(|id| self.price_icon(id, s))
+        {
+            let size = px(20, s);
+            self.currency_icon(
+                p,
+                id,
+                Rect {
+                    x: rect.x + px(8, s),
+                    y: rect.y + rect.height.saturating_sub(size) / 2,
+                    width: size,
+                    height: size,
+                },
+                s,
+            );
+            label.x += px(30, s);
+            label.width = label.width.saturating_sub(px(30, s));
+        }
         self.label(
             p,
             Rect {
-                width: rect.width.saturating_sub(px(18, s)),
-                ..rect
+                width: label.width.saturating_sub(px(18, s)),
+                ..label
             },
             model.choice_label(menu.key()),
             if rect.height >= px(28, s) {
@@ -1530,7 +1642,7 @@ impl PanelArtwork {
         }
         .min(size.0);
         let rows = if menu == Menu::Settings {
-            6
+            if model.exchange_id().is_some() { 3 } else { 6 }
         } else {
             menu.choices(model).count()
         };
@@ -1590,6 +1702,7 @@ impl PanelArtwork {
             );
             for (i, sub) in [Menu::Status, Menu::Currency, Menu::Indexed]
                 .into_iter()
+                .filter(|&menu| menu != Menu::Indexed || model.exchange_id().is_none())
                 .enumerate()
             {
                 self.choice_button(
@@ -1603,6 +1716,9 @@ impl PanelArtwork {
                     interaction,
                     s,
                 );
+            }
+            if model.exchange_id().is_some() {
+                return;
             }
             self.button(
                 p,
@@ -1757,6 +1873,17 @@ impl PanelArtwork {
     }
 
     fn rows_for_item(&self, item: &Item, s: f32) -> Vec<Row> {
+        if item.selecting_variant() {
+            return (0..item.variants.len())
+                .step_by(3)
+                .map(|first| Row {
+                    lines: Vec::new(),
+                    modifier: None,
+                    separator: false,
+                    query: Some(Target::Variant(first)),
+                })
+                .collect();
+        }
         let mut rows = Vec::new();
         if matches!(item.rarity.as_str(), "Normal" | "Magic" | "Rare") {
             rows.push(Row {
@@ -1788,10 +1915,17 @@ impl PanelArtwork {
             });
         }
         for (i, m) in item.modifiers.iter().enumerate() {
+            let text = match (&m.tier_info, item.stack_size) {
+                (_, Some(count)) if m.id.as_deref() == Some("stock") => {
+                    format!("{}: {count}", m.text)
+                }
+                (Some(tier), _) if tier.current > 0 => format!("{}  [T{}]", m.text, tier.current),
+                _ => m.text.clone(),
+            };
             rows.push(Row {
                 lines: wrap(
                     &self.item,
-                    &m.text,
+                    &text,
                     ITEM_TEXT_SIZE * s,
                     ((CONTENT - 32.0) * s) as u32,
                 ),
@@ -1858,14 +1992,24 @@ impl PanelArtwork {
             } else {
                 0.0
             };
-        let intrinsic = rows.iter().map(|r| r.height() * s).sum::<f32>() + 6.0 * s;
-        let viewport = [56.0, 388.0].map(|reserved| {
-            let available =
-                size.1 as f32 - origin.1 as f32 - (96.0 + extra + reserved + header_height) * s;
+        let profiles = model
+            .evaluation
+            .as_ref()
+            .is_some_and(|e| !e.item.selecting_variant() && !e.item.profiles.is_empty());
+        let chrome = 28.0 + 24.0 + if profiles { 41.0 } else { 0.0 };
+        let padding = if profiles { 6.0 } else { 13.0 };
+        let intrinsic = rows.iter().map(|r| r.height() * s).sum::<f32>() + padding * s;
+        // Keep room for a normal table, then let it take the space the item did not use.
+        let room = (size.1.saturating_sub(origin.1) as f32).min(size.1 as f32 * 0.95)
+            - (chrome + extra + header_height) * s;
+        let controls = STATUS_HEIGHT + FILTER_HEIGHT + 3.0 * SECTION_GAP;
+        let viewport = [40.0 + SECTION_GAP, controls + 300.0].map(|reserved| {
+            let available = room - reserved * s;
             intrinsic
                 .min(available.clamp(90.0 * s, 390.0 * s))
-                .max(38.0 * s)
+                .max(33.0 * s)
         });
+        let table = (room - viewport[1] - controls * s).clamp(64.0 * s, 576.0 * s);
         let mut used = 0.0;
         let mut visible = Vec::new();
         for (index, row) in rows.iter().enumerate().skip(scroll) {
@@ -1881,7 +2025,9 @@ impl PanelArtwork {
             origin,
             rows: visible,
             viewport,
+            listings: table - TABLE_HEADER * s,
             header: header_height * s,
+            profiles,
             estimate: estimate_height * s,
             error: error_height * s,
             expanded: results,
@@ -1889,7 +2035,7 @@ impl PanelArtwork {
             unlisted: model
                 .evaluation
                 .as_ref()
-                .is_some_and(|e| e.item.trade_unavailable.is_some()),
+                .is_some_and(|e| e.item.trade_unavailable.is_some() || e.item.selecting_variant()),
         }
     }
     fn button(
@@ -2033,6 +2179,9 @@ struct Row {
 }
 impl Row {
     fn height(&self) -> f32 {
+        if matches!(self.query, Some(Target::Variant(_))) {
+            return 38.0;
+        }
         self.lines.len() as f32 * 20.0
             + if self.separator {
                 ITEM_SEPARATOR as f32
@@ -2433,7 +2582,7 @@ mod tests {
         model.estimate = Some(crate::data::evaluation::Estimate {
             amount: 40.0,
             currency: "exalted".into(),
-            uncertainty: None,
+            ..Default::default()
         });
         model.error = Some("Trade service unavailable".into());
         for scale in [1.0, 1.25, 2.0] {
@@ -2815,10 +2964,17 @@ mod tests {
         model.results = Some(Default::default());
         let results = view.layout((1920, 1080), (16, 32), 1.0, &rows, 0, true, &model);
         assert!(results.find_bounds(Node::Search).is_none());
+        let list = results.bounds(Node::Listings);
+        assert_eq!(list.y + list.height + 12, 32 + 1080 * 95 / 100);
+        let tall = view.layout((2560, 1440), (16, 32), 1.0, &rows, 0, true, &model);
         assert_eq!(
-            results.bounds(Node::Table).height + results.bounds(Node::Listings).height,
-            300
+            tall.bounds(Node::Table).height + tall.bounds(Node::Listings).height,
+            576
         );
+        let compact = view.layout((1280, 640), (16, 0), 1.0, &rows, 0, true, &model);
+        let list = compact.bounds(Node::Listings);
+        assert!((32..544).contains(&list.height));
+        assert!(list.y + list.height + 12 <= 640);
         assert_eq!(ready.bounds(Node::Header), results.bounds(Node::Header));
     }
 

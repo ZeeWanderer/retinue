@@ -14,6 +14,7 @@ pub struct Property {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Modifier {
+    pub tier_info: Option<TierInfo>,
     pub key: String,
     pub text: String,
     pub section: String,
@@ -34,6 +35,13 @@ pub struct Modifier {
     pub ranges: ProfileRanges,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TierInfo {
+    pub current: u32,
+    pub count: Option<u32>,
+    pub max: Option<u32>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Range {
     pub min: Option<f64>,
@@ -43,6 +51,7 @@ pub struct Range {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ProfileRanges {
     pub allmods: Range,
+    #[serde(default)]
     pub fuzzy: Range,
 }
 
@@ -54,6 +63,10 @@ pub struct Condition {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Item {
+    #[serde(default)]
+    pub variants: Vec<String>,
+    pub exchange_id: Option<String>,
+    pub stack_size: Option<u32>,
     pub name: String,
     pub base: String,
     pub rarity: String,
@@ -80,6 +93,12 @@ pub struct Item {
     pub unidentified: bool,
 }
 
+impl Item {
+    pub fn selecting_variant(&self) -> bool {
+        self.name.is_empty() && !self.variants.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct League {
     pub id: String,
@@ -97,11 +116,20 @@ pub struct Evaluation {
     pub prediction_available: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct Estimate {
     pub amount: f64,
     pub currency: String,
     pub uncertainty: Option<Uncertainty>,
+    #[serde(default)]
+    pub history: Vec<f64>,
+    #[serde(default)]
+    pub sample_times: Vec<u64>,
+    pub source_league: Option<String>,
+    #[serde(default)]
+    pub suggested_filters: Vec<String>,
+    #[serde(default)]
+    pub lowering_filters: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -113,6 +141,8 @@ pub struct Uncertainty {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Listing {
+    pub stock: Option<u32>,
+    pub lot: Option<f64>,
     pub id: String,
     pub name: String,
     pub base: String,
@@ -148,6 +178,7 @@ pub struct Results {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ListingSort {
+    Stock,
     #[default]
     Price,
     ItemLevel,
@@ -163,6 +194,7 @@ impl ListingSort {
     pub fn key(self) -> &'static str {
         match self {
             Self::Price => "price",
+            Self::Stock => "stock",
             Self::ItemLevel => "ilvl",
             Self::RequiredLevel => "lvl",
             Self::GemLevel => "gem_level",

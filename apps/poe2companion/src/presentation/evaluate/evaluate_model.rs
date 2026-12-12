@@ -31,6 +31,8 @@ pub struct EvaluateModel {
     league_character: Option<String>,
     pub rarity: Option<String>,
     pub currency: Option<String>,
+    pub quote: Option<String>,
+    pub exchange_status: Option<String>,
     pub indexed: Option<String>,
     pub sort: ListingSort,
     pub descending: bool,
@@ -49,6 +51,9 @@ pub struct EvaluateModel {
     pub prediction_generation: u64,
     pub predicting: bool,
     pub estimate: Option<Estimate>,
+    pub expanded_estimate: bool,
+    pub details_requested: bool,
+    pub details_pending: bool,
 }
 
 #[derive(Default)]
@@ -78,7 +83,8 @@ impl EvaluateModel {
             .results
             .iter()
             .flat_map(|r| r.listings.iter().map(|l| l.currency.clone()))
-            .chain(self.estimate.iter().map(|e| e.currency.clone()));
+            .chain(self.estimate.iter().map(|e| e.currency.clone()))
+            .chain(self.exchange_id().map(str::to_owned));
         crate::domain::currency::Request::new(ids, (20.0 * scale).round() as u32, self.generation)
     }
 
@@ -189,7 +195,18 @@ impl EvaluateModel {
         self.loading = false;
         self.error = None;
         self.profile = None;
-        if let Some(options) = evaluation.search_options.get("status")
+        if evaluation.item.exchange_id.is_some() {
+            for (name, current) in [
+                ("currency", &mut self.quote),
+                ("status", &mut self.exchange_status),
+            ] {
+                if let Some(options) = evaluation.search_options.get(name)
+                    && !options.iter().any(|o| o.id == *current)
+                {
+                    *current = options.first().and_then(|o| o.id.clone());
+                }
+            }
+        } else if let Some(options) = evaluation.search_options.get("status")
             && !options
                 .iter()
                 .any(|o| o.id.as_deref() == Some(self.status.as_str()))
@@ -403,6 +420,9 @@ impl EvaluateModel {
         }
     }
     pub fn clear_prediction(&mut self) {
+        self.expanded_estimate = false;
+        self.details_requested = false;
+        self.details_pending = false;
         self.prediction_generation = self.prediction_generation.wrapping_add(1);
         self.predicting = false;
         self.estimate = None;
@@ -412,17 +432,101 @@ impl EvaluateModel {
         if self.league.is_empty() || !self.evaluation.as_ref()?.prediction_available {
             return None;
         }
-        self.predicting = true;
+        let mut request = json!({"op":"trade_predict", "text":self.text, "league":self.league});
+        if self.exchange_id().is_some() {
+            request["exchange"] = true.into();
+            request["currency"] = json!(self.quote);
+        } else {
+            self.predicting = true;
+        }
+        Some((self.prediction_generation, request))
+    }
+    pub fn exchange_id(&self) -> Option<&str> {
+        self.evaluation.as_ref()?.item.exchange_id.as_deref()
+    }
+    pub fn exchange_quantity(&self) -> u32 {
+        self.filters
+            .first()
+            .and_then(|f| f.min.parse::<u32>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(1)
+    }
+    pub fn price_note(&self, index: usize) -> Option<String> {
+        let listing = self.results.as_ref()?.listings.get(index)?;
+        let (amount, lot) = (listing.amount, listing.lot?);
+        if amount < 1. || lot < 1. || amount.fract() != 0. || lot.fract() != 0. {
+            return None;
+        }
+        let (amount, lot) = (amount as u64, lot as u64);
+        let (mut a, mut b) = (amount, lot);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        Some(format!(
+            "~price {}/{} {}",
+            amount / a,
+            lot / a,
+            listing.currency
+        ))
+    }
+    pub fn choose_variant(&mut self, index: usize) -> bool {
+        let Some(evaluation) = &mut self.evaluation else {
+            return false;
+        };
+        let Some(name) = evaluation.item.variants.get(index).cloned() else {
+            return false;
+        };
+        std::sync::Arc::make_mut(evaluation).item.name = name;
+        true
+    }
+    pub fn toggle_estimate(&mut self) -> Option<(u64, Value)> {
+        if self.estimate.is_none() || self.exchange_id().is_some() {
+            return None;
+        }
+        self.expanded_estimate = !self.expanded_estimate;
+        if self.details_requested {
+            return None;
+        }
+        self.details_requested = true;
+        self.details_pending = true;
+        self.prediction_generation = self.prediction_generation.wrapping_add(1);
         Some((
             self.prediction_generation,
-            json!({"op":"trade_predict",
-            "text":self.text, "league":self.league}),
+            json!({"op":"trade_predict", "text":self.text,
+            "league":self.league, "details":true}),
         ))
+    }
+    pub fn apply_suggestions(&mut self) -> bool {
+        let (Some(e), Some(estimate)) = (&self.evaluation, &self.estimate) else {
+            return false;
+        };
+        let mut changed = false;
+        for (row, filter) in e.item.modifiers.iter().zip(&mut self.filters) {
+            if row.supported
+                && !filter.enabled
+                && row
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| estimate.suggested_filters.contains(id))
+            {
+                filter.enabled = true;
+                changed = true;
+            }
+        }
+        changed
     }
     pub fn predicted(&mut self, id: u64, estimate: Option<Estimate>) {
         if id == self.prediction_generation {
             self.predicting = false;
-            self.estimate = estimate;
+            if self.details_pending {
+                self.details_pending = false;
+                if let (Some(current), Some(details)) = (&mut self.estimate, estimate) {
+                    current.suggested_filters = details.suggested_filters;
+                    current.lowering_filters = details.lowering_filters;
+                }
+            } else {
+                self.estimate = estimate;
+            }
         }
     }
     pub fn search(&mut self) -> Result<Value, String> {
@@ -464,6 +568,14 @@ impl EvaluateModel {
                 .ok_or("Unknown trade modifier")?;
             let min = parse_number(&filter.min)?;
             let max = parse_number(&filter.max)?;
+            if id == "stock"
+                && [min, max]
+                    .into_iter()
+                    .flatten()
+                    .any(|v| v < 1. || v.fract() != 0.)
+            {
+                return Err("Stock must be a positive whole number".into());
+            }
             if min.zip(max).is_some_and(|(min, max)| min > max) {
                 return Err("Minimum must not exceed maximum".into());
             }
@@ -480,8 +592,20 @@ impl EvaluateModel {
             "status":self.status, "currency":self.currency, "indexed":self.indexed,
             "sort":if self.descending { "desc" } else { "asc" },
             "base":self.base, "filters":filters});
+        if self.exchange_id().is_some() {
+            request["exchange"] = true.into();
+            request["currency"] = json!(self.quote);
+            request["status"] = json!(self.exchange_status);
+            request.as_object_mut().unwrap().remove("indexed");
+        }
         if self.sort != ListingSort::Price {
             request["sort_by"] = self.sort.key().into();
+        }
+        if !evaluation.item.variants.is_empty() {
+            if evaluation.item.name.is_empty() {
+                return Err("Select an item before searching".into());
+            }
+            request["variant"] = json!(evaluation.item.name);
         }
         request["conditions"] = json!(
             evaluation
@@ -528,6 +652,8 @@ impl EvaluateModel {
                 .unwrap_or(&self.league);
         }
         let value = match key {
+            "status" if self.exchange_id().is_some() => self.exchange_status.as_deref(),
+            "currency" if self.exchange_id().is_some() => self.quote.as_deref(),
             "status" => Some(self.status.as_str()),
             "rarity" => self.rarity.as_deref(),
             "currency" => self.currency.as_deref(),

@@ -138,6 +138,39 @@ trade_hands_off_without_blocking_search_test() ->
             after 1000 -> error(no_prediction) end
     after gen_server:stop(Trade), gen_server:stop(Prediction) end.
 
+overview_test() ->
+    ?assertEqual(<<"62f60cdc">>, retinue_poe2_prices:league_hash(<<"Standard">>)),
+    ?assertEqual(<<"b2626aa4">>, retinue_poe2_prices:league_hash(<<"Conquerors of Wraeclast">>)),
+    Now = 1797073692113,
+    Times = {Now - 604800001, Now - 2000, Now - 1000, Now, Now + 1},
+    Prices = #{<<"divine">> => #{<<"exalted">> => [[3, 48, 100], [1, 37, 123],
+        [0, 1000, 50], [2, 99, 1], [4, 999, 100], [55, 999, 100], [2, -1, 5]],
+        <<"chaos">> => [[2, 11, 5]]}},
+    Quote = fun(Feed) -> retinue_poe2_prices:estimate(Feed, <<"divine">>, <<"exalted">>, Now) end,
+    ?assertMatch(#{<<"history">> := [37, 48], <<"amount">> := 48, <<"source_league">> := <<"Standard">>},
+        Quote({Times, Prices, <<"Standard">>})),
+    ?assertEqual(null, Quote(undefined)),
+    ?assertEqual(null, Quote({Times, #{<<"divine">> => #{<<"exalted">> => <<"schema changed">>}}, undefined})),
+    ?assertEqual(null, Quote({{}, Prices, undefined})).
+
+details_keep_only_supported_item_filters_test() ->
+    Http = fun(Body) ->
+        #{<<"includeQueryFeatures">> := true, <<"items">> := [Actual]} = json:decode(Body),
+        ?assertEqual(payload(), Actual),
+        Features = [#{<<"log_price_effect">> => 0.7, <<"key">> => <<"stat:123">>},
+            #{<<"log_price_effect">> => -0.1, <<"kind">> => <<"property">>, <<"property_type">> => 16},
+            #{<<"log_price_effect">> => 0.9, <<"stat_ids">> => [<<"unknown">>]}],
+        {ok, 200, #{}, iolist_to_binary(json:encode(#{<<"results">> =>
+            [#{<<"predicted_price">> => 42, <<"query_features">> => Features}]}))}
+    end,
+    with_server(Http, fun(Server, _, _) ->
+        Rows = [#{<<"id">> => Id, <<"supported">> => true, <<"section">> => <<"explicit">>}
+                || Id <- [<<"explicit.stat_123">>, <<"property.ar">>]],
+        ?assertMatch({ok, #{<<"estimate">> := #{<<"suggested_filters">> := [<<"explicit.stat_123">>],
+            <<"lowering_filters">> := [<<"property.ar">>]}}},
+            retinue_poe2_prediction:request(Server, <<"Standard">>, {details, payload(), Rows}))
+    end).
+
 predict(Server, League) -> retinue_poe2_prediction:request(Server, League, payload()).
 payload() -> retinue_poe2_prediction_item:build(item()).
 text() -> <<"Item Class: Rings\nRarity: Rare\nGloom Finger\nGold Ring\n--------\n",

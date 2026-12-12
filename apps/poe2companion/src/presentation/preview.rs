@@ -82,6 +82,13 @@ pub fn preview(
             let results = data.get("results").ok_or("fixture has no results")?;
             model.results =
                 Some(serde_json::from_value(results.clone()).map_err(|e| e.to_string())?);
+            if model.exchange_id().is_some() {
+                model.estimate = data
+                    .get("estimate")
+                    .map(|value| serde_json::from_value(value.clone()))
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+            }
             if matches!(state, PreviewState::Fetching | PreviewState::FetchError) {
                 model.results.as_mut().unwrap().listings.clear();
                 model.results.as_mut().unwrap().next_offset = Some(0);

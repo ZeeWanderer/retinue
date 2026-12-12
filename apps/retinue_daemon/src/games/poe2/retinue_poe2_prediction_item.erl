@@ -1,6 +1,7 @@
 -module(retinue_poe2_prediction_item).
 -export([build/1]).
 
+build(#{<<"unidentified">> := true}) -> undefined;
 build(Item) ->
     Rarity = maps:get(<<"rarity">>, Item),
     Category = maps:get(<<"category">>, Item,

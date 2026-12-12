@@ -80,9 +80,9 @@ node tools/ui-reference/render.mjs poe-overlay-ii evaluate --state results \
 make previews-poe2 PREVIEW_MEDIA=image PREVIEW_SCALE=1.25
 ```
 
-The adapter runs the original 1.70.0 components, styles and assets; only application
-services and data are mocked. Unzip the [official 1.70.0 package](https://appsdl.overwolf.com/prod/apps/pieipbjakjgegggfdahpmlifmenkeiaobikdldin/1.70.0/app.opk) locally. The adapter defaults to its `dist` directory under
-`research/retinue/providers/extracted/app-poe-overlay-ii-1.70.0/`. Use `--source` for
+The adapter runs the original 1.73.0 components, styles and assets; only application
+services and data are mocked. Unzip the [official 1.73.0 package](https://appsdl.overwolf.com/prod/apps/pieipbjakjgegggfdahpmlifmenkeiaobikdldin/1.73.0/app.opk) locally. The adapter defaults to its `dist` directory under
+`research/retinue/providers/extracted/app-poe-overlay-ii-1.73.0/`. Use `--source` for
 another location. Version-specific module IDs fail visibly on incompatible bundles.
 
 `--fixture` accepts JSON Redux slice overrides; `--selector` adds a component
@@ -91,7 +91,9 @@ output resolution. External requests are blocked. The same rare-item and listing
 fixture feeds the native and reference previews; prices are synthetic.
 
 `--state`: `ready`, `predicting`, `estimate`, `estimate-error`, `searching`, `fetching`, `results`,
-`listing-preview`, `empty`, `search-error`, `fetch-error`, `cooldown`, `gem-auto`. States use the
+`listing-preview`, `empty`, `search-error`, `fetch-error`, `cooldown`, `exchange`, `gem-auto`.
+`exchange` uses a five-orb stack, sample history and two offers from the shared
+`evaluate-exchange.json` fixture. States use the
 original controls and reducers with deterministic backend replies. Each JSON
 report records the triggering actions and intermediate layout bounds. Fetching,
 fetch-error and cooldown have matching native previews. The automatic-gem scene

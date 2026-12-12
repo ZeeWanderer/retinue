@@ -8,7 +8,7 @@ mod motion_comparison;
 pub(super) struct ListingBar {
     track: Rect,
     thumb: Rect,
-    max: usize,
+    pub(super) max: usize,
 }
 
 impl ListingBar {
@@ -56,6 +56,7 @@ impl ListingBar {
 
 impl PanelArtwork {
     pub fn grab_listings(&self, interaction: &mut Interaction, y: f64) {
+        interaction.wheel = None;
         interaction.listing_grab = self.listing_bar.map(|bar| bar.grab(y, interaction.scroll));
         self.scrub_listings(interaction, y);
     }
@@ -75,6 +76,8 @@ impl PanelArtwork {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Column {
+    CopyPrice,
+    Stock,
     Eye,
     Price,
     TradeMethod,
@@ -92,6 +95,7 @@ impl Column {
     fn sort(self) -> Option<ListingSort> {
         Some(match self {
             Self::Price => ListingSort::Price,
+            Self::Stock => ListingSort::Stock,
             Self::ItemLevel => ListingSort::ItemLevel,
             Self::RequiredLevel => ListingSort::RequiredLevel,
             Self::GemLevel => ListingSort::GemLevel,
@@ -104,8 +108,9 @@ impl Column {
     }
     fn title(self) -> &'static str {
         match self {
-            Self::Eye | Self::TradeMethod => "",
+            Self::Eye | Self::CopyPrice | Self::TradeMethod => "",
             Self::Price => "Price",
+            Self::Stock => "Stock",
             Self::ItemLevel => "iLvL",
             Self::RequiredLevel => "rLvL",
             Self::GemLevel => "LvL",
@@ -119,8 +124,9 @@ impl Column {
 
     fn width(self) -> u32 {
         match self {
-            Self::Eye => 24,
+            Self::Eye | Self::CopyPrice => 24,
             Self::Price => 90,
+            Self::Stock => 72,
             Self::TradeMethod => 12,
             Self::ItemLevel | Self::RequiredLevel => 50,
             Self::GemLevel | Self::Sockets => 44,
@@ -133,13 +139,14 @@ impl Column {
     fn value(self, listing: &Listing, now: u64) -> String {
         let integer = |value: Option<u32>| value.map(|n| n.to_string()).unwrap_or_default();
         match self {
-            Self::Eye | Self::TradeMethod => String::new(),
+            Self::Eye | Self::CopyPrice | Self::TradeMethod => String::new(),
             Self::Price => format!(
                 "{} \u{00d7} {}",
                 number(listing.amount),
                 listing.currency.replace('_', " ")
             ),
             Self::ItemLevel => integer(listing.item_level),
+            Self::Stock => integer(listing.stock),
             Self::RequiredLevel => integer(listing.required_level),
             Self::GemLevel => integer(listing.gem_level),
             Self::Quality => format!("{}%", listing.quality),
@@ -158,11 +165,17 @@ fn columns(
     rect: Rect,
     scale: f32,
 ) -> Vec<(Column, Rect)> {
-    let mut columns = vec![Column::Eye, Column::Price];
+    let exchange = category == "exchange";
+    let mut columns = if exchange {
+        vec![Column::CopyPrice, Column::Price]
+    } else {
+        vec![Column::Eye, Column::Price]
+    };
     if mixed {
         columns.push(Column::TradeMethod);
     }
     columns.extend(match (rarity, category) {
+        (_, "exchange") => vec![Column::Stock],
         ("Unique", c) if c.starts_with("weapon.") => vec![Column::RequiredLevel, Column::Dps],
         (_, c) if c.starts_with("weapon.") => vec![Column::ItemLevel, Column::Dps],
         ("Gem", _) => vec![Column::GemLevel, Column::Sockets, Column::Quality],
@@ -170,7 +183,14 @@ fn columns(
         _ => vec![Column::ItemLevel, Column::Quality],
     });
     columns.extend([Column::Account, Column::Listed]);
-    let fixed: u32 = columns.iter().map(|c| c.width()).sum();
+    let width = |c: Column| {
+        if exchange && c == Column::Price {
+            124
+        } else {
+            c.width()
+        }
+    };
+    let fixed: u32 = columns.iter().map(|c| width(*c)).sum();
     let available = rect.width as f32 / scale;
     let mut offset = 0.0;
     columns
@@ -180,7 +200,7 @@ fn columns(
             offset += if column == Column::Account {
                 (available - fixed as f32).max(0.0)
             } else {
-                column.width() as f32
+                width(column) as f32
             };
             (
                 column,
@@ -257,7 +277,11 @@ impl PanelArtwork {
             .map(|e| {
                 (
                     e.item.rarity.as_str(),
-                    e.item.category.as_deref().unwrap_or_default(),
+                    if e.item.exchange_id.is_some() {
+                        "exchange"
+                    } else {
+                        e.item.category.as_deref().unwrap_or_default()
+                    },
                 )
             })
             .unwrap_or_default();
@@ -274,7 +298,9 @@ impl PanelArtwork {
                 rgba(203, 201, 191, 255),
                 s,
             );
-            if let Some(sort) = column.sort() {
+            if let Some(sort) = column.sort()
+                && !(category == "exchange" && sort == ListingSort::Listed)
+            {
                 self.hits.push(Hit {
                     target: Target::Sort(sort),
                     rect: *rect,
@@ -377,19 +403,25 @@ impl PanelArtwork {
                     height: row.height,
                     ..*cell
                 };
-                if *column == Column::Eye {
-                    if listing.item.is_some() {
+                if matches!(*column, Column::Eye | Column::CopyPrice) {
+                    let copy = *column == Column::CopyPrice;
+                    if copy || listing.item.is_some() {
                         let button = Rect {
                             x: rect.x + px(1, s),
                             y: row.y + px(5, s),
                             width: px(22, s),
                             height: px(22, s),
                         };
+                        let target = if copy {
+                            Target::CopyPrice(index)
+                        } else {
+                            Target::Listing(index)
+                        };
                         self.hits.push(Hit {
-                            target: Target::Listing(index),
+                            target,
                             rect: button,
                         });
-                        let hovered = interaction.hover == Some(Target::Listing(index));
+                        let hovered = interaction.hover == Some(target);
                         surface(
                             p,
                             button,
@@ -402,6 +434,19 @@ impl PanelArtwork {
                             },
                             u(s),
                         );
+                        if copy {
+                            for (dx, dy) in [(6, 4), (9, 7)] {
+                                let sheet = Rect {
+                                    x: button.x + px(dx, s),
+                                    y: button.y + px(dy, s),
+                                    width: px(9, s),
+                                    height: px(11, s),
+                                };
+                                fill(p, sheet, PANEL);
+                                frame(p, sheet, if hovered { INK } else { MUTED }, u(s));
+                            }
+                            continue;
+                        }
                         let extent = px(16, s);
                         self.artwork.icon(
                             p,
@@ -434,6 +479,16 @@ impl PanelArtwork {
                         target: Target::ListingCurrency(index),
                         rect,
                     });
+                    if let Some(lot) = listing.lot {
+                        let price = listing.amount / lot;
+                        let ratio = if price < 1. {
+                            format!("{:.1} {} 1", 1. / price, "\u{2194}")
+                        } else {
+                            format!("{price:.1}")
+                        };
+                        self.exchange_price(p, rect, &ratio, &listing.currency, color, s, false);
+                        continue;
+                    }
                     if self.price_icon(&listing.currency, s) {
                         self.listing_price(p, rect, listing.amount, &listing.currency, color, s);
                         continue;
@@ -606,7 +661,8 @@ impl PanelArtwork {
                 );
             }
             if let Some((label, value)) = line.split_once(": ")
-                && matches!(row.query, Some(Target::Level | Target::Menu(Menu::Rarity)))
+                && (matches!(row.query, Some(Target::Level | Target::Menu(Menu::Rarity)))
+                    || (label == "Stock" && row.modifier.is_some()))
             {
                 let prefix = format!("{label}: ");
                 let x = rect.x
@@ -925,6 +981,70 @@ mod tests {
     }
 
     #[test]
+    fn exchange_stock_keeps_its_fields_without_equipment_controls() {
+        let data: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/evaluate-exchange.json"
+        )))
+        .unwrap();
+        let mut model = EvaluateModel::new("Standard".into());
+        model.evaluated(
+            0,
+            serde_json::from_value(data["evaluation"].clone()).unwrap(),
+        );
+        let mut view = PanelFixture::new().unwrap();
+        for s in [1.0, 1.25] {
+            let rows = view.rows(&model, s);
+            let layout = view.layout((1280, 960), (0, 0), s, &rows, 0, false, &model);
+            assert_eq!(rows[0].lines, ["Stock: 5"]);
+            assert!(layout.find_bounds(Node::Profiles).is_none());
+            assert!(layout.bounds(Node::Item).height.abs_diff(px(33, s)) <= 1);
+            let frame = Frame {
+                size: (1280, 960),
+                scale: s,
+                zoom: s,
+                phase: 0.,
+            };
+            model.results = Some(serde_json::from_value(data["results"].clone()).unwrap());
+            model.estimate = Some(serde_json::from_value(data["estimate"].clone()).unwrap());
+            view.present(frame, &model, &Interaction::default())
+                .unwrap();
+            for target in [
+                Target::Minimum(0),
+                Target::Maximum(0),
+                Target::Menu(Menu::Currency),
+                Target::CopyPrice(0),
+                Target::Sort(ListingSort::Stock),
+            ] {
+                assert!(
+                    view.hits.iter().any(|hit| hit.target == target),
+                    "{target:?}"
+                );
+            }
+            assert!(!view.hits.iter().any(|hit| matches!(
+                hit.target,
+                Target::Modifier(_)
+                    | Target::Menu(Menu::Indexed | Menu::Status)
+                    | Target::Sort(ListingSort::Listed)
+            )));
+            model.estimate = None;
+            view.present(frame, &model, &Interaction::default())
+                .unwrap();
+            assert!(
+                view.hits
+                    .iter()
+                    .any(|hit| hit.target == Target::CopyPrice(1))
+            );
+            assert!(
+                !view
+                    .hits
+                    .iter()
+                    .any(|hit| hit.target == Target::EstimateAmount)
+            );
+        }
+    }
+
+    #[test]
     fn scrollbar_hit_drag_release_and_wheel_share_the_listing_offset() {
         let mut model = fixture();
         let rows = &mut model.results.as_mut().unwrap().listings;
@@ -953,6 +1073,16 @@ mod tests {
         assert_eq!(interaction.scroll, bar.max);
         interaction.listing_grab = None;
         assert!(!view.scrub_listings(&mut interaction, y));
+        let listing = view.hit(x - 50., y).unwrap();
+        for i in 1..=4 {
+            assert_eq!(
+                view.scroll_rows(&mut interaction, &model, listing, -0.25),
+                i == 4
+            );
+        }
+        assert_eq!(interaction.scroll, bar.max - 1);
+        assert!(view.scroll_rows(&mut interaction, &model, Target::ResultsScrollbar, 1.));
+        assert_eq!(interaction.scroll, bar.max);
         let middle = f64::from(bar.track.y) + 0.25 * f64::from(bar.track.height);
         view.grab_listings(&mut interaction, middle);
         assert!(interaction.scroll > 0 && interaction.scroll < bar.max / 2);

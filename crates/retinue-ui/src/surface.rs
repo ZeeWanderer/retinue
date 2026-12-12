@@ -25,7 +25,8 @@ use smithay_client_toolkit::{
         Capability, SeatHandler, SeatState,
         keyboard::{KeyEvent, KeyboardHandler, Modifiers, RawModifiers},
         pointer::{
-            CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
+            AxisScroll, CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec,
+            ThemedPointer,
         },
     },
     shell::{
@@ -90,6 +91,10 @@ pub trait Application {
     fn clipboard_text(&self) -> Option<String> {
         None
     }
+    /// Consume a copy action from the current primary press, while its serial is valid.
+    fn take_pointer_copy(&mut self) -> Option<String> {
+        None
+    }
     /// Interactive rectangles in buffer pixels, published by preparation.
     fn pointer_regions(&self) -> Vec<Rect>;
     /// Level-triggered sources; tick must drain them even while hidden.
@@ -135,9 +140,35 @@ fn surface_rect(rect: Rect, scale: u32) -> Rect {
     }
 }
 
+/// A Wayland frame may carry several representations of the same movement.
+pub fn wheel_steps(axis: AxisScroll) -> f64 {
+    if axis.value120 != 0 {
+        f64::from(axis.value120) / 120.
+    } else if axis.discrete != 0 {
+        f64::from(axis.discrete)
+    } else {
+        axis.absolute / 15.
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wheel_prefers_high_resolution_then_discrete_then_continuous() {
+        let mut event = AxisScroll {
+            absolute: 4.5,
+            discrete: 1,
+            value120: 30,
+            ..Default::default()
+        };
+        assert_eq!(wheel_steps(event), 0.25);
+        event.value120 = 0;
+        assert_eq!(wheel_steps(event), 1.);
+        event.discrete = 0;
+        assert_eq!(wheel_steps(event), 0.3);
+    }
 
     #[test]
     fn pointer_region_preserves_physical_edges_at_output_scale() {
@@ -745,7 +776,7 @@ impl PointerHandler for Surface {
     fn pointer_frame(
         &mut self,
         connection: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
@@ -772,23 +803,34 @@ impl PointerHandler for Surface {
                 },
                 PointerEventKind::Leave { .. } => Input::PointerLeave,
                 PointerEventKind::Release { button: 0x110, .. } => Input::Release,
-                PointerEventKind::Axis { vertical, .. } => Input::Scroll {
-                    x,
-                    y,
-                    amount: if vertical.value120 != 0 {
-                        vertical.value120 as f64 / 120.0
-                    } else {
-                        vertical.absolute / 15.0
-                    },
-                    shift: self.modifiers.shift,
-                    alt: self.modifiers.alt,
-                },
+                PointerEventKind::Axis { vertical, .. } => {
+                    let amount = wheel_steps(vertical);
+                    if amount == 0. {
+                        continue;
+                    }
+                    Input::Scroll {
+                        x,
+                        y,
+                        amount,
+                        shift: self.modifiers.shift,
+                        alt: self.modifiers.alt,
+                    }
+                }
                 _ => continue,
             };
             if matches!(input, Input::Press { .. } | Input::PointerLeave) {
                 self.cancel_paste();
             }
             self.preparation.request(self.app.input(input));
+            if let PointerEventKind::Press {
+                button: 0x110,
+                serial,
+                ..
+            } = event.kind
+                && let Some(text) = self.app.take_pointer_copy()
+            {
+                self.clipboard.copy(qh, serial, text);
+            }
             if !matches!(event.kind, PointerEventKind::Leave { .. })
                 && let Some(p) = &self.pointer
             {

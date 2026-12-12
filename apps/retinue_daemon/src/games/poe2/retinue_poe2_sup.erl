@@ -17,6 +17,9 @@ child_specs() ->
      #{id => retinue_poe2_trade, start => {retinue_poe2_trade, start_link, []},
        type => worker, restart => permanent, shutdown => 5000,
        modules => [retinue_poe2_trade]},
+     #{id => retinue_poe2_prices, start => {retinue_poe2_prices, start_link, []},
+       restart => permanent, shutdown => 5000, type => worker,
+       modules => [retinue_poe2_prices]},
      #{id => retinue_poe2_prediction, start => {retinue_poe2_prediction, start_link, []},
        restart => permanent, shutdown => 5000, type => worker,
        modules => [retinue_poe2_prediction]}].

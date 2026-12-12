@@ -59,7 +59,7 @@ impl Clipboard {
             .as_ref()
             .map(|(_, at)| *at + Duration::from_secs(2))
     }
-    fn copy(&mut self, qh: &QueueHandle<Surface>, serial: u32, text: String) -> bool {
+    pub(super) fn copy(&mut self, qh: &QueueHandle<Surface>, serial: u32, text: String) -> bool {
         let (Some(manager), Some(device)) = (&self.manager, &self.device) else {
             return false;
         };

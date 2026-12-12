@@ -46,9 +46,13 @@ start(From, League, Item, State) ->
 start_worker(From, Key, League, Item, State = #{active := undefined}) ->
     Parent = self(), Http = maps:get(http, State),
     {Pid, Ref} = spawn_opt(fun() ->
-        Payload = iolist_to_binary(json:encode(#{<<"gameId">> => <<"poe2">>,
-            <<"leagueId">> => League, <<"items">> => [Item]})),
-        Parent ! {prediction_done, self(), decode(Http(Payload))}
+        Base = #{<<"gameId">> => <<"poe2">>, <<"leagueId">> => League},
+        {Request, Rows} = case Item of
+            {details, Payload, Mods} ->
+                {Base#{<<"items">> => [Payload], <<"includeQueryFeatures">> => true}, Mods};
+            _ -> {Base#{<<"items">> => [Item]}, []}
+        end,
+        Parent ! {prediction_done, self(), decode(Http(iolist_to_binary(json:encode(Request))), Rows)}
     end, [link, monitor]),
     Timer = erlang:send_after(17000, self(), {prediction_timeout, Pid}),
     {noreply, State#{active => #{pid => Pid, ref => Ref, timer => Timer, key => Key,
@@ -91,7 +95,7 @@ finish(Result, State = #{active := Active}) ->
     end,
     {noreply, Next#{active => undefined, cache => Cache#{Key => #{reply => Reply, expires => Now + TTL}}}}.
 
-decode({ok, 200, _, Body}) ->
+decode({ok, 200, _, Body}, Rows) ->
     try
         #{<<"results">> := [Result]} = json:decode(Body),
         case maps:get(<<"error_code">>, Result, null) of
@@ -100,7 +104,8 @@ decode({ok, 200, _, Body}) ->
             _ ->
                 Amount = maps:get(<<"predicted_price">>, Result),
                 true = nonnegative(Amount),
-                Base = #{<<"amount">> => Amount, <<"currency">> => <<"exalted">>},
+                Base = maps:merge(#{<<"amount">> => Amount, <<"currency">> => <<"exalted">>},
+                    features(maps:get(<<"query_features">>, Result, []), Rows)),
                 case {maps:get(<<"predicted_price_low">>, Result, null),
                       maps:get(<<"predicted_price_high">>, Result, null),
                       maps:get(<<"predicted_price_confidence">>, Result, null)} of
@@ -113,13 +118,56 @@ decode({ok, 200, _, Body}) ->
                 end
         end
     catch _:_ -> {failure, invalid_prediction_response, 60} end;
-decode({ok, 404, _, _}) -> {failure, model_unavailable, 900};
-decode({ok, Status, Headers, _}) ->
+decode({ok, 404, _, _}, _) -> {failure, model_unavailable, 900};
+decode({ok, Status, Headers, _}, _) ->
     Reason = case Status of 429 -> rate_limited; _ -> upstream_unavailable end,
     Retry = retinue_poe2_trade_http:retry_after(maps:get(<<"retry-after">>, Headers, <<>>),
         erlang:system_time(second)),
     {failure, Reason, max(60, min(3600, Retry))};
-decode({error, Reason}) -> {failure, Reason, 60}.
+decode({error, Reason}, _) -> {failure, Reason, 60}.
+
+features(Features, Rows) when is_list(Features), length(Features) =< 128, Rows =/= [] ->
+    Ranked = lists:sort([{Effect, Ids} ||
+        #{<<"log_price_effect">> := Effect} = F <- Features, is_number(Effect), Effect /= 0,
+        Ids <- [feature_ids(F, Rows)], Ids =/= []]),
+    #{<<"suggested_filters">> => fields(lists:reverse([Ids || {E, Ids} <- Ranked, E > 0]), 6),
+      <<"lowering_filters">> => fields([Ids || {E, Ids} <- Ranked, E < 0], 3)};
+features(_, _) -> #{}.
+
+fields(List, Limit) ->
+    lists:sublist(lists:uniq(lists:append(lists:sublist(List, Limit))), Limit).
+
+feature_ids(#{<<"kind">> := <<"property">>, <<"property_type">> := Type}, Rows) ->
+    Properties = #{6 => <<"quality">>, 9 => <<"pdps">>, 10 => <<"edps">>,
+        12 => <<"crit">>, 13 => <<"aps">>, 15 => <<"block">>, 16 => <<"ar">>,
+        17 => <<"ev">>, 18 => <<"es">>, 25 => <<"spirit">>, 54 => <<"ward">>, 97 => <<"reload_time">>},
+    Id = <<"property.", (maps:get(Type, Properties, <<>>))/binary>>,
+    [I || #{<<"supported">> := true, <<"id">> := I} <- Rows, I =:= Id];
+feature_ids(F, Rows) ->
+    Stats = case maps:get(<<"stat_ids">>, F, []) of
+        L when is_list(L), length(L) =< 64 -> L;
+        _ -> []
+    end,
+    Keys = case maps:get(<<"key">>, F, <<>>) of
+        <<"stat:", K/binary>> when byte_size(K) =< 512 -> binary:split(K, <<",">>, [global]);
+        _ -> []
+    end,
+    Editable = [Id || #{<<"supported">> := true, <<"id">> := Id} <- Rows],
+    lists:flatmap(fun(Row) ->
+        Id = maps:get(<<"id">>, Row, null),
+        case is_binary(Id) andalso lists:member(Id, Editable) andalso
+             not lists:member(maps:get(<<"section">>, Row), [<<"rune">>, <<"augment">>]) andalso
+             lists:any(fun(S) -> lists:member(S, Stats) orelse
+                lists:member(lists:last(binary:split(S, <<".stat_">>)), Keys) end,
+                binary:split(Id, <<",">>, [global])) of
+            true ->
+                case [T || T <- retinue_poe2_trade_properties:targets(Row), lists:member(T, Editable)] of
+                    [] -> [Id];
+                    Properties -> Properties
+                end;
+            false -> []
+        end
+    end, Rows).
 
 nonnegative(N) -> retinue_poe2_trade_item:sane_number(N) andalso N >= 0.
 unavailable(Reason) -> {ok, #{<<"estimate">> => null, <<"reason">> => atom_to_binary(Reason)}}.

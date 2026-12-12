@@ -1,5 +1,5 @@
 -module(retinue_poe2_trade_http).
--export([request/4, data/1, predict/1, image/1, headers/1, freshness/2, validators/1,
+-export([request/4, data/1, predict/1, prices/1, image/1, headers/1, freshness/2, validators/1,
          cooldown/3, spend/3, observe/5, retry_after/2, automatic_allowed/2, budget/2]).
 
 -define(TIMEOUT, 8000).
@@ -14,6 +14,10 @@ data(Path) ->
 
 predict(Body) ->
     request("prediction.poeoverlay.com", 65536, post, <<"/api/item/price">>, [], Body, 15000).
+
+prices(Hash) ->
+    Path = <<"/cx2/v2/", Hash/binary, "/priceoverview.json">>,
+    request("cdn1.poeoverlay.com", 4194304, get, Path, [], <<>>).
 
 image(Path) ->
     case retinue_poe2_assets:image_path(Path) of

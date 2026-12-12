@@ -12,7 +12,7 @@ export default async function exercise(page) {
     await page.evaluate(({test, original}) => {
       const {require, store} = window.reference;
       const item = {...original, rarity: test.rarity ?? "Rare", category: test.category ?? "accessory.ring",
-        frameTypeId: require(47746).y9[test.rarity ?? "Rare"],
+        frameTypeId: require(47746).y[test.rarity ?? "Rare"],
         nameAlt: original.name, typeLineAlt: original.typeLine,
         corrupted: !!test.corrupted, fractured: !!test.fractured, raw: `${original.raw}\n${test.name}`};
       if (test.rarity === "Normal") {
@@ -26,5 +26,5 @@ export default async function exercise(page) {
     await page.waitForFunction(selected => document.querySelector('input[type="radio"]:checked')?.value === selected, test.profiles[0]);
     assert.deepEqual(await page.locator('input[type="radio"]').evaluateAll(inputs => inputs.map(i => i.value)), test.profiles, test.name);
   }
-  return {source: "PoE Overlay II 1.70.0 category defaults", cases};
+  return {source: "PoE Overlay II 1.73.0 category defaults", cases};
 }

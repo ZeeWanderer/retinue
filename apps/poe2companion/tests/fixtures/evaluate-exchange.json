@@ -1,0 +1,32 @@
+{
+  "evaluation": {
+    "item": {
+      "name": "", "base": "Divine Orb", "rarity": "Currency",
+      "stack_size": 5, "exchange_id": "divine", "auto_search": true, "base_required": true,
+      "modifiers": [
+        {"id": "stock", "key": "stock", "section": "property", "text": "Stock",
+         "min": 5, "supported": true, "selected": true, "ranges": {"allmods": {"min": 5}}}
+      ]
+    },
+    "league": "Standard",
+    "leagues": [{"id": "Standard", "text": "Standard"}],
+    "prediction_available": true,
+    "search_options": {
+      "currency": [{"id": "exalted", "text": "Exalted Orb"}, {"id": "chaos", "text": "Chaos Orb"}],
+      "status": [{"id": "online", "text": "Online"}, {"id": "any", "text": "Any"}]
+    }
+  },
+  "estimate": {
+    "amount": 48, "currency": "exalted", "history": [25, 34, 29, 37, 48],
+    "sample_times": [1791871200000, 1791874800000, 1791878400000, 1791882000000, 1791885600000]
+  },
+  "results": {
+    "search_id": "fixture", "url": "", "total": 2, "returned": 2,
+    "listings": [
+      {"id":"a", "name":"", "base":"divine", "account":"Example", "stock":12, "lot":2,
+       "amount":95, "currency":"exalted", "online":true, "indexed":"2026-10-13T09:58:00Z", "indexed_at":1791885480},
+      {"id":"b", "name":"", "base":"divine", "account":"Another", "stock":8, "lot":1,
+       "amount":48, "currency":"exalted", "online":true, "indexed":"2026-10-13T09:58:00Z", "indexed_at":1791885480}
+    ]
+  }
+}

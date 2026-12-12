@@ -45,7 +45,8 @@ for Search. League detection does not require an account login.
 Alt+E is bound to the focused game window, not registered as a global desktop
 shortcut. KDE may separately ask permission to send Ctrl+C for item copying.
 
-The panel fetches asking-price listings in batches of ten. Scroll with the wheel
+The results table grows to fit the available height. The panel fetches
+asking-price listings in batches of ten. Scroll with the wheel
 or drag the results scrollbar; approaching the end loads more.
 Click **Price**, **Listed**, or an item-stat heading to sort the full trade search.
 Weapon listings show DPS; gem listings show level, sockets and quality. When
@@ -63,7 +64,8 @@ listing-age filters. Unresolved modifiers remain readable without range controls
 hover for the reason. Equivalent trade IDs are searched as alternatives, and
 repeated stats are combined. English equipment, skill gems, currency and quest
 item text is supported. Items absent from the current trade catalog remain
-readable but cannot be searched.
+readable but cannot be searched. For an unidentified unique with several possible
+names, select the one you want to price. This does not identify the item.
 
 Supported equipment also requests an **Estimated Value** automatically, independently
 of Search. It shows Exalted Orbs, a price range and reliability when available.
@@ -72,7 +74,18 @@ without account details, inventory location, credentials or raw clipboard text.
 Estimates use the whole item, not selected search filters. Editing filters does
 not re-estimate. Results are cached for ten minutes; unavailable models or
 unsupported items leave the plaque hidden. Search still works. Estimates are
-not guaranteed sale prices.
+not guaranteed sale prices. Click **Estimated Value** to request price factors.
+**Apply suggested filters** adds matching modifiers without resetting your edits.
+
+For exchange currencies, **Stock** shows the copied stack size. The minimum
+starts at that value; edit the side fields to change the range. The chart
+total follows the minimum. Offers show the unit price and available stock.
+The copy button puts the exact price ratio on the clipboard as a trade note.
+A chart appears when at least two
+recent prices are available. It shows the change between the first and last
+samples in the past seven days, not a prediction based on current listings.
+The daemon requests a league-wide feed from `cdn1.poeoverlay.com` without
+sending the item. Missing history does not prevent searches.
 
 Gem level, quality and socket filters are selected initially. Click an attribute's
 text to include or exclude it; excluded numeric fields are disabled. Excluding a

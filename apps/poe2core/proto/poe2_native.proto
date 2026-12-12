@@ -234,6 +234,9 @@ message TradeItem {
   ConditionList conditions = 15;
   optional bool corrupted = 16;
   optional bool unidentified = 17;
+  optional string exchange_id = 18;
+  optional uint32 stack_size = 19;
+  StringList variants = 20;
 }
 message NullableTradeItem { oneof kind { TradeItem value = 1; bool null = 2; } }
 message Choice { NullableString id = 1; optional string text = 2; }
@@ -284,6 +287,8 @@ message Listing {
   optional bool online = 15;
   optional string indexed = 16;
   Number dps = 17;
+  optional uint32 stock = 18;
+  Number lot = 19;
 }
 message ListingList { repeated Listing values = 1; }
 message TradeResults {
@@ -309,7 +314,16 @@ message TradeRestoration {
   RateBudget rate_budget = 3;
 }
 message Uncertainty { Number low = 1; Number high = 2; Number confidence = 3; }
-message Estimate { Number amount = 1; optional string currency = 2; Uncertainty uncertainty = 3; }
+message Estimate {
+  Number amount = 1;
+  optional string currency = 2;
+  Uncertainty uncertainty = 3;
+  NumberList history = 4;
+  optional string source_league = 5;
+  StringList suggested_filters = 6;
+  NumberList sample_times = 7;
+  StringList lowering_filters = 8;
+}
 message NullableEstimate { oneof kind { Estimate value = 1; bool null = 2; } }
 message TradePrediction {
   NullableEstimate estimate = 1;
@@ -389,6 +403,7 @@ message CurrencyAssetRequest {
 // All four text operations accept this argument surface in the existing API.
 // Fields stay flat so each request decodes to the existing handler map.
 message TradeItemRequest {
+  optional bool exchange = 17;
   optional string sort_by = 16;
   optional string game = 15;
   optional string op = 1;
@@ -407,6 +422,8 @@ message TradeItemRequest {
   optional bool refresh = 14;
 }
 message TradeSearchRequest {
+  optional string variant = 18;
+  optional bool exchange = 17;
   optional string sort_by = 16;
   optional string game = 15;
   optional string op = 1;
@@ -425,6 +442,8 @@ message TradeSearchRequest {
   optional bool refresh = 14;
 }
 message TradeRestoreRequest {
+  optional string variant = 18;
+  optional bool exchange = 17;
   optional string sort_by = 16;
   optional string game = 15;
   optional string op = 1;
@@ -443,6 +462,8 @@ message TradeRestoreRequest {
   optional bool refresh = 14;
 }
 message TradePredictRequest {
+  optional bool details = 18;
+  optional bool exchange = 17;
   optional string sort_by = 16;
   optional string game = 15;
   optional string op = 1;

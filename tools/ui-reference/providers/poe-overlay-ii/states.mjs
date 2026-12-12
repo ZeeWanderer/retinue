@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export const states = ["ready", "predicting", "estimate", "estimate-error", "searching", "fetching", "results", "listing-preview", "empty", "search-error", "fetch-error", "cooldown", "gem-auto"];
+export const states = ["ready", "predicting", "estimate", "estimate-error", "searching", "fetching", "results", "listing-preview", "empty", "search-error", "fetch-error", "cooldown", "gem-auto", "exchange"];
 
 export async function exerciseState(page, state, sample) {
   const transitions = [];
@@ -30,6 +30,60 @@ export async function exerciseState(page, state, sample) {
     return snapshot;
   };
   const initial = await record("open");
+  if (state === "exchange") {
+    const count = sample.evaluation.item.stack_size;
+    assert.ok(initial.text.includes(`Stock: ${count}`));
+    assert.doesNotMatch(initial.text, /Quick Price|Broad|Exact Match/);
+    assert.equal(initial.requests.filter(key => key === "webTrade/exchange").length, 1);
+    const fields = await page.locator("input:visible").evaluateAll(nodes =>
+      nodes.map(n => ({value: n.value, placeholder: n.placeholder, disabled: n.disabled})));
+    assert.deepEqual(fields, [
+      {value: String(count), placeholder: String(count), disabled: false},
+      {value: "", placeholder: "max", disabled: false},
+    ]);
+    transitions[0].fields = fields;
+    const query = await page.evaluate(sample => {
+      const {actions, store, require} = window.reference;
+      const request = actions.findLast(a => a.meta?.trigger === "webTrade/exchange").payload[0];
+      const fetches = sample.results.listings.map(row => ({
+        id: row.id,
+        listing: {
+          indexed: row.indexed, account: {name: row.account, online: {league: request.league}},
+          offers: [{item: {currency: row.base, amount: row.lot, stock: row.stock},
+            exchange: {currency: row.currency, amount: row.amount}}],
+        },
+      }));
+      store.dispatch({type: "webTrade/exchange/fulfilled", payload: {
+        key: require(98185).Y(request), fetches,
+        exchange: {id: sample.results.search_id, language: request.language, league: request.league,
+          hits: fetches.map(row => row.id), url: sample.results.url},
+      }});
+      return request.request.query;
+    }, sample);
+    assert.deepEqual(query.stock, {min: count});
+    const completed = await record("exchange returned offers");
+    assert.equal(completed.rows, sample.results.listings.length);
+    assert.match(completed.text, /47\.5/);
+    assert.match(completed.text, /Account\s+Listed/);
+    assert.match(completed.text, /last 7 days/);
+    assert.equal(await page.locator('[data-field="copyPrice"] button').count(), completed.rows);
+    await page.getByText("Stock:", {exact: true}).click();
+    assert.equal(await page.locator("input:visible").first().inputValue(), String(count));
+    assert.ok((await record("stock label keeps filter active")).table);
+    const minimum = page.locator("input:visible").first();
+    await minimum.fill("3");
+    await minimum.press("Tab");
+    await page.getByText("144", {exact: true}).waitFor({state: "visible"});
+    const edited = await record("minimum changes total, not stack");
+    assert.ok(edited.text.includes(`Stock: ${count}`));
+    assert.equal(edited.table, false);
+    await minimum.fill(String(count));
+    await minimum.press("Tab");
+    await page.locator('[role="grid"]').waitFor({state: "visible"});
+    await page.mouse.move(800, 1000);
+    await record("original query restored");
+    return transitions;
+  }
   const searchCount = snapshot => snapshot.requests.filter(request => request === "webTrade/search").length;
   if (state === "gem-auto") {
     assert.equal(searchCount(initial), 1, "gem should search on opening");
@@ -96,7 +150,7 @@ export async function exerciseState(page, state, sample) {
     const {store, require, actions} = window.reference;
     const request = actions.findLast(action => action.meta?.trigger === "webTrade/search").payload[0];
     store.dispatch({type: "webTrade/search/fulfilled", payload: {
-      key: require(98185).Yj(request),
+      key: require(98185).Y(request),
       search: {id: sample.results.search_id, url: sample.results.url, language: request.language,
         league: request.league, hits: empty ? [] : sample.results.listings.map(row => row.id), pseudos: []},
     }});
@@ -121,8 +175,8 @@ export async function exerciseState(page, state, sample) {
   }
   await page.evaluate(sample => {
     const {store, require} = window.reference;
-    const frameTypes = require(47746).y9;
-    const propertyTypes = require(29924).lr;
+    const frameTypes = require(47746).y;
+    const propertyTypes = require(29924).l;
     const fetches = sample.results.listings.map(row => {
       if (!row.item || !row.type) throw new Error("Listing fixture must include its own item and trade type");
       const item = row.item;

@@ -81,6 +81,7 @@ impl Service {
                         activate_requested: false,
                         return_focus_requested: false,
                         pending_copy: None,
+                        pointer_copy: None,
                         next_copy_check: Instant::now(),
                         gate: gate.clone(),
                         stopping,
@@ -143,6 +144,7 @@ struct Overlay {
     activate_requested: bool,
     return_focus_requested: bool,
     pending_copy: Option<(u64, Option<u32>, Instant)>,
+    pointer_copy: Option<String>,
     next_copy_check: Instant,
     gate: Gate,
     stopping: Arc<AtomicBool>,
@@ -295,6 +297,12 @@ impl Overlay {
                 if let Some(choice) = choice {
                     let refresh = self.model.results.is_some();
                     match menu {
+                        Menu::Currency if self.model.exchange_id().is_some() => {
+                            self.model.quote = choice
+                        }
+                        Menu::Status if self.model.exchange_id().is_some() => {
+                            self.model.exchange_status = choice
+                        }
                         Menu::Status => self.model.status = choice.unwrap_or_else(|| "any".into()),
                         Menu::League => self.model.league = choice.unwrap_or_default(),
                         Menu::Rarity => self.model.rarity = choice,
@@ -310,11 +318,31 @@ impl Overlay {
                         self.change();
                     }
                     self.save_preferences();
-                    if menu == Menu::League {
+                    if menu == Menu::League
+                        || (menu == Menu::Currency && self.model.exchange_id().is_some())
+                    {
                         self.predict();
                     }
                 }
                 self.interaction.menu = None;
+            }
+            Target::Variant(index) => {
+                if self.model.choose_variant(index) {
+                    self.interaction.item_scroll = 0;
+                    self.change();
+                }
+            }
+            Target::EstimateInfo => {
+                if let Some((id, request)) = self.model.toggle_estimate()
+                    && self.worker.submit(Job::Predict(id, request)).is_err()
+                {
+                    self.model.predicted(id, None);
+                }
+            }
+            Target::ApplySuggestions => {
+                if self.model.apply_suggestions() {
+                    self.change();
+                }
             }
             Target::Sort(column) => {
                 self.model.sort_by(column);
@@ -360,6 +388,7 @@ impl Overlay {
                 self.change();
             }
             Target::Search => self.search(),
+            Target::CopyPrice(index) => self.pointer_copy = self.model.price_note(index),
             Target::Trade | Target::TradeLink => {
                 if let Some(url) = self.model.trade_url() {
                     let url = url.to_owned();
@@ -402,6 +431,9 @@ impl Application for Overlay {
                 .is_some_and(|filter| filter.enabled),
             _ => false,
         }
+    }
+    fn take_pointer_copy(&mut self) -> Option<String> {
+        self.pointer_copy.take()
     }
     fn clipboard_text(&self) -> Option<String> {
         self.interaction
@@ -846,16 +878,6 @@ impl Application for Overlay {
             } => {
                 let (x, y) = physical(x, y);
                 match self.view.hit(x, y) {
-                    Some(Target::Popup | Target::Option(_, _)) => {
-                        let count = self
-                            .interaction
-                            .menu
-                            .map_or(0, |menu| menu.choices(&self.model).count());
-                        self.interaction.menu_scroll = (self.interaction.menu_scroll as i64
-                            + amount.round() as i64)
-                            .clamp(0, count.saturating_sub(self.view.visible_options) as i64)
-                            as usize;
-                    }
                     Some(
                         target @ (Target::Minimum(_)
                         | Target::Maximum(_)
@@ -887,31 +909,15 @@ impl Application for Overlay {
                         }
                         self.change();
                     }
-                    Some(
-                        Target::Results
-                        | Target::ResultsScrollbar
-                        | Target::ListingCurrency(_)
-                        | Target::TradeMethod(_)
-                        | Target::Listing(_),
-                    ) => {
-                        let total = self
-                            .model
-                            .results
-                            .as_ref()
-                            .map(|r| r.listings.len())
-                            .unwrap_or(0);
-                        self.interaction.scroll = (self.interaction.scroll as i64
-                            + amount.round() as i64)
-                            .clamp(0, total.saturating_sub(self.view.visible_listings) as i64)
-                            as usize;
+                    Some(hit) => {
+                        return SceneRequest::when(self.view.scroll_rows(
+                            &mut self.interaction,
+                            &self.model,
+                            hit,
+                            amount,
+                        ));
                     }
-                    Some(Target::ItemScroll) | Some(Target::Modifier(_)) => {
-                        self.interaction.item_scroll = (self.interaction.item_scroll as i64
-                            + amount.round() as i64)
-                            .clamp(0, self.view.item_rows.saturating_sub(1) as i64)
-                            as usize;
-                    }
-                    _ => {}
+                    None => return SceneRequest::Idle,
                 }
             }
             Input::Paste(text) => self.insert_text(&text),

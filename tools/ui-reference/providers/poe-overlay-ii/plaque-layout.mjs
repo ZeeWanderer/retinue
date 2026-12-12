@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 
 export default async function exercise(page) {
   const result = await page.evaluate(async () => {
@@ -29,15 +28,14 @@ export default async function exercise(page) {
       .filter(e => !e.children.length && ["Estimated Value", "\u2248", "40", "exalted", "Range:", "Reliability:", "High"].includes(e.textContent))
       .map(e => { const s = getComputedStyle(e); return {text: e.textContent, bounds: e.getBoundingClientRect().toJSON(),
         color: s.color, size: s.fontSize, weight: s.fontWeight, lineHeight: s.lineHeight}; });
-    const caption = [...document.querySelectorAll("[data-tooltip-anchor] *")]
-      .find(element => !element.children.length && element.textContent === "Estimated Value");
-    const help = caption.parentElement.querySelector("svg");
-    const helpIcon = {viewBox: help.getAttribute("viewBox"), paths: [...help.querySelectorAll("path")].map(path => path.getAttribute("d")),
-      bounds: help.getBoundingClientRect().toJSON(), color: getComputedStyle(help).color};
+    const caption = [...document.querySelectorAll("[data-tooltip-anchor] button[aria-expanded]")]
+      .find(element => element.textContent === "Estimated Value");
+    const expanded = caption.getAttribute("aria-expanded");
+    const chevron = caption.querySelector("svg").getAttribute("viewBox");
     const approximate = [...document.querySelectorAll("[data-tooltip-anchor] *")]
       .find(element => !element.children.length && element.textContent === "\u2248");
     approximate.setAttribute("data-estimate-approximation", "");
-    return {elements, typography, helpIcon, types: require(29924).lr,
+    return {elements, typography, expanded, chevron, types: require(29924).l,
       predictionItem: action.payload[0].items[0], text: document.body.innerText};
   });
   const session = await page.context().newCDPSession(page);
@@ -54,15 +52,11 @@ export default async function exercise(page) {
   assert.match(result.text, /Trade service unavailable/);
   assert.deepEqual(result.elements[0].sides, ["0px none rgb(127, 127, 127)",
     "1px solid rgb(35, 34, 29)", "1px solid rgb(35, 34, 29)", "1px solid rgb(35, 34, 29)"]);
-  assert.equal(result.helpIcon.viewBox, "0 0 16 16");
-  assert.equal(result.helpIcon.bounds.width, 12);
-  assert.equal(result.helpIcon.bounds.height, 12);
-  assert.equal(result.helpIcon.color, "rgb(115, 113, 94)");
+  assert.equal(result.expanded, "false");
+  assert.equal(result.chevron, "0 0 24 24");
   const approximation = result.typography.find(element => element.text === "\u2248");
   assert.equal(approximation.size, "16px");
   assert.equal(approximation.weight, "700");
   assert.equal(approximation.lineHeight, "16px");
-  const asset = await readFile(new URL("../../../../apps/poe2companion/assets/frames/estimate-help.svg", import.meta.url), "utf8");
-  assert.ok(result.helpIcon.paths.every(path => asset.includes(`d="${path}"`)));
   return result;
 }

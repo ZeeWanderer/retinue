@@ -48,7 +48,7 @@ export default async function exercise(page) {
     const old = actions.findLast(a => a.type === "webTrade/search/fulfilled").payload.search;
     const request = actions.findLast(a => a.meta?.trigger === "webTrade/search").payload[0];
     store.dispatch({type: "webTrade/search/fulfilled", payload: {
-      key: require(98185).Yj(request), search: {...old, id: "sorted-query",
+      key: require(98185).Y(request), search: {...old, id: "sorted-query",
         hits: [old.hits[2], "new-listing", old.hits[0]]},
     }});
   });

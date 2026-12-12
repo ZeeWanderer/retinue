@@ -15,6 +15,24 @@ pub(super) fn plaque(p: &mut Canvas, rect: Rect, kind: Plaque, s: f32) {
 }
 
 pub(super) fn estimate_height(model: &EvaluateModel) -> f32 {
+    if let Some(estimate) = &model.estimate {
+        if model.exchange_id().is_some() {
+            return if estimate.source_league.is_some() {
+                64.0
+            } else {
+                48.0
+            };
+        }
+        if model.expanded_estimate {
+            let rows = estimate.suggested_filters.len() + estimate.lowering_filters.len();
+            let action = if estimate.suggested_filters.is_empty() {
+                0.0
+            } else {
+                26.0
+            };
+            return 65.0 + rows.max(1) as f32 * 16.0 + action;
+        }
+    }
     if model.predicting {
         64.0
     } else if model
@@ -28,6 +46,60 @@ pub(super) fn estimate_height(model: &EvaluateModel) -> f32 {
     } else {
         0.0
     }
+}
+
+fn trend(estimate: &crate::data::evaluation::Estimate) -> Option<(f64, Vec<(f64, f64)>)> {
+    let times = &estimate.sample_times;
+    let prices = &estimate.history;
+    if prices.len() < 2
+        || prices.len() != times.len()
+        || prices.iter().any(|p| !p.is_finite() || *p <= 0.0)
+        || times.windows(2).any(|t| t[0] >= t[1])
+    {
+        return None;
+    }
+    let duration = (times.last()? - times[0]) as f64;
+    let low = prices.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = prices.iter().copied().fold(0.0, f64::max);
+    let change = (prices.last()? / prices[0] - 1.) * 100.;
+    if !change.is_finite() {
+        return None;
+    }
+    let points = times
+        .iter()
+        .zip(prices)
+        .map(|(time, price)| {
+            let x = (time - times[0]) as f64 / duration;
+            let y = if high == low {
+                0.5
+            } else {
+                (high - price) / (high - low)
+            };
+            (x, y)
+        })
+        .collect();
+    Some((change, points))
+}
+
+#[test]
+fn history_uses_sample_times_and_omits_unusable_series() {
+    let mut quote = crate::data::evaluation::Estimate {
+        history: vec![2., 3., 4.],
+        sample_times: vec![100, 110, 140],
+        ..Default::default()
+    };
+    let (change, points) = trend(&quote).unwrap();
+    assert_eq!(change, 100.);
+    assert_eq!(points[1], (0.25, 0.5));
+    quote.history.fill(3.);
+    assert_eq!(trend(&quote).unwrap().1[0], (0., 0.5));
+    quote.sample_times[1] = 100;
+    assert!(trend(&quote).is_none());
+    quote.sample_times.pop();
+    assert!(trend(&quote).is_none());
+    quote.history.truncate(1);
+    quote.sample_times.truncate(1);
+    assert!(trend(&quote).is_none());
 }
 
 fn reliability(confidence: f64) -> (&'static str, [u8; 4]) {
@@ -64,6 +136,10 @@ impl PanelArtwork {
         phase: f32,
     ) {
         plaque(p, rect, Plaque::Value, s);
+        if let (Some(_), Some(estimate)) = (model.exchange_id(), &model.estimate) {
+            self.paint_history(p, rect, model, estimate, s);
+            return;
+        }
         let title_width = text_width(&self.ui, "Estimated Value", 12.0 * s).ceil() as u32;
         let title = Rect {
             x: rect.x + (rect.width - title_width - px(16, s)) / 2,
@@ -83,11 +159,26 @@ impl PanelArtwork {
             width: px(12, s),
             ..title
         };
-        self.artwork.icon(p, info, "estimate-help", false);
-        self.hits.push(Hit {
-            target: Target::EstimateInfo,
-            rect: info,
-        });
+        if !model.predicting {
+            let x = f64::from(info.x + info.width / 2);
+            let y = f64::from(info.y + info.height / 2);
+            let dy = if model.expanded_estimate { -1.5 } else { 1.5 } * f64::from(s);
+            for dx in [-3., 3.] {
+                p.draw_line(
+                    (x + dx * f64::from(s), y - dy),
+                    (x, y + dy),
+                    f64::from(s),
+                    MUTED,
+                );
+            }
+            self.hits.push(Hit {
+                target: Target::EstimateInfo,
+                rect: Rect {
+                    width: title.width + px(16, s),
+                    ..title
+                },
+            });
+        }
         let value = Rect {
             y: rect.y + px(23, s),
             height: px(if model.predicting { 20 } else { 19 }, s),
@@ -209,6 +300,211 @@ impl PanelArtwork {
                 ],
                 2.0,
                 s,
+            );
+        }
+        if model.expanded_estimate {
+            self.paint_factors(p, rect, model, estimate, s);
+        }
+    }
+
+    fn paint_factors(
+        &mut self,
+        p: &mut Canvas,
+        rect: Rect,
+        model: &EvaluateModel,
+        estimate: &crate::data::evaluation::Estimate,
+        s: f32,
+    ) {
+        let Some(evaluation) = &model.evaluation else {
+            return;
+        };
+        let mut i = 0;
+        for (prefix, ids, color) in [
+            ("+", &estimate.suggested_filters, rgba(121, 193, 116, 255)),
+            ("-", &estimate.lowering_filters, rgba(227, 131, 109, 255)),
+        ] {
+            for id in ids {
+                let Some(row) = evaluation
+                    .item
+                    .modifiers
+                    .iter()
+                    .find(|m| m.supported && m.id.as_ref() == Some(id))
+                else {
+                    continue;
+                };
+                let line = Rect {
+                    y: rect.y + px(60 + i * 16, s),
+                    height: px(16, s),
+                    ..rect
+                };
+                self.label(
+                    p,
+                    line,
+                    &format!("{prefix}  {}", row.text),
+                    11.0 * s,
+                    color,
+                    true,
+                );
+                i += 1;
+            }
+        }
+        if i == 0 {
+            let message = if model.details_pending {
+                "Loading estimate details..."
+            } else {
+                "Estimate details unavailable"
+            };
+            self.label(
+                p,
+                Rect {
+                    y: rect.y + px(60, s),
+                    height: px(16, s),
+                    ..rect
+                },
+                message,
+                11.0 * s,
+                MUTED,
+                false,
+            );
+        } else if !estimate.suggested_filters.is_empty() {
+            let button = Rect {
+                y: rect.y + px(62 + i * 16, s),
+                height: px(22, s),
+                ..rect
+            };
+            self.label(p, button, "Apply suggested filters", 12.0 * s, INK, false);
+            self.hits.push(Hit {
+                target: Target::ApplySuggestions,
+                rect: button,
+            });
+        }
+    }
+
+    fn paint_history(
+        &mut self,
+        p: &mut Canvas,
+        rect: Rect,
+        model: &EvaluateModel,
+        estimate: &crate::data::evaluation::Estimate,
+        s: f32,
+    ) {
+        let count = f64::from(model.exchange_quantity());
+        let price = estimate.amount;
+        if !price.is_finite() || price <= 0.0 {
+            return;
+        }
+        let quantity = if count * price < 1.0 {
+            1.0 / price
+        } else {
+            count
+        };
+        let row = Rect {
+            height: px(48, s),
+            ..rect
+        };
+        self.hits.push(Hit {
+            target: Target::EstimateAmount,
+            rect,
+        });
+        let trend = trend(estimate);
+        let ratio = if trend.is_some() {
+            cell(row, 0.08, 0.49)
+        } else {
+            cell(row, 0.18, 0.82)
+        };
+        let breakdown = count > 1. && count * price >= 1.;
+        let value = if breakdown {
+            Rect {
+                y: ratio.y + px(5, s),
+                height: px(22, s),
+                ..ratio
+            }
+        } else {
+            ratio
+        };
+        self.exchange_price(
+            p,
+            value,
+            &format!(
+                "{}  \u{2194}  {}",
+                number(quantity),
+                number(quantity * price)
+            ),
+            &estimate.currency,
+            INK,
+            s,
+            true,
+        );
+        if breakdown {
+            self.label(
+                p,
+                Rect {
+                    y: ratio.y + px(28, s),
+                    height: px(15, s),
+                    ..ratio
+                },
+                &format!("{}  \u{00d7}  {}", number(count), number(price)),
+                12.0 * s,
+                MUTED,
+                false,
+            );
+        }
+        if let Some((change, points)) = trend {
+            let color = if change.abs() < 0.1 {
+                MUTED
+            } else if change > 0.0 {
+                rgba(121, 193, 116, 255)
+            } else {
+                rgba(227, 131, 109, 255)
+            };
+            let plot = cell(row, 0.49, 0.68);
+            let point = |(x, y): (f64, f64)| {
+                (
+                    f64::from(plot.x) + x * f64::from(plot.width),
+                    f64::from(plot.y) + (10.0 + 13.0 * y) * f64::from(s),
+                )
+            };
+            for pair in points.windows(2) {
+                p.draw_line(point(pair[0]), point(pair[1]), 1.5 * f64::from(s), MUTED);
+            }
+            let label = cell(row, 0.67, 0.91);
+            self.label(
+                p,
+                Rect {
+                    y: row.y + px(8, s),
+                    height: px(17, s),
+                    ..label
+                },
+                &format!("{change:+.0}%"),
+                12.0 * s,
+                color,
+                false,
+            );
+            self.label(
+                p,
+                Rect {
+                    y: row.y + px(25, s),
+                    height: px(14, s),
+                    ..cell(row, 0.49, 0.87)
+                },
+                "last 7 days",
+                12.0 * s,
+                MUTED,
+                false,
+            );
+        }
+        if let Some(league) = &estimate.source_league {
+            self.label(
+                p,
+                Rect {
+                    y: rect.y + px(44, s),
+                    height: px(16, s),
+                    ..rect
+                },
+                &format!("Prices from {league}"),
+                11.0 * s,
+                MUTED,
+                false,
             );
         }
     }

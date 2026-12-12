@@ -2,6 +2,8 @@
 -compile({no_auto_import, [error/1, error/2]}).
 -export([build/4, options/1, search_result/2, listings/1, error/1, error/2]).
 
+build(Request, #{<<"exchange_id">> := _} = Item, Leagues, Options) ->
+    retinue_poe2_exchange:build(Request, Item, Leagues, Options);
 build(Request, Item, Leagues, Options) ->
     try
         require(not maps:is_key(<<"trade_unavailable">>, Item), item_not_in_trade_catalog),
@@ -23,7 +25,12 @@ build(Request, Item, Leagues, Options) ->
         require(length(lists:usort(Ids)) =:= length(Ids), duplicate_filter),
         Stats = [F || {stat, F} <- Resolved],
         Rarity = maps:get(<<"rarity">>, Item),
-        Name = maps:get(<<"name">>, Item),
+        Name = case maps:find(<<"variant">>, Request) of
+            {ok, Variant} ->
+                require(lists:member(Variant, maps:get(<<"variants">>, Item, [])), unidentified_unique),
+                Variant;
+            error -> maps:get(<<"name">>, Item)
+        end,
         require(Rarity =/= <<"Unique">> orelse Name =/= <<>>, unidentified_unique),
         Misc = conditions(Request, Item),
         Types0 = type_filters(Rarity),

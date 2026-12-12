@@ -15,11 +15,12 @@ model {
   poe.evaluate -> ui.graph 'Publishes an expansion change in one animation transaction; the item viewport and authored Search and Results branches inherit timing. Reads their presentation geometry and deadline'
   poe.evaluate -> frameRuntime.ordered 'Record live named sections; a departure reads the last displayed local ink with its new placement and clip'
   poe.evaluate -> ui.inputRegion 'Publishes pointer regions for the visible panel and popups'
+  poe.evaluate -> ui.overlaySurface 'Offers the selected trade note for clipboard publication using the initiating pointer serial'
   poe.chrome -> poe.evaluate 'Cached local artwork at the requested size'
   poe.currencies -> poe.evaluate 'Publishes resolved currency images by request generation'
 }
 views {
   view inputAssetOwnership {
-    include desktop.*, wf.surface, wf.relic, wf.media, poe.evaluate, poe.chrome, poe.currencies, ui.input, ui.inputRegion
+    include desktop.*, wf.surface, wf.relic, wf.media, poe.evaluate, poe.chrome, poe.currencies, ui.input, ui.inputRegion, ui.overlaySurface
   }
 }

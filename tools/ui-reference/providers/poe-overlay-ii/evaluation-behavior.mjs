@@ -44,7 +44,7 @@ export default async function exercise(page) {
       store.dispatch({type: "webTrade/search/rejected", payload: {code: 503, message: "Fixture reset"}});
       store.dispatch({type: "evaluate/setItem", payload: {item: {
         ...original, rarity: ["Normal", "Magic", "Rare"].includes(test.rarity) ? test.rarity : undefined,
-        frameTypeId: require(47746).y9[test.rarity],
+        frameTypeId: require(47746).y[test.rarity],
         nameAlt: original.name, typeLineAlt: original.typeLine,
         category: test.category, fractured: !!test.fractured, corrupted: !!test.corrupted,
         raw: `${original.raw}\n${test.name}`,

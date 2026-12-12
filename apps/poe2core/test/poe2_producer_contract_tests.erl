@@ -14,6 +14,16 @@ clipboard_producers_test_() ->
         roundtrip(<<"trade_item">>, #{<<"item">> => Item})
     end} || File <- Files].
 
+exchange_producers_test() ->
+    Text = <<"Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 2/10">>,
+    {ok, Parsed} = retinue_poe2_trade_item:parse(Text, #{}),
+    Item = retinue_poe2_exchange:item(Parsed, Text, <<"divine">>),
+    roundtrip(<<"trade_item">>, #{<<"item">> => Item,
+        <<"search_options">> => retinue_poe2_exchange:options(<<"divine">>)}),
+    roundtrip(<<"trade_predict">>, #{<<"estimate">> => #{<<"amount">> => 48.5,
+        <<"currency">> => <<"exalted">>, <<"history">> => [42, 48.5],
+        <<"sample_times">> => [1797073692113, 1797073693113], <<"source_league">> => <<"Standard">>}}).
+
 filter_metadata_producer_test() ->
     {ok, Options} = retinue_poe2_trade_query:options(json_fixture("poe2_trade_filters.json")),
     roundtrip(<<"trade_item">>, #{<<"search_options">> => Options}).
