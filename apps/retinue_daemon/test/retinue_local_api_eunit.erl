@@ -119,7 +119,9 @@ shared_check_publications_do_not_touch_player_data_test_() ->
          Client = connect_client(Path, <<"wfcompanion">>, #{}),
          Poe2 = connect_client(Path, <<"poe2companion">>, retinue_local_protocol:contract(<<"poe2">>)),
          Limited = connect_client(Path, <<"test">>, #{<<"interfaces">> => #{<<"native">> => 1}}),
-         Before = sys:get_state(wf_player_service),
+         %% Clients may renew the view cache lease independently of player data.
+         Player = fun() -> maps:without([view_timer, view_until], sys:get_state(wf_player_service)) end,
+         Before = Player(),
          Time = erlang:system_time(millisecond),
          Request = #{<<"id">> => 90, <<"op">> => <<"publish">>, <<"dataset">> => <<"checks">>,
              <<"data">> => #{<<"context">> => #{<<"session">> => <<"one">>, <<"version">> => <<"spoof">>},
@@ -139,7 +141,7 @@ shared_check_publications_do_not_touch_player_data_test_() ->
              ?assertEqual([<<"poe2.companion">>, <<"warframe.companion">>],
                           lists:sort([maps:get(<<"component">>, R) || R <- Rows])),
              ?assert(lists:all(fun(R) -> maps:get(<<"version">>, maps:get(<<"context">>, R)) =:= <<"test">> end, Rows)),
-             ?assertEqual(Before, sys:get_state(wf_player_service))
+             ?assertEqual(Before, Player())
          after
              socket:close(Client), socket:close(Poe2), socket:close(Limited),
              gen_server:stop(ChecksPid), application:unset_env(retinue_daemon, checks_file)

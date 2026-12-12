@@ -40,12 +40,12 @@ manual_refresh_failure_is_persisted_test() ->
 
 background_refresh_failure_is_persisted_once_test() ->
     with_log(fun(Path) ->
-        application:set_env(retinue_daemon, source_refresh_interval_ms, 0),
+        application:set_env(retinue_daemon, source_refresh_interval_ms, 60000),
         application:set_env(retinue_daemon, source_max_age_seconds, 0),
         application:set_env(retinue_daemon, source_update_fun, fun(wfcd) -> {error, fixture_failure}; (_) -> ok end),
         {ok, Pid} = wf_source_manager:start_link(),
         try
-            Pid ! refresh_stale_sources,
+            gen_server:cast(Pid, catalog_demand),
             {ok, Ref} = wf_source_manager:submit(self(), #{action => refresh, selections => []}),
             receive {retinue_daemon, Ref, {ok, #{success := true}}} -> ok after 1000 -> ?assert(false) end,
             ok = logger_std_h:filesync(retinue_incidents),
