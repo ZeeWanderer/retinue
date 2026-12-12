@@ -8,14 +8,17 @@ use sha2::{Digest, Sha256};
 // GEP 312's SmartFind anchors, with operands captured instead of build-specific addresses.
 const ROOT: &str = "57 48 83 ec 40 48 8b f1 33 ed 48 39 2d ${'}
     0f 85 ? 01 00 00 b9 48 01 00 00 e8 ???? 48 8b f8";
-const INGAME_DATA: &str = "48 8b 8e u4 ba 27 05 00 00 48 81 c1 ? 01 00 00
+const LEGACY_INGAME_DATA: &str = "48 8b 8e u4 ba 27 05 00 00 48 81 c1 ? 01 00 00
     e8 ???? 85 c0 0f 85 ?? 00 00";
+const AREA_QUERY: &str = "48 8b u1 u4 ba u4 48 81 c1 u4 e8 ${'}
+    85 c0 0f 85 ???? 48 8b u1 u4 48 8b 88 u4";
 const SERVER_DATA: &str = "48 c1 e9 20 49 d3 e0 49 03 d0 48 f7 da f0 48 01 15 ????
     4d 2b c8 49 8b c9 e8 ???? 84 db 0f 84 ?? 00 00 49 8b 87 u4";
 const SERVER_COLLECTION: &str = "84 db ( 0f 84 ???? | 74 ? ) 49 8b 87 u4
     4c 8d 4d ? 4c 89 4d ? 48 8d 4d ? 48 89 4d ? 48 8d 55 ? 48 89 55 ?
     48 8b 70 50 48 8b 58 48";
-const GOLD: &str = "81 79 08 fb d6 a0 dd 75 ? 48 8b 82 u4 8b 88 u4 eb ? c7 ? ? 00 00 00 00";
+const GOLD: &str = "81 79 08 fb d6 a0 dd 75 ? 48 8b 82 u4 8b 88 u4 eb ?
+    c7 ( 44 24 ? | 42 ? ) 00 00 00 00";
 const UI_ROOT: &str = "83 3d ???? ff 75 ? 48 8d 05 ???? 48 89 05 ???? 48 8d 0d ????
     33 c0 48 89 05 ???? 48 89 05 ???? e8 ???? 48 8d 0d ???? e8 ????
     48 8d 05 ${'} 48 83 c4 28 c3";
@@ -30,9 +33,10 @@ const ZONE_TOWN: &str = "48 8b 88 u4 48 8b 81 u4 48 85 c0 ( 74 ? | 0f 84 ???? )
 const TILE_HASH: &str = "48 8d 15 ${'} ( 48 8d 8c 24 ???? | 48 8d 4c 24 ? )
     e8 ???? 8b 93 u4 48 8b c8 e8 ????";
 const PARTY: &str = "49 8b 88 u4 49 8b 90 u4 48 3b d1 74 ? 48 8b c2
-    0f 1f 80 00 00 00 00 83 38 00 74 ? 48 83 c0 50 48 3b c1 75 ?";
+    ( 0f 1f 80 00 00 00 00 | ) 83 38 00 74 ? 48 83 c0 50 48 3b c1 75 ?";
 const ENTITIES: &str = "48 8b 86 u4 48 8b 18 48 3b d8 0f 84 ???? 66 90
-    48 8b 7b 28 f6 87 u4 01 75 ? 81 bf u4 00 00 00 40 73 ? f6 87 ???? 04";
+    ( 48 8b 7b 28 f6 87 u4 01 75 ? 81 bf u4 00 00 00 40 73 ? f6 87
+    | 48 8b 53 28 f6 82 u4 01 75 ? 81 ba u4 00 00 00 40 73 ? f6 82 ) ???? 04";
 const ENTITIES_CONFIRM: &str = "48 8b 87 u4 48 8b 18 48 3b d8 0f 84 ????
     0f 1f 80 00 00 00 00 48 8b 73 28 f6 86 u4 01 75 ? 48 8b ce e8 ???? 84 c0";
 
@@ -120,7 +124,7 @@ impl Layout {
     pub fn discover(bytes: &[u8]) -> Result<Self, String> {
         let image = PeFile::from_bytes(bytes).map_err(|e| format!("PoE2 PE: {e}"))?;
         let root = signature::<2>(image, "game root", ROOT)?[1];
-        let ingame = signature::<2>(image, "in-game data", INGAME_DATA)?[1];
+        let (ingame, zone) = ingame_data(image)?;
         section(image, root, 8, true)?;
         let server = (|| {
             let a = optional_signature::<2>(image, "server data", SERVER_DATA)?;
@@ -138,9 +142,7 @@ impl Layout {
             Ok(offset + 8)
         });
         let area = (|| {
-            let zone = agreed_operand(image, "zone town check", ZONE_TOWN, |s| {
-                (s[1] == ingame).then_some(s[2])
-            })?;
+            let zone = zone?;
             let change_key = agreed_operand(image, "area tile hash", TILE_HASH, |s| {
                 image
                     .derva_slice::<u16>(s[1], 12)
@@ -315,6 +317,63 @@ impl AreaLayout {
         }
         Ok(())
     }
+}
+
+fn zone_offset(image: PeFile<'_>, ingame: u32) -> Result<u32, String> {
+    agreed_operand(image, "zone town check", ZONE_TOWN, |s| {
+        (s[1] == ingame).then_some(s[2])
+    })
+}
+
+fn ingame_data(image: PeFile<'_>) -> Result<(u32, Result<u32, String>), String> {
+    let legacy =
+        optional_signature::<2>(image, "in-game data", LEGACY_INGAME_DATA)?.map(|site| site[1]);
+    // Resource IDs change. Two distinct queries must call the same routine on the
+    // same collection, reload the same state and agree with the separate town check.
+    let pattern = pelite::pattern::parse(AREA_QUERY).map_err(|e| e.to_string())?;
+    let scanner = image.scanner();
+    let mut matches = scanner.matches(&pattern, image.headers().code_range());
+    let mut site = [0; 9];
+    let mut first = None;
+    let mut confirmed = false;
+    while matches.next(&mut site) {
+        let [
+            _,
+            load,
+            state,
+            id,
+            collection,
+            target,
+            load_again,
+            reload,
+            zone,
+        ] = site;
+        // mov rcx,[base+disp32] followed by mov rax,[base+disp32], same base.
+        if load & 0xf8 != 0x88
+            || load & 7 == 4
+            || load_again != load - 8
+            || state != reload
+            || !image.headers().code_range().contains(&target)
+        {
+            return Err("inconsistent PoE2 in-game data query".into());
+        }
+        let key = (state, collection, target, zone);
+        let (previous, first_id) = *first.get_or_insert((key, id));
+        if key != previous || legacy.is_some_and(|offset| offset != state) {
+            return Err("conflicting PoE2 in-game data operands".into());
+        }
+        confirmed |= first_id != id;
+    }
+    if let Some(((state, _, _, zone), _)) = first.filter(|_| confirmed) {
+        field(state, 8)?;
+        field(zone, 8)?;
+        if zone_offset(image, state)? != zone {
+            return Err("inconsistent PoE2 in-game data zone".into());
+        }
+        return Ok((state, Ok(zone)));
+    }
+    let state = legacy.ok_or("PoE2 in-game data signature not found")?;
+    Ok((state, zone_offset(image, state)))
 }
 
 fn agreed_operand(

@@ -153,6 +153,70 @@ fn fixture(code_shift: usize, data_shift: usize, fields: u32) -> Vec<u8> {
     bytes
 }
 
+fn current_fixture(code: usize, fields: u32) -> Vec<u8> {
+    let mut bytes = fixture(code, 0, fields);
+    let root = 0x1100 + code;
+    for (offset, id) in [(0x100, 117), (0x160, 8001)] {
+        let at = root + offset;
+        emit(
+            &mut bytes,
+            at,
+            "48 8b 8b 00 00 00 00 ba 00 00 00 00 48 81 c1 40 01 00 00
+             e8 00 00 00 00 85 c0 0f 85 50 00 00 00
+             48 8b 83 00 00 00 00 48 8b 88 00 00 00 00",
+        );
+        put32(&mut bytes, at + 3, 0x290 + fields);
+        put32(&mut bytes, at + 8, id + fields);
+        relative(&mut bytes, at + 20, 0x1f00);
+        put32(&mut bytes, at + 35, 0x290 + fields);
+        put32(&mut bytes, at + 42, 0x98 + fields);
+    }
+    emit(&mut bytes, root + 0x300 + 24, "c7 44 24 30 00 00 00 00");
+    let party = root + 0x780;
+    bytes.copy_within(party + 29..party + 43, party + 22);
+    let tree = root + 0x800;
+    for (offset, byte) in [(23, 0x53), (26, 0x82), (35, 0xba), (47, 0x82)] {
+        bytes[tree + offset] = byte;
+    }
+    bytes
+}
+
+#[test]
+fn current_area_queries_survive_new_ids_fields_and_code_generation() {
+    for (code, fields) in [(0, 0), (0x100, 0x38)] {
+        let layout = Layout::discover(&current_fixture(code, fields)).unwrap();
+        assert_eq!(layout.ingame_data_offset, 0x290 + fields);
+        assert_eq!(layout.area.unwrap().zone, 0x98 + fields);
+        assert_eq!(layout.gold.unwrap().value_offset, 0x39d0 + fields);
+        assert_eq!(layout.social.unwrap().party_offset, 0x2300 + fields);
+        assert_eq!(layout.entities.unwrap().tree_offset, 0x6f0 + fields);
+    }
+}
+
+#[test]
+fn area_queries_require_independent_ids_same_chain_and_town_agreement() {
+    for at in [
+        0x1260, 0x1263, 0x126f, 0x1274, 0x1282, 0x1283, 0x128a, 0x1a0a,
+    ] {
+        let mut bytes = current_fixture(0, 0);
+        bytes[at] ^= 8;
+        assert!(
+            Layout::discover(&bytes).is_err(),
+            "changed operand at {at:x}"
+        );
+    }
+    let mut bytes = current_fixture(0, 0);
+    put32(&mut bytes, 0x1268, 117);
+    assert!(Layout::discover(&bytes).is_err());
+    let mut bytes = current_fixture(0, 0);
+    bytes[0x1c00..0x1c20].copy_from_slice(&fixture(0, 0, 8)[0x1200..0x1220]);
+    assert!(
+        Layout::discover(&bytes)
+            .unwrap_err()
+            .contains("conflicting")
+    );
+}
+
 #[test]
 fn discovers_relocated_code_data_and_fields() {
     for (code, data, fields) in [(0, 0, 0), (0x200, 0x180, 16)] {
