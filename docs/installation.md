@@ -17,23 +17,27 @@ to retain settings and saved builds. For source builds, follow
 
 ## Steam
 
-Find the installed companion with `command -v wfcompanion` or
-`command -v poe2companion`. Put its absolute path in the game's
-**Properties > General > Launch Options**:
+In the game's **Properties > General > Launch Options**, enter the line for
+your game.
+
+**Warframe**
 
 ```text
-/absolute/path/to/wfcompanion launch -- %command%
+wfcompanion launch -- %command%
 ```
 
-Use `poe2companion` for Path of Exile 2. Existing wrappers such as `gamemoderun`
-go after `--`. See the [Warframe](companion.md#steam-launch-mode) and
-[PoE2](poe2.md#steam-launch) guides for controls and game-specific setup.
+**Path of Exile 2**
 
-Start the daemon on the host before launching through Proton:
-
-```bash
-retinue daemon ensure
+```text
+poe2companion launch -- %command%
 ```
+
+Keep existing wrappers such as `gamemoderun` after `--`. If Steam can't find the
+command, replace its name with the output of `command -v wfcompanion` or
+`command -v poe2companion` in your terminal.
+
+Launch the game. The companion starts the daemon if needed. See the
+[Warframe controls](companion.md#interaction) or [PoE2 Evaluate](poe2.md#evaluate).
 
 ## Desktop App
 
@@ -61,11 +65,12 @@ See [daemon control](daemon.md) for lifecycle and idle behavior.
 ## Check The Setup
 
 ```bash
-retinue doctor
-retinue warframe --help
-retinue poe2 --help
+wfcli doctor
+poe2cli doctor
 ```
 
-`doctor` inspects existing state without starting the daemon. A memory adapter
-that has not run remains unverified until the corresponding game state is seen.
+Run the check for your game while it's open. `retinue doctor` checks all games.
+These commands inspect existing state without starting the daemon. If a companion
+can't start it from Steam, run `retinue daemon ensure` in a terminal and retry.
+A check can remain untested until you use the corresponding feature.
 See [CLI usage](cli.md), [diagnostics](daemon.md) and [MCP setup](mcp.md).

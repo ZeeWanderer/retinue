@@ -425,11 +425,8 @@ Build and test commands live in [`workflows.md`](workflows.md). The
 resource extraction, script analysis, and event subscriptions.
 
 Release and development companions reload by default. For normal play, build
-with `make prod-companion` and use Steam launch options:
-
-```text
-/path/to/retinue/wfcompanion launch -- %command%
-```
+with `make prod` and follow [Steam setup](../installation.md#steam).
+Use `make prod-companion` to rebuild just the companions and their helpers.
 
 Later builds of the same flavor replace the companion in the same process once
 relic screens, interaction and captures are idle. The game stays running;

@@ -21,7 +21,7 @@ The ducat kiosk adds platinum prices and collection badges to item tooltips:
 
 - KDE Plasma on Wayland with KWin screenshot support and KScreen
 - Tesseract 5 with English language data
-- built `wfcli`, `retinue-daemon`, and `wfcompanion` executables
+- [Retinue](installation.md) with `wfcli`, `retinue-daemon` and `wfcompanion`
 
 Source-build requirements are listed in [development workflows](developer/workflows.md#dependencies).
 
@@ -31,14 +31,14 @@ Launch mode starts and stops the companion with Warframe and provides the proces
 required by Linux read-only process access. Set **Warframe > Properties > General > Launch
 Options** in Steam to:
 
-```bash
-/absolute/path/to/retinue/prod/bin/wfcompanion launch -- %command%
+```text
+wfcompanion launch -- %command%
 ```
 
 Keep existing wrappers after `--`:
 
-```bash
-/absolute/path/to/retinue/prod/bin/wfcompanion launch -- gamemoderun %command%
+```text
+wfcompanion launch -- gamemoderun %command%
 ```
 
 The CLI can edit the launch option after Steam is closed:

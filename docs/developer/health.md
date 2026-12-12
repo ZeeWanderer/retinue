@@ -24,10 +24,23 @@ when recovery replaces a pending publication. On-demand diagnostics expose fresh
 attempt times without continuous health traffic. Do not add polling or expensive
 identity discovery for reporting.
 
-Socket clients declare interface `checks: 1` and publish:
+The Warframe companion negotiates `checks: 1` in the
+[initial handshake](companion.md#local-contract). It sends a
+`retinue.warframe.native.v1.WarframeRequest` with `op` set to `publish`,
+dataset `checks` and source `adapters`. Only the request's
+`retinue.wire.v1.Document.json` field contains the JSON snapshot:
 
 ```json
-{"op":"publish","id":10,"dataset":"checks","data":{"context":{"session":"process:start:generation","game_build":"sha256"},"checks":{"native_inventory":{"state":"fail","checked_at":1790000000000,"error":"anchor not found"}}}}
+{
+  "context": {"session":"process:start:generation","game_build":"sha256"},
+  "checks": {
+    "native_inventory": {
+      "state": "fail",
+      "checked_at": 1790000000000,
+      "error": "anchor not found"
+    }
+  }
+}
 ```
 
 Success uses `state: "pass"` and `error: null`. Optional `last_failure` contains

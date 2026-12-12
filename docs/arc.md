@@ -8,11 +8,12 @@ retinue arc companion status
 arccompanion status --json
 ```
 
-To run it through Steam, use the installed binary's absolute path:
+In Steam, set **Properties > General > Launch Options** to:
 
 ```text
-/absolute/path/to/arccompanion launch -- %command%
+arccompanion launch -- %command%
 ```
 
-Launch replaces the scaffold with Steam's command, preserving arguments, signals and exit status.
+`arccompanion` starts Steam's command, forwards signals and returns its exit
+status. Replacing the companion can reload it without restarting the game.
 `arccli` is the alias for `retinue arc`.

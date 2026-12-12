@@ -10,7 +10,7 @@ After [installing Retinue](installation.md), set **Path of Exile 2 >
 Properties > General > Launch Options**:
 
 ```text
-/absolute/path/to/poe2companion launch -- %command%
+poe2companion launch -- %command%
 ```
 
 The launched command, arguments and exit status are preserved. Observer failure
@@ -22,7 +22,6 @@ the companion once Evaluate is closed, without restarting the game. Set
 To attach separately to an already running game:
 
 ```bash
-retinue daemon ensure
 poe2companion watch
 ```
 
@@ -158,8 +157,12 @@ retinue-inspect poe2 snapshot --output research/poe2-capture
 retinue-inspect poe2 replay research/poe2-capture
 ```
 
-`adapter` discovers bindings in the installed Steam executable, or one supplied
-with `--exe PATH`. `snapshot` uses the same reader as companion; `--output` saves
+`adapter` checks the installed Steam executable, or one supplied with `--exe PATH`,
+without a running game. It checks each group of bindings separately. A successful
+check means the reader found a plausible layout, not that live values are valid.
+Use `poe2cli doctor` with a character in game to check live observations.
+
+`snapshot` uses the same reader as the companion; `--output` saves
 the reads for offline replay in a new private directory. See the
 [inspector guide](wfinspect.md) for generic memory queries.
 

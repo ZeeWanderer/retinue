@@ -2,9 +2,10 @@
 
 [api:retinue_daemon]: app:retinue_daemon
 
-`retinue-daemon` hosts shared lifecycle and transport with separate game services. Warframe owns
-fetching, queries, watches, Market access, player state, and Forma planning; PoE2 owns normalized
-log-session evidence. Normal client commands start the daemon automatically.
+`retinue-daemon` runs shared services for both games. Warframe services handle
+queries, watches, Market access, player state and Forma planning. Path of Exile 2
+services handle [session observations](poe2.md#status-and-events), trade searches,
+estimates and exchange history. Clients start the daemon when needed.
 
 ## Lifecycle
 
@@ -25,7 +26,10 @@ Implicit startup stops the daemon after ten idle minutes. Explicit `start` and `
 running until `stop` unless an idle option is supplied. Starting an already-running daemon applies
 the requested idle policy. `ensure` starts an absent daemon without changing a running daemon.
 
-Queued work, subscriptions, and active companion connections prevent idle shutdown.
+Queued work, subscriptions and active companion connections prevent idle shutdown.
+Keeping the daemon running does not by itself trigger Warframe downloads. It
+[checks managed data](data-sources.md#automatic-refresh) on demand and while a
+Warframe companion or desktop client is connected.
 
 ## Login Autostart
 
@@ -35,8 +39,9 @@ retinue daemon autostart enable
 retinue daemon autostart disable
 ```
 
-`enable` installs and starts a systemd user service for a source build. `disable` prevents login
-startup without stopping the running daemon.
+`enable` registers and starts the daemon through `brew services` for Homebrew
+installs or a systemd user service for source builds. `disable` removes login
+startup but leaves a daemon running. To stop it too, run `retinue daemon stop`.
 
 Development and production use separate units:
 

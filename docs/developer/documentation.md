@@ -89,7 +89,7 @@ Local previews include nonignored drafts. The publishing workflow uses
 | Erlang | OTP documentation entries and BEAM abstract forms: functions by arity, types, specs, callbacks and behaviours. |
 | CLI | The command tree and its help text; generation does not execute commands. |
 | Wire protocol | Protobuf reflection over the maintained schemas. |
-| Performance | [Archived measurement JSON](../../tools/benchmarks/history/records/) grouped by compatible series. No handwritten history entries. |
+| Performance | [Clean measurement records](../../tools/benchmarks/history/records/). Record [release sessions](workflows.md#release-version) after tagging. The [history explorer](https://zeewanderer.github.io/retinue/research/benchmarks/) marks configuration changes on the timeline. |
 
 Guides and symbols share navigation and search. Directories under the build
 output are generated. Source links use the revision being built.
