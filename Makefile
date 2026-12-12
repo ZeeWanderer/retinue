@@ -35,8 +35,6 @@ PREVIEW_RESOLUTIONS ?= 1920x1080 2560x1440
 PREVIEW_DEPS = $(if $(findstring companion,$(PREVIEW_SETS)),dev-companion)
 BENCH_SAMPLES ?= 60
 BENCH_RUNS ?= 7
-BENCH_SUITE ?= poe2-overlay
-BENCH_THREADS ?= 1
 BENCH_HZ ?= 0
 BENCH_CASES ?=
 BENCH_FEATURES ?=
@@ -435,7 +433,7 @@ test-poe2companion: sccache-setup
 
 bench-overlays: export RETINUE_BENCH_OUTPUT := $(abspath $(BENCH_OUTPUT))
 bench-overlays: export RETINUE_BENCH_SAMPLES := $(BENCH_SAMPLES)
-bench-overlays: export RETINUE_BENCH_THREADS := $(BENCH_THREADS)
+bench-overlays: export RETINUE_BENCH_THREADS := $(or $(BENCH_THREADS),1)
 bench-overlays: export RETINUE_BENCH_HZ := $(BENCH_HZ)
 bench-overlays: export RETINUE_BENCH_CASES := $(BENCH_CASES)
 bench-overlays: native-bridges
@@ -475,15 +473,19 @@ test-live:
 bench-list:
 	python3 tools/benchmarks/run.py list
 
+bench: BENCH_THREADS ?= $(if $(filter-out all,$(BENCH_SUITE)),1,4)
 bench: sccache-setup
-	+python3 tools/benchmarks/run.py record $(BENCH_SUITE) --output "$(BENCH_OUTPUT)" --repeats $(BENCH_RUNS) --samples $(BENCH_SAMPLES) --threads $(BENCH_THREADS) --hz $(BENCH_HZ) --cases "$(BENCH_CASES)" $(if $(BENCH_FEATURES),--features "$(BENCH_FEATURES)")
+	+python3 tools/benchmarks/run.py record $(or $(BENCH_SUITE),all) --output "$(BENCH_OUTPUT)" --repeats $(BENCH_RUNS) --samples $(BENCH_SAMPLES) --threads $(BENCH_THREADS) --hz $(BENCH_HZ) --cases "$(BENCH_CASES)" $(if $(BENCH_FEATURES),--features "$(BENCH_FEATURES)")
 
-.PHONY: bench-release
+.PHONY: bench-checkpoint bench-release
+bench-checkpoint: sccache-setup
+	+python3 tools/benchmarks/release.py --local "$(BENCH_OUTPUT)"
+
 bench-release: sccache-setup
 	+python3 tools/benchmarks/release.py "$(BENCH_OUTPUT)"
 
 bench-prepare: sccache-setup
-	+python3 tools/benchmarks/run.py prepare $(BENCH_SUITE) --output "$(BENCH_OUTPUT)" $(if $(BENCH_FEATURES),--features "$(BENCH_FEATURES)")
+	+python3 tools/benchmarks/run.py prepare $(or $(BENCH_SUITE),poe2-overlay) --output "$(BENCH_OUTPUT)" $(if $(BENCH_FEATURES),--features "$(BENCH_FEATURES)")
 
 bench-compare:
 	@test -n "$(BENCH_BEFORE)" -a -n "$(BENCH_AFTER)" -a -n "$(BENCH_POLICY)" || { printf '%s\n' 'Set BENCH_BEFORE, BENCH_AFTER and BENCH_POLICY'; exit 2; }

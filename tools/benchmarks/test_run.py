@@ -9,10 +9,29 @@ import unittest
 from unittest.mock import patch
 
 from reports import ROOT, digest, fixture_digest, write_json
-from run import balanced_order, build_command, catalog, check_selector, clean_environment, executable, measured_config, open_report
+from run import balanced_order, build_command, catalog, check_selector, clean_environment, executable, measured_config, open_report, record
 
 
 class RunnerTests(unittest.TestCase):
+    def test_record_all_uses_catalog_and_isolates_reports(self):
+        suites = catalog()["suite"]
+        with tempfile.TemporaryDirectory() as temp, patch("run.prepare") as prepare, \
+                patch("run.open_report") as open_job, patch("run.run_once") as run, patch("run.finish_report") as finish:
+            root = Path(temp) / "out"
+            args = argparse.Namespace(output=root, suite="all", cases="", hz=0, features="", threads=4,
+                                      samples=10, timeout=600, repeats=2)
+            record(args)
+            self.assertEqual([c.args[:2] for c in prepare.call_args_list],
+                             [(suite, root / suite / "snapshot") for suite in suites])
+            self.assertEqual([c.args[1] for c in open_job.call_args_list],
+                             [root / suite / "measurements" for suite in suites])
+            self.assertEqual(run.call_count, len(suites) * 2)
+            self.assertEqual(finish.call_count, len(suites))
+            args.output, args.features = Path(temp) / "bad", "profiling"
+            with self.assertRaisesRegex(ValueError, "single BENCH_SUITE"):
+                record(args)
+            self.assertFalse(args.output.exists())
+
     def test_optional_features_are_explicit_build_inputs(self):
         spec = {"package": "wfgui", "target": ["--bin", "wfgui"]}
         default = build_command(spec)

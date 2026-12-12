@@ -72,7 +72,7 @@ installation, or set `CC` and `CXX` explicitly.
 Run `make bump-version NEW_VERSION=X.Y.Z`. All Rust packages inherit the workspace
 version. The command also updates `Cargo.lock` and the `VERSION` file used by
 Erlang and packaging, without upgrading external dependencies. Commit the bump
-and use `make bench` for pre-release comparisons. After verification, tag that
+and use `make bench-checkpoint` for a local run with the release comparison settings. After verification, tag that
 clean commit `vX.Y.Z`, then run `make bench-release` on an idle machine with the
 same CPU affinity as the comparison sessions. It archives the desktop and overlay
 sessions only after all runs succeed. Commit those records separately.
@@ -121,9 +121,10 @@ caller/process CPU and actual thread counts. Run benchmarks separately from buil
 alternate baseline/candidate runs and retain raw samples. They exclude presentation
 and game performance.
 
-`make bench-overlays` runs opt-in release-mode render/resource measurements for
-both companions. `make bench-list` lists maintained workloads and experiments;
-`make bench BENCH_SUITE=gui-rails` records independent release runs with provenance.
+`make bench` runs all maintained headless regression suites, one at a time.
+Use `make bench BENCH_SUITE=gui-rails` for one suite or `make bench-list` to see
+the catalog. Live checks and research experiments are separate. Local runs do
+not add records to performance history.
 Reports and comparison commands: [benchmarks](../../tools/benchmarks/README.md).
 `make profile-build PROFILE_APP=wfgui PROFILE_FLAVOR=prod` creates an unstaged
 executable and matching debug symbols for [external profiling](profiling.md).

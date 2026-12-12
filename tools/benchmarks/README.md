@@ -1,7 +1,14 @@
 # Benchmarks
 
-`make bench-list` separates maintained headless regression workloads from
-experiments and checks requiring a compositor, daemon, game or local assets.
+`make bench` runs every maintained headless regression suite serially, with
+reports under `research/retinue/benchmarks/<UTC time>/<suite>/measurements/`.
+Use `make bench BENCH_SUITE=poe2-overlay` for one suite. `make bench-list`
+also lists experiments and checks that need separate setup.
+
+For comparison with release history, use `make bench-checkpoint`. It runs the
+same selected workloads, thread counts and repetitions as `make bench-release`,
+but needs no tag and writes no history records.
+
 Native implementations remain with their owners; this directory supplies the
 catalog, process runner and report comparison. Python 3.11+ is required.
 
@@ -772,3 +779,10 @@ native Blend2D/AsmJit heap allocations. A Rust-only allocator replacement does n
 Keep allocator options explicit and compare RSS, live resources and latency;
 lower retained memory may cost more page faults. Never change the user's global
 allocator configuration for a benchmark.
+## Optional Raster Diagnostics
+
+For the desktop execution suite, `BENCH_FEATURES=product-census` records
+how many optional images were built, how many were subsequently imported at
+least once, their byte totals, and the number of imports. A gap between built
+and used products identifies speculative work that did not pay off during the
+sample window. Compare frame timings with this feature disabled.

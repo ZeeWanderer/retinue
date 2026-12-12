@@ -9,6 +9,18 @@ from run import catalog
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_local_matrix_runs_release_settings_without_tag_or_archive(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(release, "release_identity") as gate, \
+                patch.object(release.subprocess, "run") as run, patch.object(release, "archive") as archive:
+            root = Path(temp) / "out"
+            release.record(root, local=True)
+            self.assertEqual([c.args[0][2:] for c in run.call_args_list], [
+                ["record", suite, "--threads", str(threads), "--repeats", str(repeats), "--samples", "120",
+                 "--cases", cases, "--output", str(root / suite)]
+                for suite, threads, repeats, cases in release.WORKLOADS])
+            gate.assert_not_called()
+            archive.assert_not_called()
+
     def test_workloads_are_registered(self):
         suites = catalog()["suite"]
         for suite, threads, repeats, cases in release.WORKLOADS:

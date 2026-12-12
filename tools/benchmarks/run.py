@@ -210,6 +210,23 @@ def measured_config(args, spec):
             "cases": args.cases, "timeout": args.timeout, "cache": "fresh-process-and-xdg-per-run"}
 
 
+def record(args):
+    suites = catalog()["suite"]
+    all_suites = args.suite == "all"
+    if all_suites and (args.cases or args.hz or args.features):
+        raise ValueError("select a single BENCH_SUITE for case filters, cadence or optional features")
+    configs = {name: measured_config(args, suites[name]) for name in (suites if all_suites else [args.suite])}
+    args.output.mkdir(parents=True, exist_ok=False)
+    for index, (name, config) in enumerate(configs.items(), 1):
+        directory = args.output / name if all_suites else args.output
+        print(f"[{index}/{len(configs)}] {name}: {directory}", flush=True)
+        snapshot = prepare(name, directory / "snapshot", args.features)
+        job = open_report(snapshot, directory / "measurements", config, args.repeats)
+        for _ in range(args.repeats):
+            run_once(job)
+        finish_report(job)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -221,7 +238,7 @@ def main():
     for name in ("record", "pair"):
         sub = commands.add_parser(name, help={"record": "Measure one build", "pair": "Interleave two prepared builds (ABBA)"}[name])
         if name != "pair":
-            sub.add_argument("suite", choices=sorted(catalog()["suite"]))
+            sub.add_argument("suite", choices=["all", *sorted(catalog()["suite"])])
             sub.add_argument("--features", default="", help="Optional Cargo features; included in comparison identity")
         else:
             sub.add_argument("before", type=Path)
@@ -242,24 +259,18 @@ def main():
                 print(f"{spec['id']:24} {spec['purpose']:11} {spec['environment']:20} {spec['command']}")
         elif args.command == "prepare":
             print(prepare(args.suite, args.output, args.features))
+        elif args.command == "record":
+            record(args)
         else:
-            if args.command == "record":
-                config = measured_config(args, catalog()["suite"][args.suite])
-                args.output.mkdir(parents=True, exist_ok=False)
-                snapshot = prepare(args.suite, args.output / "snapshot", args.features)
-                jobs = [open_report(snapshot, args.output / "measurements", config, args.repeats)]
-                order = [0] * args.repeats
-            else:
-                snapshots = [read_json(p / "snapshot.json") for p in (args.before, args.after)]
-                config = measured_config(args, snapshots[0]["spec"])
-                args.output.mkdir(parents=True, exist_ok=False)
-                jobs = [open_report(path, args.output / label, config, args.repeats)
-                        for path, label in ((args.before, "before"), (args.after, "after"))]
-                for field in ("suite", "compatibility"):
-                    if jobs[0]["report"][field] != jobs[1]["report"][field]:
-                        raise ValueError(f"incompatible {field}; refusing paired timing")
-                order = balanced_order(args.repeats)
-            for index in order:
+            snapshots = [read_json(p / "snapshot.json") for p in (args.before, args.after)]
+            config = measured_config(args, snapshots[0]["spec"])
+            args.output.mkdir(parents=True, exist_ok=False)
+            jobs = [open_report(path, args.output / label, config, args.repeats)
+                    for path, label in ((args.before, "before"), (args.after, "after"))]
+            for field in ("suite", "compatibility"):
+                if jobs[0]["report"][field] != jobs[1]["report"][field]:
+                    raise ValueError(f"incompatible {field}; refusing paired timing")
+            for index in balanced_order(args.repeats):
                 run_once(jobs[index])
             for job in jobs:
                 finish_report(job)
