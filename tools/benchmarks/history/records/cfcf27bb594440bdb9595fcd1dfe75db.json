@@ -1,0 +1,1528 @@
+{
+  "schema": 1,
+  "suite": "wf-overlay",
+  "purpose": "regression",
+  "id": "cfcf27bb594440bdb9595fcd1dfe75db",
+  "created_at": "2026-12-12T12:48:53.085970+00:00",
+  "environment": "headless",
+  "state": "complete",
+  "expected_runs": 8,
+  "provenance": {
+    "version": "0.4.0",
+    "revision": "c15577d92924f562c205eb0b02123811b6a35308",
+    "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "submodules": "677a10bac2c24f7e068cf1f9e675bf51c7b534ea crates/retinue-render/vendor/asmjit (heads/master)\n 00a623014b5a981ab2f672fe14c0e1e5e4412ba6 crates/retinue-render/vendor/blend2d (heads/retinue-blend2d)\n f404e72a9f64627c5e4d77c874988eb33be62f23 tools/wf-luau-decompiler (v2.7-10-gf404e72)",
+    "binary_sha256": "baf5d3edd2ab555fbc3d90c082ff44e93d8ed8dd7ffdfbe60a537a3765542f9f",
+    "dirty": false,
+    "untracked_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  "machine": {
+    "host": "bazzite",
+    "kernel": "7.3.6-ogc4.1.fc45.x86_64",
+    "cpu": "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz",
+    "affinity": [
+      4,
+      5,
+      6,
+      7
+    ],
+    "governors": [
+      "performance"
+    ],
+    "locale": {
+      "LANG": "en_GB.UTF-8",
+      "LC_ALL": "C.UTF-8",
+      "TZ": ""
+    },
+    "allocator_environment": {
+      "LD_PRELOAD": "",
+      "LD_LIBRARY_PATH": "",
+      "MALLOC_CONF": "",
+      "MALLOC_ARENA_MAX": "",
+      "MIMALLOC_VERBOSE": "",
+      "MIMALLOC_PURGE_DELAY": ""
+    }
+  },
+  "compatibility": {
+    "workload": 2,
+    "adapter": "overlay",
+    "fixture_sha256": "fe6c7ee17b50f8bb5e6711cd7b3f3d07146b682bda6389712d5046114ad24260",
+    "external_assets": {},
+    "build": {
+      "RUSTFLAGS": "",
+      "CARGO_ENCODED_RUSTFLAGS": "",
+      "CC": "/var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1/bin/clang",
+      "CXX": "/var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1/bin/clang++",
+      "CFLAGS": "",
+      "CXXFLAGS": "",
+      "LDFLAGS": "",
+      "LLVM_ROOT": "/var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1",
+      "RETINUE_CPU_BASELINE": "",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5",
+      "profile": "release",
+      "cargo_profile": {
+        "opt_level": "3",
+        "debuginfo": 0,
+        "debug_assertions": false,
+        "overflow_checks": false,
+        "test": true
+      },
+      "features": [],
+      "profile_environment": {},
+      "cargo_target": [
+        "--bin",
+        "wfcompanion"
+      ],
+      "CC_version": "Homebrew clang version 23.1.7\nTarget: x86_64-unknown-linux-gnu\nThread model: posix\nInstalledDir: /var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1/bin",
+      "CXX_version": "Homebrew clang version 23.1.7\nTarget: x86_64-unknown-linux-gnu\nThread model: posix\nInstalledDir: /var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1/bin"
+    },
+    "config": {
+      "threads": 2,
+      "samples": 120,
+      "hz": 0,
+      "cases": "",
+      "timeout": 600,
+      "cache": "fresh-process-and-xdg-per-run"
+    }
+  },
+  "runs": [
+    {
+      "raw_sha256": "2ce5b9e013b57bff296b160e173605418ece588ac083aee61a9682171697350c",
+      "elapsed_seconds": 1.5508744760008994,
+      "load_average": [
+        3.64599609375,
+        5.90869140625,
+        9.69921875
+      ],
+      "cases": {
+        "case=\"loading-buffer-cycle\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.721543,
+            "process_cpu_ms_per_frame": 0.04656799166666667,
+            "rss_bytes": 47280128,
+            "frame_p50_ms": 0.022716,
+            "frame_p95_ms": 0.028096,
+            "frame_max_ms": 0.035246,
+            "frame_mean_ms": 0.023211225
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.843652,
+            "process_cpu_ms_per_frame": 0.49798709999999996,
+            "rss_bytes": 32792576,
+            "frame_p50_ms": 0.244628,
+            "frame_p95_ms": 0.352672,
+            "frame_max_ms": 0.468073,
+            "frame_mean_ms": 0.261960625
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.717757,
+            "process_cpu_ms_per_frame": 0.9861656,
+            "rss_bytes": 33329152,
+            "frame_p50_ms": 0.726815,
+            "frame_p95_ms": 0.966555,
+            "frame_max_ms": 1.404915,
+            "frame_mean_ms": 0.6635182416666666
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.966379,
+            "process_cpu_ms_per_frame": 0.706505775,
+            "rss_bytes": 41672704,
+            "frame_p50_ms": 0.407995,
+            "frame_p95_ms": 0.646684,
+            "frame_max_ms": 1.403017,
+            "frame_mean_ms": 0.44634789166666666
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.265766,
+            "process_cpu_ms_per_frame": 0.050966625,
+            "rss_bytes": 85921792,
+            "frame_p50_ms": 0.022512,
+            "frame_p95_ms": 0.033525,
+            "frame_max_ms": 0.067308,
+            "frame_mean_ms": 0.024490533333333335
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.269622,
+            "process_cpu_ms_per_frame": 1.4403133,
+            "rss_bytes": 48570368,
+            "frame_p50_ms": 0.728899,
+            "frame_p95_ms": 1.168941,
+            "frame_max_ms": 1.300455,
+            "frame_mean_ms": 0.7589774416666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.150756,
+            "process_cpu_ms_per_frame": 1.76797715,
+            "rss_bytes": 48570368,
+            "frame_p50_ms": 1.067,
+            "frame_p95_ms": 1.444665,
+            "frame_max_ms": 1.827987,
+            "frame_mean_ms": 1.0690057333333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.813848,
+            "process_cpu_ms_per_frame": 1.490713175,
+            "rss_bytes": 48570368,
+            "frame_p50_ms": 0.862103,
+            "frame_p95_ms": 1.283621,
+            "frame_max_ms": 1.685478,
+            "frame_mean_ms": 0.9050977
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.378704,
+            "process_cpu_ms_per_frame": 0.054247874999999994,
+            "rss_bytes": 148115456,
+            "frame_p50_ms": 0.024909,
+            "frame_p95_ms": 0.0317,
+            "frame_max_ms": 0.04368,
+            "frame_mean_ms": 0.025538816666666665
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 4.688486,
+            "process_cpu_ms_per_frame": 4.1247189083333335,
+            "rss_bytes": 67067904,
+            "frame_p50_ms": 2.142944,
+            "frame_p95_ms": 2.709916,
+            "frame_max_ms": 4.159482,
+            "frame_mean_ms": 2.2186706166666665
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.356042,
+            "process_cpu_ms_per_frame": 4.2799401999999995,
+            "rss_bytes": 67067904,
+            "frame_p50_ms": 2.386747,
+            "frame_p95_ms": 2.873424,
+            "frame_max_ms": 3.10379,
+            "frame_mean_ms": 2.391600791666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.913643,
+            "process_cpu_ms_per_frame": 3.943616916666667,
+            "rss_bytes": 67067904,
+            "frame_p50_ms": 2.161385,
+            "frame_p95_ms": 2.636253,
+            "frame_max_ms": 4.309605,
+            "frame_mean_ms": 2.199822391666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        }
+      }
+    },
+    {
+      "raw_sha256": "943ae347c82b1bd198a12e924e449665b48eddde3ec52d884b955b565e297ff1",
+      "elapsed_seconds": 1.5288705710008799,
+      "load_average": [
+        3.64599609375,
+        5.90869140625,
+        9.69921875
+      ],
+      "cases": {
+        "case=\"loading-buffer-cycle\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.63025,
+            "process_cpu_ms_per_frame": 0.04828514166666666,
+            "rss_bytes": 47136768,
+            "frame_p50_ms": 0.022765,
+            "frame_p95_ms": 0.037826,
+            "frame_max_ms": 0.244622,
+            "frame_mean_ms": 0.028312908333333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.594119,
+            "process_cpu_ms_per_frame": 0.5139128416666667,
+            "rss_bytes": 32407552,
+            "frame_p50_ms": 0.253827,
+            "frame_p95_ms": 0.390495,
+            "frame_max_ms": 0.700731,
+            "frame_mean_ms": 0.27879396666666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.517541,
+            "process_cpu_ms_per_frame": 0.976116325,
+            "rss_bytes": 32948224,
+            "frame_p50_ms": 0.704966,
+            "frame_p95_ms": 0.913846,
+            "frame_max_ms": 1.328322,
+            "frame_mean_ms": 0.6381140583333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.863844,
+            "process_cpu_ms_per_frame": 0.6716123416666666,
+            "rss_bytes": 41132032,
+            "frame_p50_ms": 0.40371,
+            "frame_p95_ms": 0.504187,
+            "frame_max_ms": 0.579809,
+            "frame_mean_ms": 0.41679435
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.230311,
+            "process_cpu_ms_per_frame": 0.050795966666666664,
+            "rss_bytes": 85381120,
+            "frame_p50_ms": 0.022523,
+            "frame_p95_ms": 0.02991,
+            "frame_max_ms": 0.035398,
+            "frame_mean_ms": 0.023361533333333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.308318,
+            "process_cpu_ms_per_frame": 1.2902818166666667,
+            "rss_bytes": 48226304,
+            "frame_p50_ms": 0.656293,
+            "frame_p95_ms": 0.887651,
+            "frame_max_ms": 1.058057,
+            "frame_mean_ms": 0.673811575
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.660431,
+            "process_cpu_ms_per_frame": 1.7746155916666666,
+            "rss_bytes": 48226304,
+            "frame_p50_ms": 1.114186,
+            "frame_p95_ms": 1.445843,
+            "frame_max_ms": 1.855034,
+            "frame_mean_ms": 1.0812638666666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.706514,
+            "process_cpu_ms_per_frame": 1.4472816,
+            "rss_bytes": 48226304,
+            "frame_p50_ms": 0.828253,
+            "frame_p95_ms": 1.19479,
+            "frame_max_ms": 1.662651,
+            "frame_mean_ms": 0.8845910833333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.500744,
+            "process_cpu_ms_per_frame": 0.05410028333333334,
+            "rss_bytes": 147771392,
+            "frame_p50_ms": 0.024088,
+            "frame_p95_ms": 0.035462,
+            "frame_max_ms": 0.058627,
+            "frame_mean_ms": 0.025607466666666665
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 4.318133,
+            "process_cpu_ms_per_frame": 4.0925223,
+            "rss_bytes": 66736128,
+            "frame_p50_ms": 2.099461,
+            "frame_p95_ms": 2.644332,
+            "frame_max_ms": 2.990131,
+            "frame_mean_ms": 2.168695958333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.059218,
+            "process_cpu_ms_per_frame": 4.381431933333333,
+            "rss_bytes": 66736128,
+            "frame_p50_ms": 2.379674,
+            "frame_p95_ms": 2.880302,
+            "frame_max_ms": 3.54963,
+            "frame_mean_ms": 2.4220023333333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.659805,
+            "process_cpu_ms_per_frame": 3.9686264583333335,
+            "rss_bytes": 66736128,
+            "frame_p50_ms": 2.205268,
+            "frame_p95_ms": 2.538244,
+            "frame_max_ms": 2.798823,
+            "frame_mean_ms": 2.2377067333333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        }
+      }
+    },
+    {
+      "raw_sha256": "4c8669b3fa35b25e726bff08ae1d5cee1957c8dcd89c1484e9e84d09e81a2657",
+      "elapsed_seconds": 1.56265900300059,
+      "load_average": [
+        3.64599609375,
+        5.90869140625,
+        9.69921875
+      ],
+      "cases": {
+        "case=\"loading-buffer-cycle\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.795797,
+            "process_cpu_ms_per_frame": 0.0558752,
+            "rss_bytes": 47575040,
+            "frame_p50_ms": 0.028803,
+            "frame_p95_ms": 0.037358,
+            "frame_max_ms": 0.046972,
+            "frame_mean_ms": 0.029579208333333332
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.508355,
+            "process_cpu_ms_per_frame": 0.4980683833333333,
+            "rss_bytes": 32878592,
+            "frame_p50_ms": 0.252178,
+            "frame_p95_ms": 0.324513,
+            "frame_max_ms": 0.428968,
+            "frame_mean_ms": 0.2578404
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.501596,
+            "process_cpu_ms_per_frame": 0.9545060583333334,
+            "rss_bytes": 33423360,
+            "frame_p50_ms": 0.710922,
+            "frame_p95_ms": 0.939963,
+            "frame_max_ms": 1.214573,
+            "frame_mean_ms": 0.6292683166666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.716525,
+            "process_cpu_ms_per_frame": 0.6647222416666666,
+            "rss_bytes": 41680896,
+            "frame_p50_ms": 0.387521,
+            "frame_p95_ms": 0.521071,
+            "frame_max_ms": 0.848155,
+            "frame_mean_ms": 0.41123115833333335
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.151144,
+            "process_cpu_ms_per_frame": 0.050875808333333335,
+            "rss_bytes": 85929984,
+            "frame_p50_ms": 0.022643,
+            "frame_p95_ms": 0.029826,
+            "frame_max_ms": 0.048711,
+            "frame_mean_ms": 0.023773458333333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.217563,
+            "process_cpu_ms_per_frame": 1.4173052000000002,
+            "rss_bytes": 48586752,
+            "frame_p50_ms": 0.704181,
+            "frame_p95_ms": 1.079447,
+            "frame_max_ms": 1.331604,
+            "frame_mean_ms": 0.7552105333333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.990749,
+            "process_cpu_ms_per_frame": 1.8689096916666665,
+            "rss_bytes": 48586752,
+            "frame_p50_ms": 1.167719,
+            "frame_p95_ms": 1.55918,
+            "frame_max_ms": 2.029787,
+            "frame_mean_ms": 1.1542885
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.576185,
+            "process_cpu_ms_per_frame": 1.5055533250000002,
+            "rss_bytes": 48594944,
+            "frame_p50_ms": 0.923713,
+            "frame_p95_ms": 1.175496,
+            "frame_max_ms": 1.347366,
+            "frame_mean_ms": 0.91677765
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.530936,
+            "process_cpu_ms_per_frame": 0.059793533333333336,
+            "rss_bytes": 148140032,
+            "frame_p50_ms": 0.028657,
+            "frame_p95_ms": 0.038008,
+            "frame_max_ms": 0.075869,
+            "frame_mean_ms": 0.030340841666666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 4.436706,
+            "process_cpu_ms_per_frame": 4.222066833333333,
+            "rss_bytes": 67072000,
+            "frame_p50_ms": 2.140883,
+            "frame_p95_ms": 2.755774,
+            "frame_max_ms": 2.865592,
+            "frame_mean_ms": 2.232647816666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.038627,
+            "process_cpu_ms_per_frame": 4.294669408333333,
+            "rss_bytes": 67072000,
+            "frame_p50_ms": 2.404341,
+            "frame_p95_ms": 2.847143,
+            "frame_max_ms": 3.021939,
+            "frame_mean_ms": 2.400735925
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.540891,
+            "process_cpu_ms_per_frame": 4.122145208333333,
+            "rss_bytes": 67072000,
+            "frame_p50_ms": 2.247561,
+            "frame_p95_ms": 2.819296,
+            "frame_max_ms": 3.249052,
+            "frame_mean_ms": 2.3210524416666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        }
+      }
+    },
+    {
+      "raw_sha256": "3fdcdbdf6f80a361cf7618bce2e641c48dda57808ac75264a3072d527c81af5b",
+      "elapsed_seconds": 1.6285163539978385,
+      "load_average": [
+        3.6748046875,
+        5.876953125,
+        9.66845703125
+      ],
+      "cases": {
+        "case=\"loading-buffer-cycle\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.911545,
+            "process_cpu_ms_per_frame": 0.04660701666666667,
+            "rss_bytes": 47255552,
+            "frame_p50_ms": 0.022618,
+            "frame_p95_ms": 0.02859,
+            "frame_max_ms": 0.046122,
+            "frame_mean_ms": 0.023461175
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.601429,
+            "process_cpu_ms_per_frame": 0.5239943666666667,
+            "rss_bytes": 32624640,
+            "frame_p50_ms": 0.266786,
+            "frame_p95_ms": 0.349984,
+            "frame_max_ms": 0.463075,
+            "frame_mean_ms": 0.2763006333333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.754705,
+            "process_cpu_ms_per_frame": 1.0578459,
+            "rss_bytes": 33222656,
+            "frame_p50_ms": 0.724398,
+            "frame_p95_ms": 0.917758,
+            "frame_max_ms": 1.158643,
+            "frame_mean_ms": 0.66227515
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.368508,
+            "process_cpu_ms_per_frame": 0.7798322666666666,
+            "rss_bytes": 41529344,
+            "frame_p50_ms": 0.448654,
+            "frame_p95_ms": 0.667895,
+            "frame_max_ms": 0.990402,
+            "frame_mean_ms": 0.47215748333333335
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.24893,
+            "process_cpu_ms_per_frame": 0.052943500000000004,
+            "rss_bytes": 85778432,
+            "frame_p50_ms": 0.022834,
+            "frame_p95_ms": 0.033565,
+            "frame_max_ms": 0.053217,
+            "frame_mean_ms": 0.024980766666666668
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.557632,
+            "process_cpu_ms_per_frame": 1.5963404333333335,
+            "rss_bytes": 48304128,
+            "frame_p50_ms": 0.795863,
+            "frame_p95_ms": 1.134023,
+            "frame_max_ms": 1.660583,
+            "frame_mean_ms": 0.8188512916666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.043104,
+            "process_cpu_ms_per_frame": 1.9460605416666668,
+            "rss_bytes": 48304128,
+            "frame_p50_ms": 1.173139,
+            "frame_p95_ms": 1.522968,
+            "frame_max_ms": 1.85027,
+            "frame_mean_ms": 1.1535602583333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.46973,
+            "process_cpu_ms_per_frame": 1.6351047749999998,
+            "rss_bytes": 48332800,
+            "frame_p50_ms": 0.970871,
+            "frame_p95_ms": 1.249519,
+            "frame_max_ms": 1.725664,
+            "frame_mean_ms": 0.985121725
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.56618,
+            "process_cpu_ms_per_frame": 0.06165915833333333,
+            "rss_bytes": 147877888,
+            "frame_p50_ms": 0.028523,
+            "frame_p95_ms": 0.042453,
+            "frame_max_ms": 0.08763,
+            "frame_mean_ms": 0.03101735
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 4.586585,
+            "process_cpu_ms_per_frame": 4.319502483333333,
+            "rss_bytes": 66908160,
+            "frame_p50_ms": 2.187228,
+            "frame_p95_ms": 2.977827,
+            "frame_max_ms": 3.47587,
+            "frame_mean_ms": 2.2860631
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.063593,
+            "process_cpu_ms_per_frame": 4.548486441666666,
+            "rss_bytes": 66908160,
+            "frame_p50_ms": 2.53615,
+            "frame_p95_ms": 2.957635,
+            "frame_max_ms": 3.742643,
+            "frame_mean_ms": 2.5438582166666666
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.14777,
+            "process_cpu_ms_per_frame": 4.223258208333333,
+            "rss_bytes": 66908160,
+            "frame_p50_ms": 2.312781,
+            "frame_p95_ms": 2.823327,
+            "frame_max_ms": 3.249224,
+            "frame_mean_ms": 2.331660975
+          },
+          "actual_threads": 2,
+          "work": {}
+        }
+      }
+    },
+    {
+      "raw_sha256": "bb14d901e32767501f0540165aa465d9f4346fb3892d43504d7e2c34b4f51d68",
+      "elapsed_seconds": 1.5839505020012439,
+      "load_average": [
+        3.6748046875,
+        5.876953125,
+        9.66845703125
+      ],
+      "cases": {
+        "case=\"loading-buffer-cycle\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.684392,
+            "process_cpu_ms_per_frame": 0.04744550833333334,
+            "rss_bytes": 46956544,
+            "frame_p50_ms": 0.022787,
+            "frame_p95_ms": 0.032342,
+            "frame_max_ms": 0.08484,
+            "frame_mean_ms": 0.024514933333333332
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.545801,
+            "process_cpu_ms_per_frame": 0.502630725,
+            "rss_bytes": 32464896,
+            "frame_p50_ms": 0.25887,
+            "frame_p95_ms": 0.350837,
+            "frame_max_ms": 0.60329,
+            "frame_mean_ms": 0.27032133333333336
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.878057,
+            "process_cpu_ms_per_frame": 1.0553010166666668,
+            "rss_bytes": 32997376,
+            "frame_p50_ms": 0.741747,
+            "frame_p95_ms": 1.267862,
+            "frame_max_ms": 1.436182,
+            "frame_mean_ms": 0.7229230583333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.732938,
+            "process_cpu_ms_per_frame": 0.6358714916666667,
+            "rss_bytes": 41254912,
+            "frame_p50_ms": 0.382121,
+            "frame_p95_ms": 0.529998,
+            "frame_max_ms": 0.611179,
+            "frame_mean_ms": 0.400880375
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.167555,
+            "process_cpu_ms_per_frame": 0.05363013333333333,
+            "rss_bytes": 85504000,
+            "frame_p50_ms": 0.024005,
+            "frame_p95_ms": 0.035414,
+            "frame_max_ms": 0.128702,
+            "frame_mean_ms": 0.02727275
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.179865,
+            "process_cpu_ms_per_frame": 1.2235432000000002,
+            "rss_bytes": 48291840,
+            "frame_p50_ms": 0.619595,
+            "frame_p95_ms": 0.937978,
+            "frame_max_ms": 1.281189,
+            "frame_mean_ms": 0.6608467333333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.166389,
+            "process_cpu_ms_per_frame": 2.00707905,
+            "rss_bytes": 48291840,
+            "frame_p50_ms": 1.175551,
+            "frame_p95_ms": 1.799646,
+            "frame_max_ms": 2.116295,
+            "frame_mean_ms": 1.241485675
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.55474,
+            "process_cpu_ms_per_frame": 1.3531706416666667,
+            "rss_bytes": 48377856,
+            "frame_p50_ms": 0.776449,
+            "frame_p95_ms": 1.036276,
+            "frame_max_ms": 1.276029,
+            "frame_mean_ms": 0.804312575
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.268816,
+            "process_cpu_ms_per_frame": 0.059039916666666664,
+            "rss_bytes": 147922944,
+            "frame_p50_ms": 0.028523,
+            "frame_p95_ms": 0.036128,
+            "frame_max_ms": 0.104995,
+            "frame_mean_ms": 0.030163216666666666
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 4.718768,
+            "process_cpu_ms_per_frame": 3.9615886083333334,
+            "rss_bytes": 66887680,
+            "frame_p50_ms": 2.067315,
+            "frame_p95_ms": 2.577668,
+            "frame_max_ms": 3.055928,
+            "frame_mean_ms": 2.1244807083333335
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.943927,
+            "process_cpu_ms_per_frame": 4.5645946,
+            "rss_bytes": 66887680,
+            "frame_p50_ms": 2.546171,
+            "frame_p95_ms": 3.016894,
+            "frame_max_ms": 3.301322,
+            "frame_mean_ms": 2.560000441666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.90362,
+            "process_cpu_ms_per_frame": 4.346025925,
+            "rss_bytes": 66887680,
+            "frame_p50_ms": 2.425929,
+            "frame_p95_ms": 2.822366,
+            "frame_max_ms": 3.193378,
+            "frame_mean_ms": 2.449560675
+          },
+          "actual_threads": 2,
+          "work": {}
+        }
+      }
+    },
+    {
+      "raw_sha256": "2059876a4e8d12e29c29402967900efdf3e8b63f96ea6ffc3757648e5e2ffa27",
+      "elapsed_seconds": 1.6632758979976643,
+      "load_average": [
+        3.6748046875,
+        5.876953125,
+        9.66845703125
+      ],
+      "cases": {
+        "case=\"loading-buffer-cycle\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.650686,
+            "process_cpu_ms_per_frame": 0.051101241666666665,
+            "rss_bytes": 47173632,
+            "frame_p50_ms": 0.024467,
+            "frame_p95_ms": 0.037764,
+            "frame_max_ms": 0.137697,
+            "frame_mean_ms": 0.028926741666666665
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.984127,
+            "process_cpu_ms_per_frame": 0.5053414416666667,
+            "rss_bytes": 32567296,
+            "frame_p50_ms": 0.248423,
+            "frame_p95_ms": 0.349495,
+            "frame_max_ms": 0.502227,
+            "frame_mean_ms": 0.26672196666666664
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.456905,
+            "process_cpu_ms_per_frame": 1.0044627583333334,
+            "rss_bytes": 33107968,
+            "frame_p50_ms": 0.717004,
+            "frame_p95_ms": 1.004734,
+            "frame_max_ms": 1.114725,
+            "frame_mean_ms": 0.6835087666666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.090293,
+            "process_cpu_ms_per_frame": 0.8185776333333333,
+            "rss_bytes": 41541632,
+            "frame_p50_ms": 0.484189,
+            "frame_p95_ms": 0.702974,
+            "frame_max_ms": 1.038558,
+            "frame_mean_ms": 0.5070748833333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.201501,
+            "process_cpu_ms_per_frame": 0.055057208333333336,
+            "rss_bytes": 85790720,
+            "frame_p50_ms": 0.026817,
+            "frame_p95_ms": 0.032228,
+            "frame_max_ms": 0.050851,
+            "frame_mean_ms": 0.026896325
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.59164,
+            "process_cpu_ms_per_frame": 1.4675800833333335,
+            "rss_bytes": 48295936,
+            "frame_p50_ms": 0.759681,
+            "frame_p95_ms": 1.082048,
+            "frame_max_ms": 1.305293,
+            "frame_mean_ms": 0.7807985833333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.970721,
+            "process_cpu_ms_per_frame": 1.7746719166666667,
+            "rss_bytes": 48295936,
+            "frame_p50_ms": 1.085177,
+            "frame_p95_ms": 1.434431,
+            "frame_max_ms": 1.98334,
+            "frame_mean_ms": 1.0685368666666666
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.586013,
+            "process_cpu_ms_per_frame": 1.3818445333333333,
+            "rss_bytes": 48431104,
+            "frame_p50_ms": 0.811232,
+            "frame_p95_ms": 1.01697,
+            "frame_max_ms": 1.195635,
+            "frame_mean_ms": 0.8356293666666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.262828,
+            "process_cpu_ms_per_frame": 0.05298771666666667,
+            "rss_bytes": 147976192,
+            "frame_p50_ms": 0.023472,
+            "frame_p95_ms": 0.031467,
+            "frame_max_ms": 0.104764,
+            "frame_mean_ms": 0.025218925
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 4.600637,
+            "process_cpu_ms_per_frame": 4.046923175,
+            "rss_bytes": 66949120,
+            "frame_p50_ms": 2.077065,
+            "frame_p95_ms": 2.71352,
+            "frame_max_ms": 2.985031,
+            "frame_mean_ms": 2.1699170333333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.100399,
+            "process_cpu_ms_per_frame": 4.708082575000001,
+            "rss_bytes": 66949120,
+            "frame_p50_ms": 2.771516,
+            "frame_p95_ms": 3.524552,
+            "frame_max_ms": 3.902693,
+            "frame_mean_ms": 2.807546933333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.823348,
+            "process_cpu_ms_per_frame": 4.803069216666667,
+            "rss_bytes": 66981888,
+            "frame_p50_ms": 2.690099,
+            "frame_p95_ms": 3.125831,
+            "frame_max_ms": 4.047745,
+            "frame_mean_ms": 2.7194037083333336
+          },
+          "actual_threads": 2,
+          "work": {}
+        }
+      }
+    },
+    {
+      "raw_sha256": "a91e53e33628c73ffb256f39184a28292103a6d99f69c08272b2653aec6d2a95",
+      "elapsed_seconds": 1.7194039880014316,
+      "load_average": [
+        3.62060546875,
+        5.8291015625,
+        9.63232421875
+      ],
+      "cases": {
+        "case=\"loading-buffer-cycle\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.805481,
+            "process_cpu_ms_per_frame": 0.047354516666666666,
+            "rss_bytes": 47378432,
+            "frame_p50_ms": 0.022713,
+            "frame_p95_ms": 0.031274,
+            "frame_max_ms": 0.531745,
+            "frame_mean_ms": 0.029010516666666666
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.506414,
+            "process_cpu_ms_per_frame": 0.5007755333333334,
+            "rss_bytes": 32641024,
+            "frame_p50_ms": 0.244295,
+            "frame_p95_ms": 0.397571,
+            "frame_max_ms": 1.040252,
+            "frame_mean_ms": 0.273558
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.494565,
+            "process_cpu_ms_per_frame": 0.9320126916666667,
+            "rss_bytes": 33189888,
+            "frame_p50_ms": 0.61756,
+            "frame_p95_ms": 0.865808,
+            "frame_max_ms": 0.966354,
+            "frame_mean_ms": 0.6034523416666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.909768,
+            "process_cpu_ms_per_frame": 0.7046566583333332,
+            "rss_bytes": 41459712,
+            "frame_p50_ms": 0.415154,
+            "frame_p95_ms": 0.571581,
+            "frame_max_ms": 1.018894,
+            "frame_mean_ms": 0.44439419166666666
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.207818,
+            "process_cpu_ms_per_frame": 0.050519491666666666,
+            "rss_bytes": 85708800,
+            "frame_p50_ms": 0.022265,
+            "frame_p95_ms": 0.034938,
+            "frame_max_ms": 0.481453,
+            "frame_mean_ms": 0.028195841666666666
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.41457,
+            "process_cpu_ms_per_frame": 1.6309786083333333,
+            "rss_bytes": 48132096,
+            "frame_p50_ms": 0.816477,
+            "frame_p95_ms": 1.187642,
+            "frame_max_ms": 1.328431,
+            "frame_mean_ms": 0.86600345
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.998833,
+            "process_cpu_ms_per_frame": 2.20560285,
+            "rss_bytes": 48132096,
+            "frame_p50_ms": 1.341305,
+            "frame_p95_ms": 1.751081,
+            "frame_max_ms": 2.312041,
+            "frame_mean_ms": 1.363542925
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.560365,
+            "process_cpu_ms_per_frame": 1.647371925,
+            "rss_bytes": 48218112,
+            "frame_p50_ms": 0.947316,
+            "frame_p95_ms": 1.494383,
+            "frame_max_ms": 1.929911,
+            "frame_mean_ms": 1.0204265
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.281887,
+            "process_cpu_ms_per_frame": 0.05646088333333333,
+            "rss_bytes": 147763200,
+            "frame_p50_ms": 0.025797,
+            "frame_p95_ms": 0.076756,
+            "frame_max_ms": 0.407917,
+            "frame_mean_ms": 0.03395755
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 4.660561,
+            "process_cpu_ms_per_frame": 4.551995733333333,
+            "rss_bytes": 66842624,
+            "frame_p50_ms": 2.418472,
+            "frame_p95_ms": 2.955448,
+            "frame_max_ms": 3.492818,
+            "frame_mean_ms": 2.436749825
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.509113,
+            "process_cpu_ms_per_frame": 4.416139766666666,
+            "rss_bytes": 66842624,
+            "frame_p50_ms": 2.447446,
+            "frame_p95_ms": 2.930533,
+            "frame_max_ms": 3.275331,
+            "frame_mean_ms": 2.4630263
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.051842,
+            "process_cpu_ms_per_frame": 4.932568675,
+            "rss_bytes": 66879488,
+            "frame_p50_ms": 2.74882,
+            "frame_p95_ms": 3.147601,
+            "frame_max_ms": 3.674571,
+            "frame_mean_ms": 2.766830383333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        }
+      }
+    },
+    {
+      "raw_sha256": "e91d48204473c68850b0490ef31d30b799d932b49fd97d3d7fcace3d03864775",
+      "elapsed_seconds": 1.7868661930006056,
+      "load_average": [
+        3.62060546875,
+        5.8291015625,
+        9.63232421875
+      ],
+      "cases": {
+        "case=\"loading-buffer-cycle\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.802863,
+            "process_cpu_ms_per_frame": 0.053910958333333335,
+            "rss_bytes": 47362048,
+            "frame_p50_ms": 0.02469,
+            "frame_p95_ms": 0.0413,
+            "frame_max_ms": 0.051698,
+            "frame_mean_ms": 0.028332225
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.728003,
+            "process_cpu_ms_per_frame": 0.5137533583333334,
+            "rss_bytes": 32567296,
+            "frame_p50_ms": 0.260699,
+            "frame_p95_ms": 0.31444,
+            "frame_max_ms": 0.343969,
+            "frame_mean_ms": 0.2640950833333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.578014,
+            "process_cpu_ms_per_frame": 1.0284035166666667,
+            "rss_bytes": 33112064,
+            "frame_p50_ms": 0.703161,
+            "frame_p95_ms": 1.012123,
+            "frame_max_ms": 1.494543,
+            "frame_mean_ms": 0.6748034166666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[1920,1080]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.815171,
+            "process_cpu_ms_per_frame": 0.6946414833333333,
+            "rss_bytes": 41541632,
+            "frame_p50_ms": 0.455031,
+            "frame_p95_ms": 0.56834,
+            "frame_max_ms": 0.821966,
+            "frame_mean_ms": 0.449372375
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.138112,
+            "process_cpu_ms_per_frame": 0.05157194166666667,
+            "rss_bytes": 85790720,
+            "frame_p50_ms": 0.022753,
+            "frame_p95_ms": 0.033121,
+            "frame_max_ms": 0.081972,
+            "frame_mean_ms": 0.024887475
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.303691,
+            "process_cpu_ms_per_frame": 1.4669171666666665,
+            "rss_bytes": 48279552,
+            "frame_p50_ms": 0.742303,
+            "frame_p95_ms": 1.016736,
+            "frame_max_ms": 1.164358,
+            "frame_mean_ms": 0.7610917416666667
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.037614,
+            "process_cpu_ms_per_frame": 2.384118641666667,
+            "rss_bytes": 48279552,
+            "frame_p50_ms": 1.442972,
+            "frame_p95_ms": 1.990237,
+            "frame_max_ms": 2.236231,
+            "frame_mean_ms": 1.4372305583333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[2560,1440]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 1.727431,
+            "process_cpu_ms_per_frame": 2.1234633,
+            "rss_bytes": 48308224,
+            "frame_p50_ms": 1.278183,
+            "frame_p95_ms": 1.68365,
+            "frame_max_ms": 2.001469,
+            "frame_mean_ms": 1.2896643333333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"loading-buffer-cycle\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.643639,
+            "process_cpu_ms_per_frame": 0.05260374166666667,
+            "rss_bytes": 147853312,
+            "frame_p50_ms": 0.023001,
+            "frame_p95_ms": 0.037802,
+            "frame_max_ms": 0.54898,
+            "frame_mean_ms": 0.030481075
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"static-full-repaint\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 4.46408,
+            "process_cpu_ms_per_frame": 4.635087283333333,
+            "rss_bytes": 66793472,
+            "frame_p50_ms": 2.356009,
+            "frame_p95_ms": 3.294954,
+            "frame_max_ms": 4.661195,
+            "frame_mean_ms": 2.460570575
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"scene-change\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 3.36029,
+            "process_cpu_ms_per_frame": 4.364331208333334,
+            "rss_bytes": 66797568,
+            "frame_p50_ms": 2.421662,
+            "frame_p95_ms": 3.042754,
+            "frame_max_ms": 3.351101,
+            "frame_mean_ms": 2.4613078083333333
+          },
+          "actual_threads": 2,
+          "work": {}
+        },
+        "case=\"suggestion-scroll\"/size=[3840,2160]/scale=1.0": {
+          "frame_samples": 120,
+          "metrics": {
+            "first_paint_ms": 2.706865,
+            "process_cpu_ms_per_frame": 5.077171183333333,
+            "rss_bytes": 66797568,
+            "frame_p50_ms": 2.851074,
+            "frame_p95_ms": 4.217802,
+            "frame_max_ms": 4.82931,
+            "frame_mean_ms": 3.0521030833333334
+          },
+          "actual_threads": 2,
+          "work": {}
+        }
+      }
+    }
+  ],
+  "completed_at": "2026-12-12T12:49:06.146522+00:00",
+  "history": {
+    "series": "427f594d7f08e6dd9e90c137d3739713acc83e53736e61b683fe3ccab32f046f",
+    "archived_at": "2026-12-12T12:49:24.624022+00:00",
+    "report_sha256": "98ed2f7ae6b337a7fd39a59a1190dd9279e1d373fae7e8f52d122581c7100e7a"
+  }
+}

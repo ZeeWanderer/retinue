@@ -1,0 +1,1208 @@
+{
+  "schema": 1,
+  "suite": "gui-foundry",
+  "purpose": "regression",
+  "id": "98496d6ab1b945339d58e41f9f5149bb",
+  "created_at": "2026-12-12T12:47:55.846334+00:00",
+  "environment": "headless",
+  "state": "complete",
+  "expected_runs": 8,
+  "provenance": {
+    "version": "0.4.0",
+    "revision": "c15577d92924f562c205eb0b02123811b6a35308",
+    "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "submodules": "677a10bac2c24f7e068cf1f9e675bf51c7b534ea crates/retinue-render/vendor/asmjit (heads/master)\n 00a623014b5a981ab2f672fe14c0e1e5e4412ba6 crates/retinue-render/vendor/blend2d (heads/retinue-blend2d)\n f404e72a9f64627c5e4d77c874988eb33be62f23 tools/wf-luau-decompiler (v2.7-10-gf404e72)",
+    "binary_sha256": "5cc541ddbb7d1599a2f1b81c6743dfc0c77fc924a94688386c2eea410532bdba",
+    "dirty": false,
+    "untracked_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  "machine": {
+    "host": "bazzite",
+    "kernel": "7.3.6-ogc4.1.fc45.x86_64",
+    "cpu": "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz",
+    "affinity": [
+      4,
+      5,
+      6,
+      7
+    ],
+    "governors": [
+      "performance"
+    ],
+    "locale": {
+      "LANG": "en_GB.UTF-8",
+      "LC_ALL": "C.UTF-8",
+      "TZ": ""
+    },
+    "allocator_environment": {
+      "LD_PRELOAD": "",
+      "LD_LIBRARY_PATH": "",
+      "MALLOC_CONF": "",
+      "MALLOC_ARENA_MAX": "",
+      "MIMALLOC_VERBOSE": "",
+      "MIMALLOC_PURGE_DELAY": ""
+    }
+  },
+  "compatibility": {
+    "workload": 1,
+    "adapter": "foundry",
+    "fixture_sha256": "04564699584a88102b88c1a0cf8af2d59898e23433e0eac702b8764a5a4a3267",
+    "external_assets": {},
+    "build": {
+      "RUSTFLAGS": "",
+      "CARGO_ENCODED_RUSTFLAGS": "",
+      "CC": "/var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1/bin/clang",
+      "CXX": "/var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1/bin/clang++",
+      "CFLAGS": "",
+      "CXXFLAGS": "",
+      "LDFLAGS": "",
+      "LLVM_ROOT": "/var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1",
+      "RETINUE_CPU_BASELINE": "",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5",
+      "profile": "release",
+      "cargo_profile": {
+        "opt_level": "3",
+        "debuginfo": 0,
+        "debug_assertions": false,
+        "overflow_checks": false,
+        "test": true
+      },
+      "features": [],
+      "profile_environment": {},
+      "cargo_target": [
+        "--bin",
+        "wfgui"
+      ],
+      "CC_version": "Homebrew clang version 23.1.7\nTarget: x86_64-unknown-linux-gnu\nThread model: posix\nInstalledDir: /var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1/bin",
+      "CXX_version": "Homebrew clang version 23.1.7\nTarget: x86_64-unknown-linux-gnu\nThread model: posix\nInstalledDir: /var/home/linuxbrew/.linuxbrew/Cellar/llvm/23.1.7_1/bin"
+    },
+    "config": {
+      "threads": 4,
+      "samples": 120,
+      "hz": 0,
+      "cases": "",
+      "timeout": 600,
+      "cache": "fresh-process-and-xdg-per-run"
+    }
+  },
+  "runs": [
+    {
+      "raw_sha256": "537c44f094b94e08cf02ce40f93ba9cb9dff293964274cb38748157c99689371",
+      "elapsed_seconds": 1.8815108859998873,
+      "load_average": [
+        3.56640625,
+        6.40966796875,
+        10.10498046875
+      ],
+      "cases": {
+        "size=[1920,1080]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.521592,
+            "frame_p95_ms": 0.744444,
+            "frame_max_ms": 1.5755059999999999,
+            "frame_mean_ms": 0.5573016562499999
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[1920,1080]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.609031,
+            "frame_p95_ms": 0.916007,
+            "frame_max_ms": 1.360954,
+            "frame_mean_ms": 0.6606059125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.534234,
+            "frame_p95_ms": 2.103364,
+            "frame_max_ms": 2.8822919999999996,
+            "frame_mean_ms": 1.58521626875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.805753,
+            "frame_p95_ms": 2.375328,
+            "frame_max_ms": 6.077533000000001,
+            "frame_mean_ms": 1.8725849
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.998705,
+            "frame_p95_ms": 1.448205,
+            "frame_max_ms": 1.812489,
+            "frame_mean_ms": 1.04484326875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.4144780000000001,
+            "frame_p95_ms": 1.879342,
+            "frame_max_ms": 3.5544700000000002,
+            "frame_mean_ms": 1.490309575
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.8246720000000001,
+            "frame_p95_ms": 1.1927940000000001,
+            "frame_max_ms": 3.4557070000000003,
+            "frame_mean_ms": 0.8693078875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.4240959999999998,
+            "frame_p95_ms": 1.853467,
+            "frame_max_ms": 2.702364,
+            "frame_mean_ms": 1.469857675
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        }
+      }
+    },
+    {
+      "raw_sha256": "53d9fa4f4ce3a8f01b03a266a3ae82439559cc69a577eb4ef155b2c60bf61594",
+      "elapsed_seconds": 1.8441496410014224,
+      "load_average": [
+        3.28076171875,
+        6.30322265625,
+        10.05029296875
+      ],
+      "cases": {
+        "size=[1920,1080]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.511569,
+            "frame_p95_ms": 0.894424,
+            "frame_max_ms": 1.495703,
+            "frame_mean_ms": 0.5629216875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[1920,1080]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.683087,
+            "frame_p95_ms": 1.19041,
+            "frame_max_ms": 2.218999,
+            "frame_mean_ms": 0.77618045
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.390984,
+            "frame_p95_ms": 1.873637,
+            "frame_max_ms": 2.732945,
+            "frame_mean_ms": 1.45905489375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.696959,
+            "frame_p95_ms": 2.176944,
+            "frame_max_ms": 3.249808,
+            "frame_mean_ms": 1.73543269375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.9779229999999999,
+            "frame_p95_ms": 1.379232,
+            "frame_max_ms": 1.93506,
+            "frame_mean_ms": 1.02642335625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.3983109999999999,
+            "frame_p95_ms": 1.821699,
+            "frame_max_ms": 2.260817,
+            "frame_mean_ms": 1.44095831875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.865353,
+            "frame_p95_ms": 1.196166,
+            "frame_max_ms": 1.3974600000000001,
+            "frame_mean_ms": 0.8905315875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.485518,
+            "frame_p95_ms": 1.892593,
+            "frame_max_ms": 2.2258970000000002,
+            "frame_mean_ms": 1.5129809
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        }
+      }
+    },
+    {
+      "raw_sha256": "fd86748e7287b78b1adc30b9505d7479ad8043c1301e9b6ec7105b32fb4872b4",
+      "elapsed_seconds": 1.9908804660008173,
+      "load_average": [
+        3.28076171875,
+        6.30322265625,
+        10.05029296875
+      ],
+      "cases": {
+        "size=[1920,1080]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.618789,
+            "frame_p95_ms": 0.9844529999999999,
+            "frame_max_ms": 2.466209,
+            "frame_mean_ms": 0.6808274625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[1920,1080]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.68972,
+            "frame_p95_ms": 1.475585,
+            "frame_max_ms": 2.633151,
+            "frame_mean_ms": 0.8266441625000001
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.821192,
+            "frame_p95_ms": 2.508217,
+            "frame_max_ms": 3.923701,
+            "frame_mean_ms": 1.8978696125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.824155,
+            "frame_p95_ms": 2.471821,
+            "frame_max_ms": 2.999321,
+            "frame_mean_ms": 1.8699918625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.988998,
+            "frame_p95_ms": 1.475438,
+            "frame_max_ms": 1.9407240000000001,
+            "frame_mean_ms": 1.05980394375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.467001,
+            "frame_p95_ms": 2.02033,
+            "frame_max_ms": 2.6517839999999997,
+            "frame_mean_ms": 1.49426575
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.832175,
+            "frame_p95_ms": 1.157557,
+            "frame_max_ms": 1.345734,
+            "frame_mean_ms": 0.85560776875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.4065029999999998,
+            "frame_p95_ms": 1.9706010000000003,
+            "frame_max_ms": 2.212496,
+            "frame_mean_ms": 1.4687188375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        }
+      }
+    },
+    {
+      "raw_sha256": "6b39f8b0137e9eed21809db07d4d4b5f0a9d3afeaaeb8556aaaa1132622c5788",
+      "elapsed_seconds": 2.0888078669995593,
+      "load_average": [
+        3.41845703125,
+        6.28125,
+        10.02294921875
+      ],
+      "cases": {
+        "size=[1920,1080]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.888183,
+            "frame_p95_ms": 1.501051,
+            "frame_max_ms": 3.33362,
+            "frame_mean_ms": 0.92001054375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[1920,1080]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.852006,
+            "frame_p95_ms": 1.553372,
+            "frame_max_ms": 2.224763,
+            "frame_mean_ms": 0.9075399
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.660256,
+            "frame_p95_ms": 2.329799,
+            "frame_max_ms": 3.125654,
+            "frame_mean_ms": 1.7172852375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.892271,
+            "frame_p95_ms": 2.586448,
+            "frame_max_ms": 2.952158,
+            "frame_mean_ms": 1.9280032625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.108058,
+            "frame_p95_ms": 1.582352,
+            "frame_max_ms": 2.170945,
+            "frame_mean_ms": 1.137235125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.446956,
+            "frame_p95_ms": 2.204053,
+            "frame_max_ms": 2.847101,
+            "frame_mean_ms": 1.56610255625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.846059,
+            "frame_p95_ms": 1.177676,
+            "frame_max_ms": 1.3326220000000002,
+            "frame_mean_ms": 0.87731280625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.707883,
+            "frame_p95_ms": 2.2094850000000004,
+            "frame_max_ms": 3.4299109999999997,
+            "frame_mean_ms": 1.71853040625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        }
+      }
+    },
+    {
+      "raw_sha256": "dfb488d91b940adc224c9e80427aebf0a7e80a5e0ddb97a01cde8b7ff5e2e0b8",
+      "elapsed_seconds": 1.9530527309980243,
+      "load_average": [
+        3.41845703125,
+        6.28125,
+        10.02294921875
+      ],
+      "cases": {
+        "size=[1920,1080]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.6129739999999999,
+            "frame_p95_ms": 0.9936019999999999,
+            "frame_max_ms": 1.507353,
+            "frame_mean_ms": 0.65724486875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[1920,1080]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.65206,
+            "frame_p95_ms": 1.332632,
+            "frame_max_ms": 1.706183,
+            "frame_mean_ms": 0.74781881875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.472065,
+            "frame_p95_ms": 2.161636,
+            "frame_max_ms": 2.7781529999999997,
+            "frame_mean_ms": 1.53907695625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.714091,
+            "frame_p95_ms": 2.361421,
+            "frame_max_ms": 4.084049,
+            "frame_mean_ms": 1.7976231875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.229893,
+            "frame_p95_ms": 1.6655909999999998,
+            "frame_max_ms": 2.116448,
+            "frame_mean_ms": 1.26475755
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.397569,
+            "frame_p95_ms": 1.7733340000000002,
+            "frame_max_ms": 2.182461,
+            "frame_mean_ms": 1.41487669375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.875128,
+            "frame_p95_ms": 1.21746,
+            "frame_max_ms": 1.780581,
+            "frame_mean_ms": 0.9008324625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.54889,
+            "frame_p95_ms": 2.027098,
+            "frame_max_ms": 2.3938610000000002,
+            "frame_mean_ms": 1.59406735
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        }
+      }
+    },
+    {
+      "raw_sha256": "9f5f30548b39463020f9d745f5081b20a2f13f8b4dd50bab8475add1903c3392",
+      "elapsed_seconds": 1.9245628860007855,
+      "load_average": [
+        3.41845703125,
+        6.28125,
+        10.02294921875
+      ],
+      "cases": {
+        "size=[1920,1080]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.511726,
+            "frame_p95_ms": 0.7595419999999999,
+            "frame_max_ms": 1.433631,
+            "frame_mean_ms": 0.54982079375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[1920,1080]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.9140809999999999,
+            "frame_p95_ms": 1.4714120000000002,
+            "frame_max_ms": 2.239005,
+            "frame_mean_ms": 0.96147775625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.3429550000000001,
+            "frame_p95_ms": 1.9639179999999998,
+            "frame_max_ms": 2.413427,
+            "frame_mean_ms": 1.3982741625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.601889,
+            "frame_p95_ms": 2.3742949999999996,
+            "frame_max_ms": 2.811625,
+            "frame_mean_ms": 1.696837875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.934003,
+            "frame_p95_ms": 1.378597,
+            "frame_max_ms": 2.3456089999999996,
+            "frame_mean_ms": 1.01170940625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.4638170000000001,
+            "frame_p95_ms": 2.2253070000000004,
+            "frame_max_ms": 2.523408,
+            "frame_mean_ms": 1.56728374375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.840167,
+            "frame_p95_ms": 1.261797,
+            "frame_max_ms": 2.56826,
+            "frame_mean_ms": 0.9101262125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.6658879999999998,
+            "frame_p95_ms": 2.058446,
+            "frame_max_ms": 2.632154,
+            "frame_mean_ms": 1.69209959375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        }
+      }
+    },
+    {
+      "raw_sha256": "271c04f73fa228667d959418dff0420266d78eeaa780b88edb3ba9f03e07a8c6",
+      "elapsed_seconds": 2.15977320499951,
+      "load_average": [
+        3.62548828125,
+        6.2763671875,
+        10.0009765625
+      ],
+      "cases": {
+        "size=[1920,1080]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.54613,
+            "frame_p95_ms": 0.8575969999999999,
+            "frame_max_ms": 1.509982,
+            "frame_mean_ms": 0.5951212625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[1920,1080]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.800641,
+            "frame_p95_ms": 1.730537,
+            "frame_max_ms": 3.453592,
+            "frame_mean_ms": 0.95908245
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.395625,
+            "frame_p95_ms": 2.2790890000000004,
+            "frame_max_ms": 3.888103,
+            "frame_mean_ms": 1.53332793125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.9964929999999999,
+            "frame_p95_ms": 2.731763,
+            "frame_max_ms": 7.843908,
+            "frame_mean_ms": 2.067945775
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.469583,
+            "frame_p95_ms": 2.420379,
+            "frame_max_ms": 6.6509350000000005,
+            "frame_mean_ms": 1.61984305
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.521538,
+            "frame_p95_ms": 2.3279249999999996,
+            "frame_max_ms": 2.925732,
+            "frame_mean_ms": 1.5848515375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.815964,
+            "frame_p95_ms": 1.078009,
+            "frame_max_ms": 2.048223,
+            "frame_mean_ms": 0.8407134375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.796977,
+            "frame_p95_ms": 2.431689,
+            "frame_max_ms": 3.120203,
+            "frame_mean_ms": 1.8075815625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        }
+      }
+    },
+    {
+      "raw_sha256": "6f5cc06c43eaaa914f8bc9500f0ab167de30a62dfc34aada10e66f9b547c1084",
+      "elapsed_seconds": 1.896471054002177,
+      "load_average": [
+        3.62548828125,
+        6.2763671875,
+        10.0009765625
+      ],
+      "cases": {
+        "size=[1920,1080]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.518583,
+            "frame_p95_ms": 0.739726,
+            "frame_max_ms": 1.787222,
+            "frame_mean_ms": 0.56376828125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[1920,1080]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.6062660000000001,
+            "frame_p95_ms": 0.9897,
+            "frame_max_ms": 1.548833,
+            "frame_mean_ms": 0.67028569375
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 32,
+            "columns": 4,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.678086,
+            "frame_p95_ms": 2.351464,
+            "frame_max_ms": 3.237663,
+            "frame_mean_ms": 1.7264943875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=100/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.818111,
+            "frame_p95_ms": 2.411752,
+            "frame_max_ms": 3.665098,
+            "frame_mean_ms": 1.8780454125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 70,
+            "columns": 7,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.006296,
+            "frame_p95_ms": 1.54619,
+            "frame_max_ms": 2.273647,
+            "frame_mean_ms": 1.06635125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=125/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.3587040000000001,
+            "frame_p95_ms": 1.796615,
+            "frame_max_ms": 3.124505,
+            "frame_mean_ms": 1.42074468125
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 40,
+            "columns": 5,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"viewport_repaint\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 0.816971,
+            "frame_p95_ms": 1.106572,
+            "frame_max_ms": 1.358908,
+            "frame_mean_ms": 0.84422361875
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        },
+        "size=[2560,1440]/scale=200/mode=\"full_window\"": {
+          "frame_samples": 160,
+          "metrics": {
+            "frame_p50_ms": 1.499824,
+            "frame_p95_ms": 1.975091,
+            "frame_max_ms": 3.401272,
+            "frame_mean_ms": 1.5553026625
+          },
+          "actual_threads": null,
+          "work": {
+            "total_cards": 240,
+            "visible_cards": 10,
+            "columns": 2,
+            "live": false
+          }
+        }
+      }
+    }
+  ],
+  "completed_at": "2026-12-12T12:48:11.637577+00:00",
+  "history": {
+    "series": "37afd756490b9354c21a507fcfe69992c2e1b07f43a1711cafb5be9478a0a23b",
+    "archived_at": "2026-12-12T12:49:24.608048+00:00",
+    "report_sha256": "79b70d57eb059fb78dc56d1de39f4a6968089a1954cbfc8cfd611bf0002aff8f"
+  }
+}
