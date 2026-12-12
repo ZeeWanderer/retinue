@@ -91,11 +91,11 @@ impl Sections {
                             opacity: s.opacity,
                         }),
                         bounds,
-                        crop: s.ink.rectangular_fill().is_none().then_some((
-                            &s.ink,
-                            (x, y),
-                            placed.coverage,
-                        )),
+                        // A cut through an existing local image changes the
+                        // consumer bounds, never the source pixels.
+                        crop: (s.ink.rectangular_fill().is_none()
+                            && !(s.opacity == 255 && Section::full_effect(&s.ink).is_some()))
+                        .then_some((&s.ink, (x, y), placed.coverage)),
                     });
                 }
             }
@@ -205,7 +205,7 @@ impl Sections {
                 }
                 plane.same(before[i].bounds, atom.bounds);
                 if let (Some((_, from, a)), Some((ink, to, b))) = (before[i].crop, atom.crop) {
-                    if atom.id.is_some_and(|id| id.opacity != 255) {
+                    if atom.id.is_some_and(|id| id.opacity != 255) || ink.isolated_effect() {
                         // A changed isolation crop can also change the sampled image.
                         let same_crop = a.width == b.width
                             && a.height == b.height

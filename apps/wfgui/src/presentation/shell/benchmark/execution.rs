@@ -249,8 +249,10 @@ fn verify(run: &mut Run) {
         )
         .unwrap()
     };
-    let direct = replay(&retained, Default::default());
-    let expected = replay(&fresh, Default::default());
+    // Even a cold bank can share raster work inside the first issue.
+    let uncached = retinue_frame::sections::SurfaceProducts::new(0, NonZeroUsize::MIN);
+    let direct = replay(&retained, uncached.clone());
+    let expected = replay(&fresh, uncached);
     let warm = replay(&retained, run.target.products.clone());
     let first_difference =
         |a: &[u8], b: &[u8]| a.iter().zip(b).position(|(a, b)| a.abs_diff(*b) > 1);
@@ -319,6 +321,8 @@ fn shell_execution_benchmark() {
                         }
                     },
                     |run| {
+                        #[cfg(feature = "product-census")]
+                        let [produced, produced_bytes, imported, imported_bytes, imports] = run.target.products.census();
                         verify(run);
                         if mode == Mode::Desktop && scenario == "foundry-reflow" {
                             assert!(run.layout_waits > 0, "must exercise queued layout");
@@ -334,6 +338,13 @@ fn shell_execution_benchmark() {
                         let resources = json!({"phases_ns": phases,
                             "layout_waits": run.layout_waits,
                             "render_threads": run.shell.render_host().task_threads(bench::render_threads()).get()});
+                        #[cfg(feature = "product-census")]
+                        let resources = {
+                            let mut resources = resources;
+                            resources["product_census"] = json!({ "produced": produced, "produced_bytes": produced_bytes,
+                                "ever_imported": imported, "ever_imported_bytes": imported_bytes, "imports": imports });
+                            resources
+                        };
                         #[cfg(feature = "geometry-census")]
                         let resources = {
                             let mut resources = resources;

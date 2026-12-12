@@ -3,6 +3,93 @@ use retinue_render::{Bounds, Color, Command};
 use std::num::NonZeroU32;
 
 #[test]
+fn inset_effect_is_one_source_over_operation_even_without_retention() {
+    use retinue_render::work::{Executor, Limits};
+    let lanes = std::num::NonZeroUsize::MIN;
+    let pool = Executor::new(Limits {
+        participants: lanes,
+        tasks: 1,
+    });
+    let ink = Arc::new(CanvasInk::prepare_unit(
+        &[Command::InsetShadow {
+            bounds: Bounds::new(0., 0., 48., 48.),
+            radius: 24.,
+            blur: 11.,
+            spread: 2.,
+            color: Color::rgb(0x77ff55),
+        }],
+        1.,
+        (0., 0.),
+        &mut Default::default(),
+    ));
+    let clip = Rect {
+        width: 96,
+        height: 48,
+        ..Default::default()
+    };
+    let scene = Arc::new(Sections::local_ink([
+        (1.into(), ink.clone(), (0, 0), clip),
+        (2.into(), ink.clone(), (48, 0), clip),
+    ]));
+    assert!(equivalents::Candidate::declare(&scene).is_empty());
+    assert_eq!(issue::Declaration::new(&scene).sources.len(), 1);
+    let draw = |bank: &SurfaceProducts, area: Region, pixels: &mut [u8]| {
+        let target = scene
+            .borrowed_target((96, 48), &area, bank, &pool, lanes)
+            .unwrap()
+            .unwrap();
+        let mut painter = Painter::new(pixels, 96, 48).unwrap();
+        target.paint_on(&mut painter, [70, 74, 82, 255]);
+        painter.finish().unwrap();
+    };
+    let mut expected = vec![0; 96 * 48 * 4];
+    let mut repaired = expected.clone();
+    let bank = SurfaceProducts::default();
+    draw(&bank, clip.into(), &mut expected);
+    assert_eq!(bank.pixel_budget().0, 48 * 48 * 4);
+    assert!(expected.chunks_exact(4).any(|c| c[1] > 74));
+    let uncached = SurfaceProducts::new(0, lanes);
+    draw(&uncached, Rect { width: 51, ..clip }.into(), &mut repaired);
+    draw(
+        &bank,
+        Rect {
+            x: 51,
+            width: 45,
+            ..clip
+        }
+        .into(),
+        &mut repaired,
+    );
+    assert_eq!(uncached.pixel_budget().0, 0);
+    assert!(expected == repaired);
+
+    // The top and left cuts can differ even when the same local pixels
+    // supply both placements. Never scale the source to the visible part.
+    let cut = Arc::new(Sections::local_ink([
+        (1.into(), ink.clone(), (-13, -7), clip),
+        (2.into(), ink, (61, 7), clip),
+    ]));
+    assert_eq!(issue::Declaration::new(&cut).sources.len(), 1);
+    let target = cut
+        .serial_target((96, 48), &clip.into(), &bank)
+        .unwrap()
+        .unwrap();
+    let mut painter = Painter::new(&mut repaired, 96, 48).unwrap();
+    target.paint_on(&mut painter, [70, 74, 82, 255]);
+    painter.finish().unwrap();
+    assert_eq!(bank.pixel_budget().0, 48 * 48 * 4);
+    for row in 0..41 {
+        let start = |x: usize, y: usize| (96 * y + x) * 4;
+        for (dst, src) in [
+            (start(0, row), start(13, row + 7)),
+            (start(61, row + 7), start(0, row)),
+        ] {
+            assert_eq!(&repaired[dst..dst + 35 * 4], &expected[src..src + 35 * 4]);
+        }
+    }
+}
+
+#[test]
 fn nested_groups_share_only_equal_crops_and_blend_once_on_opaque_repairs() {
     use retinue_render::work::{Executor, Graph, Limits};
     let lanes = std::num::NonZeroUsize::MIN;
@@ -324,6 +411,71 @@ fn graph_waits_for_both_required_native_images_and_preserves_the_repair_gap() {
         };
         assert_eq!(same, initial);
         assert_eq!(graph.task_count(), 0);
+    }
+}
+
+#[test]
+fn destination_load_uses_only_proven_overwrites_in_target_space() {
+    let screen = Rect {
+        x: 0,
+        y: 0,
+        width: 48,
+        height: 40,
+    };
+    let clip = Rect {
+        x: 6,
+        y: 4,
+        width: 23,
+        height: 17,
+    };
+    let sparse = Region::new([
+        Rect {
+            width: 11,
+            ..screen
+        },
+        Rect {
+            x: 17,
+            width: 31,
+            ..screen
+        },
+    ]);
+    for (radius, alpha, opacity, eliminated) in [
+        (0., 255, 255, true),
+        (1., 255, 255, false),
+        (0., 254, 255, false),
+        (0., 255, 130, false),
+    ] {
+        let local = Sections::from_layers(fill(32, alpha, radius).layers);
+        let scene = Sections::compose([Mount::new(
+            Sections::group(Arc::new(local), screen, opacity),
+            (-2, -1),
+            clip,
+        )]);
+        let mut actual = vec![73; 48 * 40 * 4];
+        let run = |s: &Sections, pixels: &mut [u8]| {
+            s.issue_on(
+                pixels,
+                (48, 40),
+                IssueExecutor::NativeControl(NonZeroU32::MIN),
+                &Default::default(),
+                Some(&sparse),
+            )
+            .unwrap()
+        };
+        let stats = run(&scene, &mut actual);
+        let saving = if eliminated {
+            sparse.intersection(clip).area()
+        } else {
+            0
+        };
+        assert_eq!(stats.cleared_pixels, sparse.area() - saving);
+        let control = Sections {
+            overwrite: Rect::default(),
+            ..scene
+        };
+        let mut expected = vec![73; 48 * 40 * 4];
+        run(&control, &mut expected);
+        assert_eq!(actual, expected);
     }
 }
 

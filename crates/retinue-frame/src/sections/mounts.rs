@@ -102,8 +102,17 @@ impl Sections {
                 }));
             }
         }
+        // An opaque callback does not declare what it observes.
+        let mut overwrite = Rect::default();
+        for m in &mounts {
+            if matches!(m.program.special, Some(Special::Native(..))) {
+                break;
+            }
+            keep_larger(&mut overwrite, m.at.rect(m.program.overwrite));
+        }
         Self {
             mounts,
+            overwrite,
             viewports,
             ..Default::default()
         }

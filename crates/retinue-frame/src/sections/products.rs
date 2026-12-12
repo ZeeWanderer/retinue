@@ -47,6 +47,7 @@ pub struct IsolationProducts {
 pub struct SurfaceProducts(Arc<Bank>);
 struct Bank {
     bytes: u64,
+    optional_limit: u64,
     entries: NonZeroUsize,
     retained: std::sync::atomic::AtomicU64,
     index: std::sync::Mutex<Option<IsolationProducts>>,
@@ -58,6 +59,10 @@ impl Default for SurfaceProducts {
     }
 }
 impl SurfaceProducts {
+    #[cfg(feature = "product-census")]
+    pub fn census(&self) -> [u64; 5] {
+        self.0.equivalents.census()
+    }
     /// Includes pending production and native readers after index eviction.
     pub fn optional_pixel_bytes(&self) -> u64 {
         self.0.equivalents.charged_bytes()
@@ -70,16 +75,41 @@ impl SurfaceProducts {
                 .retained
                 .load(std::sync::atomic::Ordering::Relaxed)
                 .saturating_add(self.optional_pixel_bytes()),
-            self.0.bytes.saturating_mul(2),
+            self.0.bytes.saturating_add(self.0.optional_limit),
         )
     }
     pub fn new(bytes: u64, entries: NonZeroUsize) -> Self {
+        Self::with_equivalents(
+            bytes,
+            entries,
+            bytes,
+            super::equivalents::Equivalents::new(bytes, entries),
+        )
+    }
+    /// The foreground desktop has a larger working set than an in-game overlay.
+    /// This is a ceiling on produced pixels, not a preallocation.
+    pub fn desktop() -> Self {
+        let optional = 16 * 1024 * 1024;
+        Self::with_equivalents(
+            1024 * 1024,
+            256.try_into().unwrap(),
+            optional,
+            super::equivalents::Equivalents::with_batch(optional, 1024.try_into().unwrap(), 4),
+        )
+    }
+    fn with_equivalents(
+        bytes: u64,
+        entries: NonZeroUsize,
+        optional_limit: u64,
+        equivalents: super::equivalents::Equivalents,
+    ) -> Self {
         Self(Arc::new(Bank {
             retained: Default::default(),
             bytes,
             entries,
             index: Default::default(),
-            equivalents: super::equivalents::Equivalents::new(bytes, entries),
+            equivalents,
+            optional_limit,
         }))
     }
     pub(super) fn equivalents(&self) -> &super::equivalents::Equivalents {

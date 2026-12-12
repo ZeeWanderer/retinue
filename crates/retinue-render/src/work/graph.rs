@@ -122,6 +122,9 @@ impl Default for Graph {
 #[derive(Default)]
 pub struct SpareWork(pub(super) Option<Box<Graph>>);
 impl SpareWork {
+    pub fn task_count(&self) -> usize {
+        self.0.as_ref().map_or(0, |g| g.task_count())
+    }
     pub fn is_empty(&self) -> bool {
         self.0.is_none()
     }

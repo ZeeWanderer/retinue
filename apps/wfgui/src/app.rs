@@ -699,7 +699,7 @@ impl Gui {
             self.memory_generation = self.view.settings.memory_generation;
             self.view.foundry.clear_images();
             self.view.pages.media.clear();
-            self.view.products = Default::default();
+            self.view.products = retinue_frame::sections::SurfaceProducts::desktop();
             self.image_keys = Some(Vec::new());
             self.images_ready = false;
             if let Err(error) = self.images.request(foundry::images::Input {

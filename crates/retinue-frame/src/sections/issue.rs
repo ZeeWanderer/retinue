@@ -105,7 +105,7 @@ impl Declaration {
             }
             for &layer in &run.isolates {
                 let local = &run.layers[layer];
-                let s = Section {
+                let mut s = Section {
                     key: local.key,
                     ink: local.ink.clone(),
                     origin: at.point(local.origin),
@@ -116,16 +116,24 @@ impl Declaration {
                 if bounds.is_empty() {
                     continue;
                 }
-                // Opacity and placement belong to the consumer. The same local
-                // image can serve both placements, including on a cold issue.
+                let source_bounds = if s.opacity == 255
+                    && let Some(local) = Section::full_effect(&s.ink)
+                {
+                    s.origin = (0, 0);
+                    s.clip = local;
+                    local
+                } else {
+                    bounds
+                };
+                // Consumer bounds drive demand, not necessarily image size.
+                let crop = s.local_crop(source_bounds);
                 let existing = sources.iter().position(|p| {
                     p.leaf().is_some_and(|(other, b)| {
-                        Arc::ptr_eq(&s.ink, &other.ink)
-                            && s.local_crop(bounds) == other.local_crop(b)
+                        Arc::ptr_eq(&s.ink, &other.ink) && crop == other.local_crop(b)
                     })
                 });
                 let source = existing.map(Product).unwrap_or_else(|| {
-                    sources.push(Producer::Leaf(s, bounds));
+                    sources.push(Producer::Leaf(s, source_bounds));
                     graph.pass([])
                 });
                 placements.push(Placement {
@@ -254,14 +262,15 @@ impl Declaration {
                     placements = &placements[1..];
                     let b = place.bounds;
                     if area.intersects(b) {
-                        painter.draw_image_alpha(
-                            image(place.source),
-                            b.x,
-                            b.y,
-                            b.width,
-                            b.height,
-                            s.opacity,
-                        );
+                        let src = image(place.source);
+                        let (w, h) = src.dimensions();
+                        if (w, h) == (b.width, b.height) {
+                            painter.draw_image_alpha(src, b.x, b.y, w, h, s.opacity);
+                        } else {
+                            debug_assert!(Section::full_effect(&s.ink).is_some());
+                            painter
+                                .viewport(b, at.point(s.origin), |p| p.draw_image(src, 0, 0, w, h));
+                        }
                     }
                 } else if s.opacity == 255 {
                     if let Some(sample) = samples.first().filter(|s| s.layer == base + i) {
@@ -319,7 +328,7 @@ impl Declaration {
                     if clip {
                         p.repair(area);
                     }
-                    p.clear();
+                    let covered = scene.initialize(&mut p, area, [0; 4]);
                     Self::replay(&self.placements, &[], scene, &mut p, area, |id| {
                         inputs
                             .get(id)
@@ -327,7 +336,7 @@ impl Declaration {
                             .expect("declared group read")
                     });
                     p.finish()?;
-                    stats.cleared_pixels = area.area();
+                    stats.cleared_pixels = area.area() - area.intersection(covered).area();
                     *out = Some(None);
                 }
                 Ok(())
@@ -360,16 +369,7 @@ impl TargetInk {
         if self.clip {
             p.repair(&self.area);
         }
-        if background[3] == 255 {
-            let r = self.area.bounds();
-            p.fill_rounded_rect(r.x, r.y, r.width, r.height, 0, background);
-        } else {
-            p.clear();
-            if background[3] != 0 {
-                let r = self.area.bounds();
-                p.fill_rounded_rect(r.x, r.y, r.width, r.height, 0, background);
-            }
-        }
+        self.scene.initialize(p, &self.area, background);
         self.composite(p);
     }
     /// Overlay the prepared reads without clearing or replacing the caller's clip.
@@ -386,14 +386,43 @@ impl TargetInk {
     }
 }
 impl Sections {
+    /// The destination load is a producer too. Remove only pixels that a
+    /// later write replaces. The repair clip and presentation damage stay intact.
+    fn initialize(&self, p: &mut Painter<'_>, area: &Region, background: [u8; 4]) -> Rect {
+        let bounds = area.bounds();
+        let write = self.overwrite.intersection(bounds);
+        let initialize = |p: &mut Painter<'_>, r: Rect| {
+            if background[3] != 255 {
+                p.clear();
+            }
+            if background[3] != 0 {
+                p.fill_rounded_rect(r.x, r.y, r.width, r.height, 0, background);
+            }
+        };
+        if write.is_empty() {
+            initialize(p, bounds);
+        } else {
+            for r in bounds.outside(write) {
+                if background[3] == 255 {
+                    initialize(p, r);
+                } else {
+                    p.viewport(r, (0, 0), |p| initialize(p, r));
+                }
+            }
+        }
+        write
+    }
+
     fn samples(
         &self,
         bank: &SurfaceProducts,
+        epoch: u64,
         target: Rect,
         area: &Region,
         spare: &mut retinue_render::work::SpareWork,
-    ) -> Vec<equivalents::Sample> {
-        bank.equivalents().select(
+    ) -> equivalents::PassProducts {
+        bank.equivalents().plan(
+            epoch,
             self.equivalents
                 .get_or_init(|| equivalents::Candidate::declare(self)),
             target,
@@ -424,6 +453,7 @@ impl Sections {
             let mut work = Default::default();
             let samples = self.samples(
                 products,
+                products.equivalents().begin_issue(),
                 Rect {
                     width: size.0,
                     height: size.1,
@@ -438,7 +468,7 @@ impl Sections {
                 reads: crate::physical::schedule::Reads::empty(),
                 area,
                 clip: true,
-                samples,
+                samples: samples.finish(None),
             }));
         }
         let mut graph = Graph::default();
@@ -455,6 +485,23 @@ impl Sections {
             .take()
             .ok_or("frame dependency did not complete")?
             .map_err(|e| format!("frame dependency: {e:?}"))
+    }
+    /// Independent callers must not contend for one executor's single
+    /// in-flight frame. Mapped surfaces use their own render host instead.
+    pub fn serial_target(
+        self: &Arc<Self>,
+        size: (u32, u32),
+        repair: &Region,
+        products: &SurfaceProducts,
+    ) -> Result<Option<TargetInk>, String> {
+        use retinue_render::work::{Executor, Limits};
+        thread_local! {
+            static OWNER: Executor = Executor::new(Limits {
+                participants: NonZeroUsize::MIN,
+                tasks: 1,
+            });
+        }
+        OWNER.with(|pool| self.borrowed_target(size, repair, products, pool, NonZeroUsize::MIN))
     }
     pub fn enqueue<B: AsMut<[u8]> + Send + 'static>(
         self: &Arc<Self>,
@@ -573,6 +620,10 @@ impl Sections {
         let mut finish = Some(finish);
         let mut sink = None;
         let clip = repair.is_some();
+        let epoch = products
+            .surface()
+            .map(|b| b.equivalents().begin_issue())
+            .unwrap_or_default();
         schedule.encode(graph, |g, deps, pass| {
             let scene = self.clone();
             let mut outputs = pass.outputs.into_iter();
@@ -582,9 +633,9 @@ impl Sections {
                 let finish = finish.take().expect("one target writer");
                 let samples = match (products.surface(), &out.need) {
                     (Some(bank), Need::Pixels(area)) => {
-                        scene.samples(bank, rect, area, &mut g.spare)
+                        scene.samples(bank, epoch, rect, area, &mut g.spare)
                     }
-                    _ => Vec::new(),
+                    _ => Default::default(),
                 };
                 let output = g.add_parallel_owned(deps, lanes, move |_, scope| {
                     let Need::Pixels(area) = &out.need else {
@@ -595,7 +646,7 @@ impl Sections {
                         reads: pass.reads,
                         area: area.clone(),
                         clip,
-                        samples,
+                        samples: samples.finish(Some(scope)),
                     };
                     let result = finish(scope, Some(ink))?;
                     out.publish(None);
@@ -610,11 +661,12 @@ impl Sections {
                 let mut publisher = products.clone();
                 let samples = match (&d.sources[id.0], products.surface()) {
                     (Producer::Group { program, crop, .. }, Some(bank)) => {
-                        program.samples(bank, *crop, &Region::from(*crop), &mut g.spare)
+                        program.samples(bank, epoch, *crop, &Region::from(*crop), &mut g.spare)
                     }
-                    _ => Vec::new(),
+                    _ => Default::default(),
                 };
                 g.add_parallel_owned(deps, scratch_lanes, move |_, scope| {
+                    let samples = samples.finish(Some(scope));
                     let image = Declaration::image(
                         &scene.physical.get().unwrap().sources[id.0],
                         &samples,

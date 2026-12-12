@@ -231,7 +231,7 @@ impl Shell {
             icons: Icons::default(),
             chrome: Default::default(),
             composition: composition::Composition::default(),
-            products: Default::default(),
+            products: retinue_frame::sections::SurfaceProducts::desktop(),
             render_host,
         };
         shell.foundry.set_active(false);

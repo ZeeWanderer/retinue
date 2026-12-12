@@ -26,7 +26,10 @@ pub struct CanvasInk {
     bounds: PaintExtent,
     coverage: PaintExtent,
     unbounded: bool,
+    has_bands: bool,
+    isolate: bool,
     sample_candidate: bool,
+    raster_work: usize,
     // Needed only when an opaque recording diffs its individual leaves.
     footprints: Vec<Option<PaintExtent>>,
 }
@@ -43,6 +46,25 @@ impl CanvasInk {
     ) -> Self {
         Self::lower::<false>(ops, scale, position, fonts)
     }
+    /// All coats share one rounded outline. Their composition with the inset
+    /// is part of the source, independent of the destination and cache policy.
+    pub fn shaded_shape(shadow: Command, coats: &[[u8; 4]], fonts: &mut FontBindings) -> Self {
+        let Command::InsetShadow { bounds, radius, .. } = shadow else {
+            unreachable!("shaded shape requires an inset")
+        };
+        let commands: Vec<_> = coats
+            .iter()
+            .map(|&color| Command::Fill {
+                bounds,
+                radius,
+                color: Color::from_bgra(color),
+            })
+            .chain([shadow])
+            .collect();
+        let mut ink = Self::prepare_unit(&commands, 1., (0., 0.), fonts);
+        ink.isolate = true;
+        ink
+    }
     fn lower<const TRACK_LEAVES: bool>(
         ops: &[Command],
         scale: f32,
@@ -56,6 +78,20 @@ impl CanvasInk {
         let _ = Self::visit(ops, scale, position, None, &mut |op, clip| {
             let known = op.cull_bounds(scale);
             let extent = known.unwrap_or_else(|| op.bounds().pixels(scale));
+            // Rank competing producers by avoided native work, not traversal order.
+            ink.raster_work = ink.raster_work.saturating_add(match op.as_ref() {
+                Command::InsetShadow { blur, spread, .. } => {
+                    ink.has_bands = true;
+                    ((spread.max(0.) + 1.5 * blur.max(0.)) * scale).ceil() as usize
+                }
+                Command::Fill { radius, .. } if *radius > 0. => {
+                    ink.sample_candidate = true;
+                    // Four curved corners versus a single rectangular span.
+                    4
+                }
+                Command::GlyphRun { run, .. } => run.glyphs().len(),
+                _ => 1,
+            });
             ink.bounds = ink
                 .bounds
                 .union(clip.map_or(extent, |c| extent.intersection(c)));
@@ -86,15 +122,13 @@ impl CanvasInk {
                 &draw,
                 Draw::Text(_, Ok(_), _)
                     | Draw::Primitive(
-                        Command::InsetShadow { .. }
-                            | Command::Ring { .. }
-                            | Command::Polygon { .. }
-                            | Command::Outline { .. }
+                        Command::Ring { .. } | Command::Polygon { .. } | Command::Outline { .. }
                     )
             );
             ink.entries.push(Entry { clip, draw });
             ControlFlow::Continue(())
         });
+        ink.isolate = ink.has_bands && ink.entries.len() == 1;
         ink
     }
     /// An opaque recording has no dependency token. Compare its lowered leaves in
@@ -146,6 +180,9 @@ impl CanvasInk {
                     let offset = (at.0 + offset.0, at.1 + offset.1);
                     Self::visit(commands, scale, offset, clip, leaf)?;
                 }
+                Command::Fragment { program, .. } => {
+                    Self::visit(program.commands(), scale, at, clip, leaf)?;
+                }
                 Command::Clip { bounds, commands } => {
                     let b = placed_bounds(*bounds, at).pixels(scale);
                     let b = clip.map_or(b, |c| c.intersection(b));
@@ -168,8 +205,16 @@ impl CanvasInk {
     pub fn bounds(&self) -> PaintExtent {
         self.bounds
     }
+    /// A banded effect blends into the destination exactly once. A raw
+    /// compound canvas that cannot be split must keep its original draw order.
+    pub fn isolated_effect(&self) -> bool {
+        self.isolate
+    }
     pub fn sample_candidate(&self) -> bool {
-        self.sample_candidate && !self.unbounded
+        !self.has_bands && !self.unbounded && (self.sample_candidate || self.entries.len() > 1)
+    }
+    pub fn raster_work(&self) -> usize {
+        self.raster_work
     }
     /// Every covered pixel gets the same source-over operation, including
     /// translucent fills. This is stronger than a conservative ink bound.
@@ -180,6 +225,34 @@ impl CanvasInk {
         match &entry.draw {
             Draw::Primitive(Command::Fill { color, radius, .. }) if *radius == 0. => Some(*color),
             _ => None,
+        }
+    }
+    /// Guaranteed overwrite, not a conservative coverage estimate.
+    pub fn overwrite(&self, at: (i32, i32), clip: crate::Rect) -> Option<crate::Rect> {
+        (self.rectangular_fill()?.bgra()[3] == 255).then(|| self.bounds.visible(at, clip))
+    }
+
+    /// A later overwrite can clip an earlier fill without changing its
+    /// geometry. Do not split one operation into multiple draws.
+    pub fn trim_fill(&self, at: (i32, i32), clip: crate::Rect, write: crate::Rect) -> crate::Rect {
+        if !matches!(
+            self.entries.as_slice(),
+            [Entry {
+                draw: Draw::Primitive(Command::Fill { .. }),
+                ..
+            }]
+        ) {
+            return clip;
+        }
+        let bounds = self.bounds.visible(at, clip);
+        if bounds.intersection(write).is_empty() {
+            return clip;
+        }
+        let mut pieces = bounds.outside(write);
+        match (pieces.next(), pieces.next()) {
+            (Some(r), None) => r,
+            (None, _) => crate::Rect::default(),
+            _ => clip,
         }
     }
     /// A topmost integral opaque fill replaces everything before it.

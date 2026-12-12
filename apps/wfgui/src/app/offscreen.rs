@@ -47,23 +47,8 @@ pub(crate) fn paint_borrowed(
     size: (u32, u32),
     painter: &mut retinue_render::painter::Painter<'_>,
 ) {
-    use retinue_render::work::{Executor, Limits};
-    static POOL: std::sync::OnceLock<Executor> = std::sync::OnceLock::new();
-    let lanes = NonZeroUsize::MIN;
-    let pool = POOL.get_or_init(|| {
-        Executor::new(Limits {
-            participants: lanes,
-            tasks: 64,
-        })
-    });
     if let Some(ink) = scene
-        .borrowed_target(
-            size,
-            &painter.visible_regions(),
-            &Default::default(),
-            pool,
-            lanes,
-        )
+        .serial_target(size, &painter.visible_regions(), &Default::default())
         .unwrap()
     {
         ink.composite(painter);

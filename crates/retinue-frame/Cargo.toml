@@ -12,3 +12,4 @@ retinue-render = { path = "../retinue-render" }
 
 [features]
 test-control = []
+product-census = []

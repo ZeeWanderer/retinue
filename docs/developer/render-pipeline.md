@@ -65,6 +65,14 @@ destination starts after its required images finish, holding their storage
 through the native fence. The Wayland host publishes candidate hit targets
 only after accepting the corresponding frame or committing an input-only change.
 
+For optional raster reuse, placement is not producer identity. A self-contained
+preferred recording can be sampled as one unit; an external slot or opacity
+group cannot be flattened into it. The surface observes actual repair demand
+independently of the number of images it can retain. Multiple placements of the
+same recording can share one image **within a pass**, even if the recording
+changes on the next frame. Speculation for **later frames** requires demand in
+distinct issues. Multiple opacity passes in one issue count only once.
+
 ## From A View To Pixels
 
 1. An observed change invalidates the affected view. The retained instance graph
@@ -73,9 +81,17 @@ only after accepting the corresponding frame or committing an input-only change.
    placement and clips. Translating an instance need not rebuild its commands.
 3. The acquired target's history and any pixel relocation determine the repair.
    The frame runtime binds images for the remaining repair. An isolated group
-   requires its image before composition; an optional cache miss draws inline.
+   requires its image before composition; optional work can also draw inline.
 4. Intersecting commands replay in painter order; current-frame damage is submitted to the
    compositor separately. Another buffer's valid pixels cannot be assumed.
+
+An opaque rectangular fill can replace earlier work. Inside one recording, the
+[lowerer](../../crates/retinue-ui/src/lowering/programs.rs) can drop the previous
+fill or clip it to a single remaining rectangle. Across recordings, the
+[frame runtime](../../crates/retinue-frame/src/sections/issue.rs) can skip
+initializing pixels covered by a proven overwrite. A rounded outline, a
+translucent group or an ink bounding box alone is not proof. Neither optimization
+reduces the repair owed to the acquired buffer or the damage sent to the compositor.
 
 ## Ownership And Feedback
 
@@ -103,16 +119,27 @@ places relic or kiosk artwork below transient content using
 [mounted programs](../../crates/retinue-frame/src/sections/mounts.rs).
 The base stays a drawing program, not a screen-sized image. A child can be
 placed twice without copying its commands or clearing the target twice.
-Optional raster caching is a runtime decision; an image required for group
-opacity is a compositing requirement, not a cache choice.
+Optional raster caching is a runtime decision. Group opacity and inset
+shadows require isolation even when the cache is empty. Consecutive fills of
+the same rounded shape and its inset shadow form one source. A clip, different
+outline or intervening image ends the sequence. The shadow's translucent bands
+combine with the local fills before the result blends once with the background.
+Otherwise a partial repair could round differently from a full
+repaint. A small inset effect is painted in its own coordinate space, so
+scrolling changes the visible part without producing a different image.
+Large effects and opacity groups retain their exact crop.
 
 Both overlay hosts can reuse a finished isolation image with the same source
 version and local crop. The [surface index](../../crates/retinue-frame/src/sections/products.rs)
 is scoped to the mapped surface. Separately, a repeated repair covering a
 bounded drawing can nominate an [optional image](../../crates/retinue-frame/src/sections/equivalents.rs).
-Only a demanded pass considers these alternatives. It binds an already finished
-image with the same ink version and local crop, or draws the original commands.
-An optional producer uses spare capacity and has no edge to the current frame.
+Only a demanded pass considers these alternatives. It first binds finished
+images by ink version and local crop. If enough full reads remain to cover the
+cost of production and blitting, the pass builds one image on its own workers.
+Partial reads do not justify a build, but use the same image once selected.
+The image can be transient when the retention index is full.
+Otherwise the pass draws directly. A speculative producer uses spare capacity;
+the current frame never waits for it.
 An unrelated nomination cannot evict an image selected by a live program.
 After that program retires, the pixel allocation stays charged until its
 last native reader releases it.
@@ -207,7 +234,7 @@ stage that can prove both its validity and its cost:
 | [Lower recorded ink](../../crates/retinue-ui/src/lowering/programs.rs) | Source revision, local recording and child slots | Keep unchanged ink; remount children where their placement changed. |
 | [Plan backing reads](../../crates/retinue-frame/src/surface/repair/output.rs) | Target history, a distinct accepted source, matching paint order and coverage | Copy proven pixels and send the residual repair to drawing. Without a valid source, repair the target directly. |
 | [Bind required images](../../crates/retinue-frame/src/sections/issue.rs) | Repair intersects a group with an isolation requirement | Read a matching finished image or schedule its producer before the destination. |
-| [Select optional rasters](../../crates/retinue-frame/src/sections/equivalents.rs) | Repeated demand for bounded ink, its version and local crop, available space | Read a finished equivalent or draw inline. Building the equivalent is never a prerequisite of the current frame. |
+| [Select optional rasters](../../crates/retinue-frame/src/sections/equivalents.rs) | Current and prior reads of bounded ink, its version and crop, available space | Import finished pixels, share one build within the pass, or draw inline. Predictive work runs separately. |
 
 ## Raster Planning
 

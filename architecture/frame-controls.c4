@@ -1,0 +1,36 @@
+model {
+  frameLab = library 'Frame comparison controls' {
+    description 'Test paths, not alternate shipping backends. Production traces start at cpuFrameEndToEnd and cpuFrameRdgExecution.'
+    grid = component 'Direct grid lowering control' {
+      metadata { source 'apps/wfgui/src/presentation/foundry/foundry_view.rs' }
+    }
+    settings = component 'Settings comparison fixture' {
+      metadata { source 'apps/wfgui/src/presentation/settings/frame.rs' }
+    }
+    text = component 'Outline and coverage alternatives' {
+      metadata { source 'crates/retinue-render/src/ink/text.rs' }
+    }
+  }
+  frameLab.grid -> render.ink 'Compare test-only direct lowering with production output'
+  frameLab.settings -> frameLab.text 'Force a selected alternative under fixture control'
+  frameLab.text -> render.painter 'Draw direct glyphs or a compatible selected image or outline'
+  frameLab.text -> render.executor 'Offer deferred raster work without blocking foreground text'
+}
+views {
+  dynamic view cpuFrameSelectedText {
+    title 'Control: selected text outlines'
+    frameLab.settings -> frameLab.text 'Select compatible outline handles; retain through the consumer lifetime'
+    frameLab.text -> render.painter 'Place the outline or fall back to direct text'
+  }
+  dynamic view cpuFrameSampledText {
+    title 'Control: selected coverage'
+    frameLab.settings -> frameLab.text 'Include run, device scale and fractional position in applicability'
+    frameLab.text -> render.painter 'Color the A8 sample or use direct glyphs on a miss'
+  }
+  dynamic view cpuFrameDeferredProduct {
+    title 'Control: deferred glyph samples'
+    frameLab.settings -> frameLab.text 'Request compatible coverage without making issue wait'
+    frameLab.text -> render.painter 'Use direct glyphs until a sample is ready'
+    frameLab.text -> render.executor 'Try bounded preparation for a later frame'
+  }
+}

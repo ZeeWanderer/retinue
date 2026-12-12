@@ -49,6 +49,24 @@ struct Section {
     opacity: u8,
 }
 impl Section {
+    fn isolated(&self) -> bool {
+        self.opacity != 0 && (self.opacity != 255 || self.ink.isolated_effect())
+    }
+    // Only expand a cut to its full local source for a small, standalone
+    // effect. A sliver of a panel must not allocate a panel-sized scratch.
+    fn full_effect(ink: &CanvasInk) -> Option<Rect> {
+        const MAX_LOCAL_PIXELS: u64 = 256 * 256;
+        let b = ink.bounds();
+        (ink.isolated_effect()
+            && b.x == 0
+            && b.y == 0
+            && u64::from(b.width) * u64::from(b.height) <= MAX_LOCAL_PIXELS)
+            .then_some(Rect {
+                width: b.width,
+                height: b.height,
+                ..Default::default()
+            })
+    }
     fn local_crop(&self, b: Rect) -> (i64, i64, u32, u32) {
         (
             i64::from(b.x) - i64::from(self.origin.0),
@@ -61,8 +79,18 @@ impl Section {
 fn bytes_for(w: u32, h: u32) -> u64 {
     (u64::from(w) * u64::from(h)).saturating_mul(4)
 }
+fn keep_larger(current: &mut Rect, r: Rect) {
+    if u64::from(r.width) * u64::from(r.height)
+        > u64::from(current.width) * u64::from(current.height)
+    {
+        *current = r;
+    }
+}
 #[derive(Default)]
 pub struct Sections {
+    // A proof, not damage. One winning write bounds the initial load
+    // to at most four disjoint rectangles, independent of scene size.
+    overwrite: Rect,
     viewports: Vec<Viewport>,
     layers: Vec<Section>,
     isolates: Vec<usize>,
@@ -123,8 +151,8 @@ impl Sections {
     pub fn local_ink(
         layers: impl IntoIterator<Item = (Key, Arc<CanvasInk>, (i32, i32), Rect)>,
     ) -> Self {
-        Self {
-            layers: layers
+        Self::from_layers(
+            layers
                 .into_iter()
                 .map(|(key, ink, origin, clip)| Section {
                     key,
@@ -134,6 +162,24 @@ impl Sections {
                     opacity: 255,
                 })
                 .collect(),
+        )
+    }
+    fn from_layers(layers: Vec<Section>) -> Self {
+        let mut isolates = Vec::new();
+        let mut overwrite = Rect::default();
+        for (i, s) in layers.iter().enumerate() {
+            if s.isolated() {
+                isolates.push(i);
+            } else if s.opacity == 255
+                && let Some(r) = s.ink.overwrite(s.origin, s.clip)
+            {
+                keep_larger(&mut overwrite, r);
+            }
+        }
+        Self {
+            overwrite,
+            layers,
+            isolates,
             ..Default::default()
         }
     }
@@ -144,7 +190,6 @@ impl Sections {
     ) -> Self {
         fonts.reclaim();
         let mut sections = vec![];
-        let mut isolates = vec![];
         drawing.visit_sections(|s| {
             let old = displayed.and_then(|p| {
                 p.layers
@@ -159,9 +204,6 @@ impl Sections {
                     None => return,
                 },
             };
-            if (1..255).contains(&s.opacity) {
-                isolates.push(sections.len());
-            }
             sections.push(Section {
                 key: s.key,
                 ink,
@@ -170,20 +212,16 @@ impl Sections {
                 opacity: s.opacity,
             });
         });
-        Self {
-            layers: sections,
-            isolates,
-            ..Default::default()
-        }
+        Self::from_layers(sections)
     }
     fn placed(s: &Section, at: Position) -> Placed<'_, CanvasInk> {
         let origin = at.point(s.origin);
         let clip = at.rect(s.clip);
         // Group isolation is cropped to these bounds by the full replay path.
-        let coverage = if s.opacity == 255 {
-            s.ink.coverage(origin, clip)
-        } else {
+        let coverage = if s.isolated() {
             s.ink.bounds().visible(origin, clip)
+        } else {
+            s.ink.coverage(origin, clip)
         };
         Placed {
             product: &s.ink,
@@ -196,17 +234,7 @@ impl Sections {
     #[cfg(feature = "test-control")]
     pub fn select_local(&self, order: impl IntoIterator<Item = usize>) -> Self {
         assert!(self.mounts.is_empty() && self.special.is_none() && self.viewports.is_empty());
-        let layers: Vec<_> = order.into_iter().map(|i| self.layers[i].clone()).collect();
-        let isolates = layers
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| (1..255).contains(&s.opacity).then_some(i))
-            .collect();
-        Self {
-            layers,
-            isolates,
-            ..Default::default()
-        }
+        Self::from_layers(order.into_iter().map(|i| self.layers[i].clone()).collect())
     }
     pub fn sources(&self) -> impl Iterator<Item = (Key, Placed<'_, CanvasInk>)> + '_ {
         self.runs()

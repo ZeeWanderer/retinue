@@ -1,0 +1,189 @@
+model {
+  extend frameRuntime {
+    lowering = component 'Specialized authored projections' {
+      metadata { macros 'crates/retinue-frame-program/src/lib.rs' settings 'apps/wfgui/src/presentation/settings/frame.rs' evaluate 'apps/poe2companion/src/presentation/evaluate/evaluate_view.rs' }
+      description 'Settings uses a typed projection. Evaluate binds section bodies and slots. Neither defines the production desktop grid path.'
+    }
+    transfer = component 'Transfer eligibility and residual repair' {
+      metadata { source 'crates/retinue-frame/src/sections/viewport.rs' output 'crates/retinue-frame/src/surface/repair/output.rs' }
+      description 'Prove placement, source history, backdrop and clip compatibility before moving pixels. Repair exposed or changed ink. No proof means ordinary replay.'
+    }
+  }
+  desktop.settingsPage -> frameRuntime.lowering 'Project settings controls and visual inputs'
+  poe.evaluate -> frameRuntime.lowering 'Resolve active and departing panel sections'
+  frameRuntime.lowering -> frameRuntime.ordered 'Supply local ink; keep required compositing boundaries'
+  frameRuntime.ordered -> frameRuntime.transfer 'Compare placed sources and viewport ownership'
+  frameRuntime.mapped -> frameRuntime.transfer 'Supply accepted source and target repair'
+  frameRuntime.transfer -> frameRuntime.physical 'Only the residual pixels require source work'
+  frameRuntime.products -> frameRuntime.physical 'A ready required image cuts its producer from the issue'
+  frameRuntime.physical -> render.executor 'Encode surviving passes; order reads before releasing their sources'
+  render.executor -> render.painter 'Run native draws with the admitted CPU participants'
+  ui.surface -> frameRuntime.mapped 'Advance backing knowledge only after successful presentation'
+}
+views {
+  dynamic view cpuFrameEndToEnd {
+    title 'Desktop grid: from an authored edit to accepted pixels'
+    desktop.page -> ui.graph 'Apply slot and membership changes to the active tree'
+    ui.graph -> ui.scene 'Resolve invalidated geometry, ink and input'
+    ui.scene -> render.frame 'Publish ordered programs with placements and clips'
+    render.frame -> frameRuntime.ordered 'Bind local recordings and mount child frames'
+    ui.desktopSurface -> frameRuntime.mapped 'Resolve target age or allocation and presentation damage'
+    frameRuntime.mapped -> frameRuntime.physical 'Demand pixels for this backing'
+    frameRuntime.physical -> ui.nativeJob 'Bind required sources and destination'
+    ui.nativeJob -> render.executor 'Submit within the shared lane budget'
+    ui.nativeJob -> ui.desktopSurface 'Return after the native fence'
+    ui.surface -> frameRuntime.mapped 'Accept the submitted version, not an arbitrary completed candidate'
+  }
+  dynamic view cpuFrameRdgExecution {
+    title 'CPU render graph: declared reads, culling, scheduling and lifetime'
+    description 'The logical graph is not one task per view. The production surface compiler uses isolated images and one externally owned destination. More general alias checks in the scheduler are not evidence that every IR operation becomes a pass.'
+    frameRuntime.ordered -> frameRuntime.physical 'Declare isolated sources, one root output and proven opaque writes in target space'
+    frameRuntime.mapped -> frameRuntime.physical 'Project actual repair backwards through the reads'
+    frameRuntime.products -> frameRuntime.physical 'Stop at imported image versions; leave unobserved passes out'
+    frameRuntime.physical -> frameRuntime.localProducts 'Select direct replay or a shared local build for a surviving pass'
+    frameRuntime.physical -> ui.nativeJob 'Skip destination initialization only where an opaque write replaces it'
+    frameRuntime.physical -> render.executor 'Submit the surviving writes with completion dependencies'
+    render.executor -> render.painter 'Lease read images through native completion'
+    render.painter -> ui.surface 'Return the writable destination to its host'
+  }
+  dynamic view cpuFrameEvaluate {
+    title 'Evaluate: authored sections to translucent replacement'
+    ui.overlaySurface -> poe.evaluate 'Sample motion and input before acquiring a slot'
+    poe.evaluate -> frameRuntime.lowering 'Resolve active items, result rows and departing sections'
+    frameRuntime.lowering -> frameRuntime.ordered 'Keep displayed ink for exits, separate from live controls'
+    frameRuntime.ordered -> frameRuntime.physical 'Demand isolation for group opacity'
+    ui.nativeJob -> ui.overlaySurface 'Complete before publishing the new input region'
+    ui.overlaySurface -> ui.inputRegion 'Apply only the current accepted controls'
+  }
+  dynamic view cpuFrameExitReuse {
+    title 'Opacity changes consume the same isolated source'
+    frameRuntime.ordered -> frameRuntime.physical 'Separate source version and crop from placement and alpha'
+    frameRuntime.products -> frameRuntime.physical 'Import a finished version or keep the required producer'
+    frameRuntime.physical -> ui.nativeJob 'Lease the source for every demanded placement'
+    ui.nativeJob -> render.painter 'Composite in order with per-placement alpha'
+  }
+  dynamic view cpuFrameRequiredProductIndex {
+    title 'Surface residency of required images'
+    frameRuntime.physical -> frameRuntime.products 'Probe by local source and crop. Contention is a miss'
+    frameRuntime.products -> frameRuntime.physical 'Return an owned reference; eviction cannot invalidate it'
+    frameRuntime.physical -> render.executor 'Issue remaining producers, including uncached ones'
+    frameRuntime.physical -> frameRuntime.products 'Offer only completed images to the originating surface generation'
+  }
+  dynamic view cpuFrameTargetRepair {
+    title 'Backing repair is not presentation damage'
+    ui.desktopSurface -> frameRuntime.mapped 'Identify a backing or supply accepted buffer age'
+    frameRuntime.mapped -> frameRuntime.physical 'Include missed changes; repair everything if provenance is unknown'
+    frameRuntime.physical -> ui.nativeJob 'Draw the acquired backing'
+    ui.nativeJob -> ui.desktopSurface 'Return the candidate without committing its history'
+    ui.surface -> frameRuntime.mapped 'On success journal current changes, not accumulated repair'
+  }
+  dynamic view cpuFrameSourceIssue {
+    title 'Bind local sources independently of acquired buffer age'
+    render.frame -> frameRuntime.ordered 'Resolve versions and slot bindings before target selection'
+    frameRuntime.ordered -> render.ink 'Bind font resources and local drawing operations'
+    frameRuntime.ordered -> frameRuntime.physical 'Name required image reads and ordered placements'
+    frameRuntime.mapped -> frameRuntime.physical 'Select the demanded subset'
+    frameRuntime.physical -> frameRuntime.localProducts 'Consider equivalents only for surviving consumers'
+  }
+  dynamic view cpuFrameMappedWindow {
+    title 'Window ownership across a native issue'
+    ui.desktopSurface -> desktop.shell 'Prepare candidate before leasing the target'
+    ui.desktopSurface -> ui.surface 'Lease available backing and a compatible source if present'
+    ui.desktopSurface -> frameRuntime.mapped 'Claim the proof for this writable backing'
+    frameRuntime.physical -> ui.nativeJob 'Hold target and read versions'
+    ui.nativeJob -> ui.desktopSurface 'Check the returned ticket before submitting'
+    ui.surface -> frameRuntime.mapped 'Accept only after presentation succeeds'
+  }
+  dynamic view cpuFrameNestedPrograms {
+    title 'Retained shell and independently revised child programs'
+    desktop.mount -> ui.graph 'Revise the active child'
+    ui.scene -> render.frame 'Publish revised child ink'
+    render.frame -> frameRuntime.ordered 'Reuse parent recipes, rebind the child and preserve sibling order'
+    frameRuntime.ordered -> frameRuntime.physical 'Only required isolation creates image predecessors'
+  }
+  dynamic view cpuFrameTranslatedOutput {
+    title 'Transfer compatible pixels and repair the rest'
+    frameRuntime.ordered -> frameRuntime.transfer 'Compare accepted and candidate sources including occluders'
+    frameRuntime.mapped -> frameRuntime.transfer 'Validate available backing pixels and target history'
+    frameRuntime.transfer -> frameRuntime.physical 'Demand uncovered and changed pixels, or the original repair on failure'
+    frameRuntime.physical -> ui.nativeJob 'Consume source leases and ordered repair within the target issue'
+  }
+  dynamic view cpuFrameFoundry {
+    title 'Foundry: production grid and shape ownership'
+    desktop.page -> ui.graph 'Update visible cards and keyed structure'
+    ui.graph -> ui.scene 'Retain clean subtrees; changed membership can still republish dense geometry'
+    ui.scene -> render.frame 'Place background, artwork and labels'
+    render.frame -> frameRuntime.ordered 'Intern identical shaded shapes independently of card placement'
+    frameRuntime.ordered -> frameRuntime.physical 'Declare image demand at each visible placement'
+    frameRuntime.physical -> frameRuntime.localProducts 'Choose optional sharing of other recordings after repair'
+  }
+  dynamic view cpuFrameSettingsHostPilot {
+    title 'Settings in the mapped desktop host'
+    desktop.shell -> desktop.settingsPage 'Visit the mounted page'
+    desktop.settingsPage -> frameRuntime.lowering 'Prepare its projection'
+    frameRuntime.lowering -> frameRuntime.ordered 'Return ordered ink to the shell'
+    ui.nativeJob -> ui.desktopSurface 'Complete an issued frame'
+    ui.desktopSurface -> desktop.settingsPage 'Publish matching controls on acceptance'
+  }
+  dynamic view cpuFrameAuthoredSettings {
+    title 'Settings: typed authored projection'
+    desktop.settingsPage -> frameRuntime.lowering 'Project inputs, read masks, rows and labels'
+    frameRuntime.lowering -> frameRuntime.ordered 'Publish local paint and placements for the mounted visit'
+    frameRuntime.ordered -> render.ink 'Retain the bound drawing inputs'
+  }
+  dynamic view cpuFrameRequired {
+    title 'Required raster reads on a cold surface'
+    frameRuntime.ordered -> frameRuntime.physical 'Require an image where direct drawing would change composition'
+    frameRuntime.physical -> render.executor 'Produce each missing version before dependent passes'
+    render.executor -> render.painter 'Complete independent images within the shared budget'
+    render.painter -> ui.surface 'Return finished pixels after consuming the required sources'
+  }
+  dynamic view cpuFrameAdvice {
+    title 'Current demand and independent future work'
+    frameRuntime.physical -> frameRuntime.localProducts 'Use one issue epoch across target and group passes'
+    frameRuntime.localProducts -> frameRuntime.products 'Use ready versions before grouping current paid builds'
+    frameRuntime.localProducts -> render.executor 'Future-only work uses spare capacity, never a prerequisite of this issue'
+    frameRuntime.physical -> ui.nativeJob 'Draw directly when no equivalent is ready or justified'
+  }
+  dynamic view cpuFrameHover {
+    title 'Hover without a layout change'
+    desktop.page -> ui.input 'Query current controls'
+    desktop.page -> ui.graph 'Change the hovered input'
+    ui.graph -> ui.scene 'Propagate paint invalidation'
+    ui.scene -> render.frame 'Replace changed programs and preserve geometry when possible'
+  }
+  dynamic view cpuFrameScroll {
+    title 'Viewport displacement'
+    ui.scene -> render.frame 'Publish placements, clip and group displacement'
+    render.frame -> frameRuntime.ordered 'Retain compatible local ink'
+    frameRuntime.ordered -> frameRuntime.transfer 'Test placed correspondence rather than assuming a whole scroll area is reusable'
+    frameRuntime.transfer -> frameRuntime.physical 'Project residual repair'
+  }
+  dynamic view cpuFrameAdmission {
+    title 'Row membership changes'
+    desktop.page -> ui.graph 'Patch keyed membership in the active grid'
+    ui.graph -> ui.scene 'Reconcile placement and measurement dependencies'
+    ui.scene -> render.executor 'Queue eligible independent layout work'
+    ui.scene -> render.frame 'Publish ordered placements and changed recipes after solving'
+    render.frame -> frameRuntime.ordered 'Bind admitted content; changing placement need not change source identity'
+  }
+  dynamic view cpuFrameResize {
+    title 'Resize and negotiated measurement'
+    ui.graph -> ui.scene 'Change the proposal'
+    ui.scene -> taffy 'Solve affected boxes'
+    taffy -> ui.scene 'Request child geometry synchronously'
+    ui.scene -> ui.text 'Measure changed width constraints'
+    ui.scene -> render.frame 'Publish compatible geometry and ink'
+  }
+  dynamic view cpuFrameFailedSubmit {
+    title 'Failure after a target lease'
+    ui.desktopSurface -> frameRuntime.mapped 'Remove the writable backing proof'
+    ui.nativeJob -> ui.desktopSurface 'Return after native work stops'
+    ui.desktopSurface -> frameRuntime.mapped 'Do not advance accepted history. Retry with exposure and unknown target contents'
+  }
+  dynamic view cpuFrameIdle {
+    title 'Exposure without a new UI revision'
+    ui.desktopSurface -> frameRuntime.mapped 'Determine whether surface damage or exposure requires a target'
+    frameRuntime.mapped -> frameRuntime.physical 'Use the existing scene for nonempty repair; no issue for empty demand'
+  }
+}

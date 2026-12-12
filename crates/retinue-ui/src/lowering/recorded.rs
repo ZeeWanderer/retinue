@@ -2,13 +2,7 @@
 //! Windows and overlays use the same section compiler with their own executor and surface bank.
 use super::programs::Programs;
 use retinue_frame::sections::{SurfaceProducts, TargetInk};
-use retinue_render::{
-    Color, PaintFrame, Rect,
-    damage::Region,
-    painter::Painter,
-    work::{Executor, Limits},
-};
-use std::{num::NonZeroUsize, sync::OnceLock};
+use retinue_render::{Color, PaintFrame, Rect, damage::Region, painter::Painter};
 
 #[derive(Default)]
 pub struct RecordedSurface {
@@ -22,21 +16,9 @@ impl RecordedSurface {
         frame: &PaintFrame,
         repair: &Region,
     ) -> Result<Option<TargetInk>, String> {
-        static SERIAL: OnceLock<Executor> = OnceLock::new();
-        let lanes = NonZeroUsize::MIN;
-        let pool = SERIAL.get_or_init(|| {
-            Executor::new(Limits {
-                participants: lanes,
-                tasks: 1,
-            })
-        });
-        self.programs.root(|db| db.leaf(frame))?.borrowed_target(
-            frame.size(),
-            repair,
-            &self.products,
-            pool,
-            lanes,
-        )
+        self.programs
+            .root(|db| db.leaf(frame))?
+            .serial_target(frame.size(), repair, &self.products)
     }
 
     pub fn paint(

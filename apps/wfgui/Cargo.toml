@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [features]
 issue-census = ["retinue-render/issue-census"]
+product-census = ["retinue-frame/product-census"]
 profiling = ["retinue-ui/profiling"]
 geometry-census = ["retinue-ui/geometry-census"]
 ir-profiling = ["profiling", "retinue-ui/ir-profiling"]

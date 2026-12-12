@@ -1,15 +1,22 @@
-//! Optional direct-ink equivalents. The destination binds only finished
-//! pixels; a producer never becomes a predecessor of that destination.
+//! Compile each pass's direct reads after repair. Immediate sharing is paid
+//! for by this pass alone; predicted future use may only consume spare work.
 use super::*;
-use lru::LruCache;
 use retinue_render::work::SpareWork;
 use std::{
     num::NonZeroUsize,
     sync::{
         Mutex, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{
+            AtomicBool, AtomicU64,
+            Ordering::{Acquire, Relaxed, Release},
+        },
     },
 };
+
+// Admission units are relative, not measured nanoseconds. Charge a full
+// source read even when a sparse recording has very little actual ink.
+const PIXELS_PER_REPLAY_UNIT: u64 = 4096;
+const SHARED_BUILD_UNITS: usize = 16;
 
 pub(super) struct Candidate {
     layer: usize,
@@ -47,6 +54,83 @@ struct Slot {
     ink: Weak<CanvasInk>,
     pending: AtomicBool,
     ready: OnceLock<Arc<RasterImage>>,
+    #[cfg(feature = "product-census")]
+    sampled: AtomicBool,
+    #[cfg(feature = "product-census")]
+    census: Arc<Census>,
+}
+impl Slot {
+    fn import(&self, layer: usize, bounds: Rect) -> Option<Sample> {
+        let image = self.ready.get()?.clone();
+        #[cfg(feature = "product-census")]
+        {
+            self.census.draws.fetch_add(1, Relaxed);
+            if !self.sampled.swap(true, Relaxed) {
+                self.census.used.fetch_add(1, Relaxed);
+                self.census
+                    .used_bytes
+                    .fetch_add(image.byte_len() as u64, Relaxed);
+            }
+        }
+        Some(Sample {
+            layer,
+            bounds,
+            image,
+        })
+    }
+}
+
+struct Production {
+    offer: Offer,
+    charge: Charge,
+    shape: Rect,
+    offset: (i32, i32),
+}
+
+struct Shared {
+    slot: Arc<Slot>,
+    build: Option<Production>,
+    reads: Vec<(usize, Rect)>,
+}
+
+#[derive(Default)]
+pub(super) struct PassProducts {
+    ready: Vec<Sample>,
+    shared: Vec<Shared>,
+}
+
+impl PassProducts {
+    pub fn finish(mut self, scope: Option<&mut Parallelism>) -> Vec<Sample> {
+        if self.shared.is_empty() {
+            return self.ready;
+        }
+        // One caller per image. The pass already owns its lanes; never submit
+        // a graph from a worker or reserve another native team for a small image.
+        let build = |s: &mut Shared| s.build.take().unwrap().build();
+        if let Some(lanes) = scope {
+            lanes.for_each(&mut self.shared, build);
+        } else {
+            self.shared.iter_mut().for_each(build);
+        }
+        for s in self.shared {
+            self.ready.extend(
+                s.reads
+                    .into_iter()
+                    .filter_map(|(layer, rect)| s.slot.import(layer, rect)),
+            );
+        }
+        self.ready.sort_unstable_by_key(|sample| sample.layer);
+        self.ready
+    }
+}
+#[cfg(feature = "product-census")]
+#[derive(Default)]
+struct Census {
+    produced: AtomicU64,
+    produced_bytes: AtomicU64,
+    used: AtomicU64,
+    used_bytes: AtomicU64,
+    draws: AtomicU64,
 }
 #[derive(Debug)]
 struct Charge(Arc<AtomicU64>, u64);
@@ -59,35 +143,72 @@ struct Offer(Weak<Slot>);
 impl Drop for Offer {
     fn drop(&mut self) {
         if let Some(slot) = self.0.upgrade() {
-            slot.pending.store(false, Relaxed);
+            slot.pending.store(false, Release);
         }
     }
 }
-impl Offer {
-    fn build(self, charge: Charge, shape: Rect, offset: (i32, i32), scope: &mut Parallelism) {
-        let Some(ink) = self.0.upgrade().and_then(|s| s.ink.upgrade()) else {
+impl Production {
+    fn build(self) {
+        let Self {
+            offer,
+            charge,
+            shape,
+            offset,
+        } = self;
+        let Some(ink) = offer.0.upgrade().and_then(|s| s.ink.upgrade()) else {
             return;
         };
         let mut bits = vec![0; charge.1 as usize];
-        let Ok(mut p) = Painter::hosted(&mut bits, shape.width, shape.height, scope) else {
+        let Ok(mut p) = Painter::new(&mut bits, shape.width, shape.height) else {
             return;
         };
         ink.issue(&mut p, offset);
         if p.finish().is_err() {
             return;
         }
-        if let Some(slot) = self.0.upgrade()
+        if let Some(slot) = offer.0.upgrade()
             && let Ok(image) =
                 RasterImage::from_leased_bgra(bits, shape.width, shape.height, charge)
         {
+            #[cfg(feature = "product-census")]
+            {
+                slot.census.produced.fetch_add(1, Relaxed);
+                slot.census
+                    .produced_bytes
+                    .fetch_add(image.byte_len() as u64, Relaxed);
+            }
             let _ = slot.ready.set(Arc::new(image));
         }
     }
 }
 
 type ApplicabilityKey = (usize, (i32, i32), u32, u32);
+struct Demand<'a> {
+    key: ApplicabilityKey,
+    ink: &'a Arc<CanvasInk>,
+    shape: Rect,
+    first: usize,
+    others: Vec<(usize, Rect)>,
+    whole: usize,
+}
+impl Demand<'_> {
+    fn saved_work(&self) -> usize {
+        let pixels = u64::from(self.shape.width) * u64::from(self.shape.height);
+        let blit = pixels.div_ceil(PIXELS_PER_REPLAY_UNIT) as usize;
+        self.ink
+            .raster_work()
+            .saturating_sub(blit)
+            .saturating_mul(self.whole.saturating_sub(1))
+    }
+    fn immediate(&self) -> bool {
+        // Building replaces one replay. The remaining uses must cover a
+        // context setup, allocation and the additional source reads.
+        self.saved_work() >= SHARED_BUILD_UNITS
+    }
+}
 struct Binding {
     slot: Arc<Slot>,
+    deferred: Option<u64>,
     // Keep only the vector header after retirement, never the old scene's
     // entire inline candidate array through a weak slice.
     consumers: Vec<Weak<Vec<Candidate>>>,
@@ -106,44 +227,103 @@ impl Binding {
     }
 }
 struct Index {
-    // Cold observations compete with each other, never with selected products.
-    observed: LruCache<ApplicabilityKey, Weak<CanvasInk>>,
+    // A completed spare job can serve later issues, not other draws in this issue.
+    observed: std::collections::HashMap<ApplicabilityKey, Observation>,
+    prune_at: usize,
     bound: std::collections::HashMap<ApplicabilityKey, Binding>,
+}
+struct Observation {
+    version: Weak<CanvasInk>,
+    first: u64,
+    last: u64,
 }
 pub(super) struct Equivalents {
     index: Mutex<Index>,
+    issue: AtomicU64,
     bytes: Arc<AtomicU64>,
     limit: u64,
+    capacity: usize,
+    batch: usize,
+    #[cfg(feature = "product-census")]
+    census: Arc<Census>,
 }
 impl Equivalents {
+    #[cfg(feature = "product-census")]
+    pub fn census(&self) -> [u64; 5] {
+        let c = &self.census;
+        [
+            &c.produced,
+            &c.produced_bytes,
+            &c.used,
+            &c.used_bytes,
+            &c.draws,
+        ]
+        .map(|v| v.load(Relaxed))
+    }
     pub fn charged_bytes(&self) -> u64 {
         self.bytes.load(Relaxed)
     }
     pub fn new(limit: u64, entries: NonZeroUsize) -> Self {
+        Self::with_batch(limit, entries, 1)
+    }
+    pub fn with_batch(limit: u64, entries: NonZeroUsize, batch: usize) -> Self {
         Self {
             index: Mutex::new(Index {
-                observed: LruCache::new(entries),
+                observed: Default::default(),
+                prune_at: entries.get(),
                 bound: Default::default(),
             }),
             bytes: Default::default(),
+            issue: Default::default(),
             limit,
+            capacity: entries.get(),
+            batch,
+            #[cfg(feature = "product-census")]
+            census: Default::default(),
         }
     }
-    pub fn select(
+    pub fn begin_issue(&self) -> u64 {
+        self.issue.fetch_add(1, Relaxed)
+    }
+
+    #[cfg(test)]
+    fn select(
         &self,
         candidates: &Arc<Vec<Candidate>>,
         target: Rect,
         area: &Region,
         spare: &mut SpareWork,
     ) -> Vec<Sample> {
+        self.plan(self.begin_issue(), candidates, target, area, spare)
+            .finish(None)
+    }
+
+    pub fn plan(
+        &self,
+        epoch: u64,
+        candidates: &Arc<Vec<Candidate>>,
+        target: Rect,
+        area: &Region,
+        spare: &mut SpareWork,
+    ) -> PassProducts {
+        let mut plan = PassProducts::default();
         if candidates.is_empty() || self.limit == 0 {
-            return Vec::new();
+            return plan;
         }
         let Ok(mut index) = self.index.try_lock() else {
-            return Vec::new();
+            return plan;
         };
-        let mut selected = Vec::new();
-        let mut reclaimed = false;
+        if index.observed.len() >= index.prune_at {
+            index
+                .observed
+                .retain(|_, o| o.version.strong_count() > 0 && epoch.saturating_sub(o.last) <= 2);
+            index.prune_at = (index.observed.len() * 2).max(self.capacity);
+        }
+
+        // First pin completed reads. A new allocation must not evict a live
+        // consumer merely because it appears later in painter order.
+        let mut missing = Vec::<Demand>::new();
+        let mut groups = std::collections::HashMap::new();
         for c in candidates.iter() {
             let b = target.intersection(c.bounds);
             if b.is_empty() || !area.intersects(b) {
@@ -151,6 +331,9 @@ impl Equivalents {
             }
             let bytes = bytes_for(b.width, b.height);
             if bytes > self.limit || bytes > isize::MAX as u64 {
+                continue;
+            }
+            if bytes / 4 > (c.ink.raster_work() as u64).saturating_mul(PIXELS_PER_REPLAY_UNIT) {
                 continue;
             }
             let offset = (
@@ -161,34 +344,67 @@ impl Equivalents {
                 continue;
             };
             let key = (Arc::as_ptr(&c.ink) as usize, (x, y), b.width, b.height);
-            let whole = || area.rects().iter().any(|r| r.intersection(b) == b);
             if let Some(binding) = index.bound.get_mut(&key) {
-                if let Some(image) = binding.slot.ready.get().cloned() {
+                if binding.deferred == Some(epoch) {
+                    continue;
+                }
+                // Observe pending before publication. A spare finishing during
+                // this pass cannot switch the representation between reads.
+                let pending = binding.slot.pending.load(Acquire);
+                if let Some(sample) = binding.slot.import(c.layer, b) {
                     binding.select(candidates);
-                    selected.push(Sample {
-                        layer: c.layer,
-                        bounds: b,
-                        image,
-                    });
+                    plan.ready.push(sample);
                     continue;
                 }
-                if !spare.is_empty() || binding.slot.pending.load(Relaxed) || !whole() {
-                    continue;
-                }
-            } else {
-                if !whole() {
-                    continue;
-                }
-                if index.observed.get(&key).is_none() {
-                    index.observed.put(key, Arc::downgrade(&c.ink));
-                    continue;
-                }
-                if !spare.is_empty() {
+                if pending {
+                    binding.deferred = Some(epoch);
                     continue;
                 }
             }
-            let capacity = index.observed.cap().get();
-            if (self.bytes.load(Relaxed) > self.limit - bytes || index.bound.len() >= capacity)
+            // Only whole reads pay for a build, but every visible placement
+            // must use the selected product, even across repair boundaries.
+            let whole = usize::from(area.rects().iter().any(|r| r.intersection(b) == b));
+            match groups.entry(key) {
+                std::collections::hash_map::Entry::Occupied(g) => {
+                    let i: usize = *g.get();
+                    missing[i].whole += whole;
+                    missing[i].others.push((c.layer, b));
+                }
+                std::collections::hash_map::Entry::Vacant(g) => {
+                    g.insert(missing.len());
+                    missing.push(Demand {
+                        key,
+                        ink: &c.ink,
+                        shape: b,
+                        first: c.layer,
+                        others: Vec::new(),
+                        whole,
+                    });
+                }
+            }
+        }
+        missing.retain(|d| d.whole != 0);
+        let mut reclaimed = false;
+        missing.sort_unstable_by_key(|d| {
+            std::cmp::Reverse((d.immediate(), d.saved_work(), d.ink.raster_work()))
+        });
+        for mut demand in missing {
+            let key = demand.key;
+            let b = demand.shape;
+            let bytes = bytes_for(b.width, b.height);
+            let now = demand.immediate();
+            if !now {
+                let o = index.observed.entry(key).or_insert_with(|| Observation {
+                    version: Arc::downgrade(demand.ink),
+                    first: epoch,
+                    last: epoch,
+                });
+                o.last = epoch;
+                if o.first == epoch || spare.task_count() >= self.batch {
+                    continue;
+                }
+            }
+            if (self.bytes.load(Relaxed) > self.limit - bytes || index.bound.len() >= self.capacity)
                 && !reclaimed
             {
                 index.bound.retain(|_, b| {
@@ -197,30 +413,54 @@ impl Equivalents {
                 });
                 reclaimed = true;
             }
-            // Selection is the sole reserving writer (under the index lock).
-            // Release is tied to the native pixel owner, including queued blits.
-            if self.bytes.load(Relaxed) > self.limit - bytes
-                || (index.bound.len() >= capacity && !index.bound.contains_key(&key))
-            {
+            if self.bytes.load(Relaxed) > self.limit - bytes {
                 continue;
             }
-            let binding = index.bound.entry(key).or_insert_with(|| Binding {
-                slot: Arc::new(Slot {
-                    ink: Arc::downgrade(&c.ink),
+            let make_slot = || {
+                Arc::new(Slot {
+                    ink: Arc::downgrade(demand.ink),
                     pending: false.into(),
                     ready: OnceLock::new(),
-                }),
-                consumers: Vec::new(),
-            });
-            binding.select(candidates);
-            let slot = &binding.slot;
+                    #[cfg(feature = "product-census")]
+                    sampled: false.into(),
+                    #[cfg(feature = "product-census")]
+                    census: self.census.clone(),
+                })
+            };
+            let slot = if index.bound.len() < self.capacity || index.bound.contains_key(&key) {
+                let binding = index.bound.entry(key).or_insert_with(|| Binding {
+                    slot: make_slot(),
+                    deferred: None,
+                    consumers: Vec::new(),
+                });
+                binding.select(candidates);
+                binding.slot.clone()
+            } else if now {
+                // Directory pressure prevents retention, not transient reuse.
+                make_slot()
+            } else {
+                continue;
+            };
             slot.pending.store(true, Relaxed);
-            let offer = Offer(Arc::downgrade(slot));
             self.bytes.fetch_add(bytes, Relaxed);
-            let charge = Charge(self.bytes.clone(), bytes);
-            spare.offer(move |scope| offer.build(charge, b, (x, y), scope));
+            let build = Production {
+                offer: Offer(Arc::downgrade(&slot)),
+                charge: Charge(self.bytes.clone(), bytes),
+                shape: b,
+                offset: key.1,
+            };
+            if now {
+                demand.others.push((demand.first, b));
+                plan.shared.push(Shared {
+                    slot,
+                    build: Some(build),
+                    reads: demand.others,
+                });
+            } else {
+                spare.offer(move |_| build.build());
+            }
         }
-        selected
+        plan
     }
 }
 
@@ -231,6 +471,242 @@ mod tests {
         Color, Command,
         work::{Executor, Limits},
     };
+    #[test]
+    fn repeated_reads_use_one_current_product_in_draw_order_even_when_retention_is_full() {
+        let clip = Rect {
+            width: 96,
+            height: 32,
+            ..Default::default()
+        };
+        let make = |color| {
+            Arc::new(CanvasInk::prepare(
+                &vec![
+                    Command::Ring {
+                        center: (8., 8.),
+                        radius: 6.,
+                        thickness: 1.,
+                        color: Color::rgb(color)
+                    };
+                    12
+                ],
+                1.,
+                &mut Default::default(),
+            ))
+        };
+        let a = make(1);
+        let b = make(2);
+        let scene = Sections::local_ink((0..6).map(|i| {
+            (
+                (i as u64).into(),
+                if i % 2 == 0 { a.clone() } else { b.clone() },
+                (i * 16, 0),
+                clip,
+            )
+        }));
+        let candidates = Candidate::declare(&scene);
+        let bank = Equivalents::new(8192, NonZeroUsize::MIN);
+        let mut spare = SpareWork::default();
+        let plan = bank.plan(
+            bank.begin_issue(),
+            &candidates,
+            clip,
+            &clip.into(),
+            &mut spare,
+        );
+        assert_eq!(plan.shared.len(), 2);
+        assert!(spare.is_empty());
+        let samples = plan.finish(None);
+        assert_eq!(
+            samples.iter().map(|s| s.layer).collect::<Vec<_>>(),
+            (0..6).collect::<Vec<_>>()
+        );
+        assert!(Arc::ptr_eq(&samples[0].image, &samples[4].image));
+        assert!(Arc::ptr_eq(&samples[1].image, &samples[3].image));
+        assert!(!Arc::ptr_eq(&samples[0].image, &samples[1].image));
+        let bytes = samples[0].image.byte_len() as u64;
+        assert_eq!(bank.charged_bytes(), 2 * bytes);
+        drop(samples);
+        assert_eq!(bank.charged_bytes(), bytes);
+        let partial = Rect { width: 16, ..clip };
+        let cold = Equivalents::new(8192, NonZeroUsize::MIN);
+        let epoch = cold.begin_issue();
+        for _ in 0..2 {
+            let pass = cold.plan(epoch, &candidates, clip, &partial.into(), &mut spare);
+            assert!(pass.shared.is_empty());
+            assert!(spare.is_empty(), "two passes are still one frame");
+        }
+        cold.plan(
+            cold.begin_issue(),
+            &candidates,
+            clip,
+            &partial.into(),
+            &mut spare,
+        );
+        assert_eq!(spare.task_count(), 1);
+    }
+
+    #[test]
+    fn repair_cuts_share_a_paid_product_but_cannot_fund_one() {
+        let clip = Rect {
+            width: 128,
+            height: 32,
+            ..Default::default()
+        };
+        let ink = Arc::new(CanvasInk::prepare(
+            &vec![
+                Command::Ring {
+                    center: (10., 10.),
+                    radius: 7.,
+                    thickness: 1.,
+                    color: Color::rgb(1),
+                };
+                12
+            ],
+            1.,
+            &mut Default::default(),
+        ));
+        let scene = Sections::local_ink(
+            (0..4).map(|i| ((i as u64).into(), ink.clone(), (32 * i, 0), clip)),
+        );
+        let candidates = Candidate::declare(&scene);
+        let bank = Equivalents::new(8192, NonZeroUsize::MIN);
+        let mut spare = SpareWork::default();
+        let slivers = Region::new((0..4).map(|i| Rect {
+            x: 32 * i + 10,
+            width: 3,
+            ..clip
+        }));
+        for _ in 0..2 {
+            assert!(
+                bank.select(&candidates, clip, &slivers, &mut spare)
+                    .is_empty()
+            );
+        }
+        assert!(spare.is_empty());
+        let area = Rect {
+            x: 10,
+            width: 118,
+            ..clip
+        }
+        .into();
+        for _ in 0..2 {
+            let samples = bank.select(&candidates, clip, &area, &mut spare);
+            assert_eq!(samples.len(), 4);
+            assert!(
+                samples
+                    .iter()
+                    .all(|s| Arc::ptr_eq(&s.image, &samples[0].image))
+            );
+        }
+    }
+
+    #[test]
+    fn sparse_marks_do_not_buy_a_window_sized_raster() {
+        let clip = Rect {
+            width: 1000,
+            height: 700,
+            ..Default::default()
+        };
+        let ink = Arc::new(CanvasInk::prepare(
+            &[10., 680.].map(|n| Command::Ring {
+                center: (n, n),
+                radius: 5.,
+                thickness: 2.,
+                color: Color::rgb(1),
+            }),
+            1.,
+            &mut Default::default(),
+        ));
+        let candidates = Candidate::declare(&Sections::local_ink([(1.into(), ink, (0, 0), clip)]));
+        let bank = Equivalents::new(4 * 1024 * 1024, NonZeroUsize::MIN);
+        let mut spare = SpareWork::default();
+        for _ in 0..3 {
+            assert!(
+                bank.select(&candidates, clip, &clip.into(), &mut spare)
+                    .is_empty()
+            );
+        }
+        assert!(spare.is_empty());
+    }
+    #[test]
+    fn same_issue_fanout_is_not_future_demand_and_a_new_crop_needs_its_own_evidence() {
+        let ink = Arc::new(CanvasInk::prepare(
+            &[Command::Ring {
+                center: (8., 8.),
+                radius: 6.,
+                thickness: 1.,
+                color: Color::rgb(1),
+            }],
+            1.,
+            &mut Default::default(),
+        ));
+        let clip = Rect {
+            width: 90,
+            height: 30,
+            ..Default::default()
+        };
+        let scene = Sections::local_ink(
+            [4, 26, 48]
+                .into_iter()
+                .map(|x| ((x as u64).into(), ink.clone(), (x, 0), clip)),
+        );
+        let candidates = Candidate::declare(&scene);
+        let bank = Equivalents::new(8192, 8.try_into().unwrap());
+        let mut spare = SpareWork::default();
+        bank.select(&candidates, clip, &clip.into(), &mut spare);
+        assert!(spare.is_empty());
+        let crop = Rect {
+            x: 10,
+            width: 7,
+            ..clip
+        };
+        bank.select(&candidates, crop, &crop.into(), &mut spare);
+        assert!(spare.is_empty());
+        bank.select(&candidates, clip, &clip.into(), &mut spare);
+        assert_eq!(spare.task_count(), 1);
+    }
+    #[test]
+    fn product_capacity_does_not_erase_evidence_in_a_wider_scan() {
+        let clip = Rect {
+            width: 32,
+            height: 24,
+            ..Default::default()
+        };
+        let inks: Vec<_> = (1..=5)
+            .map(|n| {
+                let ops = vec![
+                    Command::Ring {
+                        center: (4., 4.),
+                        radius: 3.,
+                        thickness: 1.,
+                        color: Color::rgb(n)
+                    };
+                    n as usize
+                ];
+                Arc::new(CanvasInk::prepare(&ops, 1., &mut Default::default()))
+            })
+            .collect();
+        let scene = Sections::local_ink(
+            inks.iter()
+                .enumerate()
+                .map(|(i, ink)| ((i as u64).into(), ink.clone(), (0, 0), clip)),
+        );
+        let candidates = Candidate::declare(&scene);
+        let bank = Equivalents::with_batch(4096, 2.try_into().unwrap(), 2);
+        let mut spare = SpareWork::default();
+        let full = Region::from(clip);
+        assert!(bank.select(&candidates, clip, &full, &mut spare).is_empty());
+        assert!(spare.is_empty());
+        bank.select(&candidates, clip, &full, &mut spare);
+        assert_eq!(spare.task_count(), 2);
+        let index = bank.index.lock().unwrap();
+        for ink in &inks[3..] {
+            assert!(index.bound.keys().any(|k| k.0 == Arc::as_ptr(ink) as usize));
+        }
+        drop(index);
+        drop(spare);
+        assert_eq!(bank.charged_bytes(), 0);
+    }
     #[test]
     fn repair_selects_by_local_crop_and_version_not_by_surface_position() {
         let clip = Rect {

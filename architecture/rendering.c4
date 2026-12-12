@@ -36,15 +36,19 @@ model {
     metadata { source 'crates/retinue-frame' }
     ordered = component 'Ordered ink and child slots' {
       metadata { source 'crates/retinue-frame/src/sections/mounts.rs' adapter 'crates/retinue-ui/src/lowering/programs.rs' }
-      description 'Place chrome and bind independently revised children in painter order. Frames retain local ink and do not turn ordinary mounts into image products.'
+      description 'Place chrome and bind independently revised children in painter order. A preferred recording with no external slot or isolation can remain a single local producer. Same-outline fills followed by an inset form a single isolated shape, identified by device geometry and ordered colors. No preference can erase required isolation.'
     }
     physical = component 'Physical product declarations and issue planning' {
       metadata { source 'crates/retinue-frame/src/physical.rs' bindings 'crates/retinue-frame/src/physical/schedule.rs' sections 'crates/retinue-frame/src/sections/issue.rs' residency 'crates/retinue-frame/src/sections/products.rs' }
-      description 'Project repair into versioned reads. Compile only demanded passes; each surviving recording can inline or import a finished equivalent by ink version and local crop. Required opacity images remain graph predecessors. Optional producers use a separate spare submission, never a destination prerequisite. Native pixels own their budget lease. Borrowed desktop targets bind the same choices before painting on the owner.'
+      description 'Project repair into versioned reads. Required opacity images remain graph predecessors. Compile direct ink choices for each demanded pass, using one issue identity across all passes. Borrowed targets bind the same choices before painting on the owner.'
+    }
+    localProducts = component 'Pass-local repeated ink' {
+      metadata { source 'crates/retinue-frame/src/sections/equivalents.rs' }
+      description 'Group whole demanded occurrences by version and exact local crop. Import ready products before estimating remaining repetitions. A shared build justified by current reads runs inside the admitted pass, using its lanes without nested dispatch. A failed build leaves direct drawing in place. Blits keep painter order and hold native leases through the fence.'
     }
     products = component 'Per-surface image products' {
       metadata { source 'crates/retinue-frame/src/sections/products.rs' optional 'crates/retinue-frame/src/sections/equivalents.rs' }
-      description 'Cropped isolation reads and optional raster equivalents have separate limits. Lease holders keep their generation alive after the desktop clears its bank. A completed old producer cannot populate a new bank.'
+      description 'Cropped isolation reads and optional raster equivalents have separate limits. A version and crop must be demanded in distinct issues before spare work is offered. Demand observations are independent of raster capacity. Ready reads bind in painter order. The desktop permits a larger working set than overlays. Lease holders keep their generation alive after the desktop clears its bank.'
     }
     mapped = component 'Accepted epochs and backing provenance' {
       metadata { owner 'crates/retinue-frame/src/surface/mapped.rs' journal 'crates/retinue-frame/src/surface/repair.rs' }
@@ -94,6 +98,9 @@ model {
   desktop.mount -> ui.input 'Supplies local geometry and placement, not interaction state'
   desktop.shell -> frameRuntime.products 'Own the window generation for cache clearing, offscreen capture and memory reporting'
   frameRuntime.physical -> frameRuntime.products 'Bind completed reads or publish into the generation captured at admission'
+  frameRuntime.physical -> frameRuntime.localProducts 'Project the surviving pass demand into local reads'
+  frameRuntime.localProducts -> frameRuntime.products 'Charge live bytes; offer a completed current result for subsequent reads when space permits'
+  frameRuntime.localProducts -> render.executor 'Use the admitted lanes for current work, spare tasks only for future benefit'
   render.painter -> ui.surface 'Completed pixels for presentation'
   ui.desktopSurface -> desktop.shell 'Poll application preparation before trying to lease a desktop target'
   desktop.shell -> desktop.settingsPage 'Request page publication inside its external slot'
@@ -119,6 +126,16 @@ model {
   wf.surface -> frameRuntime.mapped 'Resolve mounted relic or kiosk ink; accept displayed controls on commit'
 }
 views {
+  dynamic view localProductIssue {
+    title 'Raster choice after destination demand'
+    frameRuntime.ordered -> frameRuntime.physical 'Declare consumer reads separately from producer extent: small shaded shapes survive viewport cuts; opacity groups require exact crops'
+    frameRuntime.mapped -> frameRuntime.physical 'Resolve target repair, including proven transfers'
+    frameRuntime.physical -> frameRuntime.localProducts 'Compile each demanded pass in the same issue epoch'
+    frameRuntime.localProducts -> frameRuntime.products 'Choose once per local source. Whole reads fund a build; every intersecting placement, including partial reads, consumes the choice'
+    frameRuntime.localProducts -> render.executor 'Fuse profitable current builds with their reader, enqueue future-only offers separately'
+    render.executor -> render.painter 'Complete disjoint products before drawing their consumers, or draw direct on miss'
+    render.painter -> ui.surface 'Finish all native reads before returning the destination'
+  }
   dynamic view settingsPointerRoute {
     title 'Shipping Settings: where pointer motion repopulates input geometry'
     ui.desktopSurface -> desktop.settingsPage 'Publish button bounds and accessibility from the accepted page epoch'
@@ -159,7 +176,7 @@ views {
     ui.overlaySurface -> frameRuntime.mapped 'Compare candidate ink with accepted ink before acquisition. Semantic-only publication needs no writable slot'
     ui.overlaySurface -> ui.surface 'Lease a writable destination only on pixel demand'
     frameRuntime.mapped -> frameRuntime.physical 'Bind the actual slot and any proven accepted source. Select required image reads against the remaining repair'
-    frameRuntime.physical -> render.executor 'Bind compatible finished reads or inline ink. Submit required isolation work and destination together; admit optional producers separately'
+    frameRuntime.physical -> render.executor 'Submit required isolation work and destination together, with shared local builds inside their consumers. Admit predictions separately'
     render.executor -> render.painter 'Finish each required image before destination composition'
     render.painter -> ui.nativeJob 'Return completed mapping and buffer ticket'
     ui.nativeJob -> ui.overlaySurface 'Restore lease and reject if unmapped, resized or stale'
@@ -176,7 +193,7 @@ views {
     wf.surface -> frameRuntime.mapped 'Resolve the new mounted root against the last accepted root. Identical displayed ink can accept input without a slot'
     wf.surface -> ui.surface 'Acquire writable backing only for a pixel change or exposure'
     frameRuntime.mapped -> frameRuntime.physical 'Use actual destination history and qualified source reads to determine residual repair'
-    frameRuntime.physical -> render.executor 'Clear once. Use inline ink or a compatible ready raster after projecting repair. A missing optional image does not require a producer for this frame'
+    frameRuntime.physical -> render.executor 'Initialize uncovered repair. Use inline ink, a compatible ready raster or one shared build for repeated current reads'
     render.executor -> ui.nativeJob 'Fence writes before handing the lease back'
     ui.nativeJob -> wf.surface 'Restore and check ticket and visibility'
     wf.surface -> ui.surface 'Present backing and notify damage'
