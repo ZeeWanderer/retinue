@@ -88,9 +88,15 @@ distinct issues. Multiple opacity passes in one issue count only once.
 An opaque rectangular fill can replace earlier work. Inside one recording, the
 [lowerer](../../crates/retinue-ui/src/lowering/programs.rs) can drop the previous
 fill or clip it to a single remaining rectangle. Across recordings, the
-[frame runtime](../../crates/retinue-frame/src/sections/issue.rs) can skip
+[visibility pass](../../crates/retinue-frame/src/sections/visibility.rs) works
+backwards through mounted layers before requesting images. It removes fully
+covered reads and clips fills only when a single rectangle remains. An image
+still needed elsewhere keeps its producer. Raster selection and replay use
+the same clips. Native callbacks stop the backwards analysis.
+
+The [frame runtime](../../crates/retinue-frame/src/sections/issue.rs) can skip
 initializing pixels covered by a proven overwrite. A rounded outline, a
-translucent group or an ink bounding box alone is not proof. Neither optimization
+translucent group or an ink bounding box alone is not proof. None of this
 reduces the repair owed to the acquired buffer or the damage sent to the compositor.
 
 ## Ownership And Feedback

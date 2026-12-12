@@ -480,6 +480,144 @@ fn destination_load_uses_only_proven_overwrites_in_target_space() {
 }
 
 #[test]
+fn visibility_eliminates_reads_not_shared_producers_or_underlying_damage() {
+    let screen = Rect {
+        x: 0,
+        y: 0,
+        width: 96,
+        height: 40,
+    };
+    let left = Rect {
+        x: 4,
+        y: 3,
+        width: 36,
+        height: 32,
+    };
+    let right = Rect { x: 52, ..left };
+    let behind = Arc::new(Sections::from_layers(fill(32, 200, 4.).layers));
+    let translucent = Sections::group(behind.clone(), left, 150);
+    let front = Arc::new(Sections::from_layers(fill(32, 255, 0.).layers));
+    let scene = |cover_both| {
+        let mut mounts = vec![
+            Mount::new(behind.clone(), (0, 0), screen),
+            Mount::new(translucent.clone(), (0, 0), screen),
+            Mount::new(translucent.clone(), (48, 0), screen),
+            Mount::new(front.clone(), (0, 0), left),
+        ];
+        if cover_both {
+            mounts.push(Mount::new(front.clone(), (48, 0), right));
+        }
+        Sections::compose(mounts)
+    };
+    let draw = |s: &Sections, r: Rect, pixels: &mut [u8]| {
+        s.issue_on(
+            pixels,
+            (96, 40),
+            IssueExecutor::NativeControl(NonZeroU32::MIN),
+            &Default::default(),
+            Some(&r.into()),
+        )
+        .unwrap()
+        .isolated
+    };
+
+    let hidden = scene(true);
+    assert!(equivalents::Candidate::declare(&hidden).is_empty());
+    assert!(issue::Declaration::new(&hidden).sources.is_empty());
+    let mut pixels = vec![0; 96 * 40 * 4];
+    assert_eq!(draw(&hidden, screen, &mut pixels), 0);
+    let visible = scene(false);
+    assert_eq!(issue::Declaration::new(&visible).sources.len(), 1);
+    assert_eq!(draw(&visible, left, &mut pixels), 0);
+    let repair = hidden.changes(&visible).regions((96, 40));
+    assert!(repair.intersects(right));
+    assert_eq!(draw(&visible, repair.bounds(), &mut pixels), 1);
+
+    let reference = scene(false);
+    assert!(reference.visibility.set(Box::default()).is_ok());
+    let mut full = vec![0; pixels.len()];
+    draw(&reference, screen, &mut full);
+    assert!(pixels == full);
+}
+
+#[test]
+fn occlusion_keeps_holes_and_stops_at_native_boundaries() {
+    let screen = Rect {
+        x: 0,
+        y: 0,
+        width: 48,
+        height: 40,
+    };
+    let back = Arc::new(Sections::from_layers(fill(32, 190, 3.).layers));
+    let cover = |clip, alpha, radius| {
+        Mount::new(
+            Arc::new(Sections::from_layers(fill(32, alpha, radius).layers)),
+            (0, 0),
+            clip,
+        )
+    };
+    let first = || Mount::new(back.clone(), (0, 0), screen);
+    let gap = Sections::compose([
+        first(),
+        cover(
+            Rect {
+                width: 20,
+                ..screen
+            },
+            255,
+            0.,
+        ),
+        cover(
+            Rect {
+                x: 21,
+                width: 27,
+                ..screen
+            },
+            255,
+            0.,
+        ),
+    ]);
+    let result = gap.visibility().clip(0, screen);
+    assert_eq!(
+        result,
+        Rect {
+            x: 20,
+            y: 3,
+            width: 1,
+            height: 32
+        }
+    );
+    let split = Sections::compose([
+        first(),
+        cover(
+            Rect {
+                x: 12,
+                width: 9,
+                ..screen
+            },
+            255,
+            0.,
+        ),
+    ]);
+    assert_eq!(split.visibility().clip(0, screen), screen);
+    for (alpha, radius) in [(250, 0.), (255, 2.)] {
+        let unsafe_cover = Sections::compose([first(), cover(screen, alpha, radius)]);
+        assert_eq!(unsafe_cover.visibility().clip(0, screen), screen);
+    }
+    let barrier = Sections::compose([
+        cover(Rect { width: 6, ..screen }, 255, 0.),
+        first(),
+        Mount::new(
+            Arc::new(Sections::native(screen, |_| Ok(()))),
+            (0, 0),
+            screen,
+        ),
+        cover(screen, 255, 0.),
+    ]);
+    assert_eq!(barrier.visibility().clip(1, screen), screen);
+}
+
+#[test]
 fn changing_extent_of_same_translucent_rect_repairs_only_the_difference() {
     let size = (48, 40);
     let mut pixels = vec![0; 48 * 40 * 4];

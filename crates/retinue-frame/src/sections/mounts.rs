@@ -117,7 +117,7 @@ impl Sections {
             ..Default::default()
         }
     }
-    pub(super) fn runs(&self) -> impl Iterator<Item = (&Self, Position)> {
+    pub(super) fn runs(&self) -> impl DoubleEndedIterator<Item = (&Self, Position)> {
         self.mounts
             .is_empty()
             .then_some((self, Position::ROOT))

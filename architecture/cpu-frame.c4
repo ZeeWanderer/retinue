@@ -37,10 +37,12 @@ views {
   dynamic view cpuFrameRdgExecution {
     title 'CPU render graph: declared reads, culling, scheduling and lifetime'
     description 'The logical graph is not one task per view. The production surface compiler uses isolated images and one externally owned destination. More general alias checks in the scheduler are not evidence that every IR operation becomes a pass.'
-    frameRuntime.ordered -> frameRuntime.physical 'Declare isolated sources, one root output and proven opaque writes in target space'
+    frameRuntime.ordered -> frameRuntime.visibility 'Walk mounted ink backwards from exact opaque writes. Native callbacks stop coverage'
+    frameRuntime.visibility -> frameRuntime.physical 'Omit covered reads before declaring optional and required images. Other readers still demand the source'
     frameRuntime.mapped -> frameRuntime.physical 'Project actual repair backwards through the reads'
     frameRuntime.products -> frameRuntime.physical 'Stop at imported image versions; leave unobserved passes out'
     frameRuntime.physical -> frameRuntime.localProducts 'Select direct replay or a shared local build for a surviving pass'
+    frameRuntime.visibility -> ui.nativeJob 'Apply the same visible clips in painter order without changing logical damage'
     frameRuntime.physical -> ui.nativeJob 'Skip destination initialization only where an opaque write replaces it'
     frameRuntime.physical -> render.executor 'Submit the surviving writes with completion dependencies'
     render.executor -> render.painter 'Lease read images through native completion'

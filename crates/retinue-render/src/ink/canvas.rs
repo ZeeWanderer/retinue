@@ -232,16 +232,20 @@ impl CanvasInk {
         (self.rectangular_fill()?.bgra()[3] == 255).then(|| self.bounds.visible(at, clip))
     }
 
-    /// A later overwrite can clip an earlier fill without changing its
-    /// geometry. Do not split one operation into multiple draws.
-    pub fn trim_fill(&self, at: (i32, i32), clip: crate::Rect, write: crate::Rect) -> crate::Rect {
-        if !matches!(
+    pub fn is_fill(&self) -> bool {
+        matches!(
             self.entries.as_slice(),
             [Entry {
                 draw: Draw::Primitive(Command::Fill { .. }),
                 ..
             }]
-        ) {
+        )
+    }
+
+    /// A later overwrite can clip an earlier fill without changing its
+    /// geometry. Do not split one operation into multiple draws.
+    pub fn trim_fill(&self, at: (i32, i32), clip: crate::Rect, write: crate::Rect) -> crate::Rect {
+        if !self.is_fill() {
             return clip;
         }
         let bounds = self.bounds.visible(at, clip);

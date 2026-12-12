@@ -27,14 +27,19 @@ pub(super) struct Candidate {
 impl Candidate {
     pub fn declare(scene: &Sections) -> Arc<Vec<Self>> {
         let mut result = Vec::new();
+        let mut visibility = scene.visibility();
         let mut base = 0;
         for (run, at) in scene.runs() {
             for (i, s) in run.layers.iter().enumerate() {
                 if s.opacity == 255 && s.ink.sample_candidate() {
+                    let clip = visibility.clip(base + i, at.rect(s.clip));
+                    if clip.is_empty() {
+                        continue;
+                    }
                     let origin = at.point(s.origin);
                     result.push(Self {
                         layer: base + i,
-                        bounds: s.ink.coverage(origin, at.rect(s.clip)),
+                        bounds: s.ink.coverage(origin, clip),
                         ink: s.ink.clone(),
                         origin,
                     });

@@ -18,6 +18,7 @@ mod products;
 #[cfg(test)]
 mod tests;
 mod viewport;
+mod visibility;
 pub use advice::{Advice, Selection};
 pub use issue::{Target, TargetInk};
 pub use mounts::Mount;
@@ -96,6 +97,7 @@ pub struct Sections {
     isolates: Vec<usize>,
     mounts: Vec<Mount>,
     special: Option<Special>,
+    visibility: OnceLock<Box<[visibility::Edit]>>,
     physical: OnceLock<issue::Declaration>,
     equivalents: OnceLock<Arc<Vec<equivalents::Candidate>>>,
 }

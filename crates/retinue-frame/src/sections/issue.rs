@@ -69,11 +69,12 @@ impl Declaration {
         sources: &mut Vec<Producer>,
     ) -> Vec<Placement> {
         let mut placements = Vec::new();
+        let mut visibility = scene.visibility();
         let mut base = 0;
         for (run, at) in scene.runs() {
             if let Some(kind) = &run.special {
                 if let Special::Group(local, program, opacity) = kind {
-                    let bounds = at.rect(*local).intersection(crop);
+                    let bounds = visibility.clip(base, at.rect(*local)).intersection(crop);
                     if !bounds.is_empty() {
                         let crop = Rect {
                             x: (i64::from(bounds.x) - i64::from(at.origin.0)) as u32,
@@ -109,7 +110,7 @@ impl Declaration {
                     key: local.key,
                     ink: local.ink.clone(),
                     origin: at.point(local.origin),
-                    clip: at.rect(local.clip),
+                    clip: visibility.clip(base + layer, at.rect(local.clip)),
                     opacity: local.opacity,
                 };
                 let bounds = s.ink.bounds().visible(s.origin, s.clip).intersection(crop);
@@ -218,6 +219,7 @@ impl Declaration {
         area: &Region,
         image: impl Fn(Product) -> &'a RasterImage,
     ) {
+        let mut visibility = scene.visibility();
         let mut base = 0;
         for (run, at) in scene.runs() {
             let end = base + run.layers.len() + usize::from(run.special.is_some());
@@ -279,7 +281,8 @@ impl Declaration {
                         samples = &samples[1..];
                         continue;
                     }
-                    let (origin, clip) = (at.point(s.origin), at.rect(s.clip));
+                    let origin = at.point(s.origin);
+                    let clip = visibility.clip(base + i, at.rect(s.clip));
                     if area.intersects(s.ink.coverage(origin, clip)) {
                         painter.viewport(clip, (0, 0), |p| s.ink.issue(p, origin));
                     }

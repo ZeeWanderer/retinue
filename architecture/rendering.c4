@@ -38,6 +38,10 @@ model {
       metadata { source 'crates/retinue-frame/src/sections/mounts.rs' adapter 'crates/retinue-ui/src/lowering/programs.rs' }
       description 'Place chrome and bind independently revised children in painter order. A preferred recording with no external slot or isolation can remain a single local producer. Same-outline fills followed by an inset form a single isolated shape, identified by device geometry and ordered colors. No preference can erase required isolation.'
     }
+    visibility = component 'Mounted visibility projection' {
+      metadata { source 'crates/retinue-frame/src/sections/visibility.rs' }
+      description 'Retain sparse per-placement clip edits shared by required reads, raster selection and replay. Preserve the original scene for damage and transfer.'
+    }
     physical = component 'Physical product declarations and issue planning' {
       metadata { source 'crates/retinue-frame/src/physical.rs' bindings 'crates/retinue-frame/src/physical/schedule.rs' sections 'crates/retinue-frame/src/sections/issue.rs' residency 'crates/retinue-frame/src/sections/products.rs' }
       description 'Project repair into versioned reads. Required opacity images remain graph predecessors. Compile direct ink choices for each demanded pass, using one issue identity across all passes. Borrowed targets bind the same choices before painting on the owner.'
@@ -100,6 +104,10 @@ model {
   frameRuntime.physical -> frameRuntime.products 'Bind completed reads or publish into the generation captured at admission'
   frameRuntime.physical -> frameRuntime.localProducts 'Project the surviving pass demand into local reads'
   frameRuntime.localProducts -> frameRuntime.products 'Charge live bytes; offer a completed current result for subsequent reads when space permits'
+  frameRuntime.ordered -> frameRuntime.visibility 'Supply mounted clips and painter order'
+  frameRuntime.visibility -> frameRuntime.physical 'Omit fully covered reads, not shared sources'
+  frameRuntime.visibility -> frameRuntime.localProducts 'Count only visible placements for raster production'
+  frameRuntime.visibility -> ui.nativeJob 'Replay visible clips in the original order'
   frameRuntime.localProducts -> render.executor 'Use the admitted lanes for current work, spare tasks only for future benefit'
   render.painter -> ui.surface 'Completed pixels for presentation'
   ui.desktopSurface -> desktop.shell 'Poll application preparation before trying to lease a desktop target'
