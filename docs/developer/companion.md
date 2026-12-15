@@ -62,7 +62,7 @@ Collector reports include sampling work, actual intervals, decode time, queue wa
 and overflow counters. They accompany existing reports rather than generating
 periodic player revisions. `wfcli companion status --json` exposes the full report.
 `wfcli diagnostics status` requests current counters without a player publication.
-`wfcli doctor` summarizes live adapter evidence. Reporting rules are shared across
+`wfcli doctor` summarizes installed files and live adapter evidence. Reporting rules are shared across
 games; see [Health evidence](health.md).
 
 Account seeds refresh once per second. The reader derives registry/profile fields
@@ -219,13 +219,15 @@ Treat native discovery and UI interpretation as separate contracts:
 
 Verify discovery across retained executables and UI semantics across recorded
 captures separately. Executables do not contain all externally loaded SWF layout.
-For an offline preflight, run:
+`wfcli doctor` checks both the installed executable and the packaged controls.
+For individual file checks or the underlying discovery details, run:
 
 ```sh
+retinue-inspect compatibility warframe
 retinue-inspect warframe adapter --exe /path/to/Warframe.x64.exe
 ```
 
-Check `scaleform.status` for relics and also `scaleform_geometry.status` for the
+In the adapter report check `scaleform.status` for relics and also `scaleform_geometry.status` for the
 kiosk. An available result verifies relationships in that executable, not a live
 read. For example, the text constructor must call the same base as the container,
 install both tables on one object, and initialize its text fields. The registers

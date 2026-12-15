@@ -1,6 +1,6 @@
 -module(retinue_doctor).
 
--export([command/0, command/1, run/1, report/5, format/1]).
+-export([command/0, command/1, run/1, report/6, format/1]).
 
 command() ->
     (command(all))#{arguments => [#{name => game, required => false,
@@ -10,10 +10,13 @@ command(Game) ->
     #{help => "check companion health and memory adapters", defaults => #{game => Game},
       handler => {?MODULE, run},
       notes => "Read-only: does not start, restart or update applications.\n"
-               "Checks existing observations; untested adapters are not passes.\n"}.
+               "Checks installed files, live observations and unresolved failures.\n"
+               "STATIC describes files only, not successful live reads.\n"}.
 
 run(Args) ->
     Scope = maps:get(game, Args),
+    %% Inspect files first so a cold scan cannot age a fresh live sample.
+    Files = [{G, retinue_compatibility:inspect(G)} || G <- games(Scope), G =/= arc],
     Status = retinue_client:status(),
     Live = case Status of
         {running, _, Info} when Scope =:= all; Scope =:= warframe ->
@@ -24,11 +27,11 @@ run(Args) ->
         _ -> not_requested
     end,
     History = retinue_client:check_history(),
-    Report = report(Scope, Status, Live, History, erlang:system_time(millisecond)),
+    Report = report(Scope, Status, Live, History, Files, erlang:system_time(millisecond)),
     retinue_output:emit(Report, fun() -> io:put_chars(format(Report)) end),
     case maps:get(status, Report) of failed -> halt(1); _ -> ok end.
 
-report(Scope, Status, Live, History, Now) ->
+report(Scope, Status, Live, History, Files, Now) ->
     LiveChecks = case Status of
         {running, _, Info} ->
             daemon_checks(Info) ++
@@ -40,9 +43,11 @@ report(Scope, Status, Live, History, Now) ->
             [check(daemon, fail, "Daemon", error_text(Reason),
                    "Run retinue daemon status for connection details.")]
     end,
-    Checks = LiveChecks ++ history_checks(Scope, History),
+    FileChecks = lists:append([installation(G, Result, LiveChecks) || {G, Result} <- Files]),
+    Checks = FileChecks ++ LiveChecks ++ history_checks(Scope, History),
     Failures = length([C || #{state := fail} = C <- Checks]),
-    Untested = length([C || #{state := State} = C <- Checks, State =:= untested orelse State =:= waiting]),
+    Untested = length([C || #{state := State} = C <- Checks,
+                            State =:= untested orelse State =:= waiting orelse State =:= blocked]),
     Result = case {Failures, Untested} of
         {0, 0} -> passed;
         {0, _} -> incomplete;
@@ -50,6 +55,28 @@ report(Scope, Status, Live, History, Now) ->
     end,
     #{scope => Scope, checked_at => {timestamp, Now}, status => Result,
       failures => Failures, unverified => Untested, checks => Checks}.
+
+installation(Game, {error, Reason}, _) ->
+    [(check(Game, untested, name(Game) ++ " files", Reason, ""))#{kind => installation}];
+installation(Game, {ok, Evidence}, Live) ->
+    #{<<"checks">> := Bindings, <<"sha256">> := Hash, <<"source">> := Source} = Evidence,
+    Issues = [file_issue(Game, B) || #{<<"state">> := S} = B <- Bindings, S =/= <<"verified">>],
+    Count = length(Bindings),
+    Summary = [integer_to_binary(Count - length(Issues)), "/", integer_to_binary(Count),
+               " verified; ", binary:part(Hash, 0, 12), " (", Source, ")"],
+    [(check(Game, static, name(Game) ++ " files", Summary, ""))#{kind => installation, evidence => Evidence}]
+        ++ Issues
+        ++ [check(Game, untested, name(Game) ++ " build", "running game differs from installed files", "")
+            || #{game := G, evidence := #{<<"game_build">> := Build}} <- Live,
+               Game =:= G, is_binary(Build), byte_size(Build) =:= 64, Build =/= Hash].
+
+file_issue(Game, #{<<"id">> := Id, <<"label">> := Label, <<"state">> := State, <<"detail">> := Detail}) ->
+    Result = case State of
+        <<"failed">> -> fail;
+        <<"blocked">> -> blocked;
+        <<"unknown">> -> untested
+    end,
+    (check(Game, Result, [name(Game), " files / ", Label], Detail, ""))#{kind => compatibility, id => Id}.
 
 history_checks(Scope, {ok, Report}) ->
     Open = [C || C <- maps:get(checks, Report), maps:get(<<"last_result">>, C) =:= <<"open">>,
@@ -107,7 +134,7 @@ game_checks(Game, Info, Live, Now) ->
                 _ -> false
             end,
             [check(Game, case Active of true -> fail; false -> waiting end, Name,
-                   "no companion connected; adapters not checked",
+                   "no companion connected; live checks unavailable",
                    "Launch the game with " ++ companion(Game) ++ ".")];
         [Client] ->
             version_check(Game, Client, Info) ++
@@ -285,12 +312,14 @@ format(#{checks := Checks, status := Status, failures := Failures, unverified :=
        case maps:get(hint, C) of <<>> -> []; Hint -> ["             ", Hint, "\n"] end] || C <- Checks],
      case Status of
          failed -> io_lib:format("~p failed; ~p unverified.\n", [Failures, Unverified]);
-         incomplete -> io_lib:format("No failures found; ~p checks have not run or are waiting for the game.\n",
+         incomplete -> io_lib:format("No failures found; ~p unverified.\n",
                                      [Unverified]);
          passed -> "All available checks passed.\n"
      end].
 
 tag(pass) -> "OK";
+tag(static) -> "STATIC";
+tag(blocked) -> "BLOCKED";
 tag(fail) -> "FAIL";
 tag(waiting) -> "WAIT";
 tag(untested) -> "UNTESTED";

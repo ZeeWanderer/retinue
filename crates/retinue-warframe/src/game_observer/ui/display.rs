@@ -12,7 +12,6 @@ const FLASH_ROOT_OFFSET: usize = 0x88;
 const ROOT_OWNER_OFFSET: usize = 0xa0;
 const ROOT_OBJECT_VECTOR_OFFSET: usize = 0x28;
 const CHILD_VECTOR_OFFSET: usize = 0x130;
-const TEXT_OBJECT_NAME_OFFSET: usize = 0xc8;
 const TEXT_OBJECT_INNER_OFFSET: usize = 0xe0;
 const TEXT_OBJECT_BYTES: usize = TEXT_OBJECT_INNER_OFFSET + 0xb8;
 
@@ -65,10 +64,10 @@ pub(super) fn scan_named_text(
     }
 
     let mut values = Vec::new();
+    let name_offset = layout.name_offset()?;
     let mut incomplete = false;
     let metrics = scan_text_objects(memory, layout, image, flash_object, |_, object, pointer| {
-        if instance_name_at(memory, object, TEXT_OBJECT_NAME_OFFSET).as_deref() != Ok(instance_name)
-        {
+        if instance_name_at(memory, object, name_offset).as_deref() != Ok(instance_name) {
             return 0;
         }
         let Some(value) = pointer.and_then(|pointer| read_prefix(memory, pointer, max_text_bytes))
@@ -126,6 +125,7 @@ pub(crate) fn enumerate(
     }
     let image = memory.image_base().ok_or("Warframe image mapping absent")?;
     let mut objects = Vec::new();
+    let name_offset = layout.name_offset()?;
     let mut truncated = false;
     let metrics = scan_text_objects(
         memory,
@@ -137,8 +137,7 @@ pub(crate) fn enumerate(
                 truncated = true;
                 return 0;
             }
-            let name =
-                instance_name_at(memory, object, TEXT_OBJECT_NAME_OFFSET).unwrap_or_default();
+            let name = instance_name_at(memory, object, name_offset).unwrap_or_default();
             let bytes = pointer.and_then(|pointer| read_prefix(memory, pointer, max_text_bytes));
             let end = bytes
                 .as_ref()
@@ -177,6 +176,9 @@ fn scan_text_objects(
     let mut child_count = 0_usize;
     let mut children = HashSet::new();
     let mut text_objects = 0;
+    let object_bytes = layout
+        .instance_name_offset
+        .map_or(TEXT_OBJECT_BYTES, |name| TEXT_OBJECT_BYTES.max(name + 16));
 
     for object in pointers(&registered) {
         if object == 0 || !memory.supports_private_range(object, CHILD_VECTOR_OFFSET + 16) {
@@ -225,7 +227,7 @@ fn scan_text_objects(
             ) {
                 continue;
             }
-            let object = read(memory, child, TEXT_OBJECT_BYTES, "text display object")?;
+            let object = read(memory, child, object_bytes, "text display object")?;
             bytes_read += object.len();
             let pointer = text::display_text_pointer(&object[TEXT_OBJECT_INNER_OFFSET..]);
             text_objects += 1;
@@ -412,6 +414,7 @@ pub(super) fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const TEXT_OBJECT_NAME_OFFSET: usize = 0xc8;
     use crate::game_observer::memory::Region;
 
     #[test]
@@ -537,6 +540,42 @@ mod tests {
         let (values, metrics) =
             scan_named_text(&memory, layout, image, flash as u64, b"ItemName", 160).unwrap();
         assert_eq!(values, ["First Reward", "Second Reward"]);
+        let mut shifted = bytes.clone();
+        for object in text_objects {
+            shifted.copy_within(object + 0xc8..object + 0xd8, object + 0xb0);
+            shifted[object + 0xc8..object + 0xd8].fill(0);
+        }
+        let moved = ScaleformLayout {
+            instance_name_offset: Some(0xb0),
+            ..layout
+        };
+        assert_eq!(
+            scan_named_text(
+                &source(&shifted),
+                moved,
+                image,
+                flash as u64,
+                b"ItemName",
+                160
+            )
+            .unwrap()
+            .0,
+            values
+        );
+        assert!(
+            scan_named_text(
+                &memory,
+                ScaleformLayout {
+                    instance_name_offset: None,
+                    ..layout
+                },
+                image,
+                flash as u64,
+                b"ItemName",
+                160
+            )
+            .is_err()
+        );
         assert_eq!(metrics.registered_objects, 2);
         assert_eq!(metrics.containers, 2);
         assert_eq!(metrics.child_objects, 3);

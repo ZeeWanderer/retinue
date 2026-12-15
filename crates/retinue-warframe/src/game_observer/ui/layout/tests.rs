@@ -147,6 +147,7 @@ fn discovers_relocated_code_data_and_registry_field() {
                 container_secondary_vtable_rva: 0x2500 + shift,
                 text_vtable_rva: 0x2540 + shift,
                 text_secondary_vtable_rva: 0x2580 + shift,
+                instance_name_offset: None,
             }
         );
     }

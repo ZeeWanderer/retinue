@@ -11,17 +11,18 @@
 
 -define(COMMAND_TIMEOUT, 120000).
 
--type companion() :: wfcompanion | poe2companion | arccompanion.
+-type program() :: wfcompanion | poe2companion | arccompanion | 'retinue-inspect'.
 
 
--doc "Find a native companion in the current installation or shell path.".
--spec binary(companion()) -> {ok, file:filename_all()} | {error, term()}.
-binary(App) when App =:= wfcompanion; App =:= poe2companion; App =:= arccompanion ->
+-doc "Find a native program in the current installation or shell path.".
+-spec binary(program()) -> {ok, file:filename_all()} | {error, term()}.
+binary(App) ->
     Script = resolve_script_path(filename:absname(escript_name()), 8),
     Variable = case App of
         wfcompanion -> "WFCOMPANION_BIN";
         poe2companion -> "POE2COMPANION_BIN";
-        arccompanion -> "ARCCOMPANION_BIN"
+        arccompanion -> "ARCCOMPANION_BIN";
+        'retinue-inspect' -> "RETINUE_INSPECT_BIN"
     end,
     Candidates = binary_candidates(App, Script, os:getenv(Variable)),
     case [Path || Path <- Candidates, filelib:is_regular(Path)] of
@@ -30,10 +31,12 @@ binary(App) when App =:= wfcompanion; App =:= poe2companion; App =:= arccompanio
     end.
 
 
--doc "Run a native companion command and collect output.".
--spec run(companion(), [string()]) -> {ok, binary()} | {error, term()}.
+-doc "Run a native command and collect output.".
+-spec run(program(), [string()]) -> {ok, binary()} | {error, term()}.
 run(App, Args) ->
     case binary(App) of
+        {ok, Path} when App =:= 'retinue-inspect' ->
+            run_command(Path, Args, [], 65536);
         {ok, Path} -> run_command(Path, Args, []);
         {error, _Reason} = Error -> Error
     end.
@@ -89,25 +92,37 @@ unique(Paths) ->
                 Paths))).
 
 run_command(Executable, Args, Environment) ->
-    case run_command_raw(Executable, Args, Environment) of
+    run_command(Executable, Args, Environment, infinity).
+
+run_command(Executable, Args, Environment, Limit) ->
+    case run_command_raw(Executable, Args, Environment, Limit) of
         {0, Output} -> {ok, Output};
         {error, _Reason} = Error -> Error;
         {Status, Output} -> {error, {exit_status, Status, Output}}
     end.
 
 run_command_raw(Executable, Args, Environment) ->
+    run_command_raw(Executable, Args, Environment, infinity).
+
+run_command_raw(Executable, Args, Environment, Limit) ->
     try
         Port = open_port(
                  {spawn_executable, Executable},
                  [binary, exit_status, stderr_to_stdout, {args, Args}, {env, Environment}]),
-        collect_port(Port, [])
+        collect_port(Port, [], Limit)
     catch
         Class:Reason -> {error, {command_start_failed, Executable, Class, Reason}}
     end.
 
-collect_port(Port, Acc) ->
+collect_port(Port, Acc, Remaining) ->
     receive
-        {Port, {data, Data}} -> collect_port(Port, [Data | Acc]);
+        {Port, {data, Data}} when Remaining =:= infinity ->
+            collect_port(Port, [Data | Acc], infinity);
+        {Port, {data, Data}} when byte_size(Data) =< Remaining ->
+            collect_port(Port, [Data | Acc], Remaining - byte_size(Data));
+        {Port, {data, _}} ->
+            erlang:port_close(Port),
+            {error, output_limit};
         {Port, {exit_status, Status}} ->
             {Status, iolist_to_binary(lists:reverse(Acc))}
     after ?COMMAND_TIMEOUT ->

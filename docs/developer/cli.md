@@ -28,7 +28,7 @@ Keep domain validation, such as mutually exclusive scopes, in the owning handler
 Follow the [Command Line Interface Guidelines](https://clig.dev/#subcommands):
 organize commands by user tasks, use consistent verbs, and show common operations
 first. Platform operations belong at the root; game operations belong in one
-game subtree. `doctor` answers whether observed functionality works; `diagnostics`
+game subtree. `doctor` combines [file and session evidence](health.md); `diagnostics`
 holds captures, watches and evidence. Do not create another nested diagnostics
 tree. Legacy spellings reuse the canonical command specifications as hidden
 aliases, never copied handlers. Add examples and actionable next steps to errors.

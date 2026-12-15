@@ -25,6 +25,8 @@ PoE2 bindings and typed capture/replay live under `poe2`; see the
 wfinspect doctor
 wfinspect game adapter --list
 wfinspect game adapter --exe /path/to/Warframe.x64.exe
+retinue-inspect compatibility warframe --exe /path/to/Warframe.x64.exe
+retinue-inspect compatibility poe2
 wfinspect game inventory
 wfinspect game memory --help
 mkdir -p ~/.local/share/bash-completion/completions
@@ -40,6 +42,14 @@ including their inventory sync ID, directly from the running game.
 `game adapter --exe PATH` discovers HTTP, inventory, account, metadata and Scaleform bindings
 without launching Warframe. The live probe checks each domain separately.
 `--list` lists historical layouts retained for old capture replay.
+
+`compatibility` returns the structured file evidence used by
+[`retinue doctor`](cli.md#health). Omit `--exe` to locate an installed game.
+With an explicit file, the inspector bypasses the installation cache and
+looks for Warframe resources beside that file. An archive containing only
+the executable can verify native bindings but not packaged UI controls.
+Check the individual results in the JSON; a successful inspection can
+still report failed bindings.
 
 ## Native Weapon Equipment
 

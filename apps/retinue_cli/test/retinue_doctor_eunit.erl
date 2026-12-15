@@ -23,7 +23,7 @@ inactive_is_not_healthy_test() ->
     ?assertEqual(incomplete, maps:get(status, Report)),
     ?assertEqual(0, maps:get(failures, Report)),
     ?assertEqual(failed, maps:get(status, report(all, maps:remove(protocols, info([])), not_requested))),
-    ?assertMatch(#{status := failed}, retinue_doctor:report(all, {stopped, node()}, not_requested, history([]), 100000)).
+    ?assertMatch(#{status := failed}, retinue_doctor:report(all, {stopped, node()}, not_requested, history([]), [], 100000)).
 
 connection_alone_does_not_verify_adapters_test() ->
     Report = report(warframe, info([client(warframe)]), {ok, #{<<"snapshot">> => snapshot()}}),
@@ -31,7 +31,7 @@ connection_alone_does_not_verify_adapters_test() ->
     Count = map_size(adapters()),
     ?assertEqual(Count, maps:get(unverified, Report)),
     ?assertNotEqual(nomatch, binary:match(iolist_to_binary(retinue_doctor:format(Report)),
-        <<(integer_to_binary(Count))/binary, " checks have not run or are waiting for the game.">>)).
+        <<(integer_to_binary(Count))/binary, " unverified.">>)).
 
 registry_failure_does_not_imply_tooltip_was_examined_test() ->
     Adapters = #{<<"ducat_registry">> => evidence(<<"fail">>, <<"no valid movies">>)},
@@ -44,7 +44,7 @@ registry_failure_does_not_imply_tooltip_was_examined_test() ->
 unresolved_incidents_survive_sessions_and_versions_test() ->
     Open = incident(<<"warframe.companion">>, <<"open">>),
     Check = fun(Entries) -> retinue_doctor:report(warframe, {running, node(), info([])},
-                                                not_requested, history(Entries), 100000) end,
+                                                not_requested, history(Entries), [], 100000) end,
     ?assertMatch(#{status := failed, failures := 1}, Check([Open])),
     Old = Open#{<<"state">> := <<"unverified">>,
                 <<"context">> := #{<<"version">> => <<"0.1.0">>, <<"session">> => <<"previous">>}},
@@ -56,18 +56,18 @@ unresolved_incidents_survive_sessions_and_versions_test() ->
     ?assertMatch(#{status := incomplete, failures := 0}, Check([Old#{<<"last_result">> := <<"resolved">>}])),
     ?assertMatch(#{status := incomplete, failures := 0}, Check([incident(<<"poe2.companion">>, <<"open">>)])),
     ?assertMatch(#{status := failed}, retinue_doctor:report(all, {running, node(), info([])},
-        not_requested, history([incident(<<"poe2.companion">>, <<"open">>)]), 100000)).
+        not_requested, history([incident(<<"poe2.companion">>, <<"open">>)]), [], 100000)).
 
 unavailable_history_is_not_a_clean_bill_of_health_test() ->
     Info = {running, node(), info([client(warframe)])},
     Live = live((snapshot())#{<<"adapters">> => adapters()}),
     lists:foreach(fun(History) ->
         ?assertMatch(#{status := failed, failures := 1},
-            retinue_doctor:report(warframe, Info, Live, History, 100000))
+            retinue_doctor:report(warframe, Info, Live, History, [], 100000))
     end, [{error, checks_unavailable}, {ok, #{checks => [], storage_error => invalid_check_store}}]).
 
 failure_output_is_factual_test() ->
-    Report = retinue_doctor:report(warframe, {stopped, node()}, not_requested, history([]), 100000),
+    Report = retinue_doctor:report(warframe, {stopped, node()}, not_requested, history([]), [], 100000),
     Text = iolist_to_binary(retinue_doctor:format(Report)),
     ?assertNotEqual(nomatch, binary:match(Text, <<"1 failed; 0 unverified.">>)),
     ?assertEqual(nomatch, binary:match(Text, <<"Fix the reported">>)),
@@ -118,7 +118,53 @@ poe2_cached_and_live_sample_test() ->
     ?assertEqual(failed, maps:get(status, Check(Live#{<<"current">> := Current#{<<"issues">> := GoldError}}))),
     ?assertEqual(failed, maps:get(status, Check(Live#{<<"receipt">> := #{<<"connected">> => true, <<"received_at">> => 1}}))).
 
-report(Game, Info, Live) -> retinue_doctor:report(Game, {running, node(), Info}, Live, history([]), 100000).
+report(Game, Info, Live) -> retinue_doctor:report(Game, {running, node(), Info}, Live, history([]), [], 100000).
+
+file_evidence_is_not_live_success_test() ->
+    Files = [{warframe, {ok, file_report()}}],
+    Info = {running, node(), info([client(warframe)])},
+    Check = fun(Snapshot, History) ->
+        retinue_doctor:report(warframe, Info, live(Snapshot), history(History), Files, 100000)
+    end,
+    ?assertMatch(#{status := incomplete, checks := [#{state := static} | _]}, Check(snapshot(), [])),
+    Good = (snapshot())#{<<"adapters">> => adapters()},
+    ?assertMatch(#{status := passed}, Check(Good, [])),
+    ?assertMatch(#{status := incomplete}, Check(Good#{<<"game_build">> => binary:copy(<<"b">>,64)}, [])),
+    ?assertMatch(#{status := failed}, Check(Good, [incident(<<"warframe.companion">>, <<"open">>)])),
+    Bad = (adapters())#{<<"relic_rewards">> := evidence(<<"fail">>, <<"live read failed">>)},
+    ?assertMatch(#{status := failed}, Check(Good#{<<"adapters">> := Bad}, [])),
+    ?assertMatch(#{status := failed, checks := [#{state := static}, #{state := fail} | _]},
+                 retinue_doctor:report(warframe, {stopped, node()}, not_requested, history([]), Files, 100000)).
+
+file_failure_and_blocked_consumer_test() ->
+    [Binding] = maps:get(<<"checks">>, file_report()),
+    Blocked = Binding#{<<"id">> := <<"geometry">>, <<"state">> := <<"blocked">>},
+    Broken = (file_report())#{<<"checks">> := [Binding#{<<"state">> := <<"failed">>}, Blocked]},
+    Info = {running, node(), info([client(warframe)])},
+    Check = fun(Result) ->
+        retinue_doctor:report(warframe, Info, live((snapshot())#{<<"adapters">> => adapters()}),
+                              history([]), [{warframe, Result}], 100000)
+    end,
+    ?assertMatch(#{status := failed, failures := 1, unverified := 1}, Check({ok, Broken})),
+    ?assertMatch(#{status := incomplete, failures := 0}, Check({error, <<"missing files">>})).
+
+inspector_contract_test() ->
+    Data = file_report(),
+    [Binding] = maps:get(<<"checks">>, Data),
+    Decode = fun(Report) -> retinue_compatibility:decode(warframe, jsone:encode(Report)) end,
+    ?assertEqual({ok, Data}, Decode(Data)),
+    ?assertMatch({error, _}, retinue_compatibility:decode(warframe, <<"{">>)),
+    lists:foreach(fun(Invalid) -> ?assertMatch({error, _}, Decode(Invalid)) end,
+        [Data#{<<"game">> := <<"poe2">>}, Data#{<<"schema">> := 2}, Data#{<<"checks">> := []},
+         Data#{<<"checks">> := [Binding, Binding]},
+         Data#{<<"checks">> := [Binding#{<<"state">> := <<"pass">>}]}]).
+
+file_report() ->
+    #{<<"game">> => <<"warframe">>, <<"schema">> => 1, <<"status">> => <<"inspected">>,
+      <<"sha256">> => binary:copy(<<"a">>, 64), <<"source">> => <<"remembered">>,
+      <<"executable">> => <<"/game/Warframe.x64.exe">>, <<"cached">> => true,
+      <<"checks">> => [#{<<"id">> => <<"display">>, <<"label">> => <<"UI display">>,
+                         <<"state">> => <<"verified">>, <<"detail">> => <<"found">>}]}.
 history(Checks) -> {ok, #{checks => Checks, storage_error => undefined}}.
 incident(Component, Result) ->
     #{<<"component">> => Component, <<"check">> => <<"reader">>, <<"state">> => Result,

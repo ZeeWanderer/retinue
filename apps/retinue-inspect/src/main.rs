@@ -1,6 +1,7 @@
 use clap::{CommandFactory, Parser, Subcommand};
 use std::process::ExitCode;
 
+mod compatibility;
 mod daemon;
 #[path = "commands/memory.rs"]
 mod memory;
@@ -34,6 +35,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Inspect installed files without running or attaching to the game.
+    Compatibility(compatibility::Options),
     /// Inspect an explicit PID or capture without a game adapter.
     #[command(subcommand)]
     Memory(memory::Memory),
@@ -104,6 +107,7 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<(), String> {
     match command {
+        Command::Compatibility(options) => print_json(&options.run()?),
         Command::Memory(command) => command.run(false),
         Command::Native(Native::Report(command)) => command.run(false),
         Command::Doctor => doctor(),

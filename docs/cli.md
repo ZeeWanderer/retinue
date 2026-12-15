@@ -26,23 +26,30 @@ documented in the [PoE2 guide](poe2.md).
 
 ```bash
 retinue doctor
+retinue warframe doctor
 wfcli doctor
 poe2cli doctor --json
 retinue diagnostics incidents
 retinue diagnostics incidents --all
 ```
 
-`doctor` checks the running daemon and existing companion observations without
-starting or repairing anything. It distinguishes failed, waiting and untested
-adapters and gives the next action. The incomplete summary counts `UNTESTED` and
-`WAIT` rows: features not observed this session or waiting for a game, not a
-development checklist. Recorded failures remain visible until a successful rerun,
-including failures from previous sessions or versions. They are labelled separately
-from live results. Exit status is 1 for live or unresolved recorded failures;
-JSON `status` also distinguishes incomplete checks from a pass. Warframe checks
-require live companion diagnostics; PoE2 checks require a fresh sample from its
-connected observer. ARC Raiders currently has no memory observation. This does
-not verify rendering, input or every trade service.
+`doctor` checks installed game files, the daemon, current observations and
+unresolved failures. It never launches the game or starts the daemon.
+`wfcli doctor` and `retinue warframe doctor` are equivalent.
+
+- `STATIC`: checks on disk, available even with the game and daemon stopped.
+  Retinue uses the last game location seen by the companion or looks in Steam.
+  Warframe also checks packaged relic and ducat controls. Use `--json` for
+  the exact executable, hash and individual results.
+- `OK`: a successful check. Finding files alone never verifies a live read.
+- `WAIT`, `UNTESTED`, `BLOCKED`: missing evidence or an unmet prerequisite.
+  These count as unverified. ARC Raiders has no memory reader.
+- `FAIL`: a required binding could not be resolved, a service or live check
+  failed, or a recorded failure remains open. Only a successful rerun of
+  the affected check resolves an incident.
+
+Exit status is 1 on failure. JSON `status` distinguishes `passed`, `incomplete`
+and `failed`. Doctor does not verify rendering, input or every trade service.
 
 `diagnostics incidents` shows unresolved adapter failures; `--all` includes
 recoveries. The game-scoped forms filter the same registry. Only a successful

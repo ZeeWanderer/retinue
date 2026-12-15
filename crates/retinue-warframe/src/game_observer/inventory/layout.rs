@@ -74,7 +74,18 @@ pub(crate) fn discover(bytes: &[u8]) -> Result<InventoryLayout, String> {
     let misc = stack(image, "MiscItems")?;
     let recipes = stack(image, "Recipes")?;
     let inventory_function = function_range(image, misc[0])?;
-    if misc[2] != recipes[2] || !inventory_function.contains(&recipes[0]) {
+    let owner = if inventory_function.contains(&recipes[0]) {
+        inventory_function.start
+    } else {
+        let recipe_function = function_range(image, recipes[0])
+            .map_err(|_| "inventory stack serializers disagree")?;
+        let owner = executable::primary_function(image, inventory_function)?;
+        if owner != executable::primary_function(image, recipe_function)? {
+            return Err("inventory stack serializers disagree".into());
+        }
+        owner
+    };
+    if misc[2] != recipes[2] {
         return Err("inventory stack serializers disagree".into());
     }
     let pending = signature::<3>(image, "PendingRecipes", PENDING)?;
@@ -94,7 +105,7 @@ pub(crate) fn discover(bytes: &[u8]) -> Result<InventoryLayout, String> {
     let mut candidate = [0; 3];
     let mut inventory_offset = None;
     while matches.next(&mut candidate) {
-        if candidate[2] == inventory_function.start
+        if candidate[2] == owner
             && let Ok((base, offset)) = field(candidate[0], Register::RDX)
             && base == profile
             && inventory_offset

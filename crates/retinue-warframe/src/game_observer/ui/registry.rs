@@ -8,7 +8,7 @@ use crate::game_observer::memory::ProcessMemory;
 
 const REGISTRY_ENTRY_SIZE: usize = 16;
 const MAX_REGISTRY_BYTES: usize = 32 * 1024 * 1024;
-const FLASH_RECORD_OFFSET: u64 = 0xc0;
+pub(super) const FLASH_RECORD_OFFSET: u64 = 0xc0;
 const MOVIE_PATH_OFFSET: usize = 0x60;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

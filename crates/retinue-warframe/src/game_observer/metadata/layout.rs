@@ -9,7 +9,7 @@ mod fields;
 pub(super) use fields::{ManifestFields, StoreFields};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-pub(super) struct MetadataLayout {
+pub(crate) struct MetadataLayout {
     pub(super) global_registry_rva: u64,
     pub(super) global_registry_offset: u64,
     pub(super) resources: executable::ResourceLayout,

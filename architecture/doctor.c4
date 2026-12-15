@@ -1,0 +1,35 @@
+model {
+  extend cli {
+    doctor = component 'Doctor report' {
+      description 'Combines on-disk compatibility, current session and open incidents. File evidence remains available with the daemon stopped.'
+      metadata { source 'apps/retinue_cli/src/command/retinue_doctor.erl' contract 'apps/retinue_cli/src/command/retinue_compatibility.erl' guide 'docs/developer/health.md' }
+    }
+  }
+  extend client {
+    installation = component 'Last observed installation' {
+      description 'Local per-game executable path from a validated session, not an assertion of compatibility.'
+      metadata { source 'crates/retinue-client/src/installation.rs' }
+    }
+  }
+  extend inspect {
+    compatibility = component 'Offline compatibility' {
+      description 'Resolves an installation and verifies file identity. Only executable checks can be reused by image and inspector hash. UI resources are read separately.'
+      metadata { source 'apps/retinue-inspect/src/compatibility.rs' }
+    }
+  }
+  wf.sessionUi -> client.installation 'Records the mapped Warframe executable at identification'
+  poe.observer -> client.installation 'Records the mapped PoE2 executable independently of layout success'
+  cli.doctor -> inspect.compatibility 'Scoped local subprocess; structured per-capability results'
+  cli.doctor -> daemon.rpc 'Queries service status, current observations and unresolved incidents without starting services'
+  cli.doctor -> daemon.health 'Reads stored incident history locally when stopped'
+  cli.doctor -> daemon.warframe.metadataService 'Uses a previous equipment snapshot as a file location hint only'
+  inspect.compatibility -> client.installation 'Reads last observed location'
+  inspect.compatibility -> adapters.warframeAdapter 'Native bindings and installed UI controls'
+  inspect.compatibility -> adapters.poeAdapter 'Native bindings and component requirements'
+}
+views {
+  view doctorEvidence {
+    title 'Which evidence can doctor obtain without a live session?'
+    include cli.doctor, daemon.rpc, daemon.health, daemon.warframe.metadataService, inspect.compatibility, client.installation, wf.sessionUi, poe.observer, adapters.*
+  }
+}

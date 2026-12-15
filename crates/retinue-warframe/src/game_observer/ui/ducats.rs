@@ -6,9 +6,9 @@ use serde::Serialize;
 use super::{DisplayNode, DisplayTree, Movie, geometry, registry};
 use crate::game_observer::{adapter::ScaleformLayout, executable, memory, memory::ProcessMemory};
 
-const SQUAD: &str = "/Lotus/Interface/ThemedSquadOverlay.swf";
-const INVENTORY: &str = "/Lotus/Interface/InventoryTest.swf";
-const POPUP: &str = "/Lotus/Interface/ItemInfoPopup.swf";
+pub(crate) const SQUAD: &str = "/Lotus/Interface/ThemedSquadOverlay.swf";
+pub(crate) const INVENTORY: &str = "/Lotus/Interface/InventoryTest.swf";
+pub(crate) const POPUP: &str = "/Lotus/Interface/ItemInfoPopup.swf";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DucatHover {

@@ -5,11 +5,116 @@ use retinue_native::process::ProcessMemory;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::Layout;
+use retinue_native::compatibility::Checks;
 
 mod social;
 pub use social::{Identity, PartyMember, Social};
 mod entities;
 pub use entities::{Entities, UniqueMonster};
+
+const SLOT_MARKER: &str = "Stats";
+const PLAYER: &str = "Player";
+
+fn require_getters(layout: &Layout, names: &[&str]) -> Result<(), String> {
+    for &name in names {
+        if !layout.component_getters.values().any(|value| value == name) {
+            return Err(format!("{name} component getter is unavailable"));
+        }
+    }
+    Ok(())
+}
+
+/// Check prerequisites for each consumer, including the getters normally
+/// looked up only after entering a scene. Never infer a runtime slot from them.
+pub fn compatibility(bytes: &[u8]) -> Checks {
+    let mut checks = Checks::default();
+    let layout = Layout::discover_with_server(bytes);
+    checks.check(
+        "root",
+        "Game state",
+        &[],
+        layout
+            .as_ref()
+            .map(|_| "root and in-game data")
+            .map_err(Clone::clone),
+    );
+    if let Ok((layout, server)) = layout {
+        checks.check(
+            "area",
+            "Zone",
+            &[],
+            layout
+                .area
+                .as_ref()
+                .map(|_| "zone and area key")
+                .map_err(Clone::clone),
+        );
+        checks.check(
+            "panels",
+            "Panels",
+            &[],
+            layout
+                .panels
+                .as_ref()
+                .map(|_| "root and visibility")
+                .map_err(Clone::clone),
+        );
+        checks.check(
+            "server",
+            "Server data",
+            &[],
+            server.map(|_| "in-game server pointer"),
+        );
+        checks.check(
+            "local",
+            "Local entities",
+            &["server"],
+            layout
+                .local_entities_offset
+                .as_ref()
+                .map(|_| "local entity vector")
+                .map_err(Clone::clone),
+        );
+        checks.check(
+            "player",
+            "Character",
+            &["local"],
+            require_getters(&layout, &[SLOT_MARKER, PLAYER]).map(|_| "Stats and Player getters"),
+        );
+        checks.check(
+            "gold",
+            "Gold",
+            &["player"],
+            layout
+                .gold
+                .as_ref()
+                .map(|_| "gold fields")
+                .map_err(Clone::clone),
+        );
+        checks.check(
+            "social",
+            "Social",
+            &["server"],
+            layout
+                .social
+                .as_ref()
+                .map(|_| "social and party vectors")
+                .map_err(Clone::clone),
+        );
+        checks.check(
+            "entities",
+            "Entities",
+            &["area", "player"],
+            layout
+                .entities
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|_| require_getters(&layout, entities::REQUIRED_GETTERS))
+                .map(|_| "tree and component getters"),
+        );
+    }
+    checks
+}
 
 const STATES: [&str; 12] = [
     "AreaLoadingState",
@@ -369,7 +474,7 @@ impl Reader<'_> {
                 }
             };
             for (index, name) in entries.iter().enumerate() {
-                if name.as_deref() == Some("Stats") {
+                if name.as_deref() == Some(SLOT_MARKER) {
                     slots.insert(index);
                 }
             }
@@ -415,7 +520,7 @@ impl Reader<'_> {
             .ok_or("local player entity is not available")?;
         let components = self.components(entity)?;
         let player = *components
-            .get("Player")
+            .get(PLAYER)
             .ok_or("Player component is not available")?;
         let name = self.wide_string(player + 0x1b0)?;
         if name.len() > 256 {

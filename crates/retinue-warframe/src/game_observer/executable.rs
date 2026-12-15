@@ -153,3 +153,43 @@ pub(super) fn function_range(image: PeFile<'_>, rva: u32) -> Result<Range<u32>, 
     .map(|row| row.BeginAddress..row.EndAddress)
     .ok_or_else(|| format!("no PE function contains 0x{rva:x}"))
 }
+
+/// Compare ownership, never widen a scan across gaps between cold and hot code.
+/// AMD64 CHAININFO embeds the parent RUNTIME_FUNCTION after padded unwind codes.
+pub(super) fn primary_function(image: PeFile<'_>, range: Range<u32>) -> Result<u32, String> {
+    let table = image.exception().map_err(|e| e.to_string())?;
+    let rows = table.image();
+    let index = rows
+        .binary_search_by_key(&range.start, |row| row.BeginAddress)
+        .map_err(|_| "missing PE function entry")?;
+    let mut row = &rows[index];
+    for _ in 0..16 {
+        let unwind = row.UnwindData;
+        let header = image
+            .derva_slice::<u8>(unwind, 4)
+            .map_err(|_| "invalid unwind header")?;
+        if !matches!(header[0] & 7, 1 | 2) || !unwind.is_multiple_of(4) {
+            return Err("unsupported unwind header".into());
+        }
+        if header[0] & 0x20 == 0 {
+            return Ok(row.BeginAddress);
+        }
+        if header[0] & 0x18 != 0 {
+            return Err("conflicting chained unwind flags".into());
+        }
+        let at = unwind
+            .checked_add(4 + u32::from(header[2]).next_multiple_of(2) * 2)
+            .ok_or("unwind overflow")?;
+        let parent = image
+            .derva_slice::<u32>(at, 3)
+            .map_err(|_| "truncated unwind chain")?;
+        let index = rows
+            .binary_search_by_key(&parent[0], |entry| entry.BeginAddress)
+            .map_err(|_| "missing chained function")?;
+        row = &rows[index];
+        if row.EndAddress != parent[1] || row.UnwindData != parent[2] {
+            return Err("inconsistent unwind chain".into());
+        }
+    }
+    Err("invalid unwind chain depth".into())
+}

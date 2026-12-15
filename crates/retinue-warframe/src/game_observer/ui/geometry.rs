@@ -132,7 +132,7 @@ fn read_nodes(
     let image = memory.image_base().ok_or("game image absent")?;
     let flash = movie
         .record_address
-        .checked_sub(0xc0)
+        .checked_sub(registry::FLASH_RECORD_OFFSET)
         .ok_or("invalid movie record")?;
     let actual_type = read(memory, flash, 8, "Flash type")?;
     if u64_at(&actual_type, 0) != Some(image + display.flash_instance_vtable_rva) {

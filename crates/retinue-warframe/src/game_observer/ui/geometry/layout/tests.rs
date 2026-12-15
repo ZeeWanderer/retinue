@@ -30,6 +30,10 @@ fn constructor_bytes(shift: u32) -> Vec<u8> {
 fn derives_shifted_layout_without_addresses() {
     for shift in [0, 0x40] {
         let layout = constructor(&constructor_bytes(shift)).unwrap();
+        assert_eq!(
+            crate::game_observer::ui::layout::inline_name(&constructor_bytes(shift)),
+            Some(layout.name)
+        );
         assert_eq!(layout.matrix, 0x78 + shift as usize);
         assert_eq!(layout.parent_control, 0xb8 + shift as usize);
         assert_eq!(layout.parent, 0xc0 + shift as usize);

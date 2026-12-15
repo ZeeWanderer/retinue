@@ -394,6 +394,15 @@ fn validate_package(package: &str) -> Result<(), String> {
 }
 
 fn parse_toc(bytes: &[u8], split: char, cache: PathBuf) -> Result<Vec<Entry>, String> {
+    selected_entries(bytes, split, cache, |_, _| true)
+}
+
+fn selected_entries(
+    bytes: &[u8],
+    split: char,
+    cache: PathBuf,
+    select: impl Fn(&str, &str) -> bool,
+) -> Result<Vec<Entry>, String> {
     let Some(entries) = bytes.get(TOC_HEADER_SIZE..) else {
         return Err("TOC is shorter than its header".to_owned());
     };
@@ -402,6 +411,7 @@ fn parse_toc(bytes: &[u8], split: char, cache: PathBuf) -> Result<Vec<Entry>, St
     }
 
     let mut directories = vec!["/".to_owned()];
+    let mut directory_bytes = 0usize;
     let mut files = Vec::new();
     let mut file_indexes = HashMap::new();
     for raw in entries.chunks_exact(TOC_ENTRY_SIZE) {
@@ -426,8 +436,18 @@ fn parse_toc(bytes: &[u8], split: char, cache: PathBuf) -> Result<Vec<Entry>, St
         if name.contains(['/', '\\']) {
             return Err(format!("invalid TOC entry name: {name:?}"));
         }
+        if offset != -1 && !select(parent, name) {
+            continue;
+        }
+        if parent.len() + name.len() > 4096 {
+            return Err("excessive resource path".into());
+        }
         let path = join_resource_path(parent, name);
         if offset == -1 {
+            directory_bytes += path.len();
+            if directory_bytes > 64 * 1024 * 1024 {
+                return Err("excessive directory index".into());
+            }
             directories.push(path);
             continue;
         }
@@ -448,6 +468,74 @@ fn parse_toc(bytes: &[u8], split: char, cache: PathBuf) -> Result<Vec<Entry>, St
         }
     }
     Ok(files)
+}
+
+/// Read selected body resources without constructing the full installation index.
+/// Package names are search hints only; content can move between updates.
+pub(super) fn movie_bodies(
+    dir: &Path,
+    wanted: &[&str],
+) -> Result<HashMap<String, Result<Vec<u8>, String>>, String> {
+    let mut indices = Vec::new();
+    for entry in fs::read_dir(dir)
+        .map_err(|e| format!("game resource directory: {e}"))?
+        .take(4096)
+    {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with("B.") && name.ends_with(".toc") && path.is_file() {
+            let rank = match name {
+                "B.AnimRetarget.toc" => 0,
+                "B.Misc.toc" => 1,
+                _ => 2,
+            };
+            indices.push((rank, path));
+        }
+    }
+    indices.sort();
+    let mut bodies = HashMap::new();
+    let mut decoder = Decoder::default();
+    let mut budget = 128 * 1024 * 1024u64;
+    for (_, path) in indices.into_iter().take(128) {
+        let file = File::open(&path).map_err(|e| e.to_string())?;
+        let mut toc = Vec::new();
+        file.take(budget + 1)
+            .read_to_end(&mut toc)
+            .map_err(|e| e.to_string())?;
+        budget = budget
+            .checked_sub(toc.len() as u64)
+            .ok_or("resource index limit exceeded")?;
+        if !wanted
+            .iter()
+            .any(|s| memmem::find(&toc, s.rsplit('/').next().unwrap().as_bytes()).is_some())
+        {
+            continue;
+        }
+        let entries = selected_entries(&toc, 'B', path.with_extension("cache"), |parent, name| {
+            wanted
+                .iter()
+                .any(|s| s.rsplit_once('/') == Some((parent, name)))
+        })?;
+        for entry in entries {
+            let value = if entry.size > 2 * 1024 * 1024 || entry.compressed_size > 2 * 1024 * 1024 {
+                Err("movie exceeds inspection budget".into())
+            } else if !entry.cache.is_file() {
+                Err("movie package unavailable".into())
+            } else {
+                decoder.read(&entry)
+            };
+            if bodies.insert(entry.path, value).is_some() {
+                return Err("conflicting movie resources".into());
+            }
+        }
+        if bodies.len() == wanted.len() {
+            break;
+        }
+    }
+    Ok(bodies)
 }
 
 fn join_resource_path(parent: &str, name: &str) -> String {

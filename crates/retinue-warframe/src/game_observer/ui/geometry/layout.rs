@@ -62,6 +62,9 @@ pub(crate) fn discover(
         .derva_slice::<u8>(range.start, (range.end - range.start) as usize)
         .map_err(|error| error.to_string())?;
     let mut layout = constructor(code)?;
+    if display.name_offset()? != layout.name {
+        return Err("display name and geometry disagree".into());
+    }
     let text_table = u32::try_from(display.text_vtable_rva).map_err(|_| "invalid text vtable")?;
     let bounds = *image
         .derva::<u64>(text_table + 0x240)

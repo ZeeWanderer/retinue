@@ -274,6 +274,38 @@ fn hello_response(reader: &mut BufReader<UnixStream>, game: &str) -> Value {
 }
 
 #[test]
+fn compatibility_rechecks_the_remembered_path_without_daemon_or_live_process() {
+    use retinue_client::{
+        installation,
+        paths::{Game, Paths},
+    };
+    let dir = Fixture::new();
+    let file = dir.0.join("Warframe.x64.exe");
+    let paths = Paths::from_lookup(|name| (name == "XDG_STATE_HOME").then(|| dir.0.clone().into()));
+    installation::remember(&paths, Game::Warframe, &file).unwrap();
+    let inspect = || {
+        document(
+            Command::new(env!("CARGO_BIN_EXE_retinue-inspect"))
+                .args(["compatibility", "warframe"])
+                .env("XDG_STATE_HOME", &dir.0)
+                .env("XDG_CACHE_HOME", &dir.0)
+                .env("RETINUE_DAEMON_SOCKET", dir.0.join("absent.sock"))
+                .output()
+                .unwrap(),
+        )
+    };
+    fs::write(&file, b"not an executable").unwrap();
+    let first = inspect();
+    assert_eq!(first["source"], "remembered");
+    assert_eq!(first["checks"][0]["id"], "image");
+    assert_eq!(first["checks"][0]["state"], "failed");
+    fs::write(&file, b"different contents").unwrap();
+    let updated = inspect();
+    assert_eq!(updated["cached"], false);
+    assert_ne!(first["sha256"], updated["sha256"]);
+}
+
+#[test]
 fn warframe_memory_source_requires_warframe_identity() {
     let error = retinue_warframe::inspect::memory::open_memory(
         retinue_warframe::inspect::memory::Source::Live(std::process::id()),

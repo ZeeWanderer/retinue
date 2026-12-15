@@ -5,7 +5,7 @@ use retinue_native::process::{ProcessMemory, parse_regions};
 use serde::{Deserialize, Serialize};
 
 pub const APP_ID: u32 = 2694490;
-const EXECUTABLES: &[&str] = &["PathOfExileSteam.exe", "PathOfExile.exe"];
+pub const EXECUTABLES: &[&str] = &["PathOfExileSteam.exe", "PathOfExile.exe"];
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct Process {

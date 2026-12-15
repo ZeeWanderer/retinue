@@ -2,6 +2,7 @@
 
 pub mod child;
 pub mod health;
+pub mod installation;
 pub mod local_protocol;
 pub mod paths;
 pub mod process;

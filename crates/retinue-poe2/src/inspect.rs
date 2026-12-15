@@ -126,7 +126,11 @@ impl Observer {
         Self { pid, current: None }
     }
 
-    pub fn poll(&mut self) -> Result<Option<(Process, Snapshot)>, String> {
+    /// Notify the owner once per new process, even if discovery of its bindings fails.
+    pub fn poll(
+        &mut self,
+        identified: impl FnOnce(&Process),
+    ) -> Result<Option<(Process, Snapshot)>, String> {
         if self
             .current
             .as_ref()
@@ -138,6 +142,7 @@ impl Observer {
             let Some(process) = Process::discover(self.pid)? else {
                 return Ok(None);
             };
+            identified(&process);
             let layout = Layout::read(&process.executable);
             self.current = Some((process, layout));
         }

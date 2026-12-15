@@ -122,6 +122,14 @@ impl Layout {
     }
 
     pub fn discover(bytes: &[u8]) -> Result<Self, String> {
+        Self::discover_with_server(bytes).map(|(layout, _)| layout)
+    }
+
+    // Preserve the common prerequisite for diagnostics without adding
+    // discovery-only fields to the saved layout used for replay.
+    pub(crate) fn discover_with_server(
+        bytes: &[u8],
+    ) -> Result<(Self, Result<u32, String>), String> {
         let image = PeFile::from_bytes(bytes).map_err(|e| format!("PoE2 PE: {e}"))?;
         let root = signature::<2>(image, "game root", ROOT)?[1];
         let (ingame, zone) = ingame_data(image)?;
@@ -176,7 +184,7 @@ impl Layout {
             })
         })();
         let social = (|| {
-            let server_offset = server?;
+            let server_offset = server.clone()?;
             let records = optional_signature::<3>(image, "social records", SOCIAL_RECORDS)?;
             let party = signature::<3>(image, "party", PARTY)?;
             let iteration = signature::<5>(image, "social iteration", SOCIAL_ITERATION)?;
@@ -227,7 +235,7 @@ impl Layout {
             image_sha256: format!("{:x}", Sha256::digest(bytes)),
         };
         layout.validate()?;
-        Ok(layout)
+        Ok((layout, server))
     }
 
     pub fn validate(&self) -> Result<(), String> {

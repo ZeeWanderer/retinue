@@ -4,6 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use retinue_client::{
+    installation,
+    paths::{Game, Paths},
+};
 use retinue_warframe::game_observer::{ProcessIdentity, identify_process, ui};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -118,6 +122,13 @@ impl Session {
         if identity.is_none() {
             let discovered = identify_process(self.pid())?;
             self.check()?;
+            if let Err(error) = installation::remember(
+                &Paths::from_env(),
+                Game::Warframe,
+                &discovered.executable.path,
+            ) {
+                crate::incident::warn("observer.game_location", error.to_string());
+            }
             *identity = Some(Arc::new(discovered));
         }
         self.check()?;

@@ -2,6 +2,14 @@ use super::*;
 
 const MAX_ENTITIES: usize = 4096;
 const MAX_UNIQUES: usize = 128;
+pub(super) const REQUIRED_GETTERS: &[&str] = &[
+    "NPC",
+    "Monster",
+    "Life",
+    "Render",
+    "ObjectMagicProperties",
+    "Positioned",
+];
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Entities {
@@ -29,23 +37,7 @@ struct Node {
 impl Reader<'_> {
     pub(super) fn entities(&self, frame: u64) -> Result<Entities, String> {
         let layout = self.layout.entities.as_ref().map_err(Clone::clone)?;
-        for name in [
-            "NPC",
-            "Monster",
-            "Life",
-            "Render",
-            "ObjectMagicProperties",
-            "Positioned",
-        ] {
-            if !self
-                .layout
-                .component_getters
-                .values()
-                .any(|value| value == name)
-            {
-                return Err(format!("{name} component getter is unavailable"));
-            }
-        }
+        require_getters(self.layout, REQUIRED_GETTERS)?;
         let field = frame + u64::from(layout.tree_offset);
         let bounds = self.bytes(field, 16)?;
         let tree = self.valid_pointer(word(&bounds, 0))?;

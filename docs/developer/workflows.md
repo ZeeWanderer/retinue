@@ -53,8 +53,9 @@ Run `make dev-erlang` before direct `retinued` or game-alias tests and after dae
 application metadata changes. Run `make prod-erlang` before production CLI tests. Run the matching companion target after Rust,
 asset, or native bridge changes.
 
-Companion dev builds keep application code unoptimized with debug checks and symbols.
-Third-party Rust dependencies are optimized; the native renderer always uses Release.
+Companion dev builds keep debug checks and symbols. Application code is unoptimized;
+the UI, renderer, game reader crates and third-party Rust dependencies are optimized.
+The native renderer always uses Release.
 
 Each staging step prepares a private prefix under `.staging/`, then atomically exchanges it with
 `dev/` or `prod/`. Writers are serialized; failures before activation leave the installed tree

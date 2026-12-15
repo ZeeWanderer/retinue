@@ -9,10 +9,17 @@ all() -> [help_scopes, warframe_alias, poe2_companion, poe2_observed_json, compl
 
 health_commands(Config) ->
     {0, Text} = run("retinue", ["doctor"], Config),
-    contains(Text, <<"2 checks have not run or are waiting for the game.">>),
+    contains(Text, <<"2 unverified.">>),
+    contains(Text, <<"[STATIC  ] Warframe files: 1/1 verified">>),
+    contains(Text, <<"[STATIC  ] PoE2 files: 1/1 verified">>),
     contains(Text, <<"Incident history: no unresolved adapter failures">>),
     {0, Json} = run("wfcli", ["doctor", "--json"], Config),
-    ?assertMatch(#{<<"status">> := <<"incomplete">>, <<"failures">> := 0}, jsone:decode(Json)),
+    ?assertMatch(#{<<"status">> := <<"incomplete">>, <<"failures">> := 0,
+                   <<"checks">> := [#{<<"state">> := <<"static">>, <<"game">> := <<"warframe">>} | _]},
+                 jsone:decode(Json)),
+    {0, Scoped} = run("retinue", ["warframe", "doctor"], Config),
+    contains(Scoped, <<"Warframe files">>),
+    ?assertEqual(nomatch, binary:match(Scoped, <<"PoE2 files">>)),
     {0, Incidents} = run("retinue", ["diagnostics", "incidents", "--json"], Config),
     ?assertMatch(#{<<"checks">> := [], <<"retention">> := #{<<"max_checks">> := 512}}, jsone:decode(Incidents)),
     {1, Unavailable} = run("checks-corrupt", ["diagnostics", "incidents"], Config),
@@ -124,6 +131,10 @@ collect(Port, Acc, Deadline) ->
 
 cli_main() ->
     [Root, Name | Args] = init:get_plain_arguments(),
+    case lists:member("doctor", Args) of
+        true -> inspector_fixture(Root);
+        false -> ok
+    end,
     DaemonRoot = filename:join(Root, "daemon"),
     case Name of
         "checks-corrupt" ->
@@ -158,5 +169,17 @@ cli_main() ->
             retinue_cli:main(poe2, Args)
     end,
     halt(0).
+
+inspector_fixture(Root) ->
+    Path = filename:join(Root, "retinue-inspect"),
+    ok = filelib:ensure_dir(Path),
+    ok = file:write_file(Path, [
+        "#!/bin/sh\n[ \"$1\" = compatibility ] || exit 1\n",
+        "printf '{\"schema\":1,\"game\":\"%s\",\"status\":\"inspected\",\"sha256\":\"",
+        binary:copy(<<"a">>, 64),
+        "\",\"executable\":\"/game.exe\",\"source\":\"steam\",\"cached\":false,\"checks\":[",
+        "{\"id\":\"root\",\"label\":\"Root\",\"state\":\"verified\",\"detail\":\"found\"}]}' \"$2\"\n"]),
+    ok = file:change_mode(Path, 8#700),
+    true = os:putenv("RETINUE_INSPECT_BIN", Path).
 
 contains(Text, Expected) -> ?assertNotEqual(nomatch, binary:match(Text, Expected)).

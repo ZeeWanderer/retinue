@@ -103,9 +103,71 @@ pub(crate) fn discover_with_base(bytes: &[u8]) -> Result<(ScaleformLayout, u32),
             container_secondary_vtable_rva: container[3].into(),
             text_vtable_rva: text.into(),
             text_secondary_vtable_rva: secondary.into(),
+            instance_name_offset: instance_name(image, container[1]),
         },
         container[1],
     ))
+}
+
+// A named object only needs the inline string, not tooltip bounds or color fields.
+// Tie its terminator/capacity stores to the four identity-matrix stores on the
+// same object. Never infer a name from the first string-shaped field alone.
+fn instance_name(image: PeFile<'_>, base: u32) -> Option<usize> {
+    let range = function_range(image, base).ok()?;
+    let code = image
+        .derva_slice::<u8>(range.start, range.len().min(4096))
+        .ok()?;
+    inline_name(code)
+}
+
+pub(super) fn inline_name(code: &[u8]) -> Option<usize> {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
+    let stores: Vec<_> = Decoder::new(64, code, DecoderOptions::NONE)
+        .into_iter()
+        .filter(|i| {
+            i.mnemonic() == Mnemonic::Mov
+                && i.op0_kind() == OpKind::Memory
+                && (Register::RAX..=Register::R15).contains(&i.memory_base())
+                && i.memory_index() == Register::None
+                && i.memory_displacement64() < 0x1100
+        })
+        .collect();
+    let mut result = None;
+    for cap in &stores {
+        if cap.op1_kind() != OpKind::Immediate8 || cap.immediate8() != 15 {
+            continue;
+        }
+        let Some(at) = cap.memory_displacement64().checked_sub(15) else {
+            continue;
+        };
+        if !(80..=0x1000).contains(&at) || !at.is_multiple_of(8) {
+            continue;
+        }
+        let on_object = |i: &iced_x86::Instruction| i.memory_base() == cap.memory_base();
+        if !stores.iter().any(|i| {
+            on_object(i)
+                && i.memory_displacement64() == at
+                && i.op1_kind() == OpKind::Register
+                && (Register::AL..=Register::R15L).contains(&i.op1_register())
+        }) {
+            continue;
+        }
+        let has_matrix = [0, 20, 40, 60].iter().all(|d| {
+            stores.iter().any(|i| {
+                on_object(i)
+                    && i.memory_displacement64() == at - 80 + d
+                    && matches!(i.op1_kind(), OpKind::Immediate32 | OpKind::Immediate32to64)
+                    && i.immediate(1) == 0x3f800000
+            })
+        });
+        if has_matrix {
+            if result.is_some_and(|old| old != at as usize) {
+                return None;
+            }
+            result = Some(at as usize);
+        }
+    }
+    result
 }
 
 pub(crate) fn flash_instance_vtable(image: PeFile<'_>) -> Result<u64, String> {

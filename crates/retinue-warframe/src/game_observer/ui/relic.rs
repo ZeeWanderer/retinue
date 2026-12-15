@@ -8,10 +8,10 @@ use super::{DisplayScanMetrics, Snapshot};
 use crate::game_observer::adapter::ScaleformLayout;
 use crate::game_observer::memory::ProcessMemory;
 
-const SELECTION_MOVIE: &str = "/Lotus/Interface/ThemedProjectionManager.swf";
-const REWARD_MOVIE: &str = "/Lotus/Interface/ProjectionRewardChoice.swf";
-const FLASH_RECORD_OFFSET: u64 = 0xc0;
-const REWARD_INSTANCE_NAME: &[u8] = b"ItemName";
+pub(crate) const SELECTION_MOVIE: &str = "/Lotus/Interface/ThemedProjectionManager.swf";
+pub(crate) const REWARD_MOVIE: &str = "/Lotus/Interface/ProjectionRewardChoice.swf";
+use registry::FLASH_RECORD_OFFSET;
+pub(crate) const REWARD_INSTANCE_NAME: &[u8] = b"ItemName";
 const MAX_REWARD_NAME_BYTES: usize = 160;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

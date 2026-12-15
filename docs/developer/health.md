@@ -4,11 +4,27 @@
 check; `retinue_checks` owns shared deduplication, recovery and bounded persistence.
 It is independent of player datasets and game service supervision. Raw rotating
 logs remain supporting event history, not a source from which to guess recovery.
-Doctor combines live observations with unresolved ledger entries; session resets
+Doctor combines file checks, live observations and unresolved ledger entries; session resets
 must not hide a previous failure. Historical failures are labelled as recorded
 evidence, not proof that the current build reproduced them. Store errors must not
 produce a clean report. Filter unresolved history by `last_result: open`, not the
 version-dependent view state; an upgrade does not reopen resolved incidents.
+
+## File Evidence
+
+The CLI invokes [retinue-inspect](../wfinspect.md) locally before sampling
+live health. Warframe and PoE2 companions record the identified executable
+in the game's state directory (`last-executable`), independently of adapter
+success. Older Warframe metadata can supply a path, never a result. If no
+recorded file exists, the inspector accepts a unique Steam installation.
+
+The inspector hashes the bytes it checks. A per-game cache can reuse successful
+executable checks only for the same image and inspector binary. Warframe's UI
+resources are inspected separately on each invocation. Their named controls
+can corroborate a reader's prerequisites, not the contents of a live scene.
+Missing resources or unsupported decoding leave a check unverified. An
+unresolved executable binding fails the check and blocks dependent checks.
+File results never write to the incident ledger or replace session evidence.
 
 ## Reporters
 

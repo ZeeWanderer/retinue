@@ -160,7 +160,8 @@ retinue-inspect poe2 replay research/poe2-capture
 `adapter` checks the installed Steam executable, or one supplied with `--exe PATH`,
 without a running game. It checks each group of bindings separately. A successful
 check means the reader found a plausible layout, not that live values are valid.
-Use `poe2cli doctor` with a character in game to check live observations.
+`poe2cli doctor` checks the installed executable and required component getters
+even with the game closed. Enter the game with a character to check live observations.
 
 `snapshot` uses the same reader as the companion; `--output` saves
 the reads for offline replay in a new private directory. See the

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use retinue_client::{
     child::{self, Monitor, Outcome},
-    paths::Paths,
+    installation,
+    paths::{Game, Paths},
     reload,
     signals::Signals,
 };
@@ -250,12 +251,17 @@ impl Collector {
             .name("poe2-observer".into())
             .spawn(move || {
                 let mut observer = Observer::new(pid);
+                let paths = Paths::from_env();
                 while !stop.load(Ordering::Acquire) {
                     let next = Instant::now() + Duration::from_secs(1);
-                    if send
-                        .send(Some(Observation::from_result(observer.poll())))
-                        .is_err()
-                    {
+                    let result = observer.poll(|process| {
+                        if let Err(error) =
+                            installation::remember(&paths, Game::Poe2, &process.executable)
+                        {
+                            eprintln!("poe2companion: could not remember game location: {error}");
+                        }
+                    });
+                    if send.send(Some(Observation::from_result(result))).is_err() {
                         break;
                     }
                     while Instant::now() < next && !stop.load(Ordering::Acquire) {

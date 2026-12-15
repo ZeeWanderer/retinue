@@ -10,6 +10,8 @@ use super::memory::ProcessMemory;
 use super::{ProcessIdentity, identify_process};
 
 mod display;
+pub(crate) use ducats::{INVENTORY, POPUP, SQUAD};
+pub(crate) use relic::{REWARD_INSTANCE_NAME, REWARD_MOVIE, SELECTION_MOVIE};
 pub(crate) mod ducats;
 pub use ducats::{DucatHover, DucatReadError, DucatReader, DucatState};
 pub(crate) mod geometry;

@@ -31,6 +31,13 @@ opt-level = 3
 [profile.dev.package.retinue-render]
 opt-level = 3
 
+# Whole-image discovery is also on the ordinary doctor path.
+[profile.dev.package.retinue-warframe]
+opt-level = 2
+
+[profile.dev.package.retinue-poe2]
+opt-level = 2
+
 [profile.test]
 debug = "line-tables-only"
 

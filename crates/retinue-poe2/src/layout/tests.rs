@@ -278,6 +278,21 @@ fn server_witnesses_allow_either_site_but_not_disagreement() {
             .unwrap_err()
             .contains("conflicting")
     );
+    use retinue_native::compatibility::State;
+    let report = crate::reader::compatibility(&bytes);
+    let state = |name: &str| {
+        report
+            .0
+            .iter()
+            .find(|check| check.id == name)
+            .unwrap()
+            .state
+    };
+    assert_eq!(state("server"), State::Failed);
+    for id in ["local", "player", "social", "gold", "entities"] {
+        assert_eq!(state(id), State::Blocked);
+    }
+    assert_eq!(state("panels"), State::Verified);
 }
 
 #[test]
@@ -315,6 +330,46 @@ fn social_iterator_needs_its_own_back_edge_and_valid_fields() {
     let mut bytes = fixture(0, 0, 0);
     bytes[0x1800] = 0;
     assert!(Layout::discover(&bytes).unwrap().social.is_ok());
+}
+
+#[test]
+fn compatibility_checks_consumer_requirements_not_just_layout_success() {
+    use retinue_native::compatibility::State;
+    let mut bytes = fixture(0, 0, 0);
+    let report = crate::reader::compatibility(&bytes);
+    let check = |r: &retinue_native::compatibility::Checks, id: &str| {
+        r.0.iter().find(|c| c.id == id).unwrap().state
+    };
+    assert_eq!(check(&report, "root"), State::Verified);
+    assert_eq!(check(&report, "player"), State::Failed);
+    assert_eq!(check(&report, "entities"), State::Blocked);
+    for (i, name) in [
+        "Stats",
+        "Player",
+        "NPC",
+        "Monster",
+        "Life",
+        "Render",
+        "ObjectMagicProperties",
+        "Positioned",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let at = 0x1e00 + i * 16;
+        let data = 0x2200 + i * 48;
+        bytes[data..data + name.len()].copy_from_slice(name.as_bytes());
+        bytes[data + name.len()] = 0;
+        emit(&mut bytes, at, "48 8d 05 00 00 00 00 c3");
+        relative(&mut bytes, at + 3, data);
+    }
+    let report = crate::reader::compatibility(&bytes);
+    assert_eq!(check(&report, "player"), State::Verified);
+    assert_eq!(check(&report, "entities"), State::Verified);
+    bytes[0x1e70] = 0;
+    let report = crate::reader::compatibility(&bytes);
+    assert_eq!(check(&report, "entities"), State::Failed);
+    assert_eq!(check(&report, "player"), State::Verified);
 }
 
 #[test]

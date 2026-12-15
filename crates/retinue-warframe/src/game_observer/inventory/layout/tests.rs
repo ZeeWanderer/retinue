@@ -273,6 +273,26 @@ fn rejects_missing_anchors_wrong_calls_and_overlapping_fields() {
 }
 
 #[test]
+fn split_serializers_require_a_verified_unwind_chain() {
+    let mut bytes = fixture(0, 0);
+    bytes.copy_within(0x2e0c..0x2e3c, 0x2e18);
+    put32(&mut bytes, 0x124, 6 * 12);
+    put32(&mut bytes, 0x2e04, 0x1740);
+    put32(&mut bytes, 0x2e08, 0x2f00);
+    put32(&mut bytes, 0x2e0c, 0x1740);
+    put32(&mut bytes, 0x2e10, 0x1780);
+    put32(&mut bytes, 0x2e14, 0x2f10);
+    bytes[0x2f00] = 1;
+    emit(&mut bytes, 0x2f10, "21 00 01 00 00 00 00 00");
+    bytes.copy_within(0x2e00..0x2e0c, 0x2f18);
+    assert!(discover(&bytes).is_ok());
+    put32(&mut bytes, 0x2f1c, 0x1741);
+    assert!(discover(&bytes).is_err());
+    bytes.copy_within(0x2e0c..0x2e18, 0x2f18);
+    assert!(discover(&bytes).is_err());
+}
+
+#[test]
 fn rejects_non_data_descriptors_and_unrelated_functions() {
     let mut bytes = fixture(0, 0);
     relative(&mut bytes, 0x132c, 0x1500);

@@ -6,7 +6,8 @@ use serde::Serialize;
 use super::ProcessIdentity;
 use super::executable::ResourceLayout;
 use super::memory::{ExecutableIdentity, ProcessMemory, Region, identify_process};
-use layout::{ManifestFields, MetadataLayout};
+use layout::ManifestFields;
+pub(super) use layout::MetadataLayout;
 
 mod layout;
 
@@ -68,8 +69,14 @@ pub fn capture(pid: u32) -> Result<GameMetadata, String> {
     capture_for_identity(pid, identity)
 }
 
-pub(super) fn inspect_image(bytes: &[u8]) -> Result<serde_json::Value, String> {
-    layout::discover(bytes).map(|bindings| serde_json::json!(bindings))
+pub(super) fn inspect_image(bytes: &[u8]) -> Result<MetadataLayout, String> {
+    layout::discover(bytes)
+}
+
+impl MetadataLayout {
+    pub(super) fn agrees_with_inventory(&self, resources: &ResourceLayout) -> bool {
+        self.resources == *resources
+    }
 }
 
 pub fn capture_for_identity(pid: u32, identity: ProcessIdentity) -> Result<GameMetadata, String> {
