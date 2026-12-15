@@ -1,25 +1,34 @@
 -module(retinue_poe2_trade_properties).
--export([extract/1, targets/1, filter/1, listing_dps/1]).
+-export([extract/1, targets/1, filter/1, listing_dps/1, damage_rates/1]).
 
 %% A listing shows its actual damage, not the projected maximum-quality search filter.
-listing_dps(#{<<"properties">> := Properties}) ->
+listing_dps(Item) ->
+    proplists:get_value(<<"DPS">>, damage_rates(Item)).
+
+damage_rates(#{<<"properties">> := Properties}) ->
     DamageKeys = [<<"physical">>, <<"elemental">>, <<"chaos">>],
     Relevant = [P || #{<<"text">> := Text} = P <- Properties,
         lists:member(spec(hd(binary:split(Text, <<": ">>))), [<<"aps">> | DamageKeys])],
     case [parse(P) || P <- Relevant] of
-        [] -> undefined;
+        [] -> [];
         Parsed ->
             Speeds = [N || {<<"aps">>, N, _} <- Parsed],
             Hits = [{K, N} || {K, N, _} <- Parsed, lists:member(K, DamageKeys)],
             case Speeds of
                 [Aps] when Aps > 0, Hits =/= [], length(Hits) + 1 =:= length(Parsed) ->
                     case length(lists:ukeysort(1, Hits)) =:= length(Hits) of
-                        true -> round2(lists:sum([round2(N * Aps) || {_, N} <- Hits]));
-                        false -> undefined
+                        true ->
+                            Rates = [{damage_label(K), round2(N * Aps)} || {K, N} <- Hits],
+                            [{<<"DPS">>, round2(lists:sum([V || {_, V} <- Rates]))} | Rates];
+                        false -> []
                     end;
-                _ -> undefined
+                _ -> []
             end
     end.
+
+damage_label(<<"physical">>) -> <<"Physical DPS">>;
+damage_label(<<"elemental">>) -> <<"Elemental DPS">>;
+damage_label(<<"chaos">>) -> <<"Chaos DPS">>.
 
 extract(Item) ->
     Properties = maps:get(<<"properties">>, Item, []),

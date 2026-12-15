@@ -38,10 +38,13 @@ pub fn encode_request(mut value: Value) -> io::Result<wire::Packet> {
         }
         "publish" => ("PublishSessionRequest", Some("session")),
         "trade_item" => ("TradeItemRequest", None),
+        "inspect_item" => ("InspectItemRequest", None),
         "trade_search" => ("TradeSearchRequest", None),
         "trade_fetch" => ("TradeFetchRequest", None),
         "trade_restore" => ("TradeRestoreRequest", None),
         "trade_leagues" => ("TradeLeaguesRequest", None),
+        "market_catalog" => ("MarketCatalogRequest", None),
+        "market_search" => ("MarketSearchRequest", None),
         "trade_predict" => ("TradePredictRequest", None),
         "currency_asset" => ("CurrencyAssetRequest", None),
         _ => return Err(invalid("unsupported PoE2 operation")),
@@ -150,6 +153,7 @@ list!(ModifierList, poe2::Modifier);
 list!(ConditionList, poe2::Condition);
 list!(ChoiceList, poe2::Choice);
 list!(LeagueList, poe2::League);
+list!(MarketItemList, poe2::MarketItem);
 list!(RateWindowList, poe2::RateWindow);
 list!(ListingList, poe2::Listing);
 
@@ -274,10 +278,13 @@ mod tests {
             ("unsubscribe", "UnsubscribeSessionRequest"),
             ("publish", "PublishSessionRequest"),
             ("trade_item", "TradeItemRequest"),
+            ("inspect_item", "InspectItemRequest"),
             ("trade_search", "TradeSearchRequest"),
             ("trade_fetch", "TradeFetchRequest"),
             ("trade_restore", "TradeRestoreRequest"),
             ("trade_leagues", "TradeLeaguesRequest"),
+            ("market_catalog", "MarketCatalogRequest"),
+            ("market_search", "MarketSearchRequest"),
             ("trade_predict", "TradePredictRequest"),
             ("currency_asset", "CurrencyAssetRequest"),
         ] {
@@ -413,6 +420,14 @@ mod tests {
             json!({"results":null,"auto_search_allowed":false}),
         );
         roundtrip("SessionPublished", json!({"revision":0}));
+        roundtrip(
+            "SessionPublished",
+            json!({"revision":2,"progress":{
+                "observed_at":1780000000000_u64,"net_xp":-25,"elapsed_seconds":60,"xp_per_hour":0,
+                "deaths":1,"net_gold":-10,"area":{"change_key":7,"elapsed_seconds":40,
+                "net_xp":10,"net_gold":-5,"deaths":0}
+            }}),
+        );
         roundtrip("SessionPublished", json!({"revision":1,"unchanged":false}));
     }
 

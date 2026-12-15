@@ -11,6 +11,11 @@ request_inventory_test_() ->
         [{<<"trade_item">>, 'TradeItemRequest'}, {<<"trade_search">>, 'TradeSearchRequest'},
          {<<"trade_restore">>, 'TradeRestoreRequest'}, {<<"trade_predict">>, 'TradePredictRequest'}]],
     Other = [{<<"trade_leagues">>, 'TradeLeaguesRequest', #{}},
+             {<<"market_catalog">>, 'MarketCatalogRequest', #{}},
+             {<<"market_search">>, 'MarketSearchRequest',
+              #{<<"item">> => #{<<"base">> => <<"Cap">>, <<"name">> => <<"Unique">>},
+                <<"max_price">> => 2.5, <<"currency">> => <<"divine">>}},
+             {<<"inspect_item">>, 'InspectItemRequest', #{<<"text">> => <<"Rarity: Normal">>}},
              {<<"trade_fetch">>, 'TradeFetchRequest', #{<<"search_id">> => <<"query">>, <<"offset">> => 0}},
              {<<"currency_asset">>, 'CurrencyAssetRequest', #{<<"currency">> => <<"exalted">>}}],
     [{binary_to_list(Op), fun() ->
@@ -99,6 +104,9 @@ session_presence_and_integers_test() ->
     lists:foreach(fun(Current) -> roundtrip(<<"session">>, Session#{<<"current">> => Current}) end,
         [null, #{}, maps:remove(<<"social">>, maps:get(<<"snapshot">>, Sample))]),
     roundtrip(<<"session_published">>, #{<<"revision">> => 0}),
+    roundtrip(<<"session_published">>, #{<<"revision">> => 2, <<"progress">> =>
+        #{<<"observed_at">> => 1780000000000, <<"net_xp">> => -25,
+          <<"elapsed_seconds">> => 60, <<"xp_per_hour">> => 0}}),
     roundtrip(<<"session_published">>, #{<<"revision">> => 1, <<"unchanged">> => false}),
     roundtrip(<<"session_published">>, #{<<"revision">> => 1, <<"unchanged">> => true}).
 
@@ -148,6 +156,8 @@ trade_reply_inventory_test_() ->
 
 trade_miss_and_nullable_choices_test() ->
     roundtrip(<<"trade_restore">>, #{<<"results">> => null, <<"auto_search_allowed">> => true}),
+    roundtrip(<<"market_catalog">>, #{<<"leagues">> => leagues(), <<"league">> => <<"Standard">>,
+        <<"items">> => [#{<<"base">> => <<"Cap">>}, #{<<"base">> => <<"Cap">>, <<"name">> => <<"Unique">>}]}),
     roundtrip(<<"trade_predict">>, #{<<"estimate">> => null, <<"reason">> => <<"unsupported_item">>}),
     roundtrip(<<"trade_predict">>, #{<<"estimate">> => #{<<"amount">> => 0,
                                                        <<"currency">> => <<"exalted">>}}),

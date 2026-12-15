@@ -153,7 +153,28 @@ message Session {
   SessionEventList events = 12;
   Receipt receipt = 13;
 }
-message SessionPublished { optional uint64 revision = 1; optional bool unchanged = 2; }
+message AreaProgress {
+  optional uint32 change_key = 1;
+  optional uint64 elapsed_seconds = 2;
+  optional sint64 net_xp = 3;
+  optional sint64 net_gold = 4;
+  optional uint64 deaths = 5;
+}
+message SessionProgress {
+  optional uint64 observed_at = 1;
+  optional sint64 net_xp = 2;
+  optional uint64 elapsed_seconds = 3;
+  optional uint64 xp_per_hour = 4;
+  optional uint64 eta_seconds = 5;
+  optional sint64 net_gold = 6;
+  optional uint64 deaths = 7;
+  AreaProgress area = 8;
+}
+message SessionPublished {
+  optional uint64 revision = 1;
+  optional bool unchanged = 2;
+  SessionProgress progress = 3;
+}
 
 message Filter {
   optional string id = 1;
@@ -200,6 +221,8 @@ message Modifier {
   Number ranking_score = 19;
   StringList internal_ids = 20;
   TierInfo tier_info = 21;
+  optional string warning_id = 22;
+  Number warning_roll = 23;
 }
 message ModifierList { repeated Modifier values = 1; }
 message ConditionFilters {
@@ -237,6 +260,18 @@ message TradeItem {
   optional string exchange_id = 18;
   optional uint32 stack_size = 19;
   StringList variants = 20;
+  optional string waystone_catalog = 21;
+}
+message Inspection {
+  TradeItem item = 1;
+  optional string wiki_url = 2;
+}
+message InspectItemRequest {
+  optional string op = 1;
+  optional uint64 id = 2;
+  optional string text = 3;
+  optional bool await_catalog = 4;
+  optional string game = 15;
 }
 message NullableTradeItem { oneof kind { TradeItem value = 1; bool null = 2; } }
 message Choice { NullableString id = 1; optional string text = 2; }
@@ -260,6 +295,15 @@ message TradeLeagues {
   LeagueList leagues = 1;
   optional string league = 2;
   RateBudget rate_budget = 3;
+}
+message MarketItem { optional string base = 1; optional string name = 2; }
+message MarketItemList { repeated MarketItem values = 1; }
+message MarketCatalog {
+  LeagueList leagues = 1;
+  optional string league = 2;
+  SearchOptions search_options = 3;
+  MarketItemList items = 4;
+  RateBudget rate_budget = 5;
 }
 message TradeEvaluation {
   TradeItem item = 1;
@@ -372,6 +416,7 @@ message PublishSessionRequest {
   optional uint64 id = 2;
   optional string dataset = 3;
   Sample data = 4;
+  optional bool reset_progress = 5;
 }
 // Shared diagnostics have an intentionally extensible, lossless document API.
 message PublishChecksRequest {
@@ -385,6 +430,25 @@ message TradeLeaguesRequest {
   optional string op = 1;
   optional uint64 id = 2;
   optional string game = 15;
+}
+message MarketCatalogRequest {
+  optional string op = 1;
+  optional uint64 id = 2;
+  optional string game = 15;
+}
+message MarketSearchRequest {
+  optional string op = 1;
+  optional uint64 id = 2;
+  MarketItem item = 3;
+  optional string league = 4;
+  NullableString status = 5;
+  Number max_price = 6;
+  NullableString currency = 7;
+  NullableString indexed = 8;
+  optional string sort = 10;
+  optional bool refresh = 14;
+  optional string game = 15;
+  optional string sort_by = 16;
 }
 message TradeFetchRequest {
   optional string game = 15;

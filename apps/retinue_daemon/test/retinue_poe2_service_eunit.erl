@@ -10,7 +10,119 @@ session_test_() ->
           fun subscriptions/1, fun failed_persistence/1, fun unknown_is_not_zero/1,
           fun death_requires_continuity/1, fun history_bound/1, fun cache_validation/1,
           fun health_requires_current_producer/1, fun social_observation/1,
-          fun entity_observation/1, fun monster_death_requires_continuity/1]]}.
+          fun experience_recovery/1, fun progress_receipts/1, fun progress_continuity/1,
+          fun progress_window/1, fun progress_visits/1, fun entity_observation/1,
+          fun monster_death_requires_continuity/1]]}.
+
+receipt(Sample) -> receipt(Sample, false).
+receipt(Sample, Reset) ->
+    Request = #{<<"op">> => <<"publish">>, <<"dataset">> => <<"session">>,
+                <<"data">> => Sample, <<"reset_progress">> => Reset},
+    retinue_poe2_service:request(Request, #{progress => true}).
+
+progress_receipts(Root) ->
+    ?assertMatch({ok, #{<<"progress">> := #{<<"elapsed_seconds">> := 0}}}, receipt(sample(1))),
+    {ok, #{<<"unchanged">> := true, <<"progress">> := Warm}} = receipt(sample(31)),
+    ?assertNot(maps:is_key(<<"xp_per_hour">>, Warm)),
+    Next = with_player(sample(61), #{<<"level">> => 3, <<"experience">> => 1800}),
+    Temp = filename:join(Root, "session.json.tmp"),
+    ok = file:make_dir(Temp),
+    ?assertMatch({error, {session_persistence_failed, _}}, receipt(Next, true)),
+    ok = file:del_dir(Temp),
+    {ok, #{<<"progress">> := Gain}} = receipt(Next),
+    ?assertMatch(#{<<"xp_per_hour">> := 72000, <<"elapsed_seconds">> := 60,
+                   <<"eta_seconds">> := 100, <<"net_xp">> := 1200}, Gain),
+    ?assertMatch({ok, #{<<"unchanged">> := true, <<"progress">> := Gain}}, receipt(Next, true)),
+    ?assertNot(maps:is_key(<<"progress">>, retinue_poe2_service:status())),
+    {ok, #{<<"progress">> := Reset}} = receipt(Next#{<<"sequence">> => 62}, true),
+    ?assertMatch(#{<<"net_xp">> := 0, <<"elapsed_seconds">> := 0}, Reset),
+    ?assertNot(maps:is_key(<<"xp_per_hour">>, Reset)),
+    ?assertMatch({ok, #{<<"revision">> := _}}, publish(sample(63))),
+    {ok, Plain} = publish(sample(64)),
+    ?assertNot(maps:is_key(<<"progress">>, Plain)).
+
+progress_continuity(_) ->
+    {ok, _} = receipt(sample(1)),
+    {ok, Hidden} = receipt(with_snapshot(sample(31), #{<<"scene">> => <<"loading">>})),
+    ?assertNot(maps:is_key(<<"progress">>, Hidden)),
+    {ok, #{<<"progress">> := Loss}} = receipt(with_player(sample(61), #{<<"experience">> => 550})),
+    ?assertMatch(#{<<"net_xp">> := -50, <<"xp_per_hour">> := 0}, Loss),
+    ?assertNot(maps:is_key(<<"eta_seconds">>, Loss)),
+    {ok, #{<<"progress">> := Recovery}} = receipt(sample(121)),
+    ?assertMatch(#{<<"net_xp">> := 0, <<"xp_per_hour">> := 1500}, Recovery),
+    {ok, #{<<"progress">> := Missing}} = receipt(with_player(sample(122), #{<<"experience">> => 1})),
+    ?assertNot(maps:is_key(<<"net_xp">>, Missing)),
+    ?assertNot(maps:is_key(<<"xp_per_hour">>, Missing)),
+    {ok, #{<<"progress">> := Resumed}} = receipt(sample(123)),
+    ?assertMatch(#{<<"elapsed_seconds">> := 122, <<"net_xp">> := 0}, Resumed),
+    ?assertNot(maps:is_key(<<"xp_per_hour">>, Resumed)),
+    lists:foreach(fun(S) ->
+        {ok, #{<<"progress">> := Fresh}} = receipt(S),
+        ?assertMatch(#{<<"net_xp">> := 0, <<"elapsed_seconds">> := 0}, Fresh)
+    end, [sample(204), (sample(205))#{<<"observed_at">> => 203000},
+          with_player(sample(206), #{<<"name">> => <<"Another">>}),
+          sample(207), (sample(208))#{<<"process">> => (retinue_poe2_fixture:process())#{<<"started">> => 99}},
+          sample(209), (sample(210))#{<<"stream">> => <<"new">>},
+          with_snapshot((sample(211))#{<<"stream">> => <<"new">>},
+            #{<<"social">> => #{<<"local">> => #{<<"character">> => <<"ExampleCharacter">>,
+                <<"league">> => <<"Another">>, <<"account">> => <<"A">>}, <<"party">> => []}})]).
+
+progress_visits(_) ->
+    {ok, _} = receipt(sample(1)),
+    Unknown = with_player(sample(2), #{<<"gold">> => null, <<"life">> => null}),
+    {ok, #{<<"progress">> := Partial}} = receipt(Unknown),
+    ?assertNot(maps:is_key(<<"net_gold">>, Partial)),
+    Down = fun(N) -> with_player(sample(N), #{<<"life">> => 0, <<"gold">> => 12}) end,
+    {ok, #{<<"progress">> := Recovered}} = receipt(Down(3)),
+    ?assertMatch(#{<<"deaths">> := 0, <<"net_gold">> := -30}, Recovered),
+    {ok, _} = receipt(sample(4)),
+    {ok, #{<<"progress">> := Death}} = receipt(Down(5)),
+    ?assertMatch(#{<<"deaths">> := 1, <<"area">> := #{<<"deaths">> := 1}}, Death),
+    ?assertMatch({ok, #{<<"progress">> := Death}}, receipt(Down(5))),
+    {ok, _} = receipt(sample(6)),
+    {ok, _} = receipt(with_snapshot(sample(7), #{<<"scene">> => <<"loading">>})),
+    {ok, #{<<"progress">> := Return}} = receipt(Down(8)),
+    ?assertMatch(#{<<"elapsed_seconds">> := 7, <<"net_gold">> := -30, <<"deaths">> := 1,
+                   <<"area">> := #{<<"elapsed_seconds">> := 0, <<"deaths">> := 0,
+                                   <<"net_gold">> := 0, <<"change_key">> := 7}}, Return),
+    Visit = with_snapshot(sample(9), #{<<"area">> => #{<<"change_key">> => 8,
+        <<"name">> => <<"Clearfell">>, <<"in_town">> => true}}),
+    {ok, #{<<"progress">> := Changed}} = receipt(Visit),
+    ?assertMatch(#{<<"deaths">> := 1, <<"area">> := #{<<"change_key">> := 8,
+                   <<"elapsed_seconds">> := 0}}, Changed),
+    {ok, #{<<"progress">> := Reset}} = receipt(sample(10), true),
+    ?assertMatch(#{<<"deaths">> := 0, <<"net_gold">> := 0, <<"elapsed_seconds">> := 0}, Reset).
+
+progress_window(_) ->
+    Fold = fun(N, Window) ->
+        S = with_player(sample(N * 60 + 1), #{<<"experience">> => 600 + N}),
+        retinue_poe2_progress:observe(S#{<<"current">> => maps:get(<<"snapshot">>, S)}, Window)
+    end,
+    Window = lists:foldl(Fold, undefined, lists:seq(0, 180)),
+    ?assertMatch(#{<<"net_xp">> := 180, <<"xp_per_hour">> := 60},
+                 retinue_poe2_progress:summary(Window)),
+    ?assertEqual(61, length(maps:get(samples, Window))),
+    ?assertEqual(undefined, poe2_experience:remaining(100, 4250334444)).
+
+experience_recovery(_) ->
+    ?assert(poe2_experience:valid(1, 0)),
+    ?assert(poe2_experience:valid(26, 2817596)),
+    ?assertNot(poe2_experience:valid(26, 2984677)),
+    ?assert(poe2_experience:valid(100, 4250334444)),
+    ?assertNot(poe2_experience:valid(100, 4250334445)),
+    ?assertMatch({ok, _}, publish(sample(1))),
+    Bad = with_player(sample(2), #{<<"experience">> => 3513149700}),
+    ?assertMatch({ok, _}, publish(Bad)),
+    ?assertEqual([], at_sequence(2)),
+    restart(),
+    #{<<"current">> := #{<<"player">> := Player, <<"issues">> := Issues}} = retinue_poe2_service:status(),
+    ?assertNot(maps:is_key(<<"experience">>, Player)),
+    ?assertEqual(42, maps:get(<<"gold">>, Player)),
+    ?assertMatch([#{<<"field">> := <<"experience">>}], Issues),
+    Missing = with_snapshot(sample(3), #{<<"player">> => Player, <<"issues">> => Issues}),
+    ?assertMatch({ok, _}, publish(Missing)),
+    ?assertMatch({ok, _}, publish(sample(4))),
+    ?assertMatch([#{<<"kind">> := <<"xp">>, <<"from">> := null, <<"to">> := 600}], at_sequence(4)).
 
 entities(Life) ->
     #{<<"tree">> => 16#100000, <<"area_key">> => 7, <<"count">> => 2,
@@ -158,7 +270,7 @@ changes(_) ->
     ?assertEqual([<<"character">>, <<"xp">>, <<"level">>, <<"gold">>], kinds(at_sequence(3))).
 
 changed(Sequence) ->
-    with_snapshot(with_player(sample(Sequence), #{<<"experience">> => 400, <<"level">> => 3,
+    with_snapshot(with_player(sample(Sequence), #{<<"experience">> => 1800, <<"level">> => 3,
                                                    <<"gold">> => 43, <<"life">> => 0}),
                   #{<<"scene">> => <<"escape_menu">>, <<"states">> => [<<"InGameState">>, <<"EscapeState">>],
                     <<"area">> => #{<<"name">> => <<"Clearfell Encampment">>, <<"in_town">> => true,
@@ -267,7 +379,7 @@ death_requires_continuity(_) ->
 
 history_bound(_) ->
     lists:foreach(fun(N) ->
-        ?assertMatch({ok, _}, publish(with_player(sample(N), #{<<"experience">> => N})))
+        ?assertMatch({ok, _}, publish(with_player(sample(N), #{<<"experience">> => 600 + N})))
     end, lists:seq(1, 140)),
     Events = retinue_poe2_service:events(),
     ?assertEqual(128, length(Events)),

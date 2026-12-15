@@ -29,7 +29,7 @@ def sample(sequence, status="observed"):
     snapshot = {
         "scene": "in_game", "states": ["InGameState"],
         "player": {"name": "ExampleCharacter", "class": "Huntress", "level": 2,
-                   "experience": 100, "gold": 42, "life": 100},
+                   "experience": 600, "gold": 42, "life": 100},
         "area": {"name": "The Riverbank", "in_town": False, "change_key": 7},
         "panels": {"inventory": False, "stash": None}, "issues": [],
         "social": {"local": {"character": "ExampleCharacter", "account": "Example#1234",
@@ -174,6 +174,18 @@ def execute(stage, root, evidence, report, codec_path):
         path.mkdir(mode=0o700)
         env[name] = str(path)
     cookie = Path(env["HOME"]) / ".erlang.cookie"
+    catalog = root / "cache/retinue/games/poe2/trade/enrichment.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text(json.dumps({
+        "schema": 1,
+        "bases": {"14": {"name": "Waystone (Tier 14)", "item_class": "Map", "tags": ["map_key_high"]}},
+        "mods": {"damage": {
+            "name": "Painful", "generation_type": "prefix", "type": "MapMonsterDamageIncrease",
+            "required_level": 1, "stats": [{"id": "map_monsters_damage_+%"}],
+            "spawn_weights": [{"tag": "map_key_high", "weight": 1}]
+        }},
+        "stats": [{"ids": ["map_monsters_damage_+%"], "English": []}]
+    }))
     cookie.write_text(secrets.token_hex(24))
     cookie.chmod(0o400)
     socket_path = root / "api.sock"
@@ -262,7 +274,43 @@ def execute(stage, root, evidence, report, codec_path):
         wire = (evidence / "subscription.jsonl").open("w")
         handles.append(wire)
         peer = Peer(socket_path, wire, codec)
-        peer.hello("poe2-e2e")
+        peer.hello("poe2-e2e", features=["item.inspect"])
+        peer.send({"id": 197, "op": "market_catalog"})
+        rejected = peer.receive()
+        require(rejected.get("id") == 197 and rejected.get("ok") is False
+                and "feature_not_negotiated" in str(rejected), f"Market not gated: {rejected}")
+        buyer = Peer(socket_path, wire, codec)
+        try:
+            buyer.hello("poe2-market", interfaces={"trade": 6, "native": 1}, features=["trade.market"])
+            buyer.send({"id": 198, "op": "market_search", "item": {"base": ""}, "max_price": 1.5})
+            invalid = buyer.receive()
+            require(invalid.get("id") == 198 and invalid.get("ok") is False
+                    and "invalid_trade_request" in str(invalid), f"Bad Market identity accepted: {invalid}")
+        finally:
+            buyer.sock.close()
+        waystone = "Item Class: Waystones\nRarity: Magic\nPainful Waystone (Tier 14)\n" \
+                   "--------\nItem Level: 80\n--------\n{ Prefix Modifier \"Painful\" (Tier: 1) }\n" \
+                   "20(20-24)% increased Monster Damage"
+        peer.send({"id": 199, "op": "inspect_item", "text": waystone})
+        first = peer.receive()
+        item = first["data"]["item"]
+        require(first.get("id") == 199 and item["waystone_catalog"] == "loading"
+                and item["modifiers"][0]["text"] == "20(20-24)% increased Monster Damage",
+                f"cold Waystone lookup should immediately return the item: {first}")
+        peer.send({"id": 200, "op": "inspect_item", "text": waystone, "await_catalog": True})
+        checked = peer.receive()
+        item = checked["data"]["item"]
+        require(checked.get("id") == 200 and item["waystone_catalog"] == "ready"
+                and item["modifiers"][0]["warning_id"] == "MapMonsterDamageIncrease"
+                and item["modifiers"][0]["warning_roll"] == 20,
+                f"Waystone lookup failed without the trade interface: {checked}")
+        peer.send({"id": 201, "op": "inspect_item", "text":
+                   "Item Class: Spears\nRarity: Normal\nIron Spear\n--------\n"
+                   "Physical Damage: 10-20\nAttacks per Second: 1.50\n--------\nItem Level: 12"})
+        details = peer.receive()
+        require(details.get("id") == 201 and details.get("dataset") == "inspect_item"
+                and details["data"]["item"]["properties"][0]["text"] == "DPS: 22.5",
+                f"inspection failed without trade interface: {details}")
         peer.send({"id": 2, "op": "subscribe", "dataset": "session"})
         subscribed = peer.receive()
         require(subscribed.get("id") == 2 and subscribed.get("ok") is True,
@@ -270,7 +318,7 @@ def execute(stage, root, evidence, report, codec_path):
         require(subscribed["data"]["schema"] == 2 and subscribed["data"]["events"] == [],
                 "isolated daemon has unexpected schema/history")
         publisher = Peer(socket_path, wire, codec)
-        publisher.hello("poe2companion", mode="watch", pid=os.getpid())
+        publisher.hello("poe2companion", mode="watch", pid=os.getpid(), features=["session.progress"])
         report["synthetic_publisher"] = True
 
         def publish(data, unchanged=False):
@@ -279,6 +327,11 @@ def execute(stage, root, evidence, report, codec_path):
             reply = publisher.receive()
             require(reply.get("id") == request_id and reply.get("ok") is True,
                     f"sample rejected: {reply}")
+            if data["sequence"] == 2:
+                baseline = {"elapsed_seconds": 0, "net_xp": 0, "net_gold": 0, "deaths": 0}
+                require(reply["data"].get("progress") == {
+                    "observed_at": data["observed_at"], **baseline, "area": {"change_key": 7, **baseline}
+                }, f"missing or invalid XP baseline: {reply}")
             if unchanged:
                 require(reply["data"].get("unchanged") is True, "unchanged sample changed revision")
                 peer.silence()
@@ -318,7 +371,7 @@ def execute(stage, root, evidence, report, codec_path):
                 "unknown-to-zero life fabricated death")
         publish(sample(5))
         dead = sample(6)
-        dead["snapshot"]["player"].update(life=0, experience=200, level=3, gold=99)
+        dead["snapshot"]["player"].update(life=0, experience=1800, level=3, gold=99)
         dead["snapshot"]["entities"]["unique_monsters"][0]["life"] = 0
         dead["snapshot"]["panels"].update(inventory=True, stash=False)
         observed = publish(dead)
@@ -336,6 +389,9 @@ def execute(stage, root, evidence, report, codec_path):
         cache_before = (cache.read_bytes(), cache.stat().st_mtime_ns, cache.stat().st_ino)
         ack = publish(dead, unchanged=True)
         require(ack["revision"] == observed["revision"], "retry changed revision")
+        require(ack["progress"]["deaths"] == 1 and ack["progress"]["net_gold"] == 57
+                and ack["progress"]["net_xp"] == 1200 and ack["progress"]["elapsed_seconds"] == 120
+                and ack["progress"]["area"]["deaths"] == 1, "retry changed recap totals")
         heartbeat = dict(dead, sequence=7, observed_at=dead["observed_at"] + 30000)
         ack = publish(heartbeat, unchanged=True)
         require(ack["revision"] == observed["revision"], "heartbeat changed revision")
@@ -364,7 +420,7 @@ def execute(stage, root, evidence, report, codec_path):
         status_text = command("status-text", ["--utc", "poe2", "companion", "status"], False)
         event_text = command("events-text", ["--utc", "poe2", "companion", "events"], False)
         require(all(part in status_text for part in ("PoE2 native session", "The Riverbank",
-                "ExampleCharacter", "Huntress", "level: 2", "XP: 100", "gold: 42", "inventory: closed")),
+                "ExampleCharacter", "Huntress", "level: 2", "XP: 600", "gold: 42", "inventory: closed")),
                 "human-readable status lacks native details")
         require("ExampleCharacter" in event_text and "Death:" in event_text
                 and "2026-" in event_text and ".000Z" in event_text,

@@ -276,6 +276,41 @@ unknown_markers_and_multi_values_test() ->
     ?assertEqual(<<"unknown">>, maps:get(<<"section">>, Unknown)),
     ?assertMatch(#{<<"supported">> := true, <<"id">> := <<"rune.stat_3299347043">>}, Augment).
 
+market_by_name_and_base_test() ->
+    Parent = self(),
+    HTTP = fun(Method, Path, Headers, Body) ->
+        case Method of post -> Parent ! {market, json:decode(Body)}; _ -> ok end,
+        http(Method, Path, Headers, Body)
+    end,
+    with_service(fun(Server, Calls, _) ->
+        Ask = fun(R) -> retinue_poe2_trade:request(Server, R) end,
+        {ok, #{<<"items">> := Items}} = Ask(#{<<"op">> => <<"market_catalog">>}),
+        Base = #{<<"base">> => <<"Felt Cap">>},
+        Unique = Base#{<<"name">> => <<"Goldrim">>},
+        ?assert(lists:member(Base, Items)),
+        ?assert(lists:member(Unique, Items)),
+        Req = #{<<"op">> => <<"market_search">>, <<"league">> => <<"Standard">>,
+                <<"item">> => Unique, <<"currency">> => <<"divine">>, <<"max_price">> => 1.5},
+        [?assertMatch({error, _}, Ask(Req#{<<"max_price">> => N})) || N <- [0, -1, null, 1000000001]],
+        ?assertMatch({error, _}, Ask(Req#{<<"currency">> => <<"bad">>})),
+        ?assertMatch({error, _}, Ask(Req#{<<"item">> => Unique#{<<"base">> => <<"Omen of Amelioration">>}})),
+        ?assertEqual(3, atomics:get(Calls, 1)),
+        ?assertMatch({ok, _}, Ask(Req)),
+        receive {market, #{<<"query">> := Q}} ->
+            ?assertMatch(#{<<"name">> := <<"Goldrim">>, <<"type">> := <<"Felt Cap">>,
+                <<"filters">> := #{<<"trade_filters">> := #{<<"filters">> := #{
+                    <<"price">> := #{<<"option">> := <<"divine">>, <<"max">> := 1.5}}}}}, Q)
+        after 1000 -> error(missing_query) end,
+        Count = atomics:get(Calls, 1),
+        ?assertMatch({ok, _}, Ask(Req)),
+        ?assertEqual(Count, atomics:get(Calls, 1)),
+        ?assertMatch({ok, _}, Ask(maps:remove(<<"max_price">>, Req#{<<"item">> => Base}))),
+        receive {market, #{<<"query">> := Q2}} ->
+            ?assertNot(maps:is_key(<<"name">>, Q2)),
+            ?assertMatch(#{<<"type">> := <<"Felt Cap">>}, Q2)
+        after 1000 -> error(missing_base_query) end
+    end, HTTP).
+
 query_identity_test() ->
     {ok, Rare} = parse(item()),
     {ok, #{<<"query">> := Query}} = build(search_request(), Rare, leagues()),
@@ -387,6 +422,38 @@ listing_item_preview_test() ->
     ?assertMatch([#{<<"text">> := <<"Corrupted">>}], maps:get(<<"conditions">>, Preview)),
     BadFields = Item#{<<"requirements">> => null, <<"properties">> => null, <<"explicitMods">> => null},
     ?assertMatch({ok, [_]}, retinue_poe2_trade_query:listings(#{<<"result">> => [Row#{<<"item">> => BadFields}]})).
+
+listing_armour_with_keyword_links_and_structured_mods_test() ->
+    Item = #{<<"frameType">> => 2, <<"ilvl">> => 16, <<"typeLine">> => <<"[Pathfinder Coat]">>,
+        <<"properties">> => [
+            #{<<"type">> => 109, <<"name">> => <<"Body Armour">>, <<"values">> => []},
+            #{<<"type">> => 6, <<"name">> => <<"[Quality]">>, <<"values">> => [[<<"+20%">>, 1]]},
+            #{<<"type">> => 17, <<"name">> => <<"[Evasion|Evasion Rating]">>,
+              <<"values">> => [[<<"124">>, 1]]}],
+        <<"requirements">> => [
+            #{<<"name">> => <<"Level">>, <<"values">> => [[<<"11">>, 0]]},
+            #{<<"name">> => <<"[Dexterity|Dex]">>, <<"displayMode">> => 1,
+              <<"values">> => [[<<"21">>, 0]]}],
+        <<"runeMods">> => [<<"+12 to [Life|maximum Life]">>],
+        <<"explicitMods">> => [#{<<"description">> => <<"+46 to [Evasion] Rating">>,
+                                <<"mods">> => [#{<<"magnitudes">> => []}]},
+                               null, #{<<"description">> => []},
+                               #{<<"description">> => <<"+31% to all [ElementalDamage|Elemental] [Resistances]">>}],
+        <<"duplicated">> => true, <<"doubleCorrupted">> => true},
+    Row = #{<<"id">> => <<"coat">>, <<"item">> => Item, <<"listing">> => #{
+        <<"price">> => #{<<"amount">> => 2, <<"currency">> => <<"transmute">>},
+        <<"account">> => #{<<"name">> => <<"Example">>}}},
+    {ok, [#{<<"item">> := Details, <<"base">> := <<"Pathfinder Coat">>,
+            <<"quality">> := 20, <<"required_level">> := 11}]} =
+        retinue_poe2_trade_query:listings(#{<<"result">> => [Row]}),
+    ?assertMatch(#{<<"properties">> := [#{<<"text">> := <<"Quality: +20%">>},
+                    #{<<"text">> := <<"Evasion Rating: 124">>},
+                    #{<<"text">> := <<"Requires Level: 11, 21 Dex">>}],
+                  <<"modifiers">> := [#{<<"text">> := <<"+12 to maximum Life">>},
+                    #{<<"text">> := <<"+46 to Evasion Rating">>},
+                    #{<<"text">> := <<"+31% to all Elemental Resistances">>}],
+                  <<"conditions">> := [#{<<"text">> := <<"Mirrored">>},
+                    #{<<"text">> := <<"Twice Corrupted">>}]}, Details).
 
 listing_property_formats_test() ->
     Item = #{<<"properties">> => [
@@ -971,6 +1038,7 @@ http(get, <<"/api/trade2/data/", Name/binary>>, Headers, <<>>) ->
                 <<"stats">> -> fixture();
                 <<"filters">> -> filter_fixture();
                 <<"items">> -> #{<<"result">> => [#{<<"entries">> => [#{<<"type">> => <<"Felt Cap">>},
+                    #{<<"type">> => <<"Felt Cap">>, <<"name">> => <<"Goldrim">>, <<"flags">> => #{<<"unique">> => true}},
                     #{<<"type">> => <<"Omen of Amelioration">>}]}]}
             end,
             {ok, 200, CacheHeaders, iolist_to_binary(json:encode(Data))}

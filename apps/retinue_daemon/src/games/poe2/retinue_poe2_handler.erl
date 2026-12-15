@@ -32,8 +32,22 @@ request(#{<<"op">> := <<"publish">>} = Request,
                State = #{game := <<"poe2">>, client := Client}) when Client =/= <<"poe2companion">> ->
     send_error(maps:get(socket, State), request_id(Request), observer_required),
     {ok, State};
-request(#{<<"op">> := <<"trade_predict">>} = Request, State = #{game := <<"poe2">>}) ->
-    case feature_enabled(<<"trade.prediction">>, State) of
+request(#{<<"op">> := <<"inspect_item">>} = Request, State = #{game := <<"poe2">>}) ->
+    Id = request_id(Request),
+    case feature_enabled(<<"item.inspect">>, State) of
+        true ->
+            Text = maps:get(<<"text">>, Request, undefined),
+            Wait = maps:get(<<"await_catalog">>, Request, false) =:= true,
+            {ok, start_local_request(Id, <<"inspect_item">>,
+                                     fun() -> retinue_poe2_inspect:read(Text, Wait) end, State)};
+        false ->
+            send_error(maps:get(socket, State), Id, feature_not_negotiated),
+            {ok, State}
+    end;
+request(#{<<"op">> := Op} = Request, State = #{game := <<"poe2">>})
+  when Op =:= <<"trade_predict">>; Op =:= <<"market_catalog">>; Op =:= <<"market_search">> ->
+    Feature = case Op of <<"trade_predict">> -> <<"trade.prediction">>; _ -> <<"trade.market">> end,
+    case feature_enabled(Feature, State) of
         true -> submit_trade(Request);
         false -> send_error(maps:get(socket, State), request_id(Request), feature_not_negotiated)
     end,
@@ -49,7 +63,8 @@ request(#{<<"op">> := Op} = Request, State = #{game := <<"poe2">>})
     submit_trade(Request),
     {ok, State};
 request(Request, State = #{game := <<"poe2">>}) ->
-    Producer = #{connection => self(), version => maps:get(version, maps:get(client_info, State, #{}), null)},
+    Producer = #{connection => self(), progress => feature_enabled(<<"session.progress">>, State),
+                 version => maps:get(version, maps:get(client_info, State, #{}), null)},
     Dataset = case maps:get(<<"op">>, Request, undefined) of
         <<"publish">> -> <<"session_published">>;
         _ -> <<"session">>

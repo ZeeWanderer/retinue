@@ -20,7 +20,7 @@ snapshot() ->
 
 player() ->
     #{<<"name">> => <<"ExampleCharacter">>, <<"class">> => <<"Huntress">>,
-      <<"level">> => 2, <<"experience">> => 100, <<"gold">> => 42, <<"life">> => 100}.
+      <<"level">> => 2, <<"experience">> => 600, <<"gold">> => 42, <<"life">> => 100}.
 
 waiting(Sequence) ->
     (sample(Sequence))#{<<"status">> => <<"waiting">>, <<"process">> => null,

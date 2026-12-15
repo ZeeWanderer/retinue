@@ -1,5 +1,5 @@
 -module(retinue_poe2_trade_item).
--export([catalog/1, parse/2, from_listing/1, sane_number/1, merge_modifiers/1]).
+-export([catalog/1, parse/2, from_listing/1, listing_text/1, sane_number/1, merge_modifiers/1, warning_roll/1]).
 
 -define(NUMBER, <<"([+-]?[0-9]+(?:\\.[0-9]+)?)">>).
 -define(MAGNITUDE, <<?NUMBER/binary, "(?:\\(", ?NUMBER/binary, "(?:-", ?NUMBER/binary, ")?\\))?">>).
@@ -35,26 +35,37 @@ escape(Text) ->
     re:replace(Text, <<"([\\\\.\\^\\$\\|\\(\\)\\[\\]\\{\\}\\*\\+\\?])">>, <<"\\\\\\1">>,
                [global, {return, binary}]).
 
+%% Both the clipboard and trade results can contain [Keyword] and [Key|display text].
+plain_text(Text) ->
+    case binary:match(Text, <<"[">>) of
+        nomatch -> Text;
+        _ -> re:replace(Text, <<"\\[(?:[^|\\[\\]\\r\\n]*\\|)?([^|\\[\\]\\r\\n]+)\\]">>,
+                        <<"\\1">>, [global, {return, binary}])
+    end.
+
 parse(Text, Catalog) when is_binary(Text), byte_size(Text) > 0, byte_size(Text) =< 32768 ->
     try
         Text = unicode:characters_to_binary(Text),
         nomatch = re:run(Text, <<"[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]">>),
-        Plain = re:replace(Text, <<"\\[(?:[^|\\]]*\\|)?([^|\\]]+)\\]">>, <<"\\1">>,
-                           [global, {return, binary}]),
+        Plain = plain_text(Text),
         Lines = [string:trim(L) || L <- binary:split(Plain, <<"\n">>, [global])],
         true = length(Lines) =< 512,
         {Header, Rest} = lists:splitwith(fun(L) -> L =/= <<"--------">> end, Lines),
         {Rarity, Name, Base} = header(Header),
         true = byte_size(Base) > 0 andalso byte_size(Base) =< 256,
         true = byte_size(Name) =< 256,
-        Sections = modifier_sections(Rest),
-        {Props0, Mods0, Level} = body(Sections, Catalog, #{section => <<"explicit">>}, [], [], undefined, 0),
+        Class = item_class(Header),
+        {Sections, Options} = case {Class, Catalog} of
+            {<<"Waystones">>, #{inspect := true}} -> {Rest, Catalog#{waystone => true}};
+            _ -> {modifier_sections(Rest), Catalog}
+        end,
+        {Props0, Mods0, Level} = body(Sections, Options, #{section => <<"explicit">>}, [], [], undefined, 0),
         {Properties, Modifiers} = case Rarity of
             <<"Gem">> -> gem_properties(lists:reverse(Props0));
             _ -> {lists:reverse(Props0), lists:reverse(Mods0)}
         end,
         Item = #{<<"name">> => Name, <<"base">> => Base, <<"rarity">> => Rarity,
-                 <<"item_class">> => item_class(Header),
+                 <<"item_class">> => Class,
                  <<"properties">> => Properties,
                  <<"modifiers">> => [M#{<<"ranges">> => retinue_poe2_trade_profiles:ranges(M)}
                                      || M <- Modifiers],
@@ -70,23 +81,29 @@ from_listing(Item) ->
     Rarity = maps:get(Frame, #{0 => <<"Normal">>, 1 => <<"Magic">>, 2 => <<"Rare">>,
                              3 => <<"Unique">>, 4 => <<"Gem">>, 5 => <<"Currency">>,
                              7 => <<"Quest">>}, <<"Unknown">>),
-    Groups = [{<<"enchantMods">>, <<"enchant">>}, {<<"implicitMods">>, <<"implicit">>},
-              {<<"runeMods">>, <<"augment">>}, {<<"fracturedMods">>, <<"fractured">>},
-              {<<"explicitMods">>, <<"explicit">>}, {<<"craftedMods">>, <<"crafted">>},
-              {<<"desecratedMods">>, <<"desecrated">>}],
+    Groups = [{<<"enchantMods">>, <<"enchant">>}, {<<"runeMods">>, <<"augment">>},
+              {<<"bondedMods">>, <<"bonded">>}, {<<"skillMods">>, <<"skill">>},
+              {<<"implicitMods">>, <<"implicit">>}, {<<"utilityMods">>, <<"utility">>},
+              {<<"explicitMods">>, <<"explicit">>}, {<<"fracturedMods">>, <<"fractured">>},
+              {<<"desecratedMods">>, <<"desecrated">>}, {<<"mutatedMods">>, <<"mutated">>},
+              {<<"craftedMods">>, <<"crafted">>}, {<<"veiledMods">>, <<"veiled">>}],
     Mods = [#{<<"key">> => <<Section/binary, ":", (integer_to_binary(Index))/binary>>,
               <<"text">> => Text, <<"section">> => Section, <<"supported">> => false}
             || {Key, Section} <- Groups,
-               {Index, Text} <- lists:enumerate(listing_fields(Key, Item)),
-               is_binary(Text), byte_size(Text) =< 4096],
-    Properties = [#{<<"text">> => listing_property(P)}
-                  || P <- listing_fields(<<"properties">>, Item), is_map(P)],
-    Requirements = [listing_property(P) || P <- listing_fields(<<"requirements">>, Item), is_map(P)],
-    Flags = [Text || {Key, Text} <- [{<<"corrupted">>, <<"Corrupted">>},
-                                    {<<"mirrored">>, <<"Mirrored">>},
-                                    {<<"split">>, <<"Split">>},
-                                    {<<"sanctified">>, <<"Sanctified">>}],
-                     maps:get(Key, Item, false) =:= true],
+               {Index, Mod} <- lists:enumerate(listing_fields(Key, Item)),
+               Text <- [listing_modifier(Mod)], Text =/= <<>>],
+    Properties = [#{<<"text">> => Text}
+                  || Key <- [<<"properties">>, <<"additionalProperties">>, <<"socketableProperties">>],
+                     Text <- listing_properties(Key, Item)],
+    Requirements = listing_properties(<<"requirements">>, Item),
+    Double = maps:get(<<"doubleCorrupted">>, Item, false) =:= true,
+    Corrupted = Double orelse maps:get(<<"corrupted">>, Item, false) =:= true,
+    Mirrored = maps:get(<<"duplicated">>, Item, false) =:= true orelse
+               maps:get(<<"mirrored">>, Item, false) =:= true,
+    Flags = [Text || {true, Text} <- [{Double, <<"Twice Corrupted">>},
+                    {Corrupted andalso not Double, <<"Corrupted">>}, {Mirrored, <<"Mirrored">>},
+                    {maps:get(<<"split">>, Item, false), <<"Split">>},
+                    {maps:get(<<"sanctified">>, Item, false), <<"Sanctified">>}]],
     Identified = maps:get(<<"identified">>, Item, true) =/= false,
     State = case Identified of true -> Flags; false -> [<<"Unidentified">> | Flags] end,
     #{<<"name">> => listing_text(maps:get(<<"name">>, Item, <<>>)),
@@ -100,13 +117,21 @@ from_listing(Item) ->
           _ -> [#{<<"text">> => iolist_to_binary([<<"Requires ">>, lists:join(<<", ">>, Requirements)])}]
       end,
       <<"modifiers">> => Mods, <<"conditions">> => conditions(Rarity, State),
-      <<"corrupted">> => maps:get(<<"corrupted">>, Item, false) =:= true,
+      <<"corrupted">> => Corrupted,
       <<"unidentified">> => not Identified}.
 
 listing_fields(Key, Map) ->
     case maps:get(Key, Map, []) of List when is_list(List) -> lists:sublist(List, 128); _ -> [] end.
-listing_text(Text) when is_binary(Text), byte_size(Text) =< 4096 -> Text;
+listing_text(Text) when is_binary(Text), byte_size(Text) =< 4096 -> plain_text(Text);
 listing_text(_) -> <<>>.
+
+listing_modifier(#{<<"description">> := Description}) -> listing_text(Description);
+listing_modifier(Text) -> listing_text(Text).
+
+listing_properties(Key, Item) ->
+    %% Type 109 is the item class (e.g. "Body Armour"), not a stat.
+    [Text || P <- listing_fields(Key, Item), is_map(P), maps:get(<<"type">>, P, null) =/= 109,
+             Text <- [listing_property(P)], Text =/= <<>>].
 
 listing_property(Property) ->
     Name = listing_text(maps:get(<<"name">>, Property, <<>>)),
@@ -241,9 +266,16 @@ body([Line | Rest], Catalog, Context = #{section := Section0}, Props, Mods, Leve
     end.
 
 modifier_block([], _) -> false;
+%% Preserve unfamiliar blocks on inspected Waystones. Skipping an unknown
+%% modifier would make a partial check look complete.
+modifier_block([<<"Can be used in a Map Device", _/binary>> | _], #{waystone := true}) -> false;
+modifier_block([<<"Note:", _/binary>> | _], #{waystone := true}) -> false;
+modifier_block(_, #{waystone := true}) -> true;
 modifier_block([<<"{", _/binary>> | _], _) -> true;
 modifier_block([Line | Rest], Catalog) ->
     {Section, Clean} = section(Line, <<"explicit">>),
+    %% Advanced copies can include rune or implicit blocks without a decorator.
+    (maps:get(inspect, Catalog, false) andalso Section =/= <<"explicit">>) orelse
     case match_lines(clean_modifier(Clean), Rest, maps:get(Section, Catalog, [])) of
         {_, [_ | _], _} -> true;
         _ -> modifier_block(Rest, Catalog)
@@ -403,6 +435,17 @@ number(Bin) ->
     end.
 
 sane_number(N) -> is_number(N) andalso N >= -1000000000 andalso N =< 1000000000.
+
+warning_roll(#{<<"text">> := Text} = Row) ->
+    case re:run(Text, ?MAGNITUDE, [global, {capture, [1], binary}]) of
+        {match, [[Value]]} when byte_size(Value) =< 16 ->
+            N = number(Value),
+            case sane_number(N) of
+                true -> Row#{<<"warning_roll">> => N};
+                false -> Row
+            end;
+        _ -> Row
+    end.
 
 merge_modifiers(Rows) ->
     {Order, Groups} = lists:foldl(fun(Row, {Keys, Acc}) ->

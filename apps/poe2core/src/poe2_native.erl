@@ -55,7 +55,10 @@ decode_value(Type, Bytes) ->
 message(<<"session">>) -> 'Session';
 message(<<"session_published">>) -> 'SessionPublished';
 message(<<"trade_item">>) -> 'TradeEvaluation';
+message(<<"inspect_item">>) -> 'Inspection';
 message(<<"trade_leagues">>) -> 'TradeLeagues';
+message(<<"market_catalog">>) -> 'MarketCatalog';
+message(<<"market_search">>) -> 'TradeResults';
 message(<<"trade_search">>) -> 'TradeResults';
 message(<<"trade_fetch">>) -> 'TradePage';
 message(<<"trade_restore">>) -> 'TradeRestoration';
@@ -71,10 +74,13 @@ requests() ->
      {<<"publish">>, 'PublishSessionRequest'},
      {{<<"publish">>, <<"checks">>}, 'PublishChecksRequest'},
      {<<"trade_item">>, 'TradeItemRequest'},
+     {<<"inspect_item">>, 'InspectItemRequest'},
      {<<"trade_search">>, 'TradeSearchRequest'},
      {<<"trade_fetch">>, 'TradeFetchRequest'},
      {<<"trade_restore">>, 'TradeRestoreRequest'},
      {<<"trade_leagues">>, 'TradeLeaguesRequest'},
+     {<<"market_catalog">>, 'MarketCatalogRequest'},
+     {<<"market_search">>, 'MarketSearchRequest'},
      {<<"trade_predict">>, 'TradePredictRequest'},
      {<<"currency_asset">>, 'CurrencyAssetRequest'}].
 

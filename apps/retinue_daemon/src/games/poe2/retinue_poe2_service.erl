@@ -14,9 +14,11 @@ unsubscribe(Ref) -> gen_server:call(?MODULE, {unsubscribe, Ref}).
 request(Request) -> request(Request, undefined).
 
 request(#{<<"op">> := <<"get">>, <<"dataset">> := <<"session">>}, _) -> {ok, status()};
-request(#{<<"op">> := <<"publish">>, <<"dataset">> := <<"session">>, <<"data">> := Data}, Producer) ->
+request(#{<<"op">> := <<"publish">>, <<"dataset">> := <<"session">>, <<"data">> := Data} = Request, Producer) ->
     case retinue_poe2_session:sample(Data) of
-        {ok, Sample} -> gen_server:call(?MODULE, {publish, Sample, Producer}, 30000);
+        {ok, Sample} ->
+            Reset = maps:get(<<"reset_progress">>, Request, false),
+            gen_server:call(?MODULE, {publish, Sample, Producer, Reset}, 30000);
         Error -> Error
     end;
 request(_, _) -> {error, unsupported_poe2_request}.
@@ -34,20 +36,18 @@ handle_call(health, _From, State) ->
         _ -> #{}
     end,
     {reply, (maps:get(snapshot, State))#{<<"receipt">> => Receipt}, State};
-handle_call({publish, Sample, Producer}, _From, State) ->
+handle_call({publish, Sample, Producer, Reset}, _From, State) ->
     case retinue_poe2_session:apply(Sample, maps:get(snapshot, State)) of
         {error, _} = Error -> {reply, Error, State};
         {Kind, Next} when Kind =:= retry; Kind =:= heartbeat ->
             %% Heartbeats refresh read time and retry identity, not durable projection history.
-            {reply, {ok, #{<<"revision">> => maps:get(<<"revision">>, Next),
-                           <<"unchanged">> => true}}, received(Next, Producer, State)};
+            received(Kind, Next, Producer, Reset, State);
         {changed, Next} ->
             case persist(maps:get(path, State), Next) of
                 ok ->
                     maps:foreach(fun(Ref, Pid) -> Pid ! {retinue_poe2_session, Ref, Next} end,
                                  maps:get(subscribers, State)),
-                    {reply, {ok, #{<<"revision">> => maps:get(<<"revision">>, Next)}},
-                     received(Next, Producer, State)};
+                    received(changed, Next, Producer, Reset, State);
                 {error, Reason} ->
                     logger:warning("PoE2 session cache write failed: ~p", [Reason]),
                     {reply, {error, {session_persistence_failed, Reason}}, State}
@@ -70,9 +70,25 @@ terminate(_, _) -> ok.
 code_change(_, #{snapshot := #{<<"schema">> := 2}} = State, _) -> {ok, State};
 code_change(_, State, _) -> {ok, State#{snapshot => retinue_poe2_session:empty()}}.
 
-received(Snapshot, Producer, State) ->
+received(Kind, Snapshot, Producer, Reset, State) ->
     record_checks(Snapshot, Producer),
-    State#{snapshot => Snapshot, receipt => {Producer, erlang:system_time(millisecond)}}.
+    Revision = #{<<"revision">> => maps:get(<<"revision">>, Snapshot)},
+    Ack = case Kind of changed -> Revision; _ -> Revision#{<<"unchanged">> => true} end,
+    Accepted = State#{snapshot => Snapshot, receipt => {Producer, erlang:system_time(millisecond)}},
+    case Producer of
+        #{progress := true} ->
+            Previous = maps:get(progress, State, undefined),
+            Window = case Kind of
+                retry -> Previous;
+                _ -> retinue_poe2_progress:observe(Snapshot, case Reset of true -> undefined; _ -> Previous end)
+            end,
+            Reply = case retinue_poe2_progress:summary(Window) of
+                undefined -> Ack;
+                Progress -> Ack#{<<"progress">> => Progress}
+            end,
+            {reply, {ok, Reply}, Accepted#{progress => Window}};
+        _ -> {reply, {ok, Ack}, maps:remove(progress, Accepted)}
+    end.
 
 record_checks(#{<<"observed_at">> := Time} = Snapshot, #{version := Version}) ->
     Context = #{<<"version">> => Version, <<"session">> => maps:get(<<"stream">>, Snapshot, null)},
@@ -80,7 +96,8 @@ record_checks(#{<<"observed_at">> := Time} = Snapshot, #{version := Version}) ->
         #{<<"status">> := <<"observed">>, <<"current">> := Current} ->
             Issues = maps:from_list([{maps:get(<<"field">>, I), maps:get(<<"reason">>, I)}
                                     || I <- maps:get(<<"issues">>, Current)]),
-            Fields = [<<"player">>, <<"area">>, <<"panels">>, <<"gold">>, <<"social">>, <<"entities">>] ++ maps:keys(Issues),
+            Fields = [<<"player">>, <<"area">>, <<"panels">>, <<"gold">>, <<"experience">>,
+                      <<"social">>, <<"entities">>] ++ maps:keys(Issues),
             maps:from_list([{Field, evidence(maps:get(Field, Issues, null), Time)}
                 || Field <- lists:usort([<<"native_state">> | Fields]),
                    Field =:= <<"native_state">> orelse maps:is_key(Field, Issues) orelse
@@ -92,8 +109,9 @@ record_checks(#{<<"observed_at">> := Time} = Snapshot, #{version := Version}) ->
     retinue_checks:observe(<<"poe2.companion">>, Context, Checks);
 record_checks(_, _) -> ok.
 
-field_observed(<<"gold">>, #{<<"player">> := Player}) when is_map(Player) ->
-    maps:get(<<"gold">>, Player, null) =/= null;
+field_observed(Field, #{<<"player">> := Player}) when is_map(Player),
+        (Field =:= <<"gold">> orelse Field =:= <<"experience">>) ->
+    maps:get(Field, Player, null) =/= null;
 field_observed(Field, Current) ->
     Value = maps:get(Field, Current, null),
     case Value of

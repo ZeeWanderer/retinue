@@ -1,6 +1,6 @@
 -module(retinue_poe2_session).
 
--export([empty/0, sample/1, apply/2, restore/1]).
+-export([empty/0, sample/1, apply/2, restore/1, observed_death/2]).
 
 -define(U32, 16#ffffffff).
 -define(U64, 16#ffffffffffffffff).
@@ -45,8 +45,9 @@ snapshot(Value) ->
                    {<<"area">>, fun(V) -> nullable(V, fun area/1) end},
                    {<<"panels">>, fun panels/1},
                    {<<"issues">>, fun(V) -> array(V, 16, fun issue/1) end}]),
+    Checked = check_experience(Snapshot),
     WithSocial = case maps:find(<<"social">>, Value) of
-        error -> Snapshot;
+        error -> Checked;
         {ok, Raw} ->
             Social = nullable(Raw, fun social/1),
             case {Social, maps:get(<<"player">>, Snapshot)} of
@@ -54,7 +55,7 @@ snapshot(Value) ->
                 {#{<<"local">> := Local}, _} when Local =/= null -> throw(invalid);
                 _ -> ok
             end,
-            Snapshot#{<<"social">> => Social}
+            Checked#{<<"social">> => Social}
     end,
     case maps:find(<<"entities">>, Value) of
         error -> WithSocial;
@@ -111,11 +112,28 @@ scene(Value) -> choice(Value, [<<"unknown">>, <<"login">>, <<"select_character">
 states(Value) -> array(Value, 16, fun(V) -> text(V, 64) end).
 
 player(Value) ->
-    object(Value, [{<<"name">>, fun(V) -> text(V, 256) end},
+    Player = object(Value, [{<<"name">>, fun(V) -> text(V, 256) end},
                    {<<"class">>, fun character_class/1}, {<<"level">>, fun level/1},
-                   {<<"experience">>, fun u32/1},
                    {<<"gold">>, fun(V) -> nullable(V, fun i32/1) end},
-                   {<<"life">>, fun(V) -> nullable(V, fun(T) -> number(T, 0, ?I32) end) end}]).
+                   {<<"life">>, fun(V) -> nullable(V, fun(T) -> number(T, 0, ?I32) end) end}]),
+    case maps:find(<<"experience">>, Value) of
+        {ok, XP} -> Player#{<<"experience">> => u32(XP)};
+        error -> Player
+    end.
+
+check_experience(#{<<"player">> := #{<<"level">> := Level} = P, <<"issues">> := Issues} = S) ->
+    XP = maps:get(<<"experience">>, P, undefined),
+    Reported = lists:any(fun(I) -> maps:get(<<"field">>, I) =:= <<"experience">> end, Issues),
+    case {Reported, poe2_experience:valid(Level, XP)} of
+        {false, true} -> S;
+        {true, _} -> S#{<<"player">> := maps:remove(<<"experience">>, P)};
+        {false, false} when length(Issues) < 16 ->
+            Reason = #{<<"field">> => <<"experience">>,
+                       <<"reason">> => <<"No verified XP for this character level">>},
+            S#{<<"player">> := maps:remove(<<"experience">>, P), <<"issues">> := [Reason | Issues]};
+        _ -> throw(invalid)
+    end;
+check_experience(S) -> S.
 
 character_class(Value) -> nullable(Value, fun(V) -> text(V, 128) end).
 level(Value) -> number(Value, 1, 100).
@@ -208,20 +226,28 @@ change(Kind, From, To, Extra) ->
 player_changes(_, null) -> [];
 player_changes(Before, Player) ->
     Extra = #{<<"character">> => maps:get(<<"name">>, Player)},
-    lists:append([change(Kind, player_field(Field, Before), maps:get(Field, Player), Extra)
+    lists:append([change(Kind, player_field(Field, Before), player_field(Field, Player), Extra)
                   || {Kind, Field} <- [{<<"xp">>, <<"experience">>},
                                         {<<"level">>, <<"level">>}, {<<"gold">>, <<"gold">>}]]).
 
 player_field(_, null) -> null;
+player_field(<<"experience">>, #{<<"level">> := Level} = Player) ->
+    XP = maps:get(<<"experience">>, Player, null),
+    case poe2_experience:valid(Level, XP) of true -> XP; false -> null end;
 player_field(Field, Player) -> maps:get(Field, Player).
 
 panel_changes(Before, Panels) ->
     lists:append([change(<<"panel">>, maps:get(Name, Before, null), Value, #{<<"panel">> => Name})
                   || {Name, Value} <- lists:sort(maps:to_list(Panels))]).
 
-death(#{<<"life">> := Life}, #{<<"life">> := 0, <<"name">> := Name})
-  when is_integer(Life), Life > 0 ->
-    change(<<"death">>, Life, 0, #{<<"character">> => Name});
+observed_death(Life, 0) when is_integer(Life), Life > 0 -> true;
+observed_death(_, _) -> false.
+
+death(#{<<"life">> := Life}, #{<<"life">> := Next, <<"name">> := Name}) ->
+    case observed_death(Life, Next) of
+        true -> change(<<"death">>, Life, 0, #{<<"character">> => Name});
+        false -> []
+    end;
 death(_, _) -> [].
 
 monster_deaths(#{<<"stream">> := Stream, <<"observed_at">> := Now},

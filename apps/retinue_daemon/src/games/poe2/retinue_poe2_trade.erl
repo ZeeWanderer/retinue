@@ -119,6 +119,11 @@ code_change(_, State0, _) ->
 clock() -> erlang:system_time(second).
 
 validate(#{<<"op">> := <<"trade_leagues">>}) -> {ok, #{<<"op">> => <<"trade_leagues">>}};
+validate(#{<<"op">> := <<"market_catalog">>}) -> {ok, #{<<"op">> => <<"market_catalog">>}};
+validate(#{<<"op">> := <<"market_search">>, <<"item">> := #{<<"base">> := Base}} = Request)
+  when is_binary(Base), byte_size(Base) > 0, byte_size(Base) =< 256 ->
+    {ok, maps:with([<<"op">>, <<"item">>, <<"league">>, <<"status">>, <<"currency">>,
+                    <<"max_price">>, <<"indexed">>, <<"sort">>, <<"sort_by">>, <<"refresh">>], Request)};
 validate(#{<<"op">> := <<"trade_fetch">>, <<"search_id">> := Id, <<"offset">> := Offset} = Request)
   when is_binary(Id), byte_size(Id) > 0, byte_size(Id) =< 1024,
        is_integer(Offset), Offset >= 0, Offset < 10000, Offset rem 10 =:= 0 ->
@@ -140,6 +145,28 @@ validate(#{<<"op">> := Op, <<"text">> := Text} = Request)
     end;
 validate(_) -> retinue_poe2_trade_query:error(invalid_trade_request).
 
+execute(#{<<"op">> := Op} = Request, State)
+  when Op =:= <<"market_catalog">>; Op =:= <<"market_search">> ->
+    maybe
+        {ok, Leagues, S1} ?= metadata(leagues, State),
+        {ok, Items, S2} ?= metadata(items, S1),
+        {ok, Options, Ready} ?= metadata(filters, S2),
+        case Op of
+            <<"market_catalog">> ->
+                #{bases := Bases, uniques := Names} = Items,
+                Rows = [#{<<"base">> => B} || B <- Bases] ++
+                       [#{<<"base">> => B, <<"name">> => N} || B <- Bases, N <- maps:get(B, Names, [])],
+                {{ok, (league_context(Leagues))#{<<"items">> => Rows, <<"search_options">> => Options}}, Ready};
+            <<"market_search">> ->
+                case retinue_poe2_trade_query:build_market(Request, Items, Leagues, Options) of
+                    {ok, Query} -> search(maps:get(<<"league">>, Request), Query,
+                                          maps:get(<<"refresh">>, Request, false), Ready);
+                    Error -> {Error, Ready}
+                end
+        end
+    else
+        {error, Reason, Failed} -> {{error, Reason}, Failed}
+    end;
 execute(#{<<"op">> := <<"trade_leagues">>}, State) ->
     case metadata(leagues, State) of
         {ok, Leagues, Next} -> {{ok, league_context(Leagues)}, Next};

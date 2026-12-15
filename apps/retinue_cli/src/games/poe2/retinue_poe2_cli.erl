@@ -61,7 +61,7 @@ area(Area) ->
 
 player(null) -> field("character", null);
 player(Player) ->
-    [field(Label, maps:get(Key, Player)) || {Label, Key} <-
+    [field(Label, maps:get(Key, Player, null)) || {Label, Key} <-
         [{"character", <<"name">>}, {"class", <<"class">>}, {"level", <<"level">>},
          {"XP", <<"experience">>}, {"gold", <<"gold">>}, {"life", <<"life">>}]].
 

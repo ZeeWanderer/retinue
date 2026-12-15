@@ -78,6 +78,15 @@ catalog_join_and_tier_test() ->
     #{<<"modifiers">> := [Fallback]} = retinue_poe2_catalog:annotate((item())#{<<"modifiers">> => [Tier1]}, Index),
     ?assertEqual(#{<<"current">> => 1, <<"count">> => 1, <<"max">> => 1}, maps:get(<<"tier_info">>, Fallback)).
 
+inspect_uses_affix_identity_without_trade_stats_test() ->
+    {ok, Index} = retinue_poe2_catalog:index(catalog()),
+    Row = maps:without([<<"id">>, <<"supported">>], raw_row()),
+    Item = (item())#{<<"modifiers">> => [Row], <<"item_level">> => 100},
+    #{<<"modifiers">> := [Known]} = retinue_poe2_catalog:inspect(Item, Index),
+    ?assertMatch(#{<<"tier_info">> := #{<<"current">> := 2, <<"max">> := 1}}, Known),
+    Unknown = Item#{<<"base">> => <<"Unknown Ring">>},
+    ?assertEqual(Unknown, retinue_poe2_catalog:inspect(Unknown, Index)).
+
 catalog_ambiguity_test() ->
     Catalog = catalog(),
     [Stat] = maps:get(<<"stats">>, Catalog),

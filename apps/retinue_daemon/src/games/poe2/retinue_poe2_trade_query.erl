@@ -1,22 +1,58 @@
 -module(retinue_poe2_trade_query).
 -compile({no_auto_import, [error/1, error/2]}).
--export([build/4, options/1, search_result/2, listings/1, error/1, error/2]).
+-export([build/4, build_market/4, options/1, search_result/2, listings/1, error/1, error/2]).
+
+build_market(Request, #{bases := Bases, uniques := Names}, Leagues, Options) ->
+    try
+        #{<<"base">> := Base} = Item = maps:get(<<"item">>, Request),
+        require(lists:member(Base, Bases), item_not_in_trade_catalog),
+        {Identity, Types} = case maps:find(<<"name">>, Item) of
+            error -> {#{<<"type">> => Base}, #{}};
+            {ok, Name} ->
+                require(lists:member(Name, maps:get(Base, Names, [])), item_not_in_trade_catalog),
+                {#{<<"type">> => Base, <<"name">> => Name}, type_filters(<<"Unique">>)}
+        end,
+        Bounds = case maps:find(<<"max_price">>, Request) of
+            error -> #{<<"min">> => 0};
+            {ok, Max} ->
+                require(retinue_poe2_trade_item:sane_number(Max) andalso Max > 0, invalid_bounds),
+                #{<<"min">> => 0, <<"max">> => Max}
+        end,
+        {Status, Trade, Sort} = listing_options(Request, Leagues, Options, Bounds),
+        Query = Identity#{<<"status">> => #{<<"option">> => Status}, <<"stats">> => stat_groups([]),
+                           <<"filters">> => #{<<"type_filters">> => #{<<"filters">> => Types},
+                                              <<"trade_filters">> => #{<<"filters">> => Trade}}},
+        {ok, #{<<"query">> => Query, <<"sort">> => Sort}}
+    catch
+        throw:Reason -> error(Reason);
+        _:_ -> error(invalid_trade_request)
+    end.
+
+listing_options(Request, Leagues, Options, Bounds) ->
+    League = maps:get(<<"league">>, Request, <<>>),
+    require(lists:any(fun(#{<<"id">> := Id}) -> Id =:= League end, Leagues), invalid_league),
+    Status = option(<<"status">>, Request, Options, <<"securable">>),
+    Sort = maps:get(<<"sort">>, Request, <<"asc">>),
+    SortBy = maps:get(<<"sort_by">>, Request, <<"price">>),
+    require(lists:member(SortBy, [<<"price">>, <<"ilvl">>, <<"quality">>, <<"indexed">>,
+                                  <<"lvl">>, <<"gem_level">>, <<"gem_sockets">>, <<"dps">>]), invalid_search_options),
+    require(lists:member(Sort, [<<"asc">>, <<"desc">>]), invalid_search_options),
+    Price = optional_option(<<"currency">>, Request, Options, Bounds),
+    Trade0 = #{<<"price">> => Price, <<"collapse">> => #{<<"option">> => <<"true">>}},
+    Trade = case option(<<"indexed">>, Request, Options, null) of
+        null -> Trade0;
+        Age -> Trade0#{<<"indexed">> => #{<<"option">> => Age}}
+    end,
+    {Status, Trade, #{SortBy => Sort}}.
 
 build(Request, #{<<"exchange_id">> := _} = Item, Leagues, Options) ->
     retinue_poe2_exchange:build(Request, Item, Leagues, Options);
 build(Request, Item, Leagues, Options) ->
     try
         require(not maps:is_key(<<"trade_unavailable">>, Item), item_not_in_trade_catalog),
-        League = maps:get(<<"league">>, Request, <<>>),
-        require(lists:any(fun(#{<<"id">> := Id}) -> Id =:= League end, Leagues), invalid_league),
-        Status = option(<<"status">>, Request, Options, <<"securable">>),
+        {Status, Trade, Sort} = listing_options(Request, Leagues, Options, #{<<"min">> => 0}),
         Base = maps:get(<<"base">>, Request, true),
         require(is_boolean(Base), invalid_search_options),
-        Sort = maps:get(<<"sort">>, Request, <<"asc">>),
-        SortBy = maps:get(<<"sort_by">>, Request, <<"price">>),
-        require(lists:member(SortBy, [<<"price">>, <<"ilvl">>, <<"quality">>, <<"indexed">>,
-                                      <<"lvl">>, <<"gem_level">>, <<"gem_sockets">>, <<"dps">>]), invalid_search_options),
-        require(lists:member(Sort, [<<"asc">>, <<"desc">>]), invalid_search_options),
         Filters = maps:get(<<"filters">>, Request, []),
         require(is_list(Filters) andalso length(Filters) =< 32, invalid_filters),
         Rows = maps:get(<<"modifiers">>, Item),
@@ -46,12 +82,6 @@ build(Request, Item, Leagues, Options) ->
             undefined -> Types;
             null -> maps:remove(<<"rarity">>, Types);
             _ -> Types#{<<"rarity">> => #{<<"option">> => SelectedRarity}}
-        end,
-        Price = optional_option(<<"currency">>, Request, Options, #{<<"min">> => 0}),
-        Trade0 = #{<<"price">> => Price, <<"collapse">> => #{<<"option">> => <<"true">>}},
-        Trade = case option(<<"indexed">>, Request, Options, null) of
-            null -> Trade0;
-            Age -> Trade0#{<<"indexed">> => #{<<"option">> => Age}}
         end,
         MiscWithLevel = case maps:get(<<"item_level">>, Request, null) of
             null -> Misc;
@@ -84,7 +114,7 @@ build(Request, Item, Leagues, Options) ->
             false -> QueryWithProperties
         end,
         Query = case Rarity of <<"Unique">> -> Query1#{<<"name">> => Name}; _ -> Query1 end,
-        {ok, #{<<"query">> => Query, <<"sort">> => #{SortBy => Sort}}}
+        {ok, #{<<"query">> => Query, <<"sort">> => Sort}}
     catch
         throw:Reason -> error(Reason);
         _:_ -> error(invalid_filters)
@@ -215,8 +245,9 @@ listing(#{<<"id">> := Id, <<"item">> := Item, <<"listing">> := Listing})
         {#{<<"amount">> := Amount, <<"currency">> := Currency}, #{<<"name">> := AccountName}}
           when is_number(Amount), Amount > 0, is_binary(Currency), is_binary(AccountName) ->
             Preview = retinue_poe2_trade_item:from_listing(Item),
-            Row = #{<<"id">> => Id, <<"name">> => maps:get(<<"name">>, Item, <<>>),
-                     <<"base">> => maps:get(<<"baseType">>, Item, maps:get(<<"typeLine">>, Item, <<>>)),
+            Row = #{<<"id">> => Id, <<"name">> => maps:get(<<"name">>, Preview),
+                     <<"base">> => retinue_poe2_trade_item:listing_text(
+                         maps:get(<<"baseType">>, Item, maps:get(<<"base">>, Preview))),
                      <<"item_level">> => item_level(maps:get(<<"ilvl">>, Item, null)),
                      <<"gem_level">> => gem_level(Item),
                      <<"required_level">> => required_level(Item),
@@ -244,8 +275,9 @@ listing(#{<<"id">> := Id, <<"item">> := Item, <<"listing">> := Listing})
 listing(_) -> false.
 
 quality(Item) ->
-    case [Value || #{<<"name">> := <<"Quality">>, <<"values">> := [[Value, _] | _]} <-
-                      list_field(Item, <<"properties">>), is_binary(Value)] of
+    case [Value || #{<<"name">> := Name, <<"values">> := [[Value, _] | _]} <-
+                      list_field(Item, <<"properties">>), is_binary(Value),
+                      retinue_poe2_trade_item:listing_text(Name) =:= <<"Quality">>] of
         [Value | _] ->
             case re:run(Value, <<"^\\+?([0-9]+)%">>, [{capture, [1], binary}]) of
                 {match, [N]} -> binary_to_integer(N);
@@ -268,8 +300,8 @@ gem_level(_) -> null.
 
 required_level(Item) ->
     Requirements = list_field(Item, <<"requirements">>),
-    case [Value || #{<<"name">> := <<"Level">>, <<"values">> := [[Value, _] | _]} <- Requirements,
-                   is_binary(Value)] of
+    case [Value || #{<<"name">> := Name, <<"values">> := [[Value, _] | _]} <- Requirements,
+                   is_binary(Value), retinue_poe2_trade_item:listing_text(Name) =:= <<"Level">>] of
         [Value | _] ->
             case re:run(Value, <<"^([0-9]+)(?:$| )">>, [{capture, [1], binary}]) of
                 {match, [Number]} -> item_level(binary_to_integer(Number));

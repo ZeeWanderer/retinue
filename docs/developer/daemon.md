@@ -82,6 +82,9 @@ watch instead of resubscribing it. See [companion transport](companion.md#local-
 [api:get]: retinue.poe2.v1.GetSessionRequest
 [api:publish]: retinue.poe2.v1.PublishSessionRequest
 [term:trade.prediction]: retinue_local_protocol:features/1
+[term:trade.market]: retinue_local_protocol:features/1
+[term:market_catalog]: retinue.poe2.v1.MarketCatalogRequest
+[term:market_search]: retinue.poe2.v1.MarketSearchRequest
 [term:trade_predict]: retinue.poe2.v1.TradePredictRequest
 [term:trade_item]: retinue.poe2.v1.TradeItemRequest
 [api:text]: retinue.poe2.v1.TradePredictRequest.text
@@ -98,6 +101,11 @@ games fail negotiation; a client cannot access another game's interfaces through
 Warframe negotiates its existing domain interfaces. PoE2 negotiates `session` version 2 for
 `get`, `publish`, and subscriptions. Interface versions and optional features are game-scoped;
 the shared framing envelope is not a declaration of equivalent capabilities across games.
+
+PoE2's optional `trade.market` feature enables `market_catalog` and `market_search`.
+The companion filters the catalog locally. The daemon verifies the base, optional
+unique name, league, currency and price limit against current trade metadata.
+Searches share Evaluate's rate budget, result cache and listing pages.
 
 PoE2's optional `trade.prediction` feature enables `trade_predict` with copied item
 `text` and `league`. `trade_item` reports `prediction_available`; the daemon owns
@@ -247,6 +255,55 @@ Disappearance is not death; the event makes no claim about the killer.
 Unknown reads report an independent entity-adapter issue. Inspector captures and
 replays use the same reader. Empty monster lists validate traversal, not the
 live behavior of monster-specific fields.
+
+The native reader and `poe2_experience` use the same cumulative
+[XP thresholds](../../apps/poe2core/priv/experience.json). The reader embeds them;
+the daemon checks incoming and restored observations before computing XP changes.
+Unknown XP is absent on the wire, not zero. Other character fields remain usable.
+
+[term:session.progress]: retinue_local_protocol:features/1
+[term:reset_progress]: retinue.poe2.v1.PublishSessionRequest.reset_progress
+
+With `session.progress` negotiated, the session service returns `SessionProgress`
+in the `SessionPublished` acknowledgement. It uses observation timestamps and
+keeps at most 61 minute samples in memory. Changes enter the window only after
+the existing snapshot write succeeds. Heartbeats advance time without a write;
+retries return the previous result. The diagnostic event buffer is not a rate
+history.
+
+`reset_progress` starts a new window on a fresh publication. A different
+stream, process, character or league, a backwards clock or a gap over 75 seconds
+also resets the baseline. Short loading screens end the area visit but keep
+session totals. A missing XP reading clears the hourly sample window, not
+the other counters. Net XP and gold are signed differences from the first
+known balances for each scope. A death requires consecutive valid life readings
+from positive to zero. The [recap](../poe2.md#session-recap) compares the
+whole session and the current visit; the [rate](../poe2.md#xp-per-hour)
+covers at most one hour.
+
+## PoE2 Item Inspection
+
+[term:inspect_item]: retinue.poe2.v1.InspectItemRequest
+
+The optional `item.inspect` feature enables `inspect_item`. The connection
+handler runs `retinue_poe2_inspect` independently of trade work. It shares the
+item parser and damage math with Evaluate, but uses the copied values at current
+quality. Catalog enrichment is local: missing or ambiguous tier data does not
+prevent inspection. No trade league or listing is required.
+
+[term:warning_id]: retinue.poe2.v1.Modifier.warning_id
+[term:warning_roll]: retinue.poe2.v1.Modifier.warning_roll
+[term:waystone_catalog]: retinue.poe2.v1.TradeItem.waystone_catalog
+[term:await_catalog]: retinue.poe2.v1.InspectItemRequest.await_catalog
+
+For Waystones, `retinue_poe2_catalog` matches the affix name, prefix or suffix,
+and base tags to a single modifier family. Its `warning_id` spans tiers.
+Only a one-line affix with one displayed number has a `warning_roll`.
+The companion applies local highlighting rules when `waystone_catalog` is
+current. Missing, stale or ambiguous data never counts as a negative match.
+If the local index is loading, the first reply still contains the copied
+item. A single follow-up with `await_catalog` waits up to two seconds for
+that disk read. Switching items invalidates the earlier reply.
 
 ## PoE2 Trade
 
