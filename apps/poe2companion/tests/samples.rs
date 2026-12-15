@@ -23,7 +23,7 @@ fn native_sample_preserves_process_snapshot_identity_and_unavailable_fields() {
             name: "Test".into(),
             class: Some("Huntress".into()),
             level: 2,
-            experience: 17,
+            experience: Some(617),
             gold: None,
             life: Some(23),
         }),

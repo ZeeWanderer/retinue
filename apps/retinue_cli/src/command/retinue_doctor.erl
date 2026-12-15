@@ -270,10 +270,15 @@ poe2(Data, Now) ->
 poe2_observation(#{<<"status">> := <<"observed">>, <<"current">> := Current}) when is_map(Current) ->
     Issues = maps:get(<<"issues">>, Current, []),
     Base = [check(poe2, pass, "Native state", ["fresh memory sample; scene ", text(maps:get(<<"scene">>, Current, null))], "")],
-    Fields = [{<<"player">>, "Character memory"}, {<<"area">>, "Zone memory"},
+    Fields = [{<<"player">>, "Character memory"}, {<<"experience">>, "Experience memory"},
+              {<<"area">>, "Zone memory"},
               {<<"panels">>, "Panel memory"}, {<<"social">>, "Social memory"},
               {<<"entities">>, "Entity memory"}],
-    Base ++ [poe2_field(Key, Label, Current, Issues) || {Key, Label} <- Fields] ++
+    Observed = case maps:get(<<"player">>, Current, null) of
+        Player when is_map(Player) -> Current#{<<"experience">> => maps:get(<<"experience">>, Player, null)};
+        _ -> Current
+    end,
+    Base ++ [poe2_field(Key, Label, Observed, Issues) || {Key, Label} <- Fields] ++
     [check(poe2, fail, text(maps:get(<<"field">>, I)), text(maps:get(<<"reason">>, I)),
            "Run retinue poe2 diagnostics status.") || I <- Issues,
        not lists:keymember(maps:get(<<"field">>, I), 1, Fields)];

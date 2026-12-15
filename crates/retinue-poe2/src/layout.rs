@@ -5,6 +5,9 @@ use pelite::pe64::{Pe, PeFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod player;
+pub use player::PlayerLayout;
+
 // GEP 312's SmartFind anchors, with operands captured instead of build-specific addresses.
 const ROOT: &str = "57 48 83 ec 40 48 8b f1 33 ed 48 39 2d ${'}
     0f 85 ? 01 00 00 b9 48 01 00 00 e8 ???? 48 8b f8";
@@ -101,6 +104,8 @@ pub struct Layout {
     pub area: Result<AreaLayout, String>,
     #[serde(default = "archived_local")]
     pub local_entities_offset: Result<u32, String>,
+    #[serde(default = "player::missing")]
+    pub player: Result<PlayerLayout, String>,
     pub gold: Result<GoldLayout, String>,
     pub panels: Result<PanelLayout, String>,
     #[serde(default = "missing_social")]
@@ -206,8 +211,10 @@ impl Layout {
             layout.validate()?;
             Ok(layout)
         })();
+        let component_getters = component_getters(image)?;
         let layout = Self {
             root_rva: root.into(),
+            player: player::discover(image, &component_getters),
             ingame_data_offset: ingame,
             area,
             local_entities_offset,
@@ -230,7 +237,7 @@ impl Layout {
                 layout.validate()?;
                 Ok(layout)
             })(),
-            component_getters: component_getters(image)?,
+            component_getters,
             image_size: image.optional_header().SizeOfImage,
             image_sha256: format!("{:x}", Sha256::digest(bytes)),
         };
@@ -263,6 +270,9 @@ impl Layout {
         }
         if let Ok(local) = self.local_entities_offset {
             field(local, 8)?;
+        }
+        if let Ok(player) = &self.player {
+            player.validate()?;
         }
         if let Ok(gold) = &self.gold {
             gold.validate()?;

@@ -62,7 +62,7 @@ fn fixture(patch: impl FnOnce(&mut [u8])) -> (ProcessMemory, Layout) {
     u64_at(&mut bytes, 0x151c0, 5);
     u64_at(&mut bytes, 0x151c8, 7);
     bytes[0x15204] = 10;
-    u32_at(&mut bytes, 0x151d8, 123456);
+    u32_at(&mut bytes, 0x151d8, 72_456);
     u32_at(&mut bytes, 0x171e0, 321);
     u32_at(&mut bytes, 0x249d0, 450);
     string(&mut bytes, 0x1b040, "Example Hideout");
@@ -100,6 +100,11 @@ fn fixture(patch: impl FnOnce(&mut [u8])) -> (ProcessMemory, Layout) {
             change_key: 0x114,
         }),
         local_entities_offset: Ok(0x5b8),
+        player: Ok(crate::layout::PlayerLayout {
+            name: 0x1b0,
+            level: 0x204,
+            experience: Ok(0x1d8),
+        }),
         gold: Ok(GoldLayout {
             server_offset: 0x5b0,
             data_offset: 0x1b0,
@@ -262,7 +267,7 @@ fn reads_player_area_and_panels_without_executing_getters() {
     let player = snapshot.player.unwrap();
     assert_eq!(player.name, "Exile");
     assert_eq!(player.level, 10);
-    assert_eq!(player.experience, 123456);
+    assert_eq!(player.experience, Some(72_456));
     assert_eq!(player.gold, Some(450));
     assert_eq!(player.life, Some(321));
     assert!(snapshot.area.unwrap().in_town);
@@ -282,6 +287,48 @@ fn heap_names_use_length_and_capacity_not_an_unbounded_c_string() {
         read(&memory, BASE, &layout).unwrap().player.unwrap().name,
         "LongCharacterName"
     );
+}
+
+#[test]
+fn player_uses_bound_fields_not_plausible_neighbors() {
+    let (memory, mut layout) = fixture(|bytes| {
+        bytes[0x15204] = 42;
+        u32_at(bytes, 0x151d8, 3_513_149_700);
+        bytes[0x1520c] = 26;
+        u32_at(bytes, 0x151e0, 2_817_596);
+        bytes[0x15214] = 1;
+        u32_at(bytes, 0x151e8, 43);
+    });
+    let failed = read(&memory, BASE, &layout).unwrap();
+    assert_eq!(failed.player.unwrap().experience, None);
+    assert!(
+        failed
+            .issues
+            .iter()
+            .any(|issue| issue.field == "experience")
+    );
+    let fields = layout.player.as_mut().unwrap();
+    fields.level = 0x20c;
+    fields.experience = Ok(0x1e0);
+    let current = read(&memory, BASE, &layout).unwrap().player.unwrap();
+    assert_eq!((current.level, current.experience), (26, Some(2_817_596)));
+    layout.player.as_mut().unwrap().experience = Err("ambiguous Player experience".into());
+    let missing = read(&memory, BASE, &layout).unwrap();
+    let player = missing.player.unwrap();
+    assert_eq!(player.experience, None);
+    assert_eq!((player.level, player.gold), (26, Some(450)));
+    assert!(missing.issues.iter().any(|i| i.field == "experience"));
+}
+
+#[test]
+fn xp_bounds_include_unsigned_high_levels_and_the_exact_cap() {
+    assert_eq!(verified_xp(1, 0), Ok(0));
+    assert_eq!(verified_xp(10, 61_693), Ok(61_693));
+    assert!(verified_xp(10, 85_990).is_err());
+    assert!(verified_xp(26, 2_535_121).is_err());
+    assert!(verified_xp(100, 4_250_334_444).is_ok());
+    assert!(verified_xp(100, u32::MAX).is_err());
+    assert!(EXPERIENCE.windows(2).all(|p| p[0] < p[1]));
 }
 
 #[test]
@@ -345,7 +392,7 @@ fn missing_optional_anchors_leave_core_readers_enabled() {
     layout.gold = Err("gold signature not found".into());
     layout.panels = Err("UI signature not found".into());
     let snapshot = read(&memory, BASE, &layout).unwrap();
-    assert_eq!(snapshot.player.unwrap().experience, 123456);
+    assert_eq!(snapshot.player.unwrap().experience, Some(72_456));
     assert_eq!(snapshot.issues.len(), 2);
 }
 
@@ -542,7 +589,7 @@ fn missing_server_and_panels_do_not_erase_known_player_fields() {
         u64_at(bytes, 0x3008, 0);
     });
     let snapshot = read(&memory, BASE, &layout).unwrap();
-    assert_eq!(snapshot.player.unwrap().experience, 123456);
+    assert_eq!(snapshot.player.unwrap().experience, Some(72_456));
     assert_eq!(
         snapshot
             .issues

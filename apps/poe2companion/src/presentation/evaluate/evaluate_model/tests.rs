@@ -862,7 +862,7 @@ fn observed_character(name: &str, league: Option<&str>) -> retinue_poe2::reader:
             name: name.into(),
             class: None,
             level: 10,
-            experience: 0,
+            experience: Some(61_693),
             gold: None,
             life: None,
         }),

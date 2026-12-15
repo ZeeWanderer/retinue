@@ -14,6 +14,19 @@ pub use entities::{Entities, UniqueMonster};
 
 const SLOT_MARKER: &str = "Stats";
 const PLAYER: &str = "Player";
+// Cumulative XP at the start of levels 1..=100, shared with the daemon.
+const EXPERIENCE: [u32; 100] = include!("../../../apps/poe2core/priv/experience.json");
+
+fn verified_xp(level: u8, xp: u32) -> Result<u32, String> {
+    let index = usize::from(level) - 1;
+    let minimum = EXPERIENCE[index];
+    let maximum = EXPERIENCE.get(index + 1).map_or(minimum, |next| next - 1);
+    if (minimum..=maximum).contains(&xp) {
+        Ok(xp)
+    } else {
+        Err(format!("XP is inconsistent with character level {level}"))
+    }
+}
 
 fn require_getters(layout: &Layout, names: &[&str]) -> Result<(), String> {
     for &name in names {
@@ -79,7 +92,20 @@ pub fn compatibility(bytes: &[u8]) -> Checks {
             "player",
             "Character",
             &["local"],
-            require_getters(&layout, &[SLOT_MARKER, PLAYER]).map(|_| "Stats and Player getters"),
+            require_getters(&layout, &[SLOT_MARKER, PLAYER])
+                .and_then(|_| layout.player.as_ref().map_err(Clone::clone))
+                .map(|_| "Stats and Player getters, name and level"),
+        );
+        checks.check(
+            "experience",
+            "Experience",
+            &["player"],
+            layout
+                .player
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|fields| fields.experience.as_ref().map_err(Clone::clone))
+                .map(|_| "labeled Player experience field"),
         );
         checks.check(
             "gold",
@@ -148,7 +174,8 @@ pub struct Player {
     pub name: String,
     pub class: Option<String>,
     pub level: u8,
-    pub experience: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub experience: Option<u32>,
     pub gold: Option<i32>,
     pub life: Option<i32>,
 }
@@ -224,7 +251,8 @@ pub(super) fn read_validated(
         let frame = reader.pointer(ingame + u64::from(layout.ingame_data_offset))?;
         snapshot.area = snapshot.field("area", reader.area(frame));
         if !snapshot.states.iter().any(|s| s == "AreaLoadingState") {
-            snapshot.player = snapshot.field("player", reader.player(frame));
+            let player = reader.player(frame, &mut snapshot);
+            snapshot.player = snapshot.field("player", player);
             if let Some(player) = snapshot.player.as_mut() {
                 match reader.gold(frame) {
                     Ok(value) => player.gold = Some(value),
@@ -513,7 +541,8 @@ impl Reader<'_> {
         self.vector(frame + u64::from(*offset), 32)
     }
 
-    fn player(&self, frame: u64) -> Result<Player, String> {
+    fn player(&self, frame: u64, snapshot: &mut Snapshot) -> Result<Player, String> {
+        let fields = self.layout.player.as_ref().map_err(Clone::clone)?;
         let entities = self.local_entities(frame)?;
         let entity = *entities
             .first()
@@ -522,11 +551,11 @@ impl Reader<'_> {
         let player = *components
             .get(PLAYER)
             .ok_or("Player component is not available")?;
-        let name = self.wide_string(player + 0x1b0)?;
+        let name = self.wide_string(player + u64::from(fields.name))?;
         if name.len() > 256 {
             return Err("character name exceeds limit".into());
         }
-        let level = self.byte(player + 0x204)?;
+        let level = self.byte(player + u64::from(fields.level))?;
         if !(1..=100).contains(&level) {
             return Err("invalid character level; layout may have changed".into());
         }
@@ -544,11 +573,16 @@ impl Reader<'_> {
         if life.is_some_and(|value| !(0..100_000_000).contains(&value)) {
             return Err("invalid character life; layout may have changed".into());
         }
+        let xp = fields
+            .experience
+            .clone()
+            .and_then(|offset| self.u32(player + u64::from(offset)))
+            .and_then(|value| verified_xp(level, value));
         Ok(Player {
             name,
             class,
             level,
-            experience: self.u32(player + 0x1d8)?,
+            experience: snapshot.field("experience", xp),
             gold: None,
             life,
         })

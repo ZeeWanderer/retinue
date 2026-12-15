@@ -5,7 +5,7 @@ model {
   extend adapters {
     native = library 'Shared process observation' { metadata { source 'crates/retinue-native' } }
     warframeAdapter = library 'Warframe adapter' { metadata { source 'crates/retinue-warframe' } }
-    poeAdapter = library 'PoE2 adapter' { metadata { source 'crates/retinue-poe2' } }
+    poeAdapter = library 'PoE2 adapter' { metadata { source 'crates/retinue-poe2' player 'crates/retinue-poe2/src/layout/player.rs' } }
   }
   extend ui {
     authoring = component 'View authoring and lowering' { metadata { source 'crates/retinue-ui/src/authoring/compiler.rs' macros 'crates/retinue-ui-macros/src/lib.rs' } }

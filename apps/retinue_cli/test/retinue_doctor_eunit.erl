@@ -96,7 +96,7 @@ memory_success_does_not_hide_presentation_data_failure_test() ->
 
 poe2_cached_and_live_sample_test() ->
     Current = #{<<"scene">> => <<"in_game">>, <<"area">> => #{<<"name">> => <<"Town">>},
-                <<"player">> => #{<<"name">> => <<"Player">>},
+                <<"player">> => #{<<"name">> => <<"Player">>, <<"experience">> => 600},
                 <<"panels">> => #{<<"inventory">> => false}, <<"issues">> => [],
                 <<"social">> => #{<<"local">> => null, <<"party">> => []},
                 <<"entities">> => #{<<"count">> => 1, <<"unique_monsters">> => []}},
@@ -106,6 +106,11 @@ poe2_cached_and_live_sample_test() ->
     ?assertEqual(incomplete, maps:get(status, Check(Data))),
     Live = Data#{<<"receipt">> => #{<<"connected">> => true, <<"received_at">> => 99999}},
     ?assertEqual(passed, maps:get(status, Check(Live))),
+    MissingXP = Current#{<<"player">> := #{<<"name">> => <<"Player">>}},
+    ?assertEqual(incomplete, maps:get(status, Check(Live#{<<"current">> := MissingXP}))),
+    XPError = [#{<<"field">> => <<"experience">>, <<"reason">> => <<"invalid XP">>}],
+    XPChecks = maps:get(checks, Check(Live#{<<"current">> := MissingXP#{<<"issues">> := XPError}})),
+    ?assertMatch([#{state := fail}], [C || #{label := <<"Experience memory">>} = C <- XPChecks]),
     ?assertEqual(failed, maps:get(status, Check(Live#{<<"observed_at">> := 1}))),
     ?assertEqual(incomplete, maps:get(status, Check(Live#{<<"current">> := Current#{
         <<"panels">> := #{<<"inventory">> => null}}}))),

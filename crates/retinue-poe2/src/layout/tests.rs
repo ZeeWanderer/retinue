@@ -332,6 +332,81 @@ fn social_iterator_needs_its_own_back_edge_and_valid_fields() {
     assert!(Layout::discover(&bytes).unwrap().social.is_ok());
 }
 
+// Give the Player getter several unrelated neighbors and a real .pdata
+// boundary. The three offsets deliberately need not move by the same delta.
+fn player_printer(bytes: &mut [u8], index: usize, fields: [u32; 3]) {
+    put32(bytes, 0x104, 16);
+    put32(bytes, 0x120, 0x2700);
+    put32(bytes, 0x124, (index as u32 + 1) * 12);
+    let row = 0x2700 + index * 12;
+    let start = 0x1c00 + index * 0x80;
+    let slot = 0x2800 + index * 0x100;
+    put32(bytes, slot, 0x1e10);
+    put32(bytes, slot + 8 * (index + 1), start as u32);
+    put32(bytes, row, start as u32);
+    emit(bytes, start, "4c 8b f1");
+    let mut at = start + 3;
+    for (i, (label, op)) in [
+        ("Character Name: ", "49 8d 9e"),
+        ("Experience: ", "41 8b 96"),
+        ("Level: ", "41 0f b6 96"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let data = 0x2c00 + i * 0x40;
+        for (j, unit) in label.encode_utf16().enumerate() {
+            let pos = data + j * 2;
+            bytes[pos..pos + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        emit(bytes, at, "48 8d 15 00 00 00 00 e8 00 00 00 00");
+        relative(bytes, at + 3, data);
+        at += 12;
+        emit(bytes, at, op);
+        at += op.split_whitespace().count();
+        put32(bytes, at, fields[i]);
+        at += 4;
+    }
+    bytes[at] = 0xc3;
+    put32(bytes, row + 4, at as u32 + 1);
+}
+
+#[test]
+fn player_fields_follow_their_labels_and_owner() {
+    let mut bytes = fixture(0, 0, 0);
+    bytes[0x2200..0x2207].copy_from_slice(b"Player\0");
+    emit(&mut bytes, 0x1e10, "48 8d 05 00 00 00 00 c3");
+    relative(&mut bytes, 0x1e13, 0x2200);
+    let discover = |bytes: &[u8]| Layout::discover(bytes).unwrap().player;
+    player_printer(&mut bytes, 0, [0x198, 0x238, 0x249]);
+    let p = discover(&bytes).unwrap();
+    assert_eq!((p.name, p.experience, p.level), (0x198, Ok(0x238), 0x249));
+    player_printer(&mut bytes, 1, [0x198, 0x238, 0x249]);
+    assert!(discover(&bytes).unwrap().experience.is_ok());
+    player_printer(&mut bytes, 1, [0x198, 0x218, 0x249]);
+    assert!(
+        discover(&bytes)
+            .unwrap()
+            .experience
+            .unwrap_err()
+            .contains("ambiguous")
+    );
+    bytes[0x2c40] = b'X';
+    assert!(
+        discover(&bytes)
+            .unwrap()
+            .experience
+            .unwrap_err()
+            .contains("not found")
+    );
+    player_printer(&mut bytes, 1, [0x198, 0x238, 0x24a]);
+    assert!(discover(&bytes).is_err());
+    // Same output labels on a different type do not identify Player.
+    put32(&mut bytes, 0x2800, 0);
+    put32(&mut bytes, 0x2900, 0);
+    assert!(discover(&bytes).is_err());
+}
+
 #[test]
 fn compatibility_checks_consumer_requirements_not_just_layout_success() {
     use retinue_native::compatibility::State;
@@ -363,8 +438,10 @@ fn compatibility_checks_consumer_requirements_not_just_layout_success() {
         emit(&mut bytes, at, "48 8d 05 00 00 00 00 c3");
         relative(&mut bytes, at + 3, data);
     }
+    player_printer(&mut bytes, 0, [0x1b0, 0x1e0, 0x20c]);
     let report = crate::reader::compatibility(&bytes);
     assert_eq!(check(&report, "player"), State::Verified);
+    assert_eq!(check(&report, "experience"), State::Verified);
     assert_eq!(check(&report, "entities"), State::Verified);
     bytes[0x1e70] = 0;
     let report = crate::reader::compatibility(&bytes);

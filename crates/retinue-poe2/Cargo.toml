@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Read-only Path of Exile 2 native observation"
 
 [dependencies]
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 pelite = { version = "0.10", default-features = false, features = ["std"] }
 retinue-native = { path = "../retinue-native" }
 serde = { version = "1", features = ["derive"] }
