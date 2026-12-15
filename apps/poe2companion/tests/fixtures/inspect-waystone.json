@@ -1,0 +1,45 @@
+{
+  "evaluation": {
+    "league": "",
+    "leagues": [],
+    "item": {
+      "name": "Desolate Route",
+      "base": "Waystone (Tier 14)",
+      "rarity": "Rare",
+      "item_level": 80,
+      "waystone_catalog": "ready",
+      "properties": [
+        { "text": "Revives Available: 2 (augmented)" },
+        { "text": "Pack Size: +34% (augmented)" }
+      ],
+      "modifiers": [
+        {
+          "key": "explicit:0", "text": "20(20-24)% increased Monster Damage",
+          "section": "explicit", "supported": false,
+          "warning_id": "MapMonsterDamageIncrease", "warning_roll": 20,
+          "tier_info": { "current": 1 }
+        },
+        {
+          "key": "explicit:1", "text": "22% more Monster Life",
+          "section": "explicit", "supported": false,
+          "warning_id": "MapMonsterLifeIncrease", "warning_roll": 22
+        },
+        {
+          "key": "explicit:2", "text": "Monsters have 71(70-79)% increased Ailment Threshold",
+          "section": "explicit", "supported": false, "warning_id": "MapMonsterStunAilmentThreshold"
+        },
+        {
+          "key": "explicit:3", "text": "Monsters have 72(70-79)% increased Stun Threshold",
+          "section": "explicit", "supported": false, "warning_id": "MapMonsterStunAilmentThreshold"
+        },
+        {
+          "key": "explicit:4", "text": "Unrecognized area modifier",
+          "section": "explicit", "supported": false, "resolution": "unknown"
+        }
+      ]
+    }
+  },
+  "waystone_warnings": {
+    "MapMonsterDamageIncrease": { "minimum": 20 }
+  }
+}

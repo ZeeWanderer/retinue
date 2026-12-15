@@ -2,6 +2,141 @@ use super::*;
 use crate::domain::trade::validate_item_text;
 use serde_json::{Value, json};
 
+fn market_catalog() -> MarketCatalog {
+    let evaluation = fixture().evaluation.unwrap();
+    MarketCatalog {
+        items: vec![
+            MarketItem {
+                base: "Gold Ring".into(),
+                name: None,
+            },
+            MarketItem {
+                base: "Felt Cap".into(),
+                name: Some("Goldrim".into()),
+            },
+        ],
+        leagues: evaluation.leagues.clone(),
+        league: evaluation.league.clone(),
+        search_options: evaluation.search_options.clone(),
+    }
+}
+
+#[test]
+fn market_requires_a_catalog_selection_and_never_restores_while_typing() {
+    let gate = Default::default();
+    let mut model = EvaluateModel::new(String::new());
+    let id = model.begin_market(&gate).unwrap();
+    assert!(model.catalog_loaded(id, market_catalog()));
+    let finder = model.finder.as_mut().unwrap();
+    finder.text = "gOlD".into();
+    finder.edited();
+    assert_eq!(finder.suggestions().count(), 2);
+    assert!(model.query().is_err());
+    assert!(model.finder.as_mut().unwrap().select(0));
+    let query = model.query().unwrap();
+    assert_eq!(query["item"], json!({"base":"Gold Ring"}));
+    assert!(query.get("max_price").is_none());
+    assert!(model.restore().is_none());
+    for cap in ["-1", "0", ".", "NaN", "1000000001"] {
+        model.finder.as_mut().unwrap().max_price = cap.into();
+        assert!(model.query().is_err());
+    }
+    let finder = model.finder.as_mut().unwrap();
+    finder.text = "Missing".into();
+    finder.edited();
+    assert!(finder.selected().is_none());
+    assert!(!finder.select(0));
+    model.dismiss();
+    assert!(!model.catalog_loaded(id, market_catalog()));
+}
+
+#[test]
+fn market_favorite_rebinds_exact_identity_and_limit_or_declines_replay() {
+    let gate = Default::default();
+    let mut model = EvaluateModel::new(String::new());
+    let id = model.begin_market(&gate).unwrap();
+    model.catalog_loaded(id, market_catalog());
+    let finder = model.finder.as_mut().unwrap();
+    finder.text = "Gold".into();
+    finder.edited();
+    finder.step(1);
+    assert!(finder.select(finder.cursor));
+    finder.max_price = "1.25".into();
+    let saved = serde_json::to_value(saved::SavedSearch::capture(&model).unwrap()).unwrap();
+    assert!(saved.get("text").is_none());
+    model.dismiss();
+    let id = model
+        .begin_saved(serde_json::from_value(saved.clone()).unwrap(), &gate)
+        .unwrap();
+    let mut catalog = market_catalog();
+    catalog.items.reverse();
+    catalog.league = "New".into();
+    catalog.leagues = vec![League {
+        id: "New".into(),
+        text: "New".into(),
+    }];
+    assert!(model.catalog_loaded(id, catalog));
+    assert_eq!(model.apply_pending_search(), Ok(true));
+    let query = model.search().unwrap();
+    assert_eq!(query["op"], "market_search");
+    assert_eq!(query["league"], "New");
+    assert_eq!(query["item"], json!({"base":"Felt Cap","name":"Goldrim"}));
+    assert_eq!(query["max_price"], 1.25);
+    model.dismiss();
+    let id = model
+        .begin_saved(serde_json::from_value(saved).unwrap(), &gate)
+        .unwrap();
+    let mut catalog = market_catalog();
+    catalog.items[1].name = None;
+    model.catalog_loaded(id, catalog);
+    assert!(model.apply_pending_search().is_err());
+    assert!(model.search().is_err());
+}
+
+#[test]
+fn item_capture_and_panel_own_reload_even_when_the_game_loses_focus() {
+    let gate = retinue_client::reload::Gate::default();
+    let stopping = std::sync::atomic::AtomicBool::new(false);
+    let mut model = EvaluateModel::default();
+    let id = model.try_begin_copy(ItemAction::Inspect, &gate).unwrap();
+    gate.request();
+    assert!(!gate.quiesce_if_idle(true, &stopping));
+    assert!(model.copied(id, "item".into()));
+    assert!(!Presentation::default().visible(&model));
+    assert!(!gate.quiesce_if_idle(true, &stopping));
+    let next = model.try_begin_copy(ItemAction::Evaluate, &gate).unwrap();
+    model.failed(next, "no item".into());
+    assert!(!gate.quiesce_if_idle(true, &stopping));
+    model.dismiss();
+    assert!(gate.quiesce_if_idle(true, &stopping));
+    assert!(model.try_begin_copy(ItemAction::Inspect, &gate).is_none());
+    assert!(!model.copying);
+}
+
+#[test]
+fn inspection_and_evaluation_own_distinct_item_generations() {
+    let mut model = fixture();
+    let evaluation = model.evaluation.as_ref().unwrap().as_ref().clone();
+    let inspection = Inspection {
+        item: evaluation.item.clone(),
+        wiki_url: String::new(),
+    };
+    let old = model.generation;
+    let inspect = model.begin_copy(ItemAction::Inspect);
+    assert!(!model.copied(old, "late".into()));
+    assert!(model.copied(inspect, "item".into()));
+    model.evaluated(old, evaluation.clone());
+    assert!(model.evaluation.is_none() && model.loading);
+    model.inspected(inspect, inspection.clone());
+    assert!(model.item().is_some() && !model.loading);
+    assert!(model.restore().is_none() && model.predict().is_none());
+    let next = model.copy();
+    model.inspected(inspect, inspection);
+    assert!(model.item().is_none());
+    model.evaluated(next, evaluation);
+    assert!(model.evaluation.is_some() && model.inspection.is_none());
+}
+
 #[test]
 fn ambiguous_unique_needs_a_valid_selection() {
     let mut model = fixture();
@@ -379,6 +514,102 @@ fn fixture() -> EvaluateModel {
         serde_json::from_value(data["evaluation"].clone()).unwrap(),
     );
     model
+}
+
+#[test]
+fn saved_filters_survive_new_league_and_reordered_rows_without_reusing_results() {
+    let mut model = fixture();
+    model.text = "Rarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82".into();
+    model.visible = true;
+    model.filters[0] = Filter {
+        enabled: true,
+        min: "72".into(),
+        max: "88".into(),
+    };
+    model.conditions[0] = false;
+    model.level.enabled = true;
+    model.indexed = Some("1hour".into());
+    model.currency = Some("exalted_divine".into());
+    model.sort = ListingSort::ItemLevel;
+    model.descending = true;
+    model.results = Some(Results {
+        search_id: "expiring-id".into(),
+        ..Default::default()
+    });
+    let mut original = model.query().unwrap();
+    let saved = saved::SavedSearch::capture(&model).unwrap();
+    let raw = serde_json::to_string(&saved).unwrap();
+    assert!(!raw.contains("expiring-id"));
+    let mut evaluation = (*model.evaluation.take().unwrap()).clone();
+    evaluation.item.modifiers.reverse();
+    evaluation.leagues[0].id = "Next league".into();
+    evaluation.league = "Next league".into();
+    let mut replay = EvaluateModel::new("Next league".into());
+    let id = replay
+        .begin_saved(serde_json::from_str(&raw).unwrap(), &Default::default())
+        .unwrap();
+    assert!(replay.visible && replay.loading && !replay.copying);
+    replay.evaluated(id, evaluation);
+    assert_eq!(replay.apply_pending_search(), Ok(true));
+    original["league"] = "Next league".into();
+    assert_eq!(replay.query().unwrap(), original);
+    assert!(replay.filters[2].enabled && !replay.filters[0].enabled);
+    assert_eq!(replay.apply_pending_search(), Ok(false));
+}
+
+#[test]
+fn saved_search_cannot_lose_a_modifier_or_apply_to_a_later_copy() {
+    let mut model = fixture();
+    model.visible = true;
+    model.text = "Rarity: Rare\nGloom Finger\nGold Ring\n--------".into();
+    model.filters[0].enabled = true;
+    let saved = saved::SavedSearch::capture(&model).unwrap();
+    let gate = retinue_client::reload::Gate::default();
+    let original = (**model.evaluation.as_ref().unwrap()).clone();
+    let mut changed = original.clone();
+    changed.item.modifiers[0].supported = false;
+    let id = model.begin_saved(saved.clone(), &gate).unwrap();
+    model.evaluated(id, changed);
+    assert!(model.apply_pending_search().is_err());
+    assert!(model.search().is_err() && model.restore().is_none());
+    assert!(model.error.as_deref().unwrap().contains("modifier"));
+    let old = model.begin_saved(saved, &gate).unwrap();
+    let new = model.try_begin_copy(ItemAction::Evaluate, &gate).unwrap();
+    model.evaluated(old, original.clone());
+    assert!(model.evaluation.is_none());
+    model.copied(new, "other item".into());
+    model.evaluated(new, original);
+    assert_eq!(model.apply_pending_search(), Ok(false));
+    assert!(!model.filters[0].enabled);
+}
+
+#[test]
+fn saved_exchange_restores_stock_and_quote_without_changing_equipment_preferences() {
+    let data: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/evaluate-exchange.json"
+    ))
+    .unwrap();
+    let mut model = EvaluateModel::new("Standard".into());
+    model.text = "Rarity: Currency\nDivine Orb\n--------\nStack Size: 5/10".into();
+    model.visible = true;
+    model.evaluated(
+        0,
+        serde_json::from_value(data["evaluation"].clone()).unwrap(),
+    );
+    model.quote = Some("chaos".into());
+    model.filters[0].min = "8".into();
+    let original = model.query().unwrap();
+    let saved = saved::SavedSearch::capture(&model).unwrap();
+    let mut replay = EvaluateModel::new("Standard".into());
+    replay.currency = Some("other".into());
+    let id = replay.begin_saved(saved, &Default::default()).unwrap();
+    replay.evaluated(
+        id,
+        serde_json::from_value(data["evaluation"].clone()).unwrap(),
+    );
+    assert_eq!(replay.apply_pending_search(), Ok(true));
+    assert_eq!(replay.query().unwrap(), original);
+    assert_eq!(replay.currency.as_deref(), Some("other"));
 }
 
 #[test]

@@ -36,7 +36,10 @@ async fn prediction_requires_its_negotiated_optional_feature() {
             let (reader, mut writer) = stream.into_split();
             let mut reader = BufReader::new(reader);
             let hello = support::read(&mut reader).await;
-            assert_eq!(hello["features"], json!(["trade.prediction"]));
+            assert_eq!(
+                hello["features"],
+                json!(["trade.prediction", "trade.market"])
+            );
             support::write(
                 &mut writer,
                 json!({"id":1,"ok":true,"compatible":true,
@@ -136,9 +139,41 @@ async fn native_sample_is_published_under_session_two_and_acknowledged() {
     Connection::connect(&socket, "watch")
         .await
         .unwrap()
-        .publish(&sample(7))
+        .publish(&sample(7), true)
         .await
         .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn progress_requires_a_matching_observation_and_negotiated_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("daemon.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (reader, mut writer) = stream.into_split();
+        let mut reader = BufReader::new(reader);
+        let hello = support::read(&mut reader).await;
+        assert_eq!(hello["features"], json!(["session.progress"]));
+        support::write(
+            &mut writer,
+            json!({"id":1,"ok":true,"compatible":true,
+            "game":"poe2","envelope":2,"transport":"protobuf","interfaces":{"session":2,"native":1},
+            "features":["session.progress"]}),
+        )
+        .await;
+        for seq in [1, 2] {
+            let request = support::read(&mut reader).await;
+            assert_eq!(request.get("reset_progress").is_some(), seq == 1);
+            support::write(&mut writer, json!({"id":seq + 1,"ok":true,"dataset":"session_published",
+                "data":{"revision":1,"progress":{"observed_at":1235,"net_xp":-20,"xp_per_hour":0}}})).await;
+        }
+    });
+    let mut connection = Connection::connect(&socket, "watch").await.unwrap();
+    let receipt = connection.publish(&sample(1), true).await.unwrap().unwrap();
+    assert_eq!(receipt.net_xp, Some(-20));
+    assert_eq!(connection.publish(&sample(2), false).await.unwrap(), None);
     server.await.unwrap();
 }
 
@@ -187,7 +222,7 @@ async fn invalid_acknowledgements_and_permanent_rejections_fail_closed() {
         let error = Connection::connect(&socket, "watch")
             .await
             .unwrap()
-            .publish(&sample(1))
+            .publish(&sample(1), false)
             .await
             .unwrap_err();
         assert_eq!(error.kind(), expected);
@@ -250,7 +285,7 @@ async fn invalid_sequence_is_rejected_without_sending_a_request() {
     for sequence in [0, u64::MAX] {
         assert_eq!(
             connection
-                .publish(&sample(sequence))
+                .publish(&sample(sequence), false)
                 .await
                 .unwrap_err()
                 .kind(),
@@ -277,11 +312,11 @@ async fn publisher_child() {
         })
     });
     let mut publisher = Publisher::new(socket, "watch");
-    let result = publisher.publish(&sample(1), &stop).await;
+    let result = publisher.publish(&sample(1), false, &stop).await;
     match mode.as_str() {
         "retry" => {
             result.unwrap();
-            publisher.publish(&sample(2), &stop).await.unwrap();
+            publisher.publish(&sample(2), false, &stop).await.unwrap();
         }
         "permanent" => assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidInput),
         "cancel" => assert_eq!(result.unwrap_err().kind(), ErrorKind::Interrupted),

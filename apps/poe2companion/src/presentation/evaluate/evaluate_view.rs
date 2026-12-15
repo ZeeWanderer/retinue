@@ -20,6 +20,9 @@ pub(super) struct EvaluateView {
     pub viewport: [f32; 2],
     pub listings: f32,
     pub expanded: bool,
+    pub inspect: bool,
+    pub market: bool,
+    pub waystone: bool,
     pub header: f32,
     pub profiles: bool,
     pub estimate: f32,
@@ -59,13 +62,17 @@ impl View for EvaluateView {
                 VStack(0.0) {
                     slot(Node::Bar, MAIN * s, 28.0 * s)
                     VStack(0.0) {
-                        VStack(0.0) {
-                            slot(Node::Header, CONTENT * s, self.header)
-                            item_view(s, &self.rows[..count], viewport).named(Key::from(Node::Item))
-                            if self.profiles {
-                                slot(Node::Profiles, CONTENT * s, 41.0 * s)
-                            }
-                        }.named(Key::from(Node::Card))
+                        if self.market {
+                            slot(Node::Finder, CONTENT * s, self.header)
+                        } else {
+                            VStack(0.0) {
+                                slot(Node::Header, CONTENT * s, self.header)
+                                item_view(s, &self.rows[..count], viewport).named(Key::from(Node::Item))
+                                if self.profiles {
+                                    slot(Node::Profiles, CONTENT * s, 41.0 * s)
+                                }
+                            }.named(Key::from(Node::Card))
+                        }
                         if self.estimate > 0.0 {
                             slot(Node::Estimate, CONTENT * s, self.estimate)
                                 .padding(Insets { top: 8.0 * s, ..Insets::default() })
@@ -74,14 +81,21 @@ impl View for EvaluateView {
                             slot(Node::Error, CONTENT * s, self.error)
                                 .padding(Insets { top: 8.0 * s, ..Insets::default() })
                         }
-                        if !self.expanded {
+                        if self.inspect {
+                            if self.waystone {
+                                slot(Node::Waystone, CONTENT * s, 24.0 * s).padding(gap)
+                            }
+                            slot(Node::Wiki, CONTENT * s, 40.0 * s).padding(gap)
+                        } else if !self.expanded {
                             VStack(0.0) {
                                 slot(Node::Search, CONTENT * s, 40.0 * s).padding(gap)
                             }.named(Key::from(Node::SearchBranch))
                         } else {
                             VStack(0.0) {
                                 slot(Node::Status, CONTENT * s, STATUS_HEIGHT * s).padding(gap)
-                                slot(Node::ResultFilters, CONTENT * s, FILTER_HEIGHT * s).padding(gap)
+                                if !self.market {
+                                    slot(Node::ResultFilters, CONTENT * s, FILTER_HEIGHT * s).padding(gap)
+                                }
                                 slot(Node::Table, CONTENT * s, TABLE_HEADER * s).padding(gap)
                                 slot(Node::Listings, CONTENT * s, self.listings)
                             }.named(Key::from(Node::ResultsBranch))
@@ -95,7 +109,9 @@ impl View for EvaluateView {
                         }
                     }.alignment(HorizontalAlignment::Leading).padding(12.0 * s).named(Key::from(Node::Content))
                 }.alignment(HorizontalAlignment::Leading).named(Key::from(Node::Main))
-                empty().frame(Frame::new().width(RAIL * s).height(0.0))
+                if !self.inspect && !self.market {
+                    empty().frame(Frame::new().width(RAIL * s).height(0.0))
+                }
             }.alignment(VerticalAlignment::Top).offset(self.origin.0 as f32, self.origin.1 as f32)
                 .named(Key::from(Node::Root))
         }

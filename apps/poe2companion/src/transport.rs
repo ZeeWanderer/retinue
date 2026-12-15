@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use retinue_client::transport::Channel;
+use retinue_protocol::poe2::SessionProgress;
 use serde_json::{Value, json};
 use tokio::net::UnixStream;
 
@@ -12,22 +13,34 @@ use crate::Sample;
 
 const MAX_FRAME: usize = 128 * 1024;
 
+#[derive(Clone, Copy, PartialEq)]
+enum ChannelUse {
+    Session,
+    Trade,
+    Inspect,
+}
+
 pub struct Connection {
     channel: Channel,
     prediction: bool,
+    market: bool,
+    progress: bool,
 }
 
 impl Connection {
     pub async fn connect(path: &Path, mode: &str) -> io::Result<Self> {
-        Self::connect_interfaces(path, mode, false).await
+        Self::connect_interfaces(path, mode, ChannelUse::Session).await
     }
 
-    async fn connect_interfaces(path: &Path, mode: &str, trade: bool) -> io::Result<Self> {
+    async fn connect_interfaces(path: &Path, mode: &str, usage: ChannelUse) -> io::Result<Self> {
+        let trade = usage == ChannelUse::Trade;
         let stream =
             tokio::time::timeout(Duration::from_secs(2), UnixStream::connect(path)).await??;
         let mut connection = Self {
             channel: Channel::new(stream, MAX_FRAME),
             prediction: false,
+            market: false,
+            progress: false,
         };
         let mut hello = json!({"op":"hello", "id":1, "game":"poe2", "envelope":2,
             "transport":"protobuf",
@@ -35,7 +48,11 @@ impl Connection {
             "version":env!("CARGO_PKG_VERSION"), "pid":std::process::id(), "mode":mode});
         if trade {
             hello["interfaces"]["trade"] = json!(6);
-            hello["features"] = json!(["trade.prediction"]);
+            hello["features"] = json!(["trade.prediction", "trade.market"]);
+        } else if usage == ChannelUse::Inspect {
+            hello["features"] = json!(["item.inspect"]);
+        } else {
+            hello["features"] = json!(["session.progress"]);
         }
         let reply =
             tokio::time::timeout(Duration::from_secs(3), connection.request(&hello)).await??;
@@ -57,18 +74,35 @@ impl Connection {
                 },
             ));
         }
-        connection.prediction = reply["features"]
-            .as_array()
-            .is_some_and(|features| features.iter().any(|f| f == "trade.prediction"));
+        let enabled = |name: &str| {
+            reply["features"]
+                .as_array()
+                .is_some_and(|features| features.iter().any(|f| f == name))
+        };
+        connection.prediction = enabled("trade.prediction");
+        connection.market = enabled("trade.market");
+        connection.progress = enabled("session.progress");
+        if usage == ChannelUse::Inspect && !enabled("item.inspect") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "The running daemon does not support Inspect",
+            ));
+        }
         connection.channel.enable_protobuf("poe2")?;
         Ok(connection)
     }
 
     pub async fn trade(path: &Path, mut request: Value) -> io::Result<Value> {
         let dataset = trade_dataset(&request)?.to_owned();
-        let mut connection = Self::connect_interfaces(path, "overlay", true).await?;
+        let mut connection = Self::connect_interfaces(path, "overlay", ChannelUse::Trade).await?;
         if request["op"] == "trade_predict" && !connection.prediction {
             return Ok(json!({"ok":true,"dataset":"trade_predict","data":{"estimate":null}}));
+        }
+        if matches!(dataset.as_str(), "market_catalog" | "market_search") && !connection.market {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Market search requires an updated daemon",
+            ));
         }
         request["id"] = json!(2);
         let reply =
@@ -82,11 +116,29 @@ impl Connection {
         Ok(reply)
     }
 
+    pub async fn inspect(path: &Path, text: &str, await_catalog: bool) -> io::Result<Value> {
+        let mut connection = Self::connect_interfaces(path, "overlay", ChannelUse::Inspect).await?;
+        let request = json!({"op":"inspect_item","id":2,"text":text,"await_catalog":await_catalog});
+        let reply =
+            tokio::time::timeout(Duration::from_secs(3), connection.request(&request)).await??;
+        if reply["ok"] == true && reply["dataset"] != "inspect_item" {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid inspection dataset",
+            ));
+        }
+        Ok(reply)
+    }
+
     async fn request(&mut self, request: &Value) -> io::Result<Value> {
         self.channel.request(request).await
     }
 
-    pub async fn publish(&mut self, sample: &Sample) -> io::Result<()> {
+    pub async fn publish(
+        &mut self,
+        sample: &Sample,
+        reset: bool,
+    ) -> io::Result<Option<SessionProgress>> {
         let id = sample
             .sequence
             .checked_add(1)
@@ -94,8 +146,12 @@ impl Connection {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "invalid observation sequence")
             })?;
-        let request = json!({"op":"publish", "id":id, "dataset":"session", "data":sample});
-        let reply = tokio::time::timeout(Duration::from_secs(30), self.request(&request)).await??;
+        let mut request = json!({"op":"publish", "id":id, "dataset":"session", "data":sample});
+        if self.progress && reset {
+            request["reset_progress"] = true.into();
+        }
+        let mut reply =
+            tokio::time::timeout(Duration::from_secs(30), self.request(&request)).await??;
         if reply["ok"] != true {
             let kind = if matches!(
                 reply["error"].as_str(),
@@ -123,7 +179,14 @@ impl Connection {
                 "invalid session acknowledgement",
             ));
         }
-        Ok(())
+        // An optional display projection cannot invalidate a committed observation.
+        Ok(if self.progress {
+            serde_json::from_value::<SessionProgress>(reply["data"]["progress"].take())
+                .ok()
+                .filter(|summary| summary.observed_at == Some(sample.observed_at))
+        } else {
+            None
+        })
     }
 }
 
@@ -131,7 +194,7 @@ fn trade_dataset(request: &Value) -> io::Result<&str> {
     match request["op"].as_str() {
         Some(
             op @ ("trade_item" | "trade_search" | "trade_fetch" | "trade_restore" | "trade_leagues"
-            | "trade_predict" | "currency_asset"),
+            | "trade_predict" | "currency_asset" | "market_catalog" | "market_search"),
         ) => Ok(op),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -157,20 +220,25 @@ impl Publisher {
         }
     }
 
-    pub async fn publish(&mut self, sample: &Sample, stop: &AtomicBool) -> io::Result<()> {
+    pub async fn publish(
+        &mut self,
+        sample: &Sample,
+        reset: bool,
+        stop: &AtomicBool,
+    ) -> io::Result<Option<SessionProgress>> {
         let mut delay = Duration::from_millis(500);
         loop {
             let result = tokio::select! {
                 result = async {
                     if self.connection.is_none() { self.connection = Some(Connection::connect(&self.socket, &self.mode).await?); }
-                    self.connection.as_mut().unwrap().publish(sample).await
+                    self.connection.as_mut().unwrap().publish(sample, reset).await
                 } => result,
                 _ = cancelled(stop) => return Err(io::Error::new(io::ErrorKind::Interrupted, "publisher stopped")),
             };
             match result {
-                Ok(()) => {
+                Ok(progress) => {
                     self.ensured = false;
-                    return Ok(());
+                    return Ok(progress);
                 }
                 Err(error)
                     if matches!(
@@ -351,7 +419,7 @@ mod tests {
             observed_at: 1000,
             observation: crate::Observation::default(),
         };
-        let error = connection.publish(&sample).await.unwrap_err();
+        let error = connection.publish(&sample, false).await.unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         server.await.unwrap();
     }

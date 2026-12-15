@@ -78,7 +78,6 @@ impl PanelArtwork {
 enum Column {
     CopyPrice,
     Stock,
-    Eye,
     Price,
     TradeMethod,
     ItemLevel,
@@ -108,7 +107,7 @@ impl Column {
     }
     fn title(self) -> &'static str {
         match self {
-            Self::Eye | Self::CopyPrice | Self::TradeMethod => "",
+            Self::CopyPrice | Self::TradeMethod => "",
             Self::Price => "Price",
             Self::Stock => "Stock",
             Self::ItemLevel => "iLvL",
@@ -124,7 +123,7 @@ impl Column {
 
     fn width(self) -> u32 {
         match self {
-            Self::Eye | Self::CopyPrice => 24,
+            Self::CopyPrice => 24,
             Self::Price => 90,
             Self::Stock => 72,
             Self::TradeMethod => 12,
@@ -139,7 +138,7 @@ impl Column {
     fn value(self, listing: &Listing, now: u64) -> String {
         let integer = |value: Option<u32>| value.map(|n| n.to_string()).unwrap_or_default();
         match self {
-            Self::Eye | Self::CopyPrice | Self::TradeMethod => String::new(),
+            Self::CopyPrice | Self::TradeMethod => String::new(),
             Self::Price => format!(
                 "{} \u{00d7} {}",
                 number(listing.amount),
@@ -169,7 +168,7 @@ fn columns(
     let mut columns = if exchange {
         vec![Column::CopyPrice, Column::Price]
     } else {
-        vec![Column::Eye, Column::Price]
+        vec![Column::Price]
     };
     if mixed {
         columns.push(Column::TradeMethod);
@@ -328,7 +327,7 @@ impl PanelArtwork {
             }
         }
         let list = layout.bounds(Node::Listings);
-        self.visible_listings = (list.height / px(32, s).max(1)) as usize;
+        self.visible_listings = visible_rows(list, s);
         self.hits.push(Hit {
             target: Target::Results,
             rect: list,
@@ -372,11 +371,19 @@ impl PanelArtwork {
                 let next = indexed.saturating_add((seconds / unit + 1).saturating_mul(unit));
                 self.age_deadline = Some(self.age_deadline.map_or(next, |at| at.min(next)));
             }
+            let slot = index - scroll;
+            let y = list.y + px(slot as u32 * 32, s);
             let row = Rect {
-                y: list.y + px((index - scroll) as u32 * 32, s),
-                height: px(32, s),
+                y,
+                height: list.y + px((slot + 1) as u32 * 32, s) - y,
                 ..list
             };
+            if listing.item.is_some() {
+                self.hits.push(Hit {
+                    target: Target::Listing(slot),
+                    rect: row,
+                });
+            }
             fill(p, row, PANEL);
             fill(
                 p,
@@ -403,62 +410,40 @@ impl PanelArtwork {
                     height: row.height,
                     ..*cell
                 };
-                if matches!(*column, Column::Eye | Column::CopyPrice) {
-                    let copy = *column == Column::CopyPrice;
-                    if copy || listing.item.is_some() {
-                        let button = Rect {
-                            x: rect.x + px(1, s),
-                            y: row.y + px(5, s),
-                            width: px(22, s),
-                            height: px(22, s),
-                        };
-                        let target = if copy {
-                            Target::CopyPrice(index)
+                if *column == Column::CopyPrice {
+                    let button = Rect {
+                        x: rect.x + px(1, s),
+                        y: row.y + px(5, s),
+                        width: px(22, s),
+                        height: px(22, s),
+                    };
+                    let target = Target::CopyPrice(index);
+                    self.hits.push(Hit {
+                        target,
+                        rect: button,
+                    });
+                    let hovered = interaction.hover == Some(target);
+                    surface(
+                        p,
+                        button,
+                        px(4, s),
+                        BORDER,
+                        if hovered {
+                            rgba(49, 48, 42, 255)
                         } else {
-                            Target::Listing(index)
+                            PANEL
+                        },
+                        u(s),
+                    );
+                    for (dx, dy) in [(6, 4), (9, 7)] {
+                        let sheet = Rect {
+                            x: button.x + px(dx, s),
+                            y: button.y + px(dy, s),
+                            width: px(9, s),
+                            height: px(11, s),
                         };
-                        self.hits.push(Hit {
-                            target,
-                            rect: button,
-                        });
-                        let hovered = interaction.hover == Some(target);
-                        surface(
-                            p,
-                            button,
-                            px(4, s),
-                            BORDER,
-                            if hovered {
-                                rgba(49, 48, 42, 255)
-                            } else {
-                                PANEL
-                            },
-                            u(s),
-                        );
-                        if copy {
-                            for (dx, dy) in [(6, 4), (9, 7)] {
-                                let sheet = Rect {
-                                    x: button.x + px(dx, s),
-                                    y: button.y + px(dy, s),
-                                    width: px(9, s),
-                                    height: px(11, s),
-                                };
-                                fill(p, sheet, PANEL);
-                                frame(p, sheet, if hovered { INK } else { MUTED }, u(s));
-                            }
-                            continue;
-                        }
-                        let extent = px(16, s);
-                        self.artwork.icon(
-                            p,
-                            Rect {
-                                x: button.x + (button.width - extent) / 2,
-                                y: button.y + (button.height - extent) / 2,
-                                width: extent,
-                                height: extent,
-                            },
-                            "listing-eye",
-                            hovered,
-                        );
+                        fill(p, sheet, PANEL);
+                        frame(p, sheet, if hovered { INK } else { MUTED }, u(s));
                     }
                     continue;
                 }
@@ -467,7 +452,7 @@ impl PanelArtwork {
                 if *column == Column::TradeMethod {
                     if listing.trade_type == "secure" || listing.trade_type == "whisper" {
                         self.hits.push(Hit {
-                            target: Target::TradeMethod(index),
+                            target: Target::TradeMethod(slot),
                             rect,
                         });
                         trade_method_icon(p, rect, listing.trade_type == "secure", color, s);
@@ -476,7 +461,7 @@ impl PanelArtwork {
                 }
                 if *column == Column::Price {
                     self.hits.push(Hit {
-                        target: Target::ListingCurrency(index),
+                        target: Target::ListingCurrency(slot),
                         rect,
                     });
                     if let Some(lot) = listing.lot {
@@ -560,14 +545,17 @@ impl PanelArtwork {
         x
     }
 
-    pub(super) fn paint_item_header(&mut self, p: &mut Canvas, rect: Rect, item: &Item, s: f32) {
-        let double = !item.name.is_empty() && item.name != item.base;
+    pub(super) fn paint_item_header(
+        &mut self,
+        p: &mut Canvas,
+        rect: Rect,
+        item: &Item,
+        name: &str,
+        s: f32,
+    ) {
+        let double = !name.is_empty() && name != item.base;
         self.artwork.header(p, rect, &item.rarity, double);
-        let title = if item.name.is_empty() {
-            &item.base
-        } else {
-            &item.name
-        };
+        let title = if name.is_empty() { &item.base } else { name };
         let line = Rect {
             x: rect.x + px(if double { 45 } else { 30 }, s),
             y: rect.y + px(5, s),
@@ -595,20 +583,23 @@ impl PanelArtwork {
         &mut self,
         layout: &Layout,
         model: &EvaluateModel,
-        interaction: &Interaction,
+        preview: Option<&ListingPreview<'_>>,
         s: f32,
     ) -> Result<(), String> {
         self.artwork.begin_frame();
         self.artwork
             .prepare_controls((px(24, s), px(20, s)), (px(16, s), px(16, s)))?;
-        let item = model.evaluation.as_ref().map(|e| &e.item);
-        self.artwork.prepare_header(
-            layout.bounds(Node::Header),
-            item.map_or("Normal", |item| &item.rarity),
-            item.is_some_and(|item| !item.name.is_empty() && item.name != item.base),
-        )?;
-        if let Some(item) = listing_preview_item(model, interaction) {
-            let (width, height) = listing_header_size(&item, s);
+        let item = model.item();
+        if let Some(header) = layout.find_bounds(Node::Header) {
+            self.artwork.prepare_header(
+                header,
+                item.map_or("Normal", |item| &item.rarity),
+                item.is_some_and(|item| !item.name.is_empty() && item.name != item.base),
+            )?;
+        }
+        if let Some(preview) = preview {
+            let item = preview.item;
+            let (width, height) = listing_header_size(item, preview.scale);
             self.artwork.prepare_header(
                 Rect {
                     x: 0,
@@ -617,7 +608,7 @@ impl PanelArtwork {
                     height,
                 },
                 &item.rarity,
-                !item.name.is_empty() && item.name != item.base,
+                !listing_name(item).is_empty(),
             )?;
         }
         Ok(())
@@ -632,13 +623,30 @@ impl PanelArtwork {
         selected: bool,
         s: f32,
     ) {
-        let color = if row.lines.first().is_some_and(|line| line == "Corrupted") {
+        let color = if row
+            .lines
+            .first()
+            .is_some_and(|line| matches!(line.as_str(), "Corrupted" | "Twice Corrupted"))
+        {
             rgba(210, 0, 0, 255)
         } else if row.modifier.is_some() || matches!(row.query, Some(Target::Condition(_))) {
             BLUE
         } else {
             ITEM_LABEL
         };
+        self.paint_row_text(p, rect, row, rarity, selected, color, s);
+    }
+
+    pub(super) fn paint_row_text(
+        &self,
+        p: &mut Canvas,
+        rect: Rect,
+        row: &Row,
+        rarity: &str,
+        selected: bool,
+        color: [u8; 4],
+        s: f32,
+    ) {
         let start = rect.y
             + ((rect.height as f32 - row.lines.len() as f32 * 20.0 * s) / 2.0).max(0.0) as u32;
         for (n, line) in row.lines.iter().enumerate() {
@@ -661,7 +669,8 @@ impl PanelArtwork {
                 );
             }
             if let Some((label, value)) = line.split_once(": ")
-                && (matches!(row.query, Some(Target::Level | Target::Menu(Menu::Rarity)))
+                && ((row.modifier.is_none() && row.query.is_none() && row.lines.len() == 1)
+                    || matches!(row.query, Some(Target::Level | Target::Menu(Menu::Rarity)))
                     || (label == "Stock" && row.modifier.is_some()))
             {
                 let prefix = format!("{label}: ");
@@ -713,30 +722,25 @@ impl PanelArtwork {
         p: &mut Canvas,
         layout: &Layout,
         model: &EvaluateModel,
-        interaction: &Interaction,
-        size: (u32, u32),
-        s: f32,
+        preview: ListingPreview<'_>,
     ) {
-        let Some(Target::Listing(index)) = interaction.hover else {
-            return;
-        };
-        let Some(item) = listing_preview_item(model, interaction) else {
-            return;
-        };
-        let rows = self.rows_for_item(&item, s);
+        let ListingPreview {
+            slot,
+            item,
+            x,
+            scale: s,
+        } = preview;
+        let size = layout.1;
+        let rows = self.rows_for_item(item, s);
         let width = px(CONTENT as u32 + 18, s);
-        let (_, header_height) = listing_header_size(&item, s);
-        let height = (header_height
-            + px(30, s)
-            + (rows.iter().map(Row::height).sum::<f32>() * s).ceil() as u32)
-            .min(size.1);
+        let (_, header_height) = listing_header_size(item, s);
+        let inset = px(9, s);
+        let padding = px(6, s);
+        let row_height = |row: &Row| (row.height() * s).round() as u32;
+        let height =
+            (header_height + 2 * (inset + padding) + rows.iter().map(row_height).sum::<u32>())
+                .min(size.1);
         let content = layout.bounds(Node::Content);
-        let right = content.x + content.width;
-        let x = if right + width <= size.0 {
-            right
-        } else {
-            content.x.saturating_sub(width)
-        };
         let rect = Rect {
             x,
             y: (content.y + px(4, s)).min(size.1.saturating_sub(height)),
@@ -744,7 +748,7 @@ impl PanelArtwork {
             height,
         };
         surface(p, rect, px(4, s), BORDER, rgba(35, 34, 29, 255), u(s));
-        let body = rect.inset(px(9, s));
+        let body = rect.inset(inset);
         fill(p, body, PANEL);
         self.paint_item_header(
             p,
@@ -752,13 +756,14 @@ impl PanelArtwork {
                 height: header_height,
                 ..body
             },
-            &item,
+            item,
+            listing_name(item),
             s,
         );
-        let mut y = body.y + header_height + px(6, s);
+        let mut y = body.y + header_height + padding;
         for row in &rows {
-            let h = (row.height() * s).round() as u32;
-            if y + h > body.y + body.height - px(6, s) {
+            let h = row_height(row);
+            if y + h + padding > body.y + body.height {
                 break;
             }
             let mut bounds = Rect {
@@ -804,7 +809,7 @@ impl PanelArtwork {
             y += h;
         }
         self.hits.push(Hit {
-            target: Target::Listing(index),
+            target: Target::Listing(slot),
             rect,
         });
         let left = self.bounds.x.min(rect.x);
@@ -851,22 +856,101 @@ impl PanelArtwork {
     }
 }
 
-fn listing_preview_item(model: &EvaluateModel, interaction: &Interaction) -> Option<Item> {
-    let Target::Listing(index) = interaction.hover? else {
+fn visible_rows(list: Rect, s: f32) -> usize {
+    let count = (list.height as f32 / (32. * s)).round() as u32;
+    // Round the row boundary once, just as when placing the hit rectangles.
+    (if px(count * 32, s) > list.height {
+        count.saturating_sub(1)
+    } else {
+        count
+    }) as usize
+}
+
+// A hover follows the screen slot, not an absolute result index. Wheel input
+// need not generate a pointer-motion event when the row changes underneath it.
+pub(super) fn visible_listing<'a>(
+    model: &'a EvaluateModel,
+    input: &Interaction,
+    layout: &Layout,
+    s: f32,
+    slot: usize,
+) -> Option<&'a Listing> {
+    let rows = &model.results.as_ref()?.listings;
+    let count = visible_rows(layout.find_bounds(Node::Listings)?, s);
+    if slot >= count {
         return None;
-    };
-    let mut item = model.results.as_ref()?.listings.get(index)?.item.clone()?;
-    if item.rarity != "Unique" {
-        item.name.clear();
     }
-    Some(item)
+    let offset = input.scroll.min(rows.len().saturating_sub(count));
+    rows.get(offset + slot)
+}
+
+fn preview_slot(input: &Interaction) -> Option<usize> {
+    if input.menu.is_some()
+        || input.listing_grab.is_some()
+        || input.drag.is_some()
+        || input.selecting
+    {
+        return None;
+    }
+    match input.hover? {
+        Target::Listing(slot) | Target::ListingCurrency(slot) | Target::TradeMethod(slot) => {
+            Some(slot)
+        }
+        _ => None,
+    }
+}
+
+pub(super) struct ListingPreview<'a> {
+    slot: usize,
+    item: &'a Item,
+    x: u32,
+    scale: f32,
+}
+
+impl<'a> ListingPreview<'a> {
+    pub(super) fn resolve(
+        model: &'a EvaluateModel,
+        input: &Interaction,
+        layout: &Layout,
+        s: f32,
+    ) -> Option<Self> {
+        let slot = preview_slot(input)?;
+        let item = visible_listing(model, input, layout, s, slot)?
+            .item
+            .as_ref()?;
+        let anchor = layout.bounds(Node::Content);
+        let right = anchor.x + anchor.width;
+        let room = layout.1.0.saturating_sub(right);
+        let width = CONTENT as u32 + 18;
+        // Preserve the authored scale on either side before fitting a narrow window.
+        let scale = s.min(room.max(anchor.x) as f32 / width as f32);
+        let x = if px(width, scale) <= room {
+            right
+        } else {
+            anchor.x - px(width, scale)
+        };
+        Some(Self {
+            slot,
+            item,
+            x,
+            scale,
+        })
+    }
+}
+
+fn listing_name(item: &Item) -> &str {
+    if item.rarity == "Unique" && item.name != item.base {
+        &item.name
+    } else {
+        ""
+    }
 }
 
 fn listing_header_size(item: &Item, scale: f32) -> (u32, u32) {
     (
         px(CONTENT as u32 + 18, scale).saturating_sub(2 * px(9, scale)),
         px(
-            if !item.name.is_empty() && item.name != item.base {
+            if !listing_name(item).is_empty() {
                 54
             } else {
                 34
@@ -1233,9 +1317,9 @@ mod tests {
             };
             for rarity in ["Rare", "Unique", "Gem"] {
                 let columns = columns(rarity, "accessory.ring", false, table, s);
-                assert_eq!(columns[0].0, Column::Eye);
-                assert_eq!(columns[0].1.width, px(24, s));
-                assert_eq!(columns[1].1.x, table.x + px(24, s));
+                assert_eq!(columns[0].0, Column::Price);
+                assert_eq!(columns[0].1.x, table.x);
+                assert_eq!(columns[0].1.width, px(90, s));
                 for pair in columns.windows(2) {
                     assert_eq!(pair[0].1.x + pair[0].1.width, pair[1].1.x);
                 }
@@ -1255,8 +1339,11 @@ mod tests {
                 ("Rare", Column::ItemLevel),
             ] {
                 let weapon = columns(rarity, "weapon.spear", false, table, s);
-                assert_eq!((weapon[2].0, weapon[3].0), (level, Column::Dps));
+                assert_eq!((weapon[1].0, weapon[2].0), (level, Column::Dps));
             }
+            let exchange = columns("Currency", "exchange", false, table, s);
+            assert_eq!(exchange[0].0, Column::CopyPrice);
+            assert_eq!(exchange[1].1.x, table.x + px(24, s));
         }
     }
 
@@ -1540,15 +1627,116 @@ mod tests {
     }
 
     #[test]
+    fn listing_hover_tracks_the_visible_slot_without_a_hint_delay() {
+        let mut model = fixture();
+        let rows = &mut model.results.as_mut().unwrap().listings;
+        *rows = rows.iter().cloned().cycle().take(50).collect();
+        let mut view = PanelFixture::new().unwrap();
+        for s in [1., 1.2, 1.25] {
+            let frame = Frame {
+                size: (1920, 1080),
+                scale: s,
+                zoom: s,
+                phase: 0.,
+            };
+            let mut input = Interaction::default();
+            view.present(frame, &model, &input).unwrap();
+            let list = view
+                .hits
+                .iter()
+                .find(|h| h.target == Target::Results)
+                .unwrap()
+                .rect;
+            let at = |x, y| (f64::from(list.x + px(x, s)), f64::from(list.y + px(y, s)));
+            let popup = |view: &PanelFixture| {
+                view.hits
+                    .iter()
+                    .find(|h| matches!(h.target, Target::Listing(_)) && h.rect.width == px(418, s))
+                    .map(|h| (h.target, h.rect))
+            };
+            for (x, target) in [
+                (12, Target::ListingCurrency(0)),
+                (50, Target::ListingCurrency(0)),
+                (269, Target::Listing(0)),
+            ] {
+                let (x, y) = at(x, 16);
+                input.hover = view.move_pointer(x, y);
+                assert_eq!(input.hover, Some(target));
+                assert!(!input.tooltip);
+                view.present(frame, &model, &input).unwrap();
+                assert_eq!(popup(&view).unwrap().0, Target::Listing(0));
+            }
+            assert!(!input.waiting_for_hint());
+            let initial = popup(&view).unwrap().1;
+            assert!(view.scroll_rows(&mut input, &model, Target::Listing(0), 1.));
+            view.present(frame, &model, &input).unwrap();
+            let second = popup(&view).unwrap().1;
+            assert_ne!(
+                initial.height, second.height,
+                "stationary pointer follows wheel"
+            );
+            let (x, y) = at(269, 48);
+            input.hover = view.move_pointer(x, y);
+            assert_eq!(input.hover, Some(Target::Listing(1)));
+            input.position = Some((1900, 0));
+            view.present(frame, &model, &input).unwrap();
+            let (target, left) = popup(&view).unwrap();
+            assert_eq!(target, Target::Listing(1));
+            assert_eq!(left.x + left.width, view.panel.x);
+            input.listing_grab = Some(0.);
+            view.present(frame, &model, &input).unwrap();
+            assert_eq!(popup(&view), None);
+            input.leave_panel();
+            view.present(frame, &model, &input).unwrap();
+            assert_eq!(popup(&view), None);
+        }
+    }
+
+    #[test]
+    fn narrow_window_fits_preview_on_roomier_side_without_covering_the_list() {
+        let model = fixture();
+        let mut view = PanelFixture::new().unwrap();
+        for (x, right) in [(140, true), (238, false)] {
+            let frame = Frame {
+                size: (800, 720),
+                scale: 1.,
+                zoom: 1.,
+                phase: 0.,
+            };
+            let input = Interaction {
+                position: Some((x, 0)),
+                hover: Some(Target::Listing(0)),
+                ..Default::default()
+            };
+            view.present(frame, &model, &input).unwrap();
+            let preview = view
+                .hits
+                .iter()
+                .rev()
+                .find(|h| h.target == Target::Listing(0))
+                .unwrap()
+                .rect;
+            assert!(preview.height > 32);
+            assert!(preview.width < 418);
+            if right {
+                assert_eq!(preview.x, view.panel.x + view.panel.width);
+                assert_eq!(preview.x + preview.width, frame.size.0);
+            } else {
+                assert_eq!(preview.x, 0);
+                assert_eq!(preview.width, view.panel.x);
+            }
+        }
+    }
+
+    #[test]
     fn listing_preview_uses_fetched_item_and_has_no_editable_controls() {
         let model = fixture();
         let mut view = PanelFixture::new().unwrap();
-        for s in [1.0, 1.25] {
+        for s in [1.0, 1.2, 1.25] {
             let size = (1920, 1080);
             let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
             let interaction = Interaction {
                 hover: Some(Target::Listing(1)),
-                tooltip: true,
                 ..Interaction::default()
             };
             view.paint(
@@ -1570,6 +1758,17 @@ mod tests {
                 .unwrap()
                 .rect;
             assert_eq!(popup.x, view.panel.x + view.panel.width);
+            // The selected Modifiable label is the last row. Summing logical
+            // heights then rounding used to skip it at fractional scale.
+            let center = popup.x + popup.width / 2;
+            let baseline = popup.y + popup.height - px(25, s);
+            assert!(
+                (baseline - 5..=baseline + 5).any(|y| (center - 35..center + 35).any(|x| {
+                    let offset = ((size.0 * y + x) * 4) as usize;
+                    pixels[offset] > 170 && pixels[offset + 2] < pixels[offset]
+                })),
+                "last affix group missing at {s}"
+            );
             assert!(popup.x + popup.width <= size.0 && popup.y + popup.height <= size.1);
             assert_eq!(
                 view.hit((popup.x + 20) as f64, (popup.y + 20) as f64),

@@ -14,6 +14,8 @@ pub struct Property {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Modifier {
+    pub warning_id: Option<String>,
+    pub warning_roll: Option<f64>,
     pub tier_info: Option<TierInfo>,
     pub key: String,
     pub text: String,
@@ -63,6 +65,7 @@ pub struct Condition {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Item {
+    pub waystone_catalog: Option<String>,
     #[serde(default)]
     pub variants: Vec<String>,
     pub exchange_id: Option<String>,
@@ -105,6 +108,21 @@ pub struct League {
     pub text: String,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MarketItem {
+    pub base: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct MarketCatalog {
+    pub items: Vec<MarketItem>,
+    pub leagues: Vec<League>,
+    pub league: String,
+    pub search_options: BTreeMap<String, Vec<Choice>>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Evaluation {
     pub item: Item,
@@ -114,6 +132,12 @@ pub struct Evaluation {
     pub search_options: BTreeMap<String, Vec<Choice>>,
     #[serde(default)]
     pub prediction_available: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Inspection {
+    pub item: Item,
+    pub wiki_url: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -176,7 +200,8 @@ pub struct Results {
     pub next_offset: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ListingSort {
     Stock,
     #[default]

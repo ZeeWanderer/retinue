@@ -16,7 +16,8 @@ poe2companion launch -- %command%
 The launched command, arguments and exit status are preserved. Observer failure
 does not terminate the game. Use `poe2companion` for release rendering performance
 or `poe2companiond` for debug diagnostics. Rebuilding the same flavor reloads
-the companion once Evaluate is closed, without restarting the game. Set
+the companion once open panels are closed, without restarting the game.
+The XP line and corner button do not delay reload. Set
 `POE2COMPANION_DEV_RELOAD=0` to disable reload.
 
 To attach separately to an already running game:
@@ -26,6 +27,73 @@ poe2companion watch
 ```
 
 `watch` is the default command. Use `--pid PID` to select a particular process.
+
+## Inspect
+
+On KDE Wayland, hover an item and press **Alt+Q** to see its properties, modifier
+rolls and known tiers without a price search. Weapon DPS is for the item, not
+your character. Potential tiers depend on locally available catalog data.
+**Wiki** opens a lookup for the base item or named unique.
+
+On an identified Waystone, select **Warn...** beside a modifier. Choose
+**Any roll**, or adjust the number and choose **At least** or **At most**.
+The rule follows the modifier across tiers. Multi-line modifiers share one
+rule. Select the rule and choose **Off** to remove it.
+
+Matches appear in red. **Unchecked** means Inspect could not verify that
+modifier. If the catalog is missing or outdated, use Evaluate on equipment
+to refresh it, then inspect the Waystone again.
+
+**Alt+Q** and **Alt+E** replace the current panel. **Escape** closes it.
+Both shortcuts work only while the game has focus. KDE may ask permission to
+copy item text.
+
+## Settings
+
+Press **F9** in game to change UI scale, toggle the XP display or open the
+session recap. With Inspect or Evaluate open, **F9** toggles its gear menu.
+
+Enable **Corner button** for a translucent gear at the top right during play.
+It hides while game panels are open. Only the gear intercepts clicks.
+
+## XP Per Hour
+
+Open **Settings** and turn on **XP per hour**.
+Close the panel to see your pace and estimated time to the next level.
+
+The first rate needs a minute of observations. It measures progress from
+the lowest sampled XP over the last hour, so it can differ from net XP
+after a death. No estimate appears at zero pace. The line hides while
+another panel is open, the game is unfocused, or readings are stale.
+
+## Session Recap
+
+Choose **Session recap** in Settings to compare this session with
+the current area. It works even when the XP line is off. Net gold includes
+spending, and deaths count only observed transitions to zero life. A dash
+means a reading is unavailable.
+
+Changing areas starts a new area column. Reloading the companion keeps the
+session. To clear both columns and the hourly rate, select **Restart session**
+and confirm.
+
+## Market
+
+Press **Alt+M** and choose **New search**. Type part of an item name or
+base and select a match. A base includes all rarities. Set **Max price**
+and choose a currency, or leave the amount blank for no limit.
+**Exalted Orb Equivalent** includes other currencies. Select **Exalted Orb**
+for listings priced in that currency alone. Press **Search** to see listings.
+Use the trade link for purchases.
+
+From a search or **Evaluate**, press **Alt+M** and choose **Save current filters**.
+**Run** searches the currently selected league. **Edit** lets you rename,
+replace or delete a favorite.
+
+Favorites store the selection, filters and any copied item text in
+`$XDG_CONFIG_HOME/retinue/games/poe2/companion/market.json`.
+They don't monitor listings. If an item or modifier is no longer available,
+the search stops instead of dropping the filter.
 
 ## Evaluate
 
@@ -41,12 +109,11 @@ Crafting bases, identified uniques and categories outside equipment, jewels and
 maps search automatically when trade rate usage is below 75%. Other items wait
 for Search. League detection does not require an account login.
 
-Alt+E is bound to the focused game window, not registered as a global desktop
-shortcut. KDE may separately ask permission to send Ctrl+C for item copying.
-
 The results table grows to fit the available height. The panel fetches
 asking-price listings in batches of ten. Scroll with the wheel
 or drag the results scrollbar; approaching the end loads more.
+Hover an equipment row to compare the listed item's stats with your own.
+The preview follows the row under the pointer as you scroll.
 Click **Price**, **Listed**, or an item-stat heading to sort the full trade search.
 Weapon listings show DPS; gem listings show level, sockets and quality. When
 buyout and in-person listings appear together, hover the icon beside a price
@@ -112,9 +179,9 @@ Ctrl+A/C/X/V. Focus selects the number; clicking again places the caret.
 Tab/Shift+Tab moves between included bounds without selecting other filters.
 Drag the title or empty title-bar space
 to move it; only the league name opens the selector. Zoom is in **Settings**, in
-5% steps. League, search status and scale persist in
-`$XDG_CONFIG_HOME/retinue/games/poe2/companion/evaluate.json`. Reload waits until
-the panel closes. Use `--no-overlay` for observation without desktop integration.
+5% steps. League, search status, scale and HUD settings persist in
+`$XDG_CONFIG_HOME/retinue/games/poe2/companion/evaluate.json`.
+Use `--no-overlay` for observation without desktop integration.
 
 For a deterministic cropped preview, without the game or a desktop session:
 
@@ -129,7 +196,9 @@ An optional `menu` (`settings`, `rarity`, `status`, `currency`, `indexed`) opens
 that menu. This uses the live overlay's renderer.
 
 `--full-frame` keeps the requested canvas size and writes a JSON geometry sidecar.
-`--state` selects `ready`, `searching`, `results` (default), `empty`, or `search-error`.
+`--state` includes `xp`, `session`, `inspect`, `market`, `market-search`,
+`market-results`, `ready`, `searching`, `results` (default), `listing-preview`,
+`empty`, and `search-error`.
 `make previews-poe2 PREVIEW_MEDIA=image` renders native and reference states at
 1080p and 1440p under `previews/poe2/<resolution>/`.
 
@@ -149,7 +218,7 @@ unknown. The daemon retains the snapshot and at most 128 events in
 `$XDG_CACHE_HOME/retinue/games/poe2/session.json`; stored data alone does not mean
 the game is still running.
 
-## Inspection
+## Memory Diagnostics
 
 ```bash
 retinue-inspect poe2 adapter
@@ -162,6 +231,10 @@ without a running game. It checks each group of bindings separately. A successfu
 check means the reader found a plausible layout, not that live values are valid.
 `poe2cli doctor` checks the installed executable and required component getters
 even with the game closed. Enter the game with a character to check live observations.
+The reader locates the name, level and XP fields using the game's labeled character
+diagnostics. XP must fit the reported level. If it cannot be verified, `doctor`
+reports the XP failure separately. The next valid reading restarts the hourly
+rate calculation without clearing session totals.
 
 `snapshot` uses the same reader as the companion; `--output` saves
 the reads for offline replay in a new private directory. See the

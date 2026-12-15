@@ -438,8 +438,24 @@ replacement resumes the old code; incompatible handoff changes require restartin
 the launch wrapper. Set `WFCOMPANION_DEV_RELOAD=0` to disable reload.
 
 `retinue-client` shares signal handling, child ownership, candidate validation and
-same-PID replacement across companions. Each game owns its idle gate and handoff
-state. PoE2 drains publication and retains unacknowledged/coalesced observations;
+same-PID replacement across companions. Each interaction holds a separate
+reload guard until dismissal. Visibility alone never blocks replacement:
+the PoE2 XP line, corner button and Warframe ducat tooltip take no guard.
+Standalone settings and Market each hold a guard while open. Item capture and
+the resulting Inspect or Evaluate panel share one guard, even across focus loss.
+Wiki and Trade links retain a separate guard until the browser handoff finishes.
+Warframe also waits for the relic and capture lifecycle to become idle.
+
+[Market](../poe2.md#market) saves user inputs, not search IDs or responses.
+Running a favorite starts a new request without reading the clipboard.
+Evaluate favorites reparse saved item text and match modifiers by ID.
+Market favorites resolve the saved base and optional unique name against the
+current catalog, then apply the price limit and currency. Both use the current
+league and stop if a saved selection is missing. The daemon validates queries
+and shares the result cache and rate limits across both workflows.
+
+PoE2 drains publication, retains unacknowledged and coalesced observations,
+and refreshes the HUD on the first live reading after replacement.
 ARC's launch stub retains only child ownership. Both profiles also
 reload by default, controlled by `POE2COMPANION_DEV_RELOAD` and
 `ARCCOMPANION_DEV_RELOAD` respectively.

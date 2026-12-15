@@ -2,18 +2,33 @@ use crate::data::evaluation::*;
 use crate::domain::budget::Budget;
 use serde_json::{Value, json};
 
+mod finder;
+pub(crate) mod saved;
+pub use finder::Finder;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Filter {
     pub enabled: bool,
     pub min: String,
     pub max: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ItemAction {
+    #[default]
+    Evaluate,
+    Inspect,
+}
+
 #[derive(Default)]
 pub struct EvaluateModel {
+    item_interaction: Option<retinue_client::reload::Interaction>,
+    pending_search: Option<Box<saved::SavedSearch>>,
+    pub action: ItemAction,
+    pub inspection: Option<std::sync::Arc<Inspection>>,
+    pub waystone_warnings: crate::domain::preferences::Warnings,
     pub budget: Budget,
     pub visible: bool,
     pub generation: u64,
@@ -21,6 +36,7 @@ pub struct EvaluateModel {
     pub loading: bool,
     pub text: String,
     pub evaluation: Option<std::sync::Arc<Evaluation>>,
+    pub finder: Option<Box<Finder>>,
     pub filters: Vec<Filter>,
     pub profile: Option<Profile>,
     pub conditions: Vec<bool>,
@@ -121,11 +137,31 @@ impl EvaluateModel {
         self.invalidate();
         true
     }
+    pub fn leagues(&self) -> &[League] {
+        self.catalog()
+            .map(|c| c.leagues.as_slice())
+            .or_else(|| self.evaluation.as_ref().map(|e| e.leagues.as_slice()))
+            .unwrap_or_default()
+    }
+
+    pub fn options(&self, key: &str) -> &[Choice] {
+        self.catalog()
+            .map(|c| &c.search_options)
+            .or_else(|| self.evaluation.as_ref().map(|e| &e.search_options))
+            .and_then(|opts| opts.get(key))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     fn update_league(&mut self) {
-        let Some(evaluation) = &self.evaluation else {
+        let Some(default) = self
+            .catalog()
+            .map(|c| &c.league)
+            .or_else(|| self.evaluation.as_ref().map(|e| &e.league))
+        else {
             return;
         };
-        let available = |id: &str| evaluation.leagues.iter().any(|l| l.id == id);
+        let available = |id: &str| self.leagues().iter().any(|l| l.id == id);
         if self.character != self.league_character
             && let Some(league) = &self.character_league
             && available(league)
@@ -133,12 +169,41 @@ impl EvaluateModel {
             self.league = league.clone();
             self.league_character = self.character.clone();
         } else if !available(&self.league) {
-            self.league = evaluation.league.clone();
+            self.league = default.clone();
         }
     }
+    pub fn item(&self) -> Option<&Item> {
+        match self.action {
+            ItemAction::Inspect => self.inspection.as_ref().map(|i| &i.item),
+            ItemAction::Evaluate => self.evaluation.as_ref().map(|e| &e.item),
+        }
+    }
+    #[cfg(test)]
     pub fn copy(&mut self) -> u64 {
+        self.begin_copy(ItemAction::Evaluate)
+    }
+
+    pub fn try_begin_copy(
+        &mut self,
+        action: ItemAction,
+        gate: &retinue_client::reload::Gate,
+    ) -> Option<u64> {
+        if self.copying {
+            return None;
+        }
+        if self.item_interaction.is_none() {
+            self.item_interaction = Some(gate.try_interaction()?);
+        }
+        Some(self.begin_copy(action))
+    }
+
+    pub fn begin_copy(&mut self, action: ItemAction) -> u64 {
+        self.finder = None;
+        self.pending_search = None;
         self.clear_prediction();
         self.invalidate();
+        self.action = action;
+        self.inspection = None;
         self.visible = false;
         self.copying = true;
         self.evaluation = None;
@@ -173,10 +238,13 @@ impl EvaluateModel {
         self.results = results;
     }
     pub fn dismiss(&mut self) {
+        self.finder = None;
+        self.pending_search = None;
         self.clear_prediction();
         self.invalidate();
         self.copying = false;
         self.visible = false;
+        self.item_interaction = None;
     }
     pub fn copied(&mut self, id: u64, text: String) -> bool {
         if id != self.generation {
@@ -188,8 +256,15 @@ impl EvaluateModel {
         self.text = text;
         true
     }
+    pub fn inspected(&mut self, id: u64, inspection: Inspection) {
+        if id == self.generation && self.action == ItemAction::Inspect {
+            self.loading = false;
+            self.error = None;
+            self.inspection = Some(std::sync::Arc::new(inspection));
+        }
+    }
     pub fn evaluated(&mut self, id: u64, evaluation: Evaluation) {
-        if id != self.generation {
+        if id != self.generation || self.action != ItemAction::Evaluate {
             return;
         }
         self.loading = false;
@@ -310,6 +385,9 @@ impl EvaluateModel {
         }
     }
     pub fn restore(&mut self) -> Option<Value> {
+        if self.finder.is_some() {
+            return None;
+        }
         if self.loading {
             return None;
         }
@@ -549,6 +627,9 @@ impl EvaluateModel {
     }
 
     fn query(&self) -> Result<Value, String> {
+        if let Some(finder) = &self.finder {
+            return finder.query(self);
+        }
         let evaluation = self.evaluation.as_ref().ok_or("No item to search")?;
         if evaluation.item.trade_unavailable.is_some() {
             return Err("This item is not listed in the trade catalog".into());
@@ -645,9 +726,9 @@ impl EvaluateModel {
     pub fn choice_label(&self, key: &str) -> &str {
         if key == "league" {
             return self
-                .evaluation
-                .as_ref()
-                .and_then(|e| e.leagues.iter().find(|l| l.id == self.league))
+                .leagues()
+                .iter()
+                .find(|l| l.id == self.league)
                 .map(|l| l.text.as_str())
                 .unwrap_or(&self.league);
         }
@@ -660,10 +741,9 @@ impl EvaluateModel {
             "indexed" => self.indexed.as_deref(),
             _ => None,
         };
-        self.evaluation
-            .as_ref()
-            .and_then(|e| e.search_options.get(key))
-            .and_then(|options| options.iter().find(|o| o.id.as_deref() == value))
+        self.options(key)
+            .iter()
+            .find(|o| o.id.as_deref() == value)
             .map(|o| o.text.as_str())
             .unwrap_or(match key {
                 "status" => "Instant Buyout",

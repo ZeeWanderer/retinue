@@ -109,16 +109,26 @@ impl Direct {
         displayed: Option<&Page>,
     ) -> Result<Page, String> {
         let size = render.size;
-        let (s, origin) = render.placement(input.position);
-        let rows = art.rows(model, s);
-        let two = model
-            .evaluation
-            .as_ref()
-            .is_some_and(|e| !e.item.name.is_empty() && e.item.name != e.item.base);
-        let next = art.describe(size, origin, s, &rows, input.item_scroll, two, model);
-        let animate = model.evaluation.is_some() && art.reveal.has_item_on(size, s);
-        let layout = self.layout(next, size, clock, animate);
-        let drawing = art.record_artwork(render, model, input, s, &rows, &layout, clock)?;
+        let drawing = if input.settings.is_some() || input.market.is_some() || input.hud.visible() {
+            if self.inputs.is_some() {
+                self.dismiss(art);
+            }
+            art.record_quick(render, input, model)
+        } else {
+            let (s, origin) = render.placement(
+                input.position,
+                model.action == ItemAction::Inspect || model.finder.is_some(),
+            );
+            let rows = art.rows(model, s);
+            let two = model
+                .item()
+                .is_some_and(|item| !item.name.is_empty() && item.name != item.base);
+            let next = art.describe(size, origin, s, &rows, input.item_scroll, two, model);
+            let animate = (model.evaluation.is_some() || model.catalog().is_some())
+                && art.reveal.has_item_on(size, s);
+            let layout = self.layout(next, size, clock, animate);
+            art.record_artwork(render, model, input, s, &rows, &layout, clock)?
+        };
         Ok(Page {
             sections: std::sync::Arc::new(Sections::resolve(
                 drawing,
@@ -230,6 +240,7 @@ impl Live {
         if self.pending.is_some() {
             std::iter::once(self.geometry.panel)
                 .chain(self.geometry.hits.iter().map(|h| h.rect))
+                .filter(|rect| rect.width > 0 && rect.height > 0)
                 .collect()
         } else {
             art.pointer_regions()

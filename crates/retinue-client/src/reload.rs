@@ -1,4 +1,4 @@
-//! Development-only, same-PID companion replacement using a sealed checkpoint.
+//! Same-PID companion replacement using a sealed checkpoint.
 //!
 //! Call `Config::resume` at single-threaded startup and handle `--reload-check`
 //! before starting services. Each application owns its checkpoint validation,
@@ -14,7 +14,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -207,11 +207,22 @@ pub struct Gate(Arc<GateState>);
 #[derive(Default)]
 struct GateState {
     requested: AtomicBool,
-    activity: AtomicU8,
+    activity: AtomicUsize,
 }
 
-const INTERACTIVE: u8 = 1;
-const APPROVED: u8 = 2;
+// Admission and approval must race on the same word. No admission after approval.
+const APPROVED: usize = usize::MAX;
+
+/// Held by one user interaction until it finishes, including temporary loss
+/// of focus. Passive displays never acquire a hold.
+#[must_use = "dropping the interaction immediately allows reload"]
+pub struct Interaction(Arc<GateState>);
+
+impl Drop for Interaction {
+    fn drop(&mut self) {
+        self.0.activity.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 impl Gate {
     pub fn request(&self) {
@@ -222,21 +233,15 @@ impl Gate {
         self.0.requested.load(Ordering::Acquire)
     }
 
-    pub fn interaction(&self, active: bool) {
-        if active {
-            self.try_interaction();
-        } else {
-            self.0.activity.fetch_and(!INTERACTIVE, Ordering::AcqRel);
-        }
-    }
-
-    pub fn try_interaction(&self) -> bool {
+    /// Start an independent interaction unless replacement has already won.
+    pub fn try_interaction(&self) -> Option<Interaction> {
         self.0
             .activity
             .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
-                (value & APPROVED == 0).then_some(value | INTERACTIVE)
+                (value < APPROVED - 1).then(|| value + 1)
             })
-            .is_ok()
+            .ok()
+            .map(|_| Interaction(self.0.clone()))
     }
 
     pub fn quiesce_if_idle(&self, idle: bool, stopping: &AtomicBool) -> bool {
@@ -256,7 +261,7 @@ impl Gate {
     }
 
     pub fn approved(&self) -> bool {
-        self.0.activity.load(Ordering::Acquire) & APPROVED != 0
+        self.0.activity.load(Ordering::Acquire) == APPROVED
     }
 }
 
@@ -550,14 +555,16 @@ mod tests {
         assert!(!gate.quiesce_if_idle(true, &stopping));
         gate.request();
         assert!(!gate.quiesce_if_idle(false, &stopping));
-        gate.interaction(true);
+        let first = gate.try_interaction().unwrap();
+        let second = gate.clone().try_interaction().unwrap();
         assert!(!gate.quiesce_if_idle(true, &stopping));
-        gate.interaction(false);
+        drop(first);
+        assert!(!gate.quiesce_if_idle(true, &stopping));
+        drop(second);
         assert!(gate.quiesce_if_idle(true, &stopping));
         assert!(stopping.load(Ordering::Acquire));
         assert!(gate.approved());
-        assert!(!gate.try_interaction());
-        gate.interaction(false);
+        assert!(gate.try_interaction().is_none());
         assert!(gate.approved());
         let exiting = Gate::default();
         exiting.request();

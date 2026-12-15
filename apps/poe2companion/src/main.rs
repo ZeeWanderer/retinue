@@ -17,7 +17,7 @@ struct Args {
     /// Observe one PoE2 process; otherwise discover it automatically.
     #[arg(long, global = true)]
     pid: Option<u32>,
-    /// Disable the Evaluate overlay and shortcut.
+    /// Disable all overlay panels, shortcuts and the XP display.
     #[arg(long, global = true)]
     no_overlay: bool,
     #[command(subcommand)]
@@ -38,7 +38,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Render an Evaluate fixture without connecting to the game or desktop.
+    /// Render an overlay preview without connecting to the game or desktop.
     Preview {
         #[arg(long)]
         output: std::path::PathBuf,

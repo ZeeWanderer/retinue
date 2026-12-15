@@ -391,14 +391,6 @@ impl Artwork {
                 .as_slice(),
             ),
             (
-                "listing-eye",
-                include_bytes!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/assets/frames/listing-eye.png"
-                ))
-                .as_slice(),
-            ),
-            (
                 "refresh",
                 include_bytes!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -435,7 +427,7 @@ impl Artwork {
                 .map_err(|e| e.to_string())?
                 .into_rgba8();
             let idle = match name {
-                "listing-eye" | "refresh" => [159, 157, 138],
+                "refresh" => [159, 157, 138],
                 "estimate-approximation" => [203, 201, 191],
                 "search-error" => [232, 13, 13],
                 _ => [115, 113, 94],

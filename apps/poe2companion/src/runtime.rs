@@ -37,6 +37,8 @@ pub struct State {
     last_at: u64,
     pending: Option<Sample>,
     queued: Option<Sample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reset_from: Option<u64>,
 }
 
 impl Default for State {
@@ -52,6 +54,7 @@ impl Default for State {
             last_at: 0,
             pending: None,
             queued: None,
+            reset_from: None,
         }
     }
 }
@@ -83,6 +86,12 @@ impl reload::Checkpoint for State {
 }
 
 impl State {
+    fn overlay_started(&mut self) {
+        // The new presentation has no receipts. Refresh on the first live
+        // sample without replaying a reset or replacing a pending publication.
+        self.last_at = 0;
+    }
+
     fn observe(&mut self, observation: Observation) -> Result<(), String> {
         let now = now_ms();
         if self.last.as_ref() == Some(&observation) && now.saturating_sub(self.last_at) < 30_000 {
@@ -109,7 +118,17 @@ impl State {
         Ok(())
     }
 
-    fn dispatch(&mut self, send: &mpsc::Sender<Sample>, busy: &mut bool) -> Result<(), String> {
+    fn reset_progress(&mut self) {
+        // A pending sample may already be committed. Only reset on a fresh one.
+        self.reset_from = Some(self.sequence + 1);
+        self.last_at = 0;
+    }
+
+    fn dispatch(
+        &mut self,
+        send: &mpsc::Sender<(Sample, bool)>,
+        busy: &mut bool,
+    ) -> Result<(), String> {
         if *busy {
             return Ok(());
         }
@@ -117,7 +136,10 @@ impl State {
             self.pending = self.queued.take();
         }
         if let Some(sample) = &self.pending {
-            send.try_send(sample.clone())
+            let reset = self
+                .reset_from
+                .is_some_and(|first| sample.sequence >= first);
+            send.try_send((sample.clone(), reset))
                 .map_err(|e| format!("publisher admission: {e}"))?;
             *busy = true;
         }
@@ -127,6 +149,9 @@ impl State {
     fn acknowledge(&mut self, sequence: u64, busy: &mut bool) -> Result<(), String> {
         if self.pending.as_ref().map(|sample| sample.sequence) != Some(sequence) {
             return Err("publisher acknowledgement does not match pending observation".into());
+        }
+        if self.reset_from.is_some_and(|first| sequence >= first) {
+            self.reset_from = None;
         }
         self.pending = None;
         *busy = false;
@@ -304,7 +329,8 @@ async fn observe(
     overlay: bool,
 ) -> Result<(), String> {
     let (mut collector, mut updates) = Collector::start(pid, stopping.clone())?;
-    let _overlay = if overlay && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    let overlay = if overlay && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        state.overlay_started();
         Some(crate::presentation::Service::start(
             updates.clone(),
             stopping.clone(),
@@ -313,14 +339,14 @@ async fn observe(
     } else {
         None
     };
-    let (send, mut receive) = mpsc::channel::<Sample>(1);
+    let (send, mut receive) = mpsc::channel::<(Sample, bool)>(1);
     let (ack_send, mut ack) = mpsc::channel(1);
     let cancel = Arc::new(AtomicBool::new(false));
     let cancelled = cancel.clone();
     let mut publisher = Publisher::new(Paths::from_env().daemon_socket().to_owned(), mode);
     let worker = tokio::spawn(async move {
-        while let Some(sample) = receive.recv().await {
-            let result = publisher.publish(&sample, &cancelled).await;
+        while let Some((sample, reset)) = receive.recv().await {
+            let result = publisher.publish(&sample, reset, &cancelled).await;
             let failed = result.is_err();
             if ack_send.send((sample.sequence, result)).await.is_err() || failed {
                 break;
@@ -340,12 +366,19 @@ async fn observe(
             }
             changed = updates.changed() => {
                 if changed.is_err() { break Err("native observer stopped".into()); }
+                if overlay.as_ref().is_some_and(|host| host.take_reset()) {
+                    state.reset_progress();
+                }
                 if let Some(observation) = updates.borrow_and_update().clone()
                     && let Err(error) = state.observe(observation) { break Err(error); }
             }
             result = ack.recv(), if busy && !failed => {
                 match result {
-                    Some((sequence, Ok(()))) => {
+                    Some((sequence, Ok(progress))) => {
+                        if let (Some(host), Some(sample)) = (&overlay, &state.pending)
+                            && sequence == sample.sequence && sequence == state.sequence {
+                            host.progress(sample, progress);
+                        }
                         if let Err(error) = state.acknowledge(sequence, &mut busy) { break Err(error); }
                     }
                     failure => {
@@ -358,6 +391,10 @@ async fn observe(
             }
         }
     };
+    // A reset can be requested just before the panel closes, between polls.
+    if overlay.as_ref().is_some_and(|host| host.take_reset()) {
+        state.reset_progress();
+    }
     let joined = collector.finish();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     if !failed {
@@ -366,7 +403,7 @@ async fn observe(
                 break;
             }
             match tokio::time::timeout_at(deadline, ack.recv()).await {
-                Ok(Some((sequence, Ok(())))) => {
+                Ok(Some((sequence, Ok(_)))) => {
                     if state.acknowledge(sequence, &mut busy).is_err() {
                         break;
                     }
@@ -416,6 +453,7 @@ mod tests {
         let mut busy = false;
         state.dispatch(&send, &mut busy).unwrap();
         let initial = receive.try_recv().unwrap();
+        state.reset_progress();
         state
             .observe(Observation::from_result(Err("one".into())))
             .unwrap();
@@ -433,10 +471,32 @@ mod tests {
         );
         restored.acknowledge(1, &mut busy).unwrap();
         restored.dispatch(&send, &mut busy).unwrap();
-        assert_eq!(
-            receive.try_recv().unwrap().observation.error.as_deref(),
-            Some("two")
-        );
+        let (queued, reset) = receive.try_recv().unwrap();
+        assert_eq!(queued.observation.error.as_deref(), Some("two"));
+        assert!(reset);
+        restored.acknowledge(3, &mut busy).unwrap();
+        assert_eq!(restored.reset_from, None);
+    }
+
+    #[test]
+    fn resumed_hud_refreshes_once_even_while_idle_without_resetting_the_session() {
+        let mut state = State::default();
+        state.observe(Observation::default()).unwrap();
+        let (send, mut receive) = mpsc::channel(1);
+        let mut busy = false;
+        state.dispatch(&send, &mut busy).unwrap();
+        let (first, _) = receive.try_recv().unwrap();
+        state.acknowledge(first.sequence, &mut busy).unwrap();
+        let mut resumed: State =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        resumed.overlay_started();
+        resumed.observe(Observation::default()).unwrap();
+        resumed.observe(Observation::default()).unwrap();
+        resumed.dispatch(&send, &mut busy).unwrap();
+        let (next, reset) = receive.try_recv().unwrap();
+        assert_eq!(next.sequence, first.sequence + 1);
+        assert_eq!(next.stream, first.stream);
+        assert!(!reset);
     }
 
     #[test]

@@ -1,8 +1,20 @@
 model {
   extend poe {
+    progress = component 'Session HUD' {
+      description 'Projects fresh receipts into a passive XP line or a session and area recap in standalone or item settings.'
+      metadata { source 'apps/poe2companion/src/presentation/progress.rs' recap 'apps/poe2companion/src/presentation/evaluate/panel/recap.rs' }
+    }
     observer = component 'Session observation and publication' { metadata { source 'apps/poe2companion/src/runtime.rs' transport 'apps/poe2companion/src/transport.rs' } }
-    jobs = component 'Evaluate request worker' {
-      description 'Moves clipboard acquisition and daemon requests off the overlay event loop. Replies wake the host; the host checks item generation before changing visible state.'
+    market = component 'Market item picker and favorites' {
+      description 'Rank local catalog matches and store selected criteria, never listings or search IDs. Rebind criteria to current item metadata before running a favorite.'
+      metadata { source 'apps/poe2companion/src/presentation/evaluate/market.rs' picker 'apps/poe2companion/src/presentation/evaluate/evaluate_model/finder.rs' criteria 'apps/poe2companion/src/presentation/evaluate/evaluate_model/saved.rs' artwork 'apps/poe2companion/src/presentation/evaluate/panel/market.rs' }
+    }
+    overlayHost = component 'PoE2 overlay host' {
+      description 'Binds game shortcuts, owns active interactions and rejects stale item replies. F9 and the optional corner gear share settings without starting item work. Passive HUD input is limited to the gear.'
+      metadata { source 'apps/poe2companion/src/presentation/overlay_host.rs' state 'apps/poe2companion/src/presentation/evaluate/evaluate_model.rs' preferences 'apps/poe2companion/src/domain/preferences.rs' settings 'apps/poe2companion/src/presentation/evaluate/panel/quick.rs' }
+    }
+    jobs = component 'Item request workers' {
+      description 'Clipboard acquisition and daemon requests run off the event loop. Inspect and cached search restore share a latest-request lane independent of live trade work. A cold Waystone check posts the item first, then makes one cancellable follow-up for the same generation. Browser handoff has a separate bounded queue.'
       metadata { source 'apps/poe2companion/src/domain/trade.rs' consumer 'apps/poe2companion/src/presentation/overlay_host.rs' }
     }
   }
@@ -17,11 +29,25 @@ model {
   poe.observer -> adapters.poeAdapter 'Polls session observations'
   poe.observer -> client.wire 'Publishes changes to the daemon'
   extend daemon.poe2 {
+    progress = component 'Session metrics' {
+      description 'Bounded minute samples and session and area baselines in service memory. Brief loading screens end a visit, not the session. No diagnostic history scan.'
+      metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_progress.erl' tests 'apps/retinue_daemon/test/retinue_poe2_service_eunit.erl' }
+    }
     handler = boundary 'PoE2 connection handler' {
       description 'Runs on the native connection and correlates asynchronous replies with request IDs.'
       metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_handler.erl' }
     }
-    session = service 'Observed session' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_service.erl' } }
+    session = service 'Observed session' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_service.erl' events 'apps/retinue_daemon/src/games/poe2/retinue_poe2_session.erl' } }
+    levelCurve = component 'Cumulative XP thresholds' {
+      metadata { source 'apps/poe2core/priv/experience.json' reader 'crates/retinue-poe2/src/reader.rs' validator 'apps/poe2core/src/poe2_experience.erl' }
+    }
+    itemFacts = component 'Copied item facts' {
+      metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade_item.erl' properties 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade_properties.erl' }
+    }
+    inspection = component 'Item inspection' {
+      description 'Return local properties, current item DPS, modifier rolls, Waystone coverage and a wiki link without a trade query.'
+      metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_inspect.erl' tests 'apps/retinue_daemon/test/retinue_poe2_inspect_eunit.erl' }
+    }
     trade = service 'Evaluate and trade requests' {
       description 'Admits one active trade worker. Matching callers can share work; a different concurrent request can get a busy response. Exact-query restore bypasses worker admission. For a new sort, recently fetched listing details in the same league can satisfy some or all of a page; explicit refresh bypasses this reuse.'
       metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade.erl' tests 'apps/retinue_daemon/test/retinue_poe2_trade_eunit.erl' }
@@ -32,10 +58,31 @@ model {
     assets = service 'Currency artwork' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_assets.erl' } }
   }
   poe.evaluate -> poe.jobs 'Submits work for the current item'
-  poe.jobs -> client.wire 'Requests item evaluation, search or restore'
+  poe.overlayHost -> poe.jobs 'Begin a focused item copy; dispatch Inspect or Evaluate for the current generation'
+  poe.jobs -> poe.overlayHost 'Return text and replies with their generation'
+  poe.overlayHost -> poe.evaluate 'Set the active item and its controls'
+  poe.overlayHost -> poe.market 'Open with Alt+M or settings; save, update or run on user action'
+  poe.market -> poe.evaluate 'Capture selected criteria or start a new item generation without a clipboard read'
+  poe.jobs -> client.wire 'Requests item inspection, evaluation, search or restore'
   daemon.socket -> daemon.poe2.handler 'Selects game handler'
   daemon.poe2.handler -> daemon.poe2.session 'Publishes or subscribes to session state'
+  adapters.poeAdapter -> daemon.poe2.levelCurve 'Embed thresholds at build time; validate discovered level and XP together'
+  daemon.poe2.session -> daemon.poe2.levelCurve 'Validate samples and restored XP baselines'
+  daemon.poe2.session -> daemon.health 'Record XP evidence independently of character identity'
+  daemon.poe2.session -> daemon.poe2.progress 'Fold committed observations once, including heartbeats'
+  daemon.poe2.progress -> daemon.poe2.levelCurve 'Check remaining XP for ETA'
+  daemon.poe2.session -> daemon.poe2.handler 'Return progress on negotiated publish receipts'
+  daemon.poe2.handler -> client.wire 'Reply to the publisher'
+  client.wire -> poe.observer 'Match receipt to pending observation'
+  poe.observer -> poe.progress 'Publish only the latest matching summary'
+  poe.progress -> poe.overlayHost 'Supply the passive line or open recap when the live character matches'
+  poe.overlayHost -> poe.observer 'Request reset on the next fresh sample'
+  poe.jobs -> client.lifecycle 'Retain the browser interaction after the panel closes until handoff completes'
   daemon.poe2.handler -> daemon.poe2.trade 'Submits correlated Evaluate requests'
+  daemon.poe2.handler -> daemon.poe2.inspection 'Dispatch negotiated item.inspect requests off the trade worker'
+  daemon.poe2.inspection -> daemon.poe2.itemFacts 'Parse without trade eligibility checks'
+  daemon.poe2.trade -> daemon.poe2.itemFacts 'Parse and derive trade properties'
+  daemon.poe2.inspection -> daemon.poe2.catalog 'Resolve potential tiers or Waystone families and catalog freshness without refreshing upstream'
   daemon.poe2.handler -> daemon.poe2.assets 'Resolves currency images independently of trade'
   daemon.poe2.trade -> daemon.poe2.catalog 'Enriches item data; uses cached metadata on restore'
   daemon.poe2.trade -> daemon.poe2.prediction 'Delegates eligible normalized items without holding the trade worker'
@@ -49,9 +96,89 @@ model {
 }
 
 views {
+  dynamic view poeMarketCatalogSearch {
+    title 'How does a price-limited Market search avoid requests per keystroke?'
+    poe.overlayHost -> poe.market 'New search'
+    poe.market -> poe.evaluate 'Open a generation without a clipboard read'
+    poe.evaluate -> poe.jobs 'Load the item catalog once'
+    poe.jobs -> client.wire 'Negotiate trade.market and send market_catalog'
+    client.wire -> daemon.socket 'Request typed metadata'
+    daemon.socket -> daemon.poe2.handler 'Check feature negotiation'
+    daemon.poe2.handler -> daemon.poe2.trade 'Resolve cached leagues, bases, unique names and options'
+    daemon.poe2.trade -> daemon.poe2.handler 'Return allowed choices'
+    daemon.poe2.handler -> client.wire 'Deliver catalog'
+    client.wire -> poe.jobs 'Decode typed choices'
+    poe.jobs -> poe.overlayHost 'Reject superseded generations'
+    poe.overlayHost -> poe.market 'Match typing locally; select a base or name and price ceiling'
+    poe.market -> poe.evaluate 'Submit selected criteria on Search'
+    poe.evaluate -> poe.jobs 'Send market_search'
+    poe.jobs -> client.wire 'Carry price, currency, league and exact identity'
+    client.wire -> daemon.socket 'Request listings'
+    daemon.socket -> daemon.poe2.handler 'Dispatch market_search'
+    daemon.poe2.handler -> daemon.poe2.trade 'Validate against current catalog and use shared search cache and budget'
+  }
+  dynamic view poeMarketSavedSearch {
+    title 'How does Market replay a saved search without relying on stale rows?'
+    poe.overlayHost -> poe.market 'Run a named favorite'
+    poe.market -> poe.evaluate 'Begin a new generation with the saved identity or copied text and pending criteria'
+    poe.evaluate -> poe.jobs 'Request current item metadata'
+    poe.jobs -> client.wire 'Send trade_item or market_catalog'
+    client.wire -> daemon.socket 'Send to local daemon'
+    daemon.socket -> daemon.poe2.handler 'Dispatch for PoE2'
+    daemon.poe2.handler -> daemon.poe2.trade 'Resolve the item against current metadata'
+    daemon.poe2.trade -> daemon.poe2.handler 'Return available controls, leagues and identifiers'
+    daemon.poe2.handler -> client.wire 'Return correlated response'
+    client.wire -> poe.jobs 'Deliver reply'
+    poe.jobs -> poe.overlayHost 'Ignore superseded generations'
+    poe.overlayHost -> poe.evaluate 'Rebind by ID and reject missing criteria'
+    poe.evaluate -> poe.jobs 'Submit the validated search for the current league'
+  }
+  dynamic view poeSessionProgress {
+    title 'How does XP reach the passive HUD without a second polling loop?'
+    poe.observer -> adapters.poeAdapter 'Sample the local character'
+    poe.observer -> client.wire 'Publish a changed observation or a heartbeat'
+    client.wire -> daemon.socket 'Send an ordered sample'
+    daemon.socket -> daemon.poe2.handler 'Dispatch the publication'
+    daemon.poe2.handler -> daemon.poe2.session 'Validate the sample and commit any change'
+    daemon.poe2.session -> daemon.poe2.progress 'Fold the accepted observation, reusing the summary for retries'
+    daemon.poe2.progress -> daemon.poe2.levelCurve 'Compute remaining XP below the cap'
+    daemon.poe2.session -> daemon.poe2.handler 'Attach a compact summary if negotiated'
+    daemon.poe2.handler -> client.wire 'Acknowledge the sample'
+    client.wire -> poe.observer 'Match the pending sample and timestamp'
+    poe.observer -> poe.progress 'Refresh on first observation after reload, then on changes and heartbeats'
+    poe.progress -> poe.overlayHost 'Update the passive line or open recap only when displayed values change'
+  }
+  dynamic view poePlayerProgression {
+    title 'How are character level and XP verified?'
+    poe.observer -> adapters.poeAdapter 'Resolve Player field reads by their diagnostic labels once per executable'
+    adapters.poeAdapter -> daemon.poe2.levelCurve 'Check sampled XP against level using the embedded table'
+    poe.observer -> client.wire 'Publish a snapshot, omitting unavailable XP and reporting the failure'
+    client.wire -> daemon.socket 'Send ordered sample'
+    daemon.socket -> daemon.poe2.handler 'Dispatch to the PoE2 handler'
+    daemon.poe2.handler -> daemon.poe2.session 'Validate sample before deriving events'
+    daemon.poe2.session -> daemon.poe2.levelCurve 'Exclude invalid XP and stale baselines'
+    daemon.poe2.session -> daemon.health 'Report experience independently on acceptance'
+  }
   view poeEvaluateOwners of poe {
-    title 'Who owns Evaluate data and work?'
-    include poe.evaluate, poe.jobs, client.wire, daemon.socket, daemon.poe2.*
+    title 'Who owns Evaluate and Inspect data and work?'
+    include poe.overlayHost, poe.market, poe.evaluate, poe.jobs, client.wire, daemon.socket, daemon.poe2.*
+  }
+  dynamic view poeInspectItem {
+    title 'How does Alt+Q inspect an item without pricing it?'
+    poe.overlayHost -> poe.jobs 'Request an advanced item copy for Inspect'
+    poe.jobs -> poe.overlayHost 'Return copied text'
+    poe.overlayHost -> poe.jobs 'Submit only if still current'
+    poe.jobs -> client.wire 'Send inspect_item on the local lookup lane'
+    client.wire -> daemon.socket 'Use the negotiated connection'
+    daemon.socket -> daemon.poe2.handler 'Dispatch by operation'
+    daemon.poe2.handler -> daemon.poe2.inspection 'Start local work'
+    daemon.poe2.inspection -> daemon.poe2.itemFacts 'Parse the copied properties and modifiers'
+    daemon.poe2.inspection -> daemon.poe2.catalog 'Look up potential tiers or identify Waystone modifier families and comparable rolls'
+    daemon.poe2.inspection -> daemon.poe2.handler 'Return inspection or parse error'
+    daemon.poe2.handler -> client.wire 'Reply with the request ID'
+    client.wire -> poe.jobs 'Deliver the correlated result'
+    poe.jobs -> poe.overlayHost 'Wake the host with the original generation; a pending local read allows one follow-up'
+    poe.overlayHost -> poe.evaluate 'Present Inspect with Wiki and apply saved Waystone highlights only to verified modifiers'
   }
   view poeDataSources of daemon.poe2 {
     title 'Which upstream services does PoE2 depend on?'

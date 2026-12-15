@@ -40,7 +40,7 @@ model {
   }
   poe = application 'Path of Exile 2 companion' {
     metadata { source 'apps/poe2companion' guide 'docs/poe2.md' }
-    evaluate = component 'Evaluate panel' { metadata { source 'apps/poe2companion/src/presentation/evaluate/panel.rs' host 'apps/poe2companion/src/presentation/overlay_host.rs' } }
+    evaluate = component 'Evaluate and Inspect panel' { metadata { source 'apps/poe2companion/src/presentation/evaluate/panel.rs' host 'apps/poe2companion/src/presentation/overlay_host.rs' } }
     chrome = component 'Local panel artwork' { metadata { source 'apps/poe2companion/src/presentation/evaluate/artwork.rs' } }
     currencies = component 'Market currency images' { metadata { source 'apps/poe2companion/src/domain/currency.rs' } }
   }
@@ -55,7 +55,10 @@ model {
   client = library 'Native client infrastructure' {
     metadata { source 'crates/retinue-client' }
     wire = component 'Local socket client' { metadata { source 'crates/retinue-client/src/transport.rs' } }
-    lifecycle = component 'Child monitoring and reload handoff' { metadata { source 'crates/retinue-client/src/reload.rs' monitor 'crates/retinue-client/src/child.rs' } }
+    lifecycle = component 'Child monitoring and reload handoff' {
+      description 'Independent interaction guards defer replacement. Once game-specific work is idle and no guards remain, approval closes admission atomically. Passive presentation has no guard.'
+      metadata { source 'crates/retinue-client/src/reload.rs' monitor 'crates/retinue-client/src/child.rs' }
+    }
   }
   contracts = library 'Shared protocol definitions' {
     description 'Native clients and the daemon use the same schema sources. The Erlang CLI request path is distinct from this wire contract.'
@@ -84,8 +87,10 @@ model {
   cli -> daemon.rpc 'Requests and responses as Erlang terms'
   desktop -> client.wire 'Requests page data and receives updates'
   poe -> client.wire 'Reports observations and requests trade data'
-  wf -> client.lifecycle 'Preserves running game on companion replacement'
-  poe -> client.lifecycle 'Preserves running game on companion replacement'
+  wf.surface -> client.lifecycle 'Hold only while the user interacts with the overlay'
+  wf -> client.lifecycle 'Wait for relic work and captures, then preserve the running game'
+  poe.overlayHost -> client.lifecycle 'Hold for item, settings and Market interactions, not for the passive HUD or corner gear'
+  poe.observer -> client.lifecycle 'Drain publication and hand off the stream and any pending reset'
   arc -> client.lifecycle 'Launch and reload only'
   client.wire -> daemon.socket 'Versioned local socket contract'
   client.wire -> contracts 'Encodes and decodes native messages'

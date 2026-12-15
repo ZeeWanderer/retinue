@@ -1,5 +1,7 @@
-use crate::data::evaluation::{Estimate, Evaluation, ListingPage, Restoration, Results};
-use retinue_client::paths::Paths;
+use crate::data::evaluation::{
+    Estimate, Evaluation, Inspection, ListingPage, MarketCatalog, Restoration, Results,
+};
+use retinue_client::{paths::Paths, reload};
 use serde_json::Value;
 use std::{
     sync::{
@@ -11,14 +13,16 @@ use std::{
 };
 use tokio::sync::{Notify, mpsc, watch};
 
+#[derive(Clone)]
 pub enum Job {
     Copy(u64, Option<u32>),
     Evaluate(u64, String),
+    Catalog(u64),
+    Inspect(u64, String),
     Search(u64, Value),
     Restore(u64, Value, bool),
     Fetch(u64, Value),
     Predict(u64, Value),
-    Open(String),
 }
 pub enum Reply {
     Currencies(
@@ -27,6 +31,8 @@ pub enum Reply {
     ),
     Copied(u64, String),
     Evaluated(u64, Evaluation),
+    Catalog(u64, MarketCatalog),
+    Inspected(u64, Inspection),
     Searched(u64, Results),
     Restored(u64, Restoration, bool),
     Fetched(u64, ListingPage),
@@ -36,8 +42,9 @@ pub enum Reply {
 pub struct Worker {
     send: mpsc::Sender<Job>,
     capture: mpsc::Sender<Job>,
+    browser: mpsc::Sender<(String, reload::Interaction)>,
     prediction: watch::Sender<Option<(u64, Value)>>,
-    restoration: watch::Sender<Option<(u64, Value, bool)>>,
+    lookup: watch::Sender<Option<Job>>,
     pub budget: watch::Receiver<Option<super::budget::Snapshot>>,
     pub currencies: watch::Sender<super::currency::Request>,
     pub receive: mpsc::Receiver<Reply>,
@@ -50,8 +57,9 @@ impl Worker {
     pub fn start(wake: retinue_ui::schedule::Ping) -> Result<Self, String> {
         let (send, mut jobs) = mpsc::channel(4);
         let (capture, mut copies) = mpsc::channel(1);
+        let (browser, mut links) = mpsc::channel(1);
         let (prediction, mut predictions) = watch::channel::<Option<(u64, Value)>>(None);
-        let (restoration, mut restorations) = watch::channel::<Option<(u64, Value, bool)>>(None);
+        let (lookup, mut requests) = watch::channel::<Option<Job>>(None);
         let (budget_updates, budget) = watch::channel(None);
         let (currencies, currency_requests) = watch::channel(super::currency::Request::default());
         let (replies, receive) = mpsc::channel(4);
@@ -70,6 +78,7 @@ impl Worker {
                     let currency_task = tokio::spawn(super::currency::run(currency_requests, replies.clone(), wake.clone()));
                     let mut tasks = tokio::task::JoinSet::new();
                     let mut captures = tokio::task::JoinSet::new();
+                    let mut opening = tokio::task::JoinSet::new();
                     let mut estimates = tokio::task::JoinSet::new();
                     let mut lookups = tokio::task::JoinSet::new();
                     loop {
@@ -77,14 +86,19 @@ impl Worker {
                             _ = stop_notice.notified() => break,
                             Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
                             Some(_) = captures.join_next(), if !captures.is_empty() => {},
+                            Some(_) = opening.join_next(), if !opening.is_empty() => {},
+                            link = links.recv(), if opening.is_empty() => {
+                                let Some((url, hold)) = link else { break; };
+                                opening.spawn(open_link(url, hold));
+                            }
                             Some(_) = estimates.join_next(), if !estimates.is_empty() => {},
                             Some(_) = lookups.join_next(), if !lookups.is_empty() => {},
-                            changed = restorations.changed() => {
+                            changed = requests.changed() => {
                                 if changed.is_err() { break; }
                                 lookups.abort_all();
-                                let latest = restorations.borrow_and_update().clone();
-                                if let Some((id, request, requested)) = latest {
-                                    lookups.spawn(respond(Job::Restore(id, request, requested), stopping.clone(), replies.clone(), budget_updates.clone(), wake.clone()));
+                                let latest = requests.borrow_and_update().clone();
+                                if let Some(job) = latest {
+                                    lookups.spawn(respond(job, stopping.clone(), replies.clone(), budget_updates.clone(), wake.clone()));
                                 }
                             }
                             changed = predictions.changed() => {
@@ -106,6 +120,7 @@ impl Worker {
                         }
                     }
                     tasks.abort_all();
+                    opening.shutdown().await;
                     currency_task.abort();
                     let _ = currency_task.await;
                     estimates.abort_all();
@@ -121,8 +136,9 @@ impl Worker {
         Ok(Self {
             send,
             capture,
+            browser,
             prediction,
-            restoration,
+            lookup,
             budget,
             currencies,
             receive,
@@ -131,12 +147,19 @@ impl Worker {
             thread: Some(thread),
         })
     }
+    pub fn open(&self, url: String, hold: reload::Interaction) -> Result<(), String> {
+        self.browser
+            .try_send((url, hold))
+            .map_err(|_| "Could not queue browser request".into())
+    }
+
     pub fn submit(&self, job: Job) -> Result<(), String> {
-        if let Job::Restore(id, request, requested) = job {
+        // Local lookups supersede one another and never queue behind HTTP searches.
+        if matches!(job, Job::Inspect(..) | Job::Restore(..)) {
             return self
-                .restoration
-                .send(Some((id, request, requested)))
-                .map_err(|_| "Evaluate worker stopped".into());
+                .lookup
+                .send(Some(job))
+                .map_err(|_| "Item worker stopped".into());
         }
         if let Job::Predict(id, request) = job {
             return self
@@ -171,10 +194,70 @@ async fn respond(
     budget: watch::Sender<Option<super::budget::Snapshot>>,
     wake: retinue_ui::schedule::Ping,
 ) {
-    if let Some(reply) = perform(job, cancel, &budget).await {
+    let reply = if let Job::Inspect(id, text) = job {
+        let path = Paths::from_env().daemon_socket().to_owned();
+        Some(match inspect(&path, &text, false).await {
+            Ok(mut details) if details.item.waystone_catalog.as_deref() == Some("loading") => {
+                if replies
+                    .send(Reply::Inspected(id, details.clone()))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                wake.ping();
+                let checked = inspect(&path, &text, true).await.unwrap_or_else(|_| {
+                    details.item.waystone_catalog = Some("unavailable".into());
+                    details
+                });
+                Reply::Inspected(id, checked)
+            }
+            Ok(details) => Reply::Inspected(id, details),
+            Err(reason) => Reply::Error(id, reason, 0),
+        })
+    } else {
+        perform(job, cancel, &budget).await
+    };
+    if let Some(reply) = reply {
         if replies.send(reply).await.is_ok() {
             wake.ping();
         }
+    }
+}
+
+async fn inspect(path: &std::path::Path, text: &str, wait: bool) -> Result<Inspection, String> {
+    let reply = crate::Connection::inspect(path, text, wait)
+        .await
+        .map_err(|e| e.to_string())?;
+    if reply["ok"] != true {
+        return Err("Unable to inspect this item".into());
+    }
+    serde_json::from_value(reply["data"].clone()).map_err(|e| format!("Invalid inspection: {e}"))
+}
+
+// Browser handoffs outlive the item panel and must not queue behind HTTP searches.
+async fn open_link(url: String, _hold: reload::Interaction) {
+    if !(url.starts_with("https://www.pathofexile.com/trade2/search/poe2/")
+        || url.starts_with("https://www.pathofexile.com/trade2/exchange/poe2/")
+        || url.starts_with("https://poe2wiki.net/index.php?search="))
+    {
+        return;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut command = tokio::process::Command::new("xdg-open");
+    command
+        .arg(url)
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if let Ok(mut child) = command.spawn()
+        && tokio::time::timeout(Duration::from_secs(15), child.wait())
+            .await
+            .is_err()
+    {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
     }
 }
 
@@ -217,34 +300,11 @@ async fn perform(
             serde_json::json!({"op":"trade_item","text":text,"exchange":true}),
             "item",
         ),
+        Job::Catalog(id) => (id, serde_json::json!({"op":"market_catalog"}), "catalog"),
         Job::Search(id, request) => (id, request, "search"),
         Job::Restore(id, request, _) => (id, request, "restore"),
         Job::Fetch(id, request) => (id, request, "fetch"),
-        Job::Predict(..) => unreachable!(),
-        Job::Open(url) => {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            if url.starts_with("https://www.pathofexile.com/trade2/search/poe2/")
-                || url.starts_with("https://www.pathofexile.com/trade2/exchange/poe2/")
-            {
-                let mut command = tokio::process::Command::new("xdg-open");
-                command
-                    .arg(url)
-                    .kill_on_drop(true)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
-                if let Ok(mut child) = command.spawn() {
-                    if tokio::time::timeout(Duration::from_secs(15), child.wait())
-                        .await
-                        .is_err()
-                    {
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
-                    }
-                }
-            }
-            return None;
-        }
+        Job::Predict(..) | Job::Inspect(..) => unreachable!(),
     };
     let path = Paths::from_env().daemon_socket().to_owned();
     let reply = trade_request(&path, request).await;
@@ -276,6 +336,7 @@ async fn perform(
             let data = reply["data"].clone();
             match operation {
                 "item" => serde_json::from_value(data).map(|e| Reply::Evaluated(id, e)),
+                "catalog" => serde_json::from_value(data).map(|c| Reply::Catalog(id, c)),
                 "fetch" => serde_json::from_value(data).map(|r| Reply::Fetched(id, r)),
                 "restore" => {
                     serde_json::from_value(data).map(|r| Reply::Restored(id, r, requested))
@@ -387,6 +448,19 @@ mod tests {
         let start = std::time::Instant::now();
         drop(worker);
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn browser_handoff_protects_the_click_until_completion() {
+        let gate = reload::Gate::default();
+        let stopping = AtomicBool::new(false);
+        let panel = gate.try_interaction().unwrap();
+        let pending = open_link(String::new(), gate.try_interaction().unwrap());
+        gate.request();
+        drop(panel);
+        assert!(!gate.quiesce_if_idle(true, &stopping));
+        pending.await;
+        assert!(gate.quiesce_if_idle(true, &stopping));
     }
 
     #[tokio::test]

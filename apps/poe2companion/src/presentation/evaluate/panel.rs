@@ -1,7 +1,7 @@
 use super::artwork::Artwork;
-use super::evaluate_model::{EvaluateModel, number};
+use super::evaluate_model::{EvaluateModel, ItemAction, number};
 use super::evaluate_view::{EvaluateView, FILTER_HEIGHT, SECTION_GAP, STATUS_HEIGHT, TABLE_HEADER};
-use crate::data::evaluation::{Evaluation, Item, ListingSort, Profile};
+use crate::data::evaluation::{Evaluation, Inspection, Item, ListingSort, Profile};
 #[cfg(test)]
 use retinue_render::painter::Painter;
 use retinue_render::{
@@ -23,10 +23,15 @@ pub(crate) mod direct;
 mod fixture;
 #[cfg(test)]
 mod frame_control;
+mod market;
 mod plaques;
 mod prices;
+mod quick;
+mod recap;
 mod results;
 mod reveal;
+mod waystone;
+use waystone::WarningAction;
 #[cfg(test)]
 mod scheduling_benchmark;
 
@@ -66,6 +71,7 @@ pub enum Target {
     Minimum(usize),
     Maximum(usize),
     Search,
+    Wiki,
     Trade,
     TradeLink,
     Listing(usize),
@@ -82,11 +88,24 @@ pub enum Target {
     TradeMethod(usize),
     ScaleDown,
     ScaleUp,
+    ToggleXp,
+    ToggleCorner,
+    OpenSettings,
+    OpenMarket,
+    Market(super::market::Action),
+    SearchName,
+    ItemName,
+    MaxPrice,
+    Suggestion(usize),
+    ResetSession,
+    Warning(WarningAction),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Menu {
     Settings,
+    Session,
+    Warning(usize),
     League,
     Rarity,
     Status,
@@ -97,7 +116,7 @@ pub enum Menu {
 impl Menu {
     pub fn key(self) -> &'static str {
         match self {
-            Self::Settings => "",
+            Self::Settings | Self::Session | Self::Warning(_) => "",
             Self::League => "league",
             Self::Rarity => "rarity",
             Self::Status => "status",
@@ -107,15 +126,12 @@ impl Menu {
     }
 
     pub fn choices(self, model: &EvaluateModel) -> impl Iterator<Item = (Option<&str>, &str)> {
-        let evaluation = model.evaluation.as_ref();
-        let leagues = evaluation
-            .filter(|_| self == Self::League)
-            .map(|e| e.leagues.as_slice())
-            .unwrap_or_default();
-        let options = evaluation
-            .and_then(|e| e.search_options.get(self.key()))
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let leagues = if self == Self::League {
+            model.leagues()
+        } else {
+            &[]
+        };
+        let options = model.options(self.key());
         leagues
             .iter()
             .map(|l| (Some(l.id.as_str()), l.text.as_str()))
@@ -138,13 +154,14 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn placement(self, position: Option<(u32, u32)>) -> (f32, (u32, u32)) {
+    fn placement(self, position: Option<(u32, u32)>, compact: bool) -> (f32, (u32, u32)) {
         let size = self.size;
+        let logical_width = if compact { MAIN } else { MAIN + RAIL };
         let s = self
             .scale
-            .min(size.0 as f32 / (MAIN + RAIL + 24.))
+            .min(size.0 as f32 / (logical_width + 24.))
             .min(size.1 as f32 / 640.);
-        let width = ((MAIN + RAIL) * s).round() as u32;
+        let width = (logical_width * s).round() as u32;
         let preferred = position.unwrap_or(((size.0.saturating_sub(width)) / 2, (32. * s) as u32));
         (
             s,
@@ -158,6 +175,14 @@ impl Frame {
 
 #[derive(Default)]
 pub struct Interaction {
+    pub show_xp: bool,
+    pub corner_button: bool,
+    pub(in crate::presentation) hud: quick::Hud,
+    pub(in crate::presentation) settings: Option<retinue_client::reload::Interaction>,
+    pub(in crate::presentation) market: Option<Box<super::market::Market>>,
+    pub(in crate::presentation) recap: Option<crate::presentation::progress::Recap>,
+    pub confirm_reset: bool,
+    warning_limit: Option<f64>,
     pub hover: Option<Target>,
     pub focus: Option<Target>,
     pub selecting: bool,
@@ -195,6 +220,9 @@ pub(super) enum Node {
     RateBudget,
     SearchBranch,
     ResultsBranch,
+    Wiki,
+    Waystone,
+    Finder,
 }
 
 impl From<Node> for Key {
@@ -222,6 +250,9 @@ impl From<Node> for Key {
             Node::RateBudget => 16,
             Node::SearchBranch => 17,
             Node::ResultsBranch => 18,
+            Node::Wiki => 19,
+            Node::Waystone => 20,
+            Node::Finder => 21,
             Node::Row(_) => unreachable!(),
         };
         Self::new("evaluate.layout", id)
@@ -253,18 +284,38 @@ impl Layout {
 }
 
 impl Interaction {
+    pub fn waiting_for_hint(&self) -> bool {
+        !self.tooltip && !matches!(self.hover, None | Some(Target::Listing(_)))
+    }
+
     pub fn close_popup(&mut self) -> bool {
         let open = self.menu.is_some();
         if open {
             self.wheel = None;
         }
         self.menu = None;
+        self.recap = None;
+        self.confirm_reset = false;
+        self.warning_limit = None;
         self.menu_anchor = None;
         self.menu_scroll = 0;
         open
     }
 
     pub fn focus_field(&mut self, target: Target, model: &EvaluateModel) -> bool {
+        if matches!(target, Target::ItemName | Target::MaxPrice) && model.catalog().is_some() {
+            self.focus = Some(target);
+            return true;
+        }
+        if target == Target::SearchName
+            && self
+                .market
+                .as_ref()
+                .is_some_and(|market| market.editing.is_some())
+        {
+            self.focus = Some(target);
+            return true;
+        }
         if matches!(target, Target::LevelMinimum | Target::LevelMaximum) {
             if model.level.enabled {
                 self.focus = Some(target);
@@ -301,7 +352,7 @@ pub struct PanelArtwork {
     pub currencies: std::collections::BTreeMap<String, crate::domain::currency::Icon>,
     ui: Rc<CachedFont>,
     ui_bold: Rc<CachedFont>,
-    ui_semibold: Rc<CachedFont>,
+    pub(in crate::presentation) ui_semibold: Rc<CachedFont>,
     item: Rc<CachedFont>,
     wrapped: Option<WrappedRows>,
     editor_bounds: Option<Rect>,
@@ -359,6 +410,7 @@ impl PanelArtwork {
                 (Target::Results, &mut input.scroll, bar.max)
             }
             Target::ItemScroll
+            | Target::Menu(Menu::Warning(_))
             | Target::Modifier(_)
             | Target::ReadOnlyModifier(_)
             | Target::Include(_) => (
@@ -368,15 +420,24 @@ impl PanelArtwork {
             ),
             _ => return false,
         };
-        let remainder = input
-            .wheel
+        Self::wheel_offset(&mut input.wheel, owner, offset, max, amount)
+    }
+
+    fn wheel_offset(
+        wheel: &mut Option<(Target, f64)>,
+        owner: Target,
+        offset: &mut usize,
+        max: usize,
+        amount: f64,
+    ) -> bool {
+        let remainder = wheel
             .filter(|(last, rest)| *last == owner && rest.signum() == amount.signum())
             .map_or(0., |(_, rest)| rest);
         let sum = remainder + amount;
         // Some wheels deliver one detent as many 1/120 steps.
         let rows = (sum + sum.signum() * 1e-9).trunc() as isize;
         let next = (*offset).min(max).saturating_add_signed(rows).min(max);
-        input.wheel = if (next == 0 && sum < 0.) || (next == max && sum > 0.) {
+        *wheel = if (next == 0 && sum < 0.) || (next == max && sum > 0.) {
             None
         } else {
             Some((owner, sum - rows as f64))
@@ -387,6 +448,7 @@ impl PanelArtwork {
     pub fn pointer_regions(&self) -> Vec<Rect> {
         std::iter::once(self.panel)
             .chain(self.hits.iter().map(|hit| hit.rect))
+            .filter(|rect| rect.width > 0 && rect.height > 0)
             .collect()
     }
     fn shield_popup(&mut self) {
@@ -597,6 +659,9 @@ impl PanelArtwork {
             .hits
             .iter()
             .filter_map(|hit| match hit.target {
+                Target::ItemName | Target::MaxPrice if model.catalog().is_some() => {
+                    Some(hit.target)
+                }
                 Target::LevelMinimum | Target::LevelMaximum if model.level.enabled => {
                     Some(hit.target)
                 }
@@ -621,6 +686,19 @@ impl PanelArtwork {
     }
 }
 impl PanelArtwork {
+    fn start_artwork(&mut self, scale: f32) {
+        std::mem::swap(&mut self.hits, &mut self.previous_hits);
+        self.hits.clear();
+        self.panel = Rect::default();
+        self.bounds = Rect::default();
+        self.listing_bar = None;
+        self.animation = Damage::None;
+        self.age_deadline = None;
+        self.editor_bounds = None;
+        self.scale = scale;
+        self.item_rows = 0;
+    }
+
     // Product artwork consumes geometry; it does not publish a render or input frame.
     fn record_artwork(
         &mut self,
@@ -635,14 +713,9 @@ impl PanelArtwork {
         let Frame {
             size, zoom, phase, ..
         } = render;
-        self.prepare_artwork(layout, model, interaction, s)?;
-        std::mem::swap(&mut self.hits, &mut self.previous_hits);
-        self.hits.clear();
-        self.listing_bar = None;
-        self.animation = Damage::None;
-        self.age_deadline = None;
-        self.editor_bounds = None;
-        self.scale = s;
+        let preview = results::ListingPreview::resolve(model, interaction, layout, s);
+        self.prepare_artwork(layout, model, preview.as_ref(), s)?;
+        self.start_artwork(s);
         self.item_rows = rows.len();
         let mut p = Recording::new(size);
         let main = layout.visible_bounds(Node::Main);
@@ -651,6 +724,7 @@ impl PanelArtwork {
         p.section(Key::new("evaluate.backdrop", 0), main);
         fill(&mut p, main, rgba(0, 0, 0, 217));
         let bar = layout.bounds(Node::Bar);
+        let inspect = model.action == ItemAction::Inspect;
         p.section(Key::new("evaluate.title", 0), bar);
         fill(&mut p, bar, rgba(22, 21, 18, 255));
         self.hits.push(Hit {
@@ -666,6 +740,9 @@ impl PanelArtwork {
             ),
             (Target::Close, bar.x + bar.width - px(28, s), Icon::Close),
         ] {
+            if inspect && target == Target::Trade {
+                continue;
+            }
             let rect = Rect {
                 x,
                 y: bar.y,
@@ -679,52 +756,60 @@ impl PanelArtwork {
             width: bar.width.saturating_sub(px(85, s)),
             ..bar
         };
-        let title_size = 12.0 * s;
-        let prefix = "PoE2 - Evaluate ";
-        let prefix_width = text_width(&self.ui, prefix, title_size).ceil() as u32;
-        let league_text = elide(
-            &self.ui,
-            &format!(
-                "({})",
-                if model.league.is_empty() {
-                    "League"
-                } else {
-                    &model.league
-                }
-            ),
-            title_size,
-            title_area.width.saturating_sub(prefix_width + px(8, s)),
-        );
-        let league_width = text_width(&self.ui, &league_text, title_size).ceil() as u32;
-        let title_x =
-            title_area.x + title_area.width.saturating_sub(prefix_width + league_width) / 2;
-        p.draw_text_vertically_centered(
-            &self.ui,
-            TextLine::new(title_x, title_area.y, title_area.height),
-            title_size,
-            prefix,
-            MUTED,
-        );
-        let league = Rect {
-            x: title_x + prefix_width,
-            width: league_width + px(4, s),
-            ..title_area
-        };
-        self.hits.push(Hit {
-            target: Target::Menu(Menu::League),
-            rect: league,
-        });
-        p.draw_text_vertically_centered(
-            &self.ui,
-            TextLine::new(league.x, league.y, league.height),
-            title_size,
-            &league_text,
-            if interaction.hover == Some(Target::Menu(Menu::League)) {
-                INK
+        if inspect {
+            self.label(&mut p, title_area, "PoE2 - Inspect", 12.0 * s, MUTED, false);
+        } else {
+            let title_size = 12.0 * s;
+            let prefix = if model.finder.is_some() {
+                "PoE2 - Market "
             } else {
-                ACCENT
-            },
-        );
+                "PoE2 - Evaluate "
+            };
+            let prefix_width = text_width(&self.ui, prefix, title_size).ceil() as u32;
+            let league_text = elide(
+                &self.ui,
+                &format!(
+                    "({})",
+                    if model.league.is_empty() {
+                        "League"
+                    } else {
+                        &model.league
+                    }
+                ),
+                title_size,
+                title_area.width.saturating_sub(prefix_width + px(8, s)),
+            );
+            let league_width = text_width(&self.ui, &league_text, title_size).ceil() as u32;
+            let title_x =
+                title_area.x + title_area.width.saturating_sub(prefix_width + league_width) / 2;
+            p.draw_text_vertically_centered(
+                &self.ui,
+                TextLine::new(title_x, title_area.y, title_area.height),
+                title_size,
+                prefix,
+                MUTED,
+            );
+            let league = Rect {
+                x: title_x + prefix_width,
+                width: league_width + px(4, s),
+                ..title_area
+            };
+            self.hits.push(Hit {
+                target: Target::Menu(Menu::League),
+                rect: league,
+            });
+            p.draw_text_vertically_centered(
+                &self.ui,
+                TextLine::new(league.x, league.y, league.height),
+                title_size,
+                &league_text,
+                if interaction.hover == Some(Target::Menu(Menu::League)) {
+                    INK
+                } else {
+                    ACCENT
+                },
+            );
+        }
         fill(
             &mut p,
             Rect {
@@ -736,307 +821,327 @@ impl PanelArtwork {
             BORDER,
         );
 
-        let card = layout.bounds(Node::Card);
-        p.section(Key::new("evaluate.item-frame", 0), card);
-        let header = layout.bounds(Node::Header);
-        let body = Rect {
-            y: header.y + header.height,
-            height: card.height - header.height,
-            ..card
-        };
-        surface(&mut p, body, px(4, s), rgba(35, 34, 29, 255), PANEL, u(s));
-        fill(
-            &mut p,
-            Rect {
-                height: px(4, s),
-                ..body
-            },
-            rgba(35, 34, 29, 255),
-        );
-        fill(
-            &mut p,
-            Rect {
-                x: body.x + u(s),
-                width: body.width - 2 * u(s),
-                height: px(4, s),
-                ..body
-            },
-            PANEL,
-        );
         let fallback = Item {
-            name: "Item evaluation".into(),
+            base: if inspect {
+                "Item inspection"
+            } else {
+                "Item evaluation"
+            }
+            .into(),
             rarity: "Normal".into(),
             ..Item::default()
         };
-        let item_data = model
-            .evaluation
-            .as_ref()
-            .map(|e| &e.item)
-            .unwrap_or(&fallback);
-        let rarity = item_data.rarity.as_str();
-        self.paint_item_header(&mut p, header, item_data, s);
+        let item_data = model.item().unwrap_or(&fallback);
+        if let Some(finder) = &model.finder {
+            let area = layout.bounds(Node::Finder);
+            p.section(Key::new("market.finder", 0), area);
+            self.paint_finder(&mut p, area, finder, model, interaction, s);
+        } else {
+            let card = layout.bounds(Node::Card);
+            p.section(Key::new("evaluate.item-frame", 0), card);
+            let header = layout.bounds(Node::Header);
+            let body = Rect {
+                y: header.y + header.height,
+                height: card.height - header.height,
+                ..card
+            };
+            surface(&mut p, body, px(4, s), rgba(35, 34, 29, 255), PANEL, u(s));
+            fill(
+                &mut p,
+                Rect {
+                    height: px(4, s),
+                    ..body
+                },
+                rgba(35, 34, 29, 255),
+            );
+            fill(
+                &mut p,
+                Rect {
+                    x: body.x + u(s),
+                    width: body.width - 2 * u(s),
+                    height: px(4, s),
+                    ..body
+                },
+                PANEL,
+            );
+            let rarity = item_data.rarity.as_str();
+            self.paint_item_header(&mut p, header, item_data, &item_data.name, s);
 
-        let item = layout.bounds(Node::Item);
-        p.section(Key::new("evaluate.item", 0), item);
-        if !item_data.selecting_variant()
-            && rows
-                .iter()
-                .any(|r| r.modifier.is_some() || r.query.is_some())
-        {
-            let rail = Rect {
-                x: main.x + main.width,
-                y: item.y,
-                width: px(128, s),
-                height: card.y + card.height - item.y,
-            };
-            fill(&mut p, rail, PANEL);
-            frame(&mut p, rail, rgba(35, 34, 29, 255), 1);
-        }
-        self.hits.push(Hit {
-            target: Target::ItemScroll,
-            rect: Rect {
-                width: self.bounds.x + self.bounds.width - item.x,
-                ..item
-            },
-        });
-        let mut shown = 0;
-        for (index, row) in rows.iter().enumerate().skip(interaction.item_scroll) {
-            let Some(mut r) = layout.find_bounds(Node::Row(index)) else {
-                break;
-            };
-            shown += 1;
-            if let Some(Target::Variant(first)) = row.query {
-                for (column, name) in item_data.variants.iter().skip(first).take(3).enumerate() {
-                    let bounds = cell(r, column as f32 / 3., (column + 1) as f32 / 3.);
-                    self.button(
+            let item = layout.bounds(Node::Item);
+            p.section(Key::new("evaluate.item", 0), item);
+            if !inspect
+                && !item_data.selecting_variant()
+                && rows
+                    .iter()
+                    .any(|r| r.modifier.is_some() || r.query.is_some())
+            {
+                let rail = Rect {
+                    x: main.x + main.width,
+                    y: item.y,
+                    width: px(128, s),
+                    height: card.y + card.height - item.y,
+                };
+                fill(&mut p, rail, PANEL);
+                frame(&mut p, rail, rgba(35, 34, 29, 255), 1);
+            }
+            self.hits.push(Hit {
+                target: Target::ItemScroll,
+                rect: Rect {
+                    width: self.bounds.x + self.bounds.width - item.x,
+                    ..item
+                },
+            });
+            let mut shown = 0;
+            for (index, row) in rows.iter().enumerate().skip(interaction.item_scroll) {
+                let Some(mut r) = layout.find_bounds(Node::Row(index)) else {
+                    break;
+                };
+                shown += 1;
+                if let Some(Target::Variant(first)) = row.query {
+                    for (column, name) in item_data.variants.iter().skip(first).take(3).enumerate()
+                    {
+                        let bounds = cell(r, column as f32 / 3., (column + 1) as f32 / 3.);
+                        self.button(
+                            &mut p,
+                            bounds,
+                            Target::Variant(first + column),
+                            name,
+                            interaction,
+                            s,
+                        );
+                    }
+                    continue;
+                }
+                if row.separator {
+                    self.artwork.divider(
                         &mut p,
-                        bounds,
-                        Target::Variant(first + column),
-                        name,
-                        interaction,
+                        Rect {
+                            y: r.y + u(s),
+                            height: px(8, s),
+                            ..r
+                        },
+                        rarity,
                         s,
                     );
+                    r.y += px(ITEM_SEPARATOR, s);
+                    r.height = r.height.saturating_sub(px(ITEM_SEPARATOR, s));
                 }
-                continue;
-            }
-            if row.separator {
-                self.artwork.divider(
-                    &mut p,
-                    Rect {
-                        y: r.y + u(s),
-                        height: px(8, s),
-                        ..r
-                    },
-                    rarity,
-                    s,
-                );
-                r.y += px(ITEM_SEPARATOR, s);
-                r.height = r.height.saturating_sub(px(ITEM_SEPARATOR, s));
-            }
-            let mut selected = false;
-            if let Some(query) = row.query {
-                let rail = Rect {
-                    x: main.x + main.width + px(6, s),
-                    y: r.y + (r.height.saturating_sub(px(20, s))) / 2,
-                    width: px(116, s),
-                    height: px(20, s),
-                };
-                match query {
-                    Target::Menu(Menu::Rarity) => {
-                        self.choice_button(&mut p, rail, Menu::Rarity, model, interaction, s);
-                        selected = model.rarity.is_some();
+                if inspect {
+                    if item_data.waystone_catalog.is_some()
+                        && let Some(index) = row.modifier
+                    {
+                        self.paint_waystone_modifier(&mut p, r, row, index, model, interaction, s);
+                    } else {
+                        self.paint_item_row(&mut p, r, row, rarity, false, s);
                     }
-                    Target::Level => {
-                        self.hits.push(Hit {
-                            target: Target::Level,
-                            rect: r,
-                        });
-                        selected = model.level.enabled || interaction.hover == Some(Target::Level);
+                    continue;
+                }
+                let mut selected = false;
+                if let Some(query) = row.query {
+                    let rail = Rect {
+                        x: main.x + main.width + px(6, s),
+                        y: r.y + (r.height.saturating_sub(px(20, s))) / 2,
+                        width: px(116, s),
+                        height: px(20, s),
+                    };
+                    match query {
+                        Target::Menu(Menu::Rarity) => {
+                            self.choice_button(&mut p, rail, Menu::Rarity, model, interaction, s);
+                            selected = model.rarity.is_some();
+                        }
+                        Target::Level => {
+                            self.hits.push(Hit {
+                                target: Target::Level,
+                                rect: r,
+                            });
+                            selected =
+                                model.level.enabled || interaction.hover == Some(Target::Level);
+                            for (offset, target, value, hint) in [
+                                (0, Target::LevelMinimum, &model.level.min, "Min"),
+                                (1, Target::LevelMaximum, &model.level.max, "Max"),
+                            ] {
+                                let field = Rect {
+                                    x: rail.x + px(offset * 59, s),
+                                    width: px(56, s),
+                                    ..rail
+                                };
+                                self.text_field(
+                                    &mut p,
+                                    field,
+                                    target,
+                                    value,
+                                    hint,
+                                    model.level.enabled,
+                                    interaction,
+                                    s,
+                                );
+                            }
+                        }
+                        Target::Condition(index) => {
+                            if model
+                                .evaluation
+                                .as_ref()
+                                .and_then(|e| e.item.conditions.get(index))
+                                .is_some_and(|c| c.id.is_some())
+                            {
+                                self.hits.push(Hit {
+                                    target: query,
+                                    rect: r,
+                                });
+                                selected = model.conditions.get(index).copied().unwrap_or(false)
+                                    || interaction.hover == Some(query);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(mod_index) = row.modifier {
+                    let modifier = &model.evaluation.as_ref().unwrap().item.modifiers[mod_index];
+                    let filter = &model.filters[mod_index];
+                    if modifier.supported {
+                        if item_data.exchange_id.is_none() {
+                            self.hits.push(Hit {
+                                target: Target::Modifier(mod_index),
+                                rect: r,
+                            });
+                        }
+                        selected = interaction.hover == Some(Target::Modifier(mod_index))
+                            || filter.enabled;
+                        let field_y = r.y + (r.height.saturating_sub(px(20, s))) / 2;
+                        if modifier.min.is_some() && item_data.exchange_id.is_none() {
+                            self.hits.push(Hit {
+                                target: Target::Include(mod_index),
+                                rect: Rect {
+                                    x: main.x + main.width + px(6, s),
+                                    y: field_y,
+                                    width: px(115, s),
+                                    height: px(20, s),
+                                },
+                            });
+                        }
                         for (offset, target, value, hint) in [
-                            (0, Target::LevelMinimum, &model.level.min, "Min"),
-                            (1, Target::LevelMaximum, &model.level.max, "Max"),
-                        ] {
+                            (0, Target::Minimum(mod_index), filter.min.as_str(), "Min"),
+                            (1, Target::Maximum(mod_index), filter.max.as_str(), "Max"),
+                        ]
+                        .into_iter()
+                        .filter(|_| modifier.min.is_some())
+                        {
                             let field = Rect {
-                                x: rail.x + px(offset * 59, s),
+                                x: main.x + main.width + px(6 + offset * 59, s),
+                                y: field_y,
                                 width: px(56, s),
-                                ..rail
+                                height: px(20, s),
                             };
-                            self.numeric_field(
+                            self.text_field(
                                 &mut p,
                                 field,
                                 target,
                                 value,
                                 hint,
-                                model.level.enabled,
+                                filter.enabled,
                                 interaction,
                                 s,
                             );
                         }
-                    }
-                    Target::Condition(index) => {
-                        if model
-                            .evaluation
-                            .as_ref()
-                            .and_then(|e| e.item.conditions.get(index))
-                            .is_some_and(|c| c.id.is_some())
-                        {
-                            self.hits.push(Hit {
-                                target: query,
-                                rect: r,
-                            });
-                            selected = model.conditions.get(index).copied().unwrap_or(false)
-                                || interaction.hover == Some(query);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(mod_index) = row.modifier {
-                let modifier = &model.evaluation.as_ref().unwrap().item.modifiers[mod_index];
-                let filter = &model.filters[mod_index];
-                if modifier.supported {
-                    if item_data.exchange_id.is_none() {
+                    } else {
                         self.hits.push(Hit {
-                            target: Target::Modifier(mod_index),
+                            target: Target::ReadOnlyModifier(mod_index),
                             rect: r,
                         });
                     }
-                    selected =
-                        interaction.hover == Some(Target::Modifier(mod_index)) || filter.enabled;
-                    let field_y = r.y + (r.height.saturating_sub(px(20, s))) / 2;
-                    if modifier.min.is_some() && item_data.exchange_id.is_none() {
-                        self.hits.push(Hit {
-                            target: Target::Include(mod_index),
-                            rect: Rect {
-                                x: main.x + main.width + px(6, s),
-                                y: field_y,
-                                width: px(115, s),
-                                height: px(20, s),
-                            },
-                        });
-                    }
-                    for (offset, target, value, hint) in [
-                        (0, Target::Minimum(mod_index), filter.min.as_str(), "Min"),
-                        (1, Target::Maximum(mod_index), filter.max.as_str(), "Max"),
-                    ]
-                    .into_iter()
-                    .filter(|_| modifier.min.is_some())
-                    {
-                        let field = Rect {
-                            x: main.x + main.width + px(6 + offset * 59, s),
-                            y: field_y,
-                            width: px(56, s),
-                            height: px(20, s),
-                        };
-                        self.numeric_field(
-                            &mut p,
-                            field,
-                            target,
-                            value,
-                            hint,
-                            filter.enabled,
-                            interaction,
-                            s,
-                        );
-                    }
-                } else {
-                    self.hits.push(Hit {
-                        target: Target::ReadOnlyModifier(mod_index),
-                        rect: r,
-                    });
                 }
+                self.paint_item_row(&mut p, r, row, rarity, selected, s);
             }
-            self.paint_item_row(&mut p, r, row, rarity, selected, s);
-        }
-        if interaction.item_scroll > 0 || shown < rows.len() {
-            let track = Rect {
-                x: item.x + item.width - px(3, s),
-                y: item.y,
-                width: px(2, s),
-                height: item.height,
-            };
-            fill(&mut p, track, BORDER);
-            let height = track.height * shown.max(1) as u32 / rows.len().max(1) as u32;
-            fill(
-                &mut p,
-                Rect {
-                    y: track.y
-                        + (track.height - height) * interaction.item_scroll as u32
-                            / rows.len().saturating_sub(shown).max(1) as u32,
-                    height,
-                    ..track
-                },
-                MUTED,
-            );
-        }
-        if let Some(profiles) = layout.find_bounds(Node::Profiles) {
-            p.section(Key::new("evaluate.profiles", 0), profiles);
-            self.artwork.divider(
-                &mut p,
-                Rect {
-                    y: profiles.y + u(s),
-                    height: px(8, s),
-                    ..profiles
-                },
-                rarity,
-                s,
-            );
-            let segments = &item_data.profiles;
-            let widths: Vec<_> = segments
-                .iter()
-                .map(|profile| {
-                    text_width(&self.ui, profile.label(), 14.0 * s).ceil() as u32 + px(24, s)
-                })
-                .collect();
-            // Each reference label has a -11px leading and 24px trailing margin.
-            let mut x = (profiles.x
-                + profiles.width.saturating_sub(
-                    widths.iter().sum::<u32>() + px(13 * segments.len() as u32, s),
-                ) / 2)
-                .saturating_sub(px(11, s));
-            for (&profile, width) in segments.iter().zip(widths) {
-                let target = Target::Profile(profile);
-                let label = profile.label();
-                let rect = Rect {
-                    x,
-                    y: profiles.y + px(ITEM_SEPARATOR, s),
-                    height: px(24, s),
-                    width,
-                    ..profiles
+            if interaction.item_scroll > 0 || shown < rows.len() {
+                let track = Rect {
+                    x: item.x + item.width - px(3, s),
+                    y: item.y,
+                    width: px(2, s),
+                    height: item.height,
                 };
-                x += width + px(13, s);
-                self.hits.push(Hit { target, rect });
-                let selected = model.profile == Some(profile);
-                self.artwork.profile_radio(
+                fill(&mut p, track, BORDER);
+                let height = track.height * shown.max(1) as u32 / rows.len().max(1) as u32;
+                fill(
                     &mut p,
                     Rect {
-                        x: rect.x + px(4, s),
-                        y: rect.y + px(4, s),
-                        width: px(16, s),
-                        height: px(16, s),
+                        y: track.y
+                            + (track.height - height) * interaction.item_scroll as u32
+                                / rows.len().saturating_sub(shown).max(1) as u32,
+                        height,
+                        ..track
                     },
-                    selected,
-                );
-                p.draw_text_vertically_centered(
-                    &self.ui,
-                    TextLine::new(rect.x + px(24, s), rect.y, rect.height),
-                    14.0 * s,
-                    label,
                     MUTED,
                 );
             }
-        }
-        for x in [body.x, body.x + body.width - u(s)] {
-            fill(
-                &mut p,
-                Rect {
-                    x,
-                    width: u(s),
-                    height: body.height - px(4, s),
-                    ..body
-                },
-                rgba(35, 34, 29, 255),
-            );
+            if let Some(profiles) = layout.find_bounds(Node::Profiles) {
+                p.section(Key::new("evaluate.profiles", 0), profiles);
+                self.artwork.divider(
+                    &mut p,
+                    Rect {
+                        y: profiles.y + u(s),
+                        height: px(8, s),
+                        ..profiles
+                    },
+                    rarity,
+                    s,
+                );
+                let segments = &item_data.profiles;
+                let widths: Vec<_> = segments
+                    .iter()
+                    .map(|profile| {
+                        text_width(&self.ui, profile.label(), 14.0 * s).ceil() as u32 + px(24, s)
+                    })
+                    .collect();
+                // Each reference label has a -11px leading and 24px trailing margin.
+                let mut x = (profiles.x
+                    + profiles.width.saturating_sub(
+                        widths.iter().sum::<u32>() + px(13 * segments.len() as u32, s),
+                    ) / 2)
+                    .saturating_sub(px(11, s));
+                for (&profile, width) in segments.iter().zip(widths) {
+                    let target = Target::Profile(profile);
+                    let label = profile.label();
+                    let rect = Rect {
+                        x,
+                        y: profiles.y + px(ITEM_SEPARATOR, s),
+                        height: px(24, s),
+                        width,
+                        ..profiles
+                    };
+                    x += width + px(13, s);
+                    self.hits.push(Hit { target, rect });
+                    let selected = model.profile == Some(profile);
+                    self.artwork.profile_radio(
+                        &mut p,
+                        Rect {
+                            x: rect.x + px(4, s),
+                            y: rect.y + px(4, s),
+                            width: px(16, s),
+                            height: px(16, s),
+                        },
+                        selected,
+                    );
+                    p.draw_text_vertically_centered(
+                        &self.ui,
+                        TextLine::new(rect.x + px(24, s), rect.y, rect.height),
+                        14.0 * s,
+                        label,
+                        MUTED,
+                    );
+                }
+            }
+            for x in [body.x, body.x + body.width - u(s)] {
+                fill(
+                    &mut p,
+                    Rect {
+                        x,
+                        width: u(s),
+                        height: body.height - px(4, s),
+                        ..body
+                    },
+                    rgba(35, 34, 29, 255),
+                );
+            }
         }
         let prediction_phase = match (model.predicting, now) {
             (true, Some(now)) => {
@@ -1057,10 +1162,17 @@ impl PanelArtwork {
         }
         p.section(Key::new("evaluate.search", 0), layout.bounds(Node::Content));
         self.paint_search_accessories(&mut p, &layout, model, s);
-        self.paint_trade_disclosure(&mut p, layout, model, interaction, s, phase);
+        if let Some(wiki) = layout.find_bounds(Node::Wiki) {
+            if let Some(summary) = layout.find_bounds(Node::Waystone) {
+                self.paint_waystone_summary(&mut p, summary, model, s);
+            }
+            self.paint_wiki(&mut p, wiki, model, interaction, s);
+        } else {
+            self.paint_trade_disclosure(&mut p, layout, model, interaction, s, phase);
+        }
         p.section(Key::new("evaluate.popups", 0), self.bounds);
-        if interaction.tooltip && interaction.menu.is_none() {
-            self.paint_listing_preview(&mut p, &layout, model, interaction, size, s);
+        if let Some(preview) = preview {
+            self.paint_listing_preview(&mut p, layout, model, preview);
         }
         self.paint_menu(&mut p, model, interaction, bar, size, s, zoom);
         if interaction.tooltip {
@@ -1069,6 +1181,7 @@ impl PanelArtwork {
                     Target::ScaleDown => Some("Zoom out"),
                     Target::ScaleUp => Some("Zoom in"),
                     Target::Close => Some("Close (Escape)"),
+                    Target::Wiki => Some("Open the PoE2 Wiki"),
                     Target::Trade | Target::TradeLink => Some("Open trade search in browser"),
                     Target::ReadOnlyModifier(index) => {
                         Some(match item_data.modifiers[index].resolution.as_deref() {
@@ -1093,25 +1206,26 @@ impl PanelArtwork {
                         "Trade request usage. A full bar requires a short cooldown."
                     }),
                     Target::CopyPrice(_) => Some("Copy price for a trade note"),
-                    Target::ListingCurrency(index) => model
-                        .results
-                        .as_ref()
-                        .and_then(|r| r.listings.get(index))
-                        .map(|row| {
+                    Target::ListingCurrency(slot) => {
+                        results::visible_listing(model, interaction, layout, s, slot).map(|row| {
                             self.currencies
                                 .get(&row.currency)
                                 .map_or(row.currency.as_str(), |icon| icon.source.text.as_str())
-                        }),
-                    Target::TradeMethod(index) => model
-                        .results
-                        .as_ref()
-                        .and_then(|r| r.listings.get(index))
-                        .and_then(|row| match row.trade_type.as_str() {
-                            "secure" => Some("Instant Buyout"),
-                            "whisper" => Some("In Person Trade"),
-                            _ => None,
-                        }),
+                        })
+                    }
+                    Target::TradeMethod(slot) => {
+                        results::visible_listing(model, interaction, layout, s, slot).and_then(
+                            |row| match row.trade_type.as_str() {
+                                "secure" => Some("Instant Buyout"),
+                                "whisper" => Some("In Person Trade"),
+                                _ => None,
+                            },
+                        )
+                    }
                     Target::Menu(Menu::Settings) => Some("Settings"),
+                    Target::Menu(Menu::Warning(_)) => {
+                        Some("Set a warning for this Waystone modifier")
+                    }
                     Target::Profile(Profile::Base) => {
                         Some("Match base, item level and fixed modifiers")
                     }
@@ -1147,7 +1261,7 @@ impl PanelArtwork {
         }
         let clip = now.and_then(|now| {
             let stage = (
-                model.evaluation.is_some(),
+                model.item().is_some(),
                 model.predicting || model.estimate.is_some(),
                 model.error.is_some(),
             );
@@ -1252,6 +1366,48 @@ impl PanelArtwork {
         }
     }
 
+    fn paint_wiki(
+        &mut self,
+        p: &mut Canvas,
+        rect: Rect,
+        model: &EvaluateModel,
+        interaction: &Interaction,
+        s: f32,
+    ) {
+        let enabled = model.inspection.is_some();
+        if enabled {
+            self.hits.push(Hit {
+                target: Target::Wiki,
+                rect,
+            });
+        }
+        Self::action_frame(
+            p,
+            rect,
+            s,
+            interaction.hover == Some(Target::Wiki),
+            model.loading,
+            !enabled,
+        );
+        let text = if model.loading {
+            "Reading item..."
+        } else {
+            "Wiki"
+        };
+        let width = text_width(&self.ui_bold, text, 14.0 * s).ceil() as u32;
+        p.draw_text_vertically_centered(
+            &self.ui_bold,
+            TextLine::new(
+                rect.x + rect.width.saturating_sub(width) / 2,
+                rect.y,
+                rect.height,
+            ),
+            14.0 * s,
+            text,
+            if enabled { ACCENT } else { MUTED },
+        );
+    }
+
     fn paint_trade_disclosure(
         &mut self,
         p: &mut Recording,
@@ -1282,6 +1438,40 @@ impl PanelArtwork {
         }
     }
 
+    fn action_frame(
+        p: &mut Canvas,
+        rect: Rect,
+        s: f32,
+        hovered: bool,
+        loading: bool,
+        disabled: bool,
+    ) {
+        let background = if hovered || loading {
+            rgba(35, 34, 29, 255)
+        } else {
+            rgba(22, 21, 18, 255)
+        };
+        let mut inner_border = if loading {
+            ACCENT
+        } else {
+            rgba(118, 109, 78, 255)
+        };
+        let border = if !loading && disabled {
+            rgba(50, 49, 46, 255)
+        } else {
+            inner_border
+        };
+        inner_border[3] = 102;
+        for (r, radius, color) in [
+            (rect, 4, border),
+            (rect.inset(u(s)), 3, background),
+            (rect.inset(px(5, s)), 2, inner_border),
+            (rect.inset(px(6, s)), 1, background),
+        ] {
+            p.fill_rounded_rect(r.x, r.y, r.width, r.height, px(radius, s), color);
+        }
+    }
+
     fn paint_search(
         &mut self,
         p: &mut Canvas,
@@ -1300,40 +1490,8 @@ impl PanelArtwork {
             let hovered =
                 !unavailable && cooldown == 0 && interaction.hover == Some(Target::Search);
             let highlighted = hovered || model.loading;
-            let background = if highlighted {
-                rgba(35, 34, 29, 255)
-            } else {
-                rgba(22, 21, 18, 255)
-            };
             let disabled = unavailable || cooldown > 0;
-            let border = if model.loading {
-                ACCENT
-            } else if disabled {
-                rgba(50, 49, 46, 255)
-            } else {
-                rgba(118, 109, 78, 255)
-            };
-            let mut inner_border = if model.loading {
-                ACCENT
-            } else {
-                rgba(118, 109, 78, 255)
-            };
-            inner_border[3] = 102;
-            for (rect, radius, color) in [
-                (search, 4, border),
-                (search.inset(u(s)), 3, background),
-                (search.inset(px(5, s)), 2, inner_border),
-                (search.inset(px(6, s)), 1, background),
-            ] {
-                p.fill_rounded_rect(
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                    px(radius, s),
-                    color,
-                );
-            }
+            Self::action_frame(p, search, s, hovered, model.loading, disabled);
             let ornaments = search_ornament_rects(
                 search,
                 s,
@@ -1354,12 +1512,14 @@ impl PanelArtwork {
                     }));
             }
             let label = if model.loading {
-                if model.evaluation.is_some() {
+                if model.evaluation.is_some() || model.catalog().is_some() {
                     "Searching...".into()
+                } else if model.finder.is_some() {
+                    "Loading catalog...".into()
                 } else {
                     "Reading item...".into()
                 }
-            } else if model.evaluation.is_none() {
+            } else if model.evaluation.is_none() && model.catalog().is_none() {
                 "Retry".into()
             } else if cooldown > 0 {
                 format!("Search {cooldown}s")
@@ -1494,21 +1654,22 @@ impl PanelArtwork {
             } else {
                 self.artwork.icon(p, refresh, "refresh", false);
             }
-            let filters = layout.bounds(Node::ResultFilters);
-            let count = if model.exchange_id().is_some() { 1 } else { 3 };
-            let step = 408 / count;
-            for (i, menu) in [Menu::Currency, Menu::Status, Menu::Indexed]
-                .into_iter()
-                .take(count as usize)
-                .enumerate()
-            {
-                let rect = Rect {
-                    x: filters.x + px(i as u32 * step, s),
-                    width: px(step - 8, s),
-                    height: px(32, s),
-                    ..filters
-                };
-                self.choice_button(p, rect, menu, model, interaction, s);
+            if let Some(filters) = layout.find_bounds(Node::ResultFilters) {
+                let count = if model.exchange_id().is_some() { 1 } else { 3 };
+                let step = 408 / count;
+                for (i, menu) in [Menu::Currency, Menu::Status, Menu::Indexed]
+                    .into_iter()
+                    .take(count as usize)
+                    .enumerate()
+                {
+                    let rect = Rect {
+                        x: filters.x + px(i as u32 * step, s),
+                        width: px(step - 8, s),
+                        height: px(32, s),
+                        ..filters
+                    };
+                    self.choice_button(p, rect, menu, model, interaction, s);
+                }
             }
             self.paint_results(p, layout, model, interaction, s);
         }
@@ -1623,14 +1784,23 @@ impl PanelArtwork {
         zoom: f32,
     ) {
         let Some(menu) = interaction.menu else { return };
+        let anchor_menu = if menu == Menu::Session {
+            Menu::Settings
+        } else {
+            menu
+        };
         let anchor = self
             .hits
             .iter()
-            .find(|h| h.target == Target::Menu(menu))
+            .find(|h| h.target == Target::Menu(anchor_menu))
             .map(|h| h.rect)
             .or(interaction.menu_anchor)
             .unwrap_or(bar);
-        let width = if menu == Menu::Settings {
+        let width = if matches!(menu, Menu::Warning(_)) {
+            px(238, s)
+        } else if menu == Menu::Session {
+            px(348, s)
+        } else if menu == Menu::Settings {
             px(280, s)
         } else {
             menu.choices(model)
@@ -1641,8 +1811,23 @@ impl PanelArtwork {
                 .min(px(360, s))
         }
         .min(size.0);
-        let rows = if menu == Menu::Settings {
-            if model.exchange_id().is_some() { 3 } else { 6 }
+        let rows = if let Menu::Warning(index) = menu {
+            if interaction.warning_limit(model, index).is_some() {
+                3
+            } else {
+                1
+            }
+        } else if menu == Menu::Session {
+            8
+        } else if menu == Menu::Settings {
+            let existing = if model.action == ItemAction::Inspect || model.finder.is_some() {
+                1
+            } else if model.exchange_id().is_some() {
+                3
+            } else {
+                6
+            };
+            existing + 4
         } else {
             menu.choices(model).count()
         };
@@ -1668,38 +1853,21 @@ impl PanelArtwork {
             width: (rect.x + rect.width).max(self.bounds.x + self.bounds.width) - x,
             height: (rect.y + rect.height).max(self.bounds.y + self.bounds.height) - y,
         };
-        if menu == Menu::Settings {
+        if let Menu::Warning(index) = menu {
+            self.paint_warning_menu(p, rect, model, interaction, index, s);
+        } else if menu == Menu::Session {
+            self.paint_recap(p, rect, interaction, s);
+        } else if menu == Menu::Settings {
             let row = Rect {
                 x: rect.x + px(6, s),
                 y: rect.y + px(4, s),
                 width: rect.width - px(12, s),
                 height: px(30, s),
             };
-            self.label(p, cell(row, 0.0, 0.45), "UI scale", 12.0 * s, INK, true);
-            self.icon_button(
-                p,
-                cell(row, 0.48, 0.62),
-                Target::ScaleDown,
-                Icon::Minus,
-                interaction,
-                s,
-            );
-            self.label(
-                p,
-                cell(row, 0.62, 0.84),
-                &format!("{}%", (zoom * 100.0).round()),
-                12.0 * s,
-                INK,
-                false,
-            );
-            self.icon_button(
-                p,
-                cell(row, 0.84, 1.0),
-                Target::ScaleUp,
-                Icon::Plus,
-                interaction,
-                s,
-            );
+            self.paint_general_settings(p, row, rows as u32 - 4, interaction, s, zoom);
+            if model.action == ItemAction::Inspect || model.finder.is_some() {
+                return;
+            }
             for (i, sub) in [Menu::Status, Menu::Currency, Menu::Indexed]
                 .into_iter()
                 .filter(|&menu| menu != Menu::Indexed || model.exchange_id().is_none())
@@ -1797,7 +1965,7 @@ impl PanelArtwork {
         }
     }
 
-    fn numeric_field(
+    fn text_field(
         &mut self,
         p: &mut Canvas,
         field: Rect,
@@ -1853,19 +2021,20 @@ impl PanelArtwork {
     }
 
     fn rows(&mut self, model: &EvaluateModel, s: f32) -> Rc<[Row]> {
-        let Some(e) = &model.evaluation else {
+        let Some(item) = model.item() else {
             self.wrapped = None;
             return Rc::default();
         };
         if let Some(wrapped) = &self.wrapped
-            && wrapped.source.as_ptr() == std::sync::Arc::as_ptr(e)
+            && wrapped.matches(model)
             && wrapped.scale == s
         {
             return wrapped.rows.clone();
         }
-        let rows: Rc<[Row]> = self.rows_for_item(&e.item, s).into();
+        let rows: Rc<[Row]> = self.item_rows_for(item, s, model.action).into();
         self.wrapped = Some(WrappedRows {
-            source: std::sync::Arc::downgrade(e),
+            evaluation: model.evaluation.as_ref().map(std::sync::Arc::downgrade),
+            inspection: model.inspection.as_ref().map(std::sync::Arc::downgrade),
             scale: s,
             rows: rows.clone(),
         });
@@ -1873,6 +2042,26 @@ impl PanelArtwork {
     }
 
     fn rows_for_item(&self, item: &Item, s: f32) -> Vec<Row> {
+        let mut rows = self.item_rows_for(item, s, ItemAction::Evaluate);
+        // Listing requirements belong with level, before the separate property group.
+        if let Some(at) = rows.iter().position(Row::is_requirement) {
+            let mut requirement = rows.remove(at);
+            let first = rows
+                .iter()
+                .take_while(|row| {
+                    matches!(row.query, Some(Target::Menu(Menu::Rarity) | Target::Level))
+                })
+                .count();
+            requirement.separator = false;
+            if let Some(row) = rows.get_mut(first) {
+                row.separator = true;
+            }
+            rows.insert(first, requirement);
+        }
+        rows
+    }
+
+    fn item_rows_for(&self, item: &Item, s: f32, action: ItemAction) -> Vec<Row> {
         if item.selecting_variant() {
             return (0..item.variants.len())
                 .step_by(3)
@@ -1915,20 +2104,31 @@ impl PanelArtwork {
             });
         }
         for (i, m) in item.modifiers.iter().enumerate() {
+            let width = if action == ItemAction::Inspect && item.waystone_catalog.is_some() {
+                CONTENT * 0.78 - 34.0
+            } else {
+                CONTENT - 32.0
+            };
             let text = match (&m.tier_info, item.stack_size) {
                 (_, Some(count)) if m.id.as_deref() == Some("stock") => {
                     format!("{}: {count}", m.text)
+                }
+                (Some(tier), _)
+                    if action == ItemAction::Inspect
+                        && tier.max.is_some_and(|best| best < tier.current) =>
+                {
+                    format!(
+                        "{}  [T{} / Best T{}]",
+                        m.text,
+                        tier.current,
+                        tier.max.unwrap()
+                    )
                 }
                 (Some(tier), _) if tier.current > 0 => format!("{}  [T{}]", m.text, tier.current),
                 _ => m.text.clone(),
             };
             rows.push(Row {
-                lines: wrap(
-                    &self.item,
-                    &text,
-                    ITEM_TEXT_SIZE * s,
-                    ((CONTENT - 32.0) * s) as u32,
-                ),
+                lines: wrap(&self.item, &text, ITEM_TEXT_SIZE * s, (width * s) as u32),
                 modifier: Some(i),
                 separator: false,
                 query: None,
@@ -1968,7 +2168,16 @@ impl PanelArtwork {
         two_titles: bool,
         model: &EvaluateModel,
     ) -> EvaluateView {
-        let header_height = if two_titles { 54.0 } else { 34.0 };
+        let header_height = if let Some(finder) = &model.finder {
+            market::form_height(finder)
+        } else if two_titles {
+            54.0
+        } else {
+            34.0
+        };
+        let inspect = model.action == ItemAction::Inspect;
+        let budget = !inspect && model.budget.visible();
+        let waystone = inspect && model.item().is_some_and(|i| i.waystone_catalog.is_some());
         let results = model.results.is_some();
         let error_height = model
             .error
@@ -1981,7 +2190,8 @@ impl PanelArtwork {
             })
             .unwrap_or(0.0);
         let estimate_height = plaques::estimate_height(model);
-        let extra = if model.budget.visible() { 11.0 } else { 0.0 }
+        let extra = if budget { 11.0 } else { 0.0 }
+            + if waystone { 24.0 + SECTION_GAP } else { 0.0 }
             + if estimate_height > 0.0 {
                 estimate_height + 8.0
             } else {
@@ -2002,12 +2212,22 @@ impl PanelArtwork {
         // Keep room for a normal table, then let it take the space the item did not use.
         let room = (size.1.saturating_sub(origin.1) as f32).min(size.1 as f32 * 0.95)
             - (chrome + extra + header_height) * s;
-        let controls = STATUS_HEIGHT + FILTER_HEIGHT + 3.0 * SECTION_GAP;
+        let controls = if model.finder.is_some() {
+            STATUS_HEIGHT + 2.0 * SECTION_GAP
+        } else {
+            STATUS_HEIGHT + FILTER_HEIGHT + 3.0 * SECTION_GAP
+        };
         let viewport = [40.0 + SECTION_GAP, controls + 300.0].map(|reserved| {
+            if model.finder.is_some() {
+                return 0.0;
+            }
             let available = room - reserved * s;
-            intrinsic
-                .min(available.clamp(90.0 * s, 390.0 * s))
-                .max(33.0 * s)
+            let limit = if inspect {
+                available.max(90.0 * s)
+            } else {
+                available.clamp(90.0 * s, 390.0 * s)
+            };
+            intrinsic.min(limit).max(33.0 * s)
         });
         let table = (room - viewport[1] - controls * s).clamp(64.0 * s, 576.0 * s);
         let mut used = 0.0;
@@ -2031,7 +2251,10 @@ impl PanelArtwork {
             estimate: estimate_height * s,
             error: error_height * s,
             expanded: results,
-            budget: model.budget.visible(),
+            market: model.finder.is_some(),
+            inspect,
+            waystone,
+            budget,
             unlisted: model
                 .evaluation
                 .as_ref()
@@ -2166,9 +2389,27 @@ impl PanelArtwork {
 }
 
 struct WrappedRows {
-    source: std::sync::Weak<Evaluation>,
+    evaluation: Option<std::sync::Weak<Evaluation>>,
+    inspection: Option<std::sync::Weak<Inspection>>,
     scale: f32,
     rows: Rc<[Row]>,
+}
+
+impl WrappedRows {
+    fn matches(&self, model: &EvaluateModel) -> bool {
+        match model.action {
+            ItemAction::Evaluate => self
+                .evaluation
+                .as_ref()
+                .zip(model.evaluation.as_ref())
+                .is_some_and(|(saved, current)| saved.as_ptr() == std::sync::Arc::as_ptr(current)),
+            ItemAction::Inspect => self
+                .inspection
+                .as_ref()
+                .zip(model.inspection.as_ref())
+                .is_some_and(|(saved, current)| saved.as_ptr() == std::sync::Arc::as_ptr(current)),
+        }
+    }
 }
 
 struct Row {
@@ -2178,6 +2419,14 @@ struct Row {
     query: Option<Target>,
 }
 impl Row {
+    fn is_requirement(&self) -> bool {
+        self.modifier.is_none()
+            && self
+                .lines
+                .first()
+                .is_some_and(|text| text.starts_with("Requires "))
+    }
+
     fn height(&self) -> f32 {
         if matches!(self.query, Some(Target::Variant(_))) {
             return 38.0;
@@ -2323,6 +2572,233 @@ fn wrap(font: &CachedFont, text: &str, size: f32, width: u32) -> Vec<String> {
 mod tests {
     use super::fixture::PanelFixture;
     use super::*;
+
+    #[test]
+    fn hud_only_claims_the_corner_button_and_only_settings_blocks_reload() {
+        use crate::presentation::progress::Line;
+        use retinue_client::reload::Gate;
+        use std::sync::atomic::AtomicBool;
+
+        let mut panel = PanelFixture::new().unwrap();
+        let model = EvaluateModel::default();
+        for scale in [1., 1.2, 2.] {
+            let frame = Frame {
+                size: (1920, 1080),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            let mut input = Interaction::default();
+            let gate = Gate::default();
+            let stop = AtomicBool::new(false);
+            assert!(input.update_hud(Some(Line::preview()), false));
+            panel.present(frame, &model, &input).unwrap();
+            assert!(panel.pointer_regions().is_empty());
+            assert!(input.update_hud(Some(Line::preview()), true));
+            assert!(!input.update_hud(Some(Line::preview()), true));
+            panel.present(frame, &model, &input).unwrap();
+            let gear = Rect {
+                x: 1920 - px(28, scale) - px(8, scale),
+                y: px(8, scale),
+                width: px(28, scale),
+                height: px(28, scale),
+            };
+            assert_eq!(panel.pointer_regions(), [gear]);
+            assert_eq!(
+                panel.hit(gear.x as f64 + 1., gear.y as f64 + 1.),
+                Some(Target::OpenSettings)
+            );
+            assert_eq!(panel.hit(gear.x as f64 - 1., gear.y as f64 + 1.), None);
+            assert_eq!(panel.hit(960., 1050.), None);
+            assert!(gear.x > 1800 && gear.y < 20);
+            assert!(input.open_settings(&gate));
+            assert!(!input.hud.visible());
+            gate.request();
+            assert!(!gate.quiesce_if_idle(true, &stop));
+            panel.present(frame, &model, &input).unwrap();
+            for target in [
+                Target::ToggleCorner,
+                Target::ToggleXp,
+                Target::ScaleUp,
+                Target::Menu(Menu::Session),
+                Target::Close,
+            ] {
+                let r = panel.field_rect(target).unwrap();
+                assert!(r.y + r.height <= panel.bounds.y + panel.bounds.height);
+            }
+            assert!(panel.field_rect(Target::Search).is_none());
+            input = Interaction::default();
+            input.update_hud(None, true);
+            panel.present(frame, &model, &input).unwrap();
+            assert_eq!(panel.pointer_regions(), [gear]);
+            assert!(gate.quiesce_if_idle(true, &stop));
+            assert!(!input.open_settings(&gate));
+        }
+    }
+
+    #[test]
+    fn market_picker_scrolls_on_the_first_whole_step_and_selects_the_visible_row() {
+        use crate::data::evaluation::{MarketCatalog, MarketItem};
+        let gate = Default::default();
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = fixture();
+        let evaluation = model.evaluation.clone().unwrap();
+        for scale in [1., 1.2, 2.] {
+            let id = model.begin_market(&gate).unwrap();
+            model.catalog_loaded(
+                id,
+                MarketCatalog {
+                    league: evaluation.league.clone(),
+                    leagues: evaluation.leagues.clone(),
+                    search_options: evaluation.search_options.clone(),
+                    items: (0..10)
+                        .map(|i| MarketItem {
+                            base: format!("Cap {i}"),
+                            name: Some("Goldrim".into()),
+                        })
+                        .collect(),
+                },
+            );
+            let finder = model.finder.as_mut().unwrap();
+            finder.text = "gold".into();
+            finder.edited();
+            let mut input = Interaction::default();
+            let frame = Frame {
+                size: (1280, 720),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            view.present(frame, &model, &input).unwrap();
+            let r = view.field_rect(Target::Suggestion(1)).unwrap();
+            let finder = model.finder.as_mut().unwrap();
+            for _ in 0..119 {
+                assert!(!view.scroll_suggestions(&mut input, finder, 1, 1. / 120.));
+            }
+            assert!(view.scroll_suggestions(&mut input, finder, 1, 1. / 120.));
+            view.present(frame, &model, &input).unwrap();
+            assert_eq!(view.field_rect(Target::Suggestion(2)), Some(r));
+            let finder = model.finder.as_mut().unwrap();
+            assert!(finder.select(finder.cursor));
+            assert_eq!(finder.selected().unwrap().base, "Cap 2");
+            finder.max_price = "5".into();
+            view.present(frame, &model, &input).unwrap();
+            assert!(view.field_rect(Target::Suggestion(2)).is_none());
+            assert!(view.field_rect(Target::MaxPrice).is_some());
+            assert!(view.field_rect(Target::Search).is_some());
+        }
+    }
+
+    #[test]
+    fn market_takes_over_input_without_requiring_item_focus() {
+        use crate::presentation::evaluate::market::{Action, Market};
+        let gate = retinue_client::reload::Gate::default();
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = fixture();
+        model.text = "Rarity: Rare\nGloom Finger\nGold Ring\n--------".into();
+        model.visible = true;
+        let saved =
+            crate::presentation::evaluate::evaluate_model::saved::SavedSearch::capture(&model)
+                .unwrap();
+        let mut input = Interaction::default();
+        let mut market = Market::empty(&gate, Default::default()).unwrap();
+        market.entries = vec![saved; 7];
+        input.market = Some(Box::new(market));
+        for scale in [1., 1.2, 2.] {
+            let frame = Frame {
+                size: (1280, 720),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            view.present(frame, &model, &input).unwrap();
+            assert!(view.field_rect(Target::Market(Action::Run(5))).is_some());
+            assert!(view.field_rect(Target::Market(Action::NewSearch)).is_some());
+            assert!(view.field_rect(Target::Market(Action::Run(6))).is_none());
+            assert!(view.field_rect(Target::Market(Action::Next)).is_some());
+            assert!(view.field_rect(Target::Search).is_none());
+            assert!(
+                view.field_rect(Target::Market(Action::SaveCurrent))
+                    .is_some()
+            );
+            input
+                .market
+                .as_mut()
+                .unwrap()
+                .act(Action::Edit(1), &model)
+                .unwrap();
+            view.present(frame, &model, &input).unwrap();
+            assert!(input.focus_field(Target::SearchName, &model));
+            view.begin_edit(Target::SearchName, "New name", true);
+            view.present(frame, &model, &input).unwrap();
+            assert_eq!(view.editor.selected_text().as_deref(), Some("New name"));
+            input.leave_panel();
+            assert!(input.market.as_mut().unwrap().back());
+        }
+        model.dismiss();
+        let frame = Frame {
+            size: (1280, 720),
+            scale: 1.,
+            zoom: 1.,
+            phase: 0.,
+        };
+        view.present(frame, &model, &input).unwrap();
+        assert!(
+            view.field_rect(Target::Market(Action::SaveCurrent))
+                .is_none()
+        );
+        assert!(view.field_rect(Target::Market(Action::Run(0))).is_some());
+    }
+
+    #[test]
+    fn inspect_uses_only_the_card_and_wiki_at_both_scales() {
+        let mut panel = PanelFixture::new().unwrap();
+        let mut model = fixture();
+        let mut item = model.item().unwrap().clone();
+        item.modifiers[0].tier_info = Some(crate::data::evaluation::TierInfo {
+            current: 4,
+            count: Some(7),
+            max: Some(2),
+        });
+        item.profiles.clear();
+        let id = model.begin_copy(ItemAction::Inspect);
+        model.copied(id, String::new());
+        model.inspected(
+            id,
+            Inspection {
+                item,
+                wiki_url: String::new(),
+            },
+        );
+        for scale in [1.0, 1.2] {
+            let frame = Frame {
+                size: (1920, 1080),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            panel
+                .present(frame, &model, &Interaction::default())
+                .unwrap();
+            assert_eq!(panel.bounds.width, (MAIN * scale).round() as u32);
+            assert!(panel.hits.iter().any(|hit| hit.target == Target::Wiki));
+            assert!(panel.hits.iter().all(|hit| matches!(
+                hit.target,
+                Target::Wiki
+                    | Target::Drag
+                    | Target::Menu(Menu::Settings)
+                    | Target::Close
+                    | Target::ItemScroll
+            )));
+            assert!(
+                panel
+                    .rows(&model, scale)
+                    .iter()
+                    .flat_map(|r| &r.lines)
+                    .any(|line| line.contains("Best T2"))
+            );
+        }
+    }
 
     #[test]
     fn submitted_graph_owns_editor_ink_after_edit_and_drop() {
@@ -2820,6 +3296,7 @@ mod tests {
         ] {
             for menu in [
                 Menu::Settings,
+                Menu::Session,
                 Menu::League,
                 Menu::Rarity,
                 Menu::Status,
@@ -2829,6 +3306,7 @@ mod tests {
                 let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
                 let mut interaction = Interaction {
                     menu: Some(menu),
+                    recap: Some(crate::presentation::progress::Recap::preview()),
                     ..Interaction::default()
                 };
                 view.paint(
@@ -2859,7 +3337,9 @@ mod tests {
                     view.hit((view.panel.x + 1) as f64, (view.panel.y + 1) as f64),
                     Some(Target::DismissMenu)
                 );
-                if menu != Menu::Settings {
+                if menu == Menu::Session {
+                    assert!(view.hits.iter().any(|h| h.target == Target::ResetSession));
+                } else if menu != Menu::Settings {
                     let count = menu.choices(&model).count();
                     assert_eq!(
                         view.hits
@@ -2872,7 +3352,13 @@ mod tests {
                 for hit in view.hits.iter().filter(|h| {
                     matches!(
                         h.target,
-                        Target::Option(_, _) | Target::ScaleUp | Target::ScaleDown
+                        Target::Option(_, _)
+                            | Target::ScaleUp
+                            | Target::ScaleDown
+                            | Target::ToggleXp
+                            | Target::ToggleCorner
+                            | Target::ResetSession
+                            | Target::Menu(Menu::Session)
                     )
                 }) {
                     let x = (hit.rect.x + hit.rect.width / 2) as f64;

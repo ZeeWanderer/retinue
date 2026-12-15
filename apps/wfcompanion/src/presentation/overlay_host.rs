@@ -134,7 +134,7 @@ pub(crate) fn run(
         displayed: Programs::default(),
         products: Default::default(),
         render_animation: false,
-        interaction_active: false,
+        interaction: None,
         reload,
         shortcut_scope: false,
         pending_asset_refreshes: crate::domain::media::PendingRefreshes::default(),
@@ -217,7 +217,7 @@ struct Overlay {
     displayed: Programs,
     products: retinue_frame::sections::SurfaceProducts,
     render_animation: bool,
-    interaction_active: bool,
+    interaction: Option<retinue_client::reload::Interaction>,
     reload: retinue_client::reload::Gate,
     shortcut_scope: bool,
     pending_asset_refreshes: crate::domain::media::PendingRefreshes,
@@ -497,7 +497,7 @@ impl Overlay {
                     }
                 }
                 UiEvent::InteractionToggle => {
-                    self.set_interaction(!self.interaction_active);
+                    self.set_interaction(self.interaction.is_none());
                 }
             }
         }
@@ -573,14 +573,18 @@ impl Overlay {
 
     fn set_interaction(&mut self, active: bool) {
         let active = active && self.interaction_allowed();
-        if active == self.interaction_active {
+        if active == self.interaction.is_some() {
             return;
         }
-        self.interaction_active = active;
-        if !active {
+        if active {
+            let Some(hold) = self.reload.try_interaction() else {
+                return;
+            };
+            self.interaction = Some(hold);
+        } else {
             self.renderer.cancel_pointer();
+            self.interaction = None;
         }
-        self.reload.interaction(active);
         self.presentation.interaction_changed();
         self.layer.wl_surface().set_input_region(Some(if active {
             self.interactive_input_region.wl_region()
@@ -754,7 +758,7 @@ impl Overlay {
                 (width, height),
                 scale,
                 scene,
-                self.presentation.view(self.interaction_active),
+                self.presentation.view(self.interaction.is_some()),
             ) {
                 Ok(true) => self.request_scene(),
                 Ok(false) => {}
@@ -887,7 +891,7 @@ impl Overlay {
                     if frame_callback {
                         surface.frame(queue_handle, surface.clone());
                     }
-                    surface.set_input_region(Some(if self.interaction_active {
+                    surface.set_input_region(Some(if self.interaction.is_some() {
                         self.interactive_input_region.wl_region()
                     } else {
                         self.empty_input_region.wl_region()
@@ -1205,7 +1209,7 @@ impl PointerHandler for Overlay {
             if matches!(event.kind, PointerEventKind::Enter { .. }) {
                 self.cursor.invalidate();
             }
-            if !self.interaction_active {
+            if self.interaction.is_none() {
                 continue;
             }
             match event.kind {

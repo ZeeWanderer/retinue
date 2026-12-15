@@ -162,6 +162,15 @@ fn preview_states_keep_requested_full_frame_resolution() {
     let dir = tempfile::tempdir().unwrap();
     for (width, height, scale) in [(1920u32, 1080u32, "1"), (2560, 1440, "1.25")] {
         for state in [
+            "launcher",
+            "settings",
+            "market",
+            "market-edit",
+            "market-search",
+            "market-results",
+            "xp",
+            "session",
+            "inspect",
             "ready",
             "searching",
             "results",
@@ -212,6 +221,22 @@ fn preview_states_keep_requested_full_frame_resolution() {
             assert_eq!(data["screen"]["width"], width);
             assert_eq!(data["screen"]["height"], height);
             let bounds = &data["bounds"];
+            if state == "launcher" {
+                let side = bounds["width"].as_u64().unwrap();
+                assert!(side > 0 && side < 48);
+                assert_eq!(bounds["height"], side);
+                assert_eq!(
+                    bounds["x"].as_u64().unwrap() + side + bounds["y"].as_u64().unwrap(),
+                    width as u64
+                );
+            }
+            if state == "xp" {
+                let w = bounds["width"].as_u64().unwrap();
+                let h = bounds["height"].as_u64().unwrap();
+                assert!(w > 0 && h > 0);
+                assert_eq!(bounds["x"], (width as u64 - w) / 2);
+                assert!(bounds["y"].as_u64().unwrap() + h < height as u64);
+            }
             assert!(
                 bounds["x"].as_u64().unwrap() + bounds["width"].as_u64().unwrap() <= width as u64
             );
