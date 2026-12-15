@@ -16,8 +16,8 @@ _build/cargo/debug/retinue-inspect memory read 0x123000 64 --capture research/ca
 
 Generic `memory` commands require `--pid` or `--capture`. `native report` reads reports for
 any executable hash. Warframe discovery and adapters live under `warframe` (`game` alias).
-PoE2 bindings and typed capture/replay live under `poe2`; see the
-[PoE2 guide](poe2.md#inspection).
+For bindings, snapshots and replay under `poe2`, see
+[PoE2 memory diagnostics](poe2.md#memory-diagnostics).
 
 ## Start Here
 
