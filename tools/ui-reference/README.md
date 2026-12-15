@@ -75,22 +75,27 @@ UI parity. Trade services remain separate from the window in both implementation
 
 ```bash
 node tools/ui-reference/render.mjs poe-overlay-ii evaluate
+node tools/ui-reference/render.mjs poe-overlay-ii evaluate --state inspect
 node tools/ui-reference/render.mjs poe-overlay-ii evaluate --state results \
   --width 2560 --height 1440 --scale 1.25 --output research/retinue/providers/evidence/evaluate-results
 make previews-poe2 PREVIEW_MEDIA=image PREVIEW_SCALE=1.25
 ```
 
-The adapter runs the original 1.73.0 components, styles and assets; only application
+The adapter runs the original components, styles and assets; only application
 services and data are mocked. Unzip the [official 1.73.0 package](https://appsdl.overwolf.com/prod/apps/pieipbjakjgegggfdahpmlifmenkeiaobikdldin/1.73.0/app.opk) locally. The adapter defaults to its `dist` directory under
 `research/retinue/providers/extracted/app-poe-overlay-ii-1.73.0/`. Use `--source` for
-another location. Version-specific module IDs fail visibly on incompatible bundles.
+another location, including the `dist` directory of [1.76.0](https://appsdl.overwolf.com/prod/apps/pieipbjakjgegggfdahpmlifmenkeiaobikdldin/1.76.0/app.opk).
+Version-specific module IDs fail visibly on incompatible bundles.
 
 `--fixture` accepts JSON Redux slice overrides; `--selector` adds a component
 capture. `--scale` scales the UI through device pixel ratio without changing the
 output resolution. External requests are blocked. The same rare-item and listing
 fixture feeds the native and reference previews; prices are synthetic.
 
-`--state`: `ready`, `predicting`, `estimate`, `estimate-error`, `searching`, `fetching`, `results`,
+`--state inspect` opens the separate `ingame-inspect` renderer with the same rare item.
+The `launcher` (corner gear), `settings`, `market`, `market-edit`, `market-search`, `market-results`, `xp` and `session` scenes are
+companion-only and have no side-by-side comparison.
+Evaluate states: `ready`, `predicting`, `estimate`, `estimate-error`, `searching`, `fetching`, `results`,
 `listing-preview`, `empty`, `search-error`, `fetch-error`, `cooldown`, `exchange`, `gem-auto`.
 `exchange` uses a five-orb stack, sample history and two offers from the shared
 `evaluate-exchange.json` fixture. States use the

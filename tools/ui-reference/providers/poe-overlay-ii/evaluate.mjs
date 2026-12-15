@@ -28,13 +28,15 @@ if (!Number.isInteger(screen.width) || !Number.isInteger(screen.height) ||
     screen.width < 640 || screen.width > 7680 || screen.height < 640 || screen.height > 4320) {
   throw new Error("Invalid resolution");
 }
-if (!states.includes(values.state)) throw new Error(`Unknown state: ${values.state}`);
-const output = values.output ?? path.join(root, `previews/poe2/${screen.width}x${screen.height}/reference/evaluate`);
+const inspect = values.state === "inspect";
+const panel = inspect ? "inspect" : "evaluate";
+if (!inspect && !states.includes(values.state)) throw new Error(`Unknown state: ${values.state}`);
+const output = values.output ?? path.join(root, `previews/poe2/${screen.width}x${screen.height}/reference/${panel}`);
 const exchange = values.state === "exchange";
 const itemFixture = exchange ? "evaluate-exchange.json" : "evaluate-reference.json";
 const sample = JSON.parse(await readFile(path.join(root, "apps/poe2companion/tests/fixtures", itemFixture), "utf8"));
 await mkdir(path.dirname(output), { recursive: true });
-const currencies = await prepareCurrencies();
+const currencies = inspect ? { assets: [], groups: [] } : await prepareCurrencies();
 const browser = await chromium.launch({ headless: true, args: ["--allow-file-access-from-files"] });
 const errors = [];
 try {
@@ -55,9 +57,11 @@ try {
     let push = Array.prototype.push;
     Object.defineProperty(chunks, "push", {
       get: () => { const forward = push; return chunk => {
-        if (chunk[1]?.[92740]) {
-          const initialize = chunk[1][92740];
-          chunk[1][92740] = (module, exports, require) => {
+        // The renderer entry changed between 1.73 and 1.76.
+        const entry = [92740, 85533].find(id => chunk[1]?.[id]);
+        if (entry) {
+          const initialize = chunk[1][entry];
+          chunk[1][entry] = (module, exports, require) => {
             initialize(module, exports, require);
             const render = exports.C;
             module.exports = { C: async (...args) => {
@@ -131,6 +135,9 @@ try {
                   raw: "Item Class: Rings\nRarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82\n--------\n+80 to maximum Life\n+35% to Fire Resistance\n+28% to Cold Resistance",
                 };
               }
+              if (scenario === "inspect") {
+                state.inspect.item = { ...state.evaluate.item, typeLineAlt: item.base };
+              }
               if (scenario === "cooldown") {
                 state.webRateLimit.policies.preview = {name: "preview", rules: [], retryAfterTimestamp: Date.now() + 10000};
                 state.webRateLimit.resourceToPolicyMap["/api/trade2/search"] = "preview";
@@ -141,14 +148,24 @@ try {
               }
               const listeners = new Set();
               const actions = [];
+              const requests = new Map();
               const store = {
                 getState: () => state,
                 subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
                 dispatch: action => {
                   actions.push(action);
                   const trigger = action.meta?.trigger;
-                  state = reducer(state, action.type === "ALIASED" && ["webTrade/search", "webTrade/exchange", "webTrade/fetch"].includes(trigger)
-                    ? {type: `${trigger}/pending`, meta: {arg: action.payload[0]}} : action);
+                  // The trade reducer accepts results only for an outstanding request.
+                  if (action.type === "ALIASED" && ["webTrade/search", "webTrade/exchange", "webTrade/fetch"].includes(trigger)) {
+                    const meta = {arg: action.payload[0], requestId: String(actions.length)};
+                    requests.set(trigger, meta);
+                    state = reducer(state, {type: `${trigger}/pending`, meta});
+                  } else {
+                    const key = action.type.replace(/\/(fulfilled|rejected)$/, "");
+                    const meta = requests.get(key);
+                    if (meta) requests.delete(key);
+                    state = reducer(state, meta ? {meta, ...action} : action);
+                  }
                   listeners.forEach(fn => fn());
                   return action;
                 },
@@ -171,7 +188,7 @@ try {
       set: value => { push = value; },
     });
   }, {fixture, sample, screen, scenario: values.state, currencyGroups: currencies.groups});
-  await page.goto(pathToFileURL(path.join(values.source, "renderer/ingame-evaluate.html")).href);
+  await page.goto(pathToFileURL(path.join(values.source, `renderer/ingame-${panel}.html`)).href);
   await page.waitForFunction(() => window.renderPhase === "mounted" && window.reference?.calls.some(call => call.key === "setSize"));
   const requested = await page.evaluate(() => window.reference.calls.filter(call => call.key === "setSize").at(-1).args[0]);
   if (requested?.width > 0 && requested?.height > 0) {
@@ -180,7 +197,7 @@ try {
   await page.mouse.move(800, 1000);
   await page.waitForTimeout(350);
   await page.evaluate(() => document.fonts.ready);
-  const transitions = await exerciseState(page, values.state, sample);
+  const transitions = inspect ? [] : await exerciseState(page, values.state, sample);
   await page.evaluate(() => Promise.all([...document.images].map(img => img.decode().catch(() => {}))));
   if (values.exercise) {
     try {
@@ -208,7 +225,7 @@ try {
         style: Object.fromEntries(["display", "position", "font", "color", "background", "padding", "gap", "border", "borderRadius", "gridTemplateColumns", "flexDirection", "webkitAppRegion"].map(key => [key, style[key]])) }];
     }),
   }));
-  const position = {x: Math.max(0, Math.round((screen.width - 556 * scale) / 2)), y: Math.round(32 * scale)};
+  const position = {x: Math.max(0, Math.round((screen.width - (inspect ? 424 : 556) * scale) / 2)), y: Math.round(32 * scale)};
   await writeFile(`${output}.json`, JSON.stringify({ ...report, screen, scale, scenario: values.state, requested,
     position: {...position, source: "fixture; the provider retains the user's window position"}, transitions, errors }, null, 2));
   const windowImage = await captureScreenshot(page, { omitBackground: true });
@@ -219,7 +236,7 @@ try {
   await frame.locator("img").evaluate(image => image.decode());
   await captureScreenshot(frame, { path: `${output}.png`, omitBackground: true });
   console.log(`${output}.png\n${output}.json\n${output}.html`);
-  const itemName = report.state?.evaluate.item?.name || report.state?.evaluate.item?.typeLine;
+  const itemName = report.state?.[panel].item?.name || report.state?.[panel].item?.typeLine;
   if (errors.length || !itemName || !report.text.includes(itemName)) process.exitCode = 1;
   else await rm(`${output}.error.json`, {force: true});
 } catch (error) {

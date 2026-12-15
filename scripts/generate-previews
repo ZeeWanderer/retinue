@@ -100,7 +100,8 @@ done
 case "$game" in
     warframe) ;;
     poe2)
-        poe_companion_scenes=(evaluate evaluate-predicting evaluate-estimate evaluate-estimate-error evaluate-searching evaluate-fetching evaluate-results evaluate-listing-preview evaluate-empty evaluate-search-error evaluate-fetch-error evaluate-cooldown evaluate-exchange)
+        poe_native_only=(launcher settings market market-edit market-search market-results xp session)
+        poe_companion_scenes=("${poe_native_only[@]}" inspect evaluate evaluate-predicting evaluate-estimate evaluate-estimate-error evaluate-searching evaluate-fetching evaluate-results evaluate-listing-preview evaluate-empty evaluate-search-error evaluate-fetch-error evaluate-cooldown evaluate-exchange)
         poe_scenes=("${poe_companion_scenes[@]}" evaluate-gem-auto)
         for requested in $scenes; do
             if [[ "$requested" != all ]] && ! contains_word "$requested" "${poe_scenes[@]}"; then
@@ -113,14 +114,16 @@ case "$game" in
             fi
         done
         if ! contains_word image $media; then
-            printf 'PoE2 Evaluate previews currently support images only.\n' >&2
+            printf 'PoE2 previews currently support images only.\n' >&2
             exit 2
         fi
         currency_args=()
-        if currency_assets=$(node "$root/tools/ui-reference/providers/poe-overlay-ii/currencies.mjs") && [[ -n "$currency_assets" ]]; then
-            currency_args=(--currency-assets "$currency_assets")
-        else
-            failures+=("poe2/currency assets")
+        if [[ "$scenes" == all || "$scenes" == *evaluate* ]]; then
+            if currency_assets=$(node "$root/tools/ui-reference/providers/poe-overlay-ii/currencies.mjs") && [[ -n "$currency_assets" ]]; then
+                currency_args=(--currency-assets "$currency_assets")
+            else
+                failures+=("poe2/currency assets")
+            fi
         fi
         for resolution in $resolutions; do
             for scene in "${poe_scenes[@]}"; do
@@ -147,7 +150,7 @@ case "$game" in
                         "${currency_args[@]}" \
                         --output "$output/$resolution/companion/$scene.png"
                 fi
-                if contains_word reference $sets; then
+                if ! contains_word "$scene" "${poe_native_only[@]}" && contains_word reference $sets; then
                     reference_label="poe2/$resolution/reference/$scene"
                     run_preview "$reference_label" \
                         node "$reference" poe-overlay-ii evaluate --scale "${PREVIEW_SCALE:-1}" \

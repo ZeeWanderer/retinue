@@ -9,6 +9,25 @@ import { repositoryRoot } from "../../shared/paths.mjs";
 import { states } from "./states.mjs";
 
 const source = path.join(repositoryRoot, "research/retinue/providers/extracted/app-poe-overlay-ii-1.73.0/dist/renderer/ingame-evaluate.html");
+const current = path.join(repositoryRoot, "research/retinue/providers/extracted/app-poe-overlay-ii-1.76.0/dist");
+
+test("request-correlated trade responses reach the fetched listing tooltip", {skip: !existsSync(current)}, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "retinue-listing-"));
+  try {
+    const output = path.join(directory, "preview");
+    const result = spawnSync(process.execPath, ["tools/ui-reference/render.mjs", "poe-overlay-ii", "evaluate",
+      "--source", current, "--state", "listing-preview", "--scale", "1.25", "--output", output],
+      {cwd: repositoryRoot, encoding: "utf8", timeout: 45000});
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(await readFile(`${output}.json`, "utf8"));
+    assert.deepEqual(report.errors, []);
+    const last = report.transitions.at(-1);
+    assert.equal(last.preview.bounds.x, last.content.x + last.content.width);
+    assert.match(last.text, /\+90 to maximum Life/);
+  } finally {
+    await rm(directory, {recursive: true, force: true});
+  }
+});
 
 test("reference listings and estimates use CDN currency icons", {skip: !existsSync(source)}, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "retinue-currencies-"));
