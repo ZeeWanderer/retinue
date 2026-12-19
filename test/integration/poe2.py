@@ -178,9 +178,10 @@ def execute(stage, root, evidence, report, codec_path):
     catalog.parent.mkdir(parents=True)
     catalog.write_text(json.dumps({
         "schema": 1,
-        "bases": {"14": {"name": "Waystone (Tier 14)", "item_class": "Map", "tags": ["map_key_high"]}},
+        "bases": {"14": {"name": "Waystone (Tier 14)", "item_class": "Map", "domain": "area",
+                         "tags": ["map_key_high", "default"]}},
         "mods": {"damage": {
-            "name": "Painful", "generation_type": "prefix", "type": "MapMonsterDamageIncrease",
+            "name": "Painful", "generation_type": "prefix", "type": "MapMonsterDamageIncrease", "domain": "area",
             "required_level": 1, "stats": [{"id": "map_monsters_damage_+%"}],
             "spawn_weights": [{"tag": "map_key_high", "weight": 1}]
         }},

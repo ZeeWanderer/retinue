@@ -119,8 +119,9 @@ impl Connection {
     pub async fn inspect(path: &Path, text: &str, await_catalog: bool) -> io::Result<Value> {
         let mut connection = Self::connect_interfaces(path, "overlay", ChannelUse::Inspect).await?;
         let request = json!({"op":"inspect_item","id":2,"text":text,"await_catalog":await_catalog});
-        let reply =
-            tokio::time::timeout(Duration::from_secs(3), connection.request(&request)).await??;
+        // Only the follow-up can wait for the daemon's 30 s catalog refresh.
+        let timeout = Duration::from_secs(if await_catalog { 33 } else { 3 });
+        let reply = tokio::time::timeout(timeout, connection.request(&request)).await??;
         if reply["ok"] == true && reply["dataset"] != "inspect_item" {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

@@ -7,7 +7,7 @@ read(Text, Wait) ->
     case retinue_poe2_trade_item:parse(Text, #{inspect => true}) of
         {ok, Parsed} ->
             Base = base_name(Parsed),
-            Item = retinue_poe2_catalog:inspect_local(Parsed#{<<"base">> => Base}, Wait),
+            Item = retinue_poe2_catalog:inspect_item(Parsed#{<<"base">> => Base}, Wait),
             Query = case Item of
                 #{<<"rarity">> := <<"Unique">>, <<"name">> := Name} when Name =/= <<>> -> Name;
                 _ -> Base

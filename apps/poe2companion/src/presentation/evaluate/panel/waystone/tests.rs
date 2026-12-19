@@ -85,10 +85,32 @@ fn thresholds_are_inclusive_persistent_and_cancelable() {
 }
 
 #[test]
+fn roll_ranges_move_to_the_menu_without_removing_effect_text() {
+    assert_eq!(
+        concise_roll("Players gain 32(35-30)% reduced Flask Charges"),
+        "Players gain 32% reduced Flask Charges"
+    );
+    assert_eq!(
+        concise_roll("Adds 2(1-3) to 5(4-6) damage (fire)"),
+        "Adds 2 to 5 damage (fire)"
+    );
+    assert_eq!(concise_roll("-7(-8--6)% (nearby)"), "-7% (nearby)");
+    let model = sample();
+    assert_eq!(
+        warning_details(&model, 0),
+        "Tier 1    /    Range: 20-24    /    Warning: At least 20"
+    );
+    assert_eq!(
+        warning_details(&model, 2),
+        "Range: 70-79, 70-79    /    Warning: Off"
+    );
+}
+
+#[test]
 fn only_checked_rows_have_controls_and_only_scalar_rows_have_thresholds() {
     let mut panel = PanelFixture::new().unwrap();
     let model = sample();
-    for scale in [1., 1.2] {
+    for scale in [1., 1.2, 1.25] {
         let frame = Frame {
             size: (1920, 1080),
             scale,
@@ -105,7 +127,21 @@ fn only_checked_rows_have_controls_and_only_scalar_rows_have_thresholds() {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(controls, [0, 1, 2, 3]);
+        assert_eq!(controls, [0, 1, 2]);
+        let target = Target::Menu(Menu::Warning(2));
+        let rect = panel
+            .hits
+            .iter()
+            .find(|hit| hit.target == target)
+            .unwrap()
+            .rect;
+        assert!(rect.height >= px(40, scale) - 1);
+        for y in [rect.y + 1, rect.y + rect.height - 2] {
+            assert_eq!(
+                panel.hit((rect.x + rect.width / 2) as f64, y as f64),
+                Some(target)
+            );
+        }
         for i in [0, 2] {
             input.menu = Some(Menu::Warning(i));
             panel.present(frame, &model, &input).unwrap();

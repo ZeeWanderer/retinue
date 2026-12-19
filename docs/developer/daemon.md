@@ -288,8 +288,8 @@ covers at most one hour.
 The optional `item.inspect` feature enables `inspect_item`. The connection
 handler runs `retinue_poe2_inspect` independently of trade work. It shares the
 item parser and damage math with Evaluate, but uses the copied values at current
-quality. Catalog enrichment is local: missing or ambiguous tier data does not
-prevent inspection. No trade league or listing is required.
+quality. Equipment tier hints use local data only. Missing or ambiguous tier
+data does not prevent inspection. No trade league or listing is required.
 
 [term:warning_id]: retinue.poe2.v1.Modifier.warning_id
 [term:warning_roll]: retinue.poe2.v1.Modifier.warning_roll
@@ -297,13 +297,17 @@ prevent inspection. No trade league or listing is required.
 [term:await_catalog]: retinue.poe2.v1.InspectItemRequest.await_catalog
 
 For Waystones, `retinue_poe2_catalog` matches the affix name, prefix or suffix,
-and base tags to a single modifier family. Its `warning_id` spans tiers.
+and base tags within the base's modifier domain. A default spawn weight
+does not make monster or Heist modifiers eligible for a Waystone. A unique
+family supplies the `warning_id` across tiers and lines of the same affix.
 Only a one-line affix with one displayed number has a `warning_roll`.
 The companion applies local highlighting rules when `waystone_catalog` is
 current. Missing, stale or ambiguous data never counts as a negative match.
-If the local index is loading, the first reply still contains the copied
-item. A single follow-up with `await_catalog` waits up to two seconds for
-that disk read. Switching items invalidates the earlier reply.
+An identified Waystone with modifiers can start or join Evaluate's catalog
+loader. It uses a fresh disk copy or fetches public RePoE data, never the
+copied item. The first reply includes the item immediately. A single
+`await_catalog` follow-up waits for the bounded refresh (30 seconds).
+Switching items cancels the lookup without cancelling the shared refresh.
 
 ## PoE2 Trade
 

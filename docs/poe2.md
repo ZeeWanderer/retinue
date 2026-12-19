@@ -35,14 +35,16 @@ rolls and known tiers without a price search. Weapon DPS is for the item, not
 your character. Potential tiers depend on locally available catalog data.
 **Wiki** opens a lookup for the base item or named unique.
 
-On an identified Waystone, select **Warn...** beside a modifier. Choose
+On an identified Waystone, select a modifier to see its tier, roll range
+and warning rule. Choose
 **Any roll**, or adjust the number and choose **At least** or **At most**.
 The rule follows the modifier across tiers. Multi-line modifiers share one
 rule. Select the rule and choose **Off** to remove it.
 
-Matches appear in red. **Unchecked** means Inspect could not verify that
-modifier. If the catalog is missing or outdated, use Evaluate on equipment
-to refresh it, then inspect the Waystone again.
+Matches appear in red. If modifier data is missing or outdated, Inspect
+refreshes it while the item is visible. This downloads public data without
+sending the item or running a trade search. **Unchecked** means Inspect
+could not verify that modifier, not that it passed your rules.
 
 **Alt+Q** and **Alt+E** replace the current panel. **Escape** closes it.
 Both shortcuts work only while the game has focus. KDE may ask permission to

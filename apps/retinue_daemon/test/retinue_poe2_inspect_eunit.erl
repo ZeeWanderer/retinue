@@ -10,9 +10,10 @@ waystone() ->
       "--------\nAn unfamiliar modifier\n--------\nCan be used in a Map Device, allowing you to enter a Map.">>.
 
 waystone_index() ->
-    Base = #{<<"name">> => <<"Waystone (Tier 14)">>, <<"tags">> => [<<"map_key_high">>],
+    Base = #{<<"name">> => <<"Waystone (Tier 14)">>, <<"domain">> => <<"area">>,
+             <<"tags">> => [<<"map_key_high">>, <<"default">>],
              <<"item_class">> => <<"Map">>},
-    Mod = #{<<"name">> => <<"Painful">>, <<"type">> => <<"MapMonsterDamageIncrease">>,
+    Mod = #{<<"name">> => <<"Painful">>, <<"type">> => <<"MapMonsterDamageIncrease">>, <<"domain">> => <<"area">>,
             <<"generation_type">> => <<"prefix">>, <<"required_level">> => 1,
             <<"stats">> => [#{<<"id">> => <<"map_monsters_damage_+%">>}],
             <<"spawn_weights">> => [#{<<"tag">> => <<"map_key_high">>, <<"weight">> => 1}]},
@@ -53,6 +54,63 @@ waystone_coverage_test() ->
     #{<<"modifiers">> := [Ambiguous | _]} = retinue_poe2_catalog:inspect(Item, Index#{mods => Updated}),
     ?assertEqual(<<"ambiguous">>, maps:get(<<"resolution">>, Ambiguous)),
     ?assertNot(maps:is_key(<<"warning_id">>, Ambiguous)).
+
+waystone_domain_collision_test() ->
+    Text = <<"Item Class: Waystones\nRarity: Rare\nTerror Carving\nWaystone (Tier 15)\n"
+             "--------\nItem Level: 82\n--------\n{ Prefix Modifier \"Destructive\" (Tier: 1) }\n"
+             "Monsters have 225(200-240)% increased Critical Hit Chance\n"
+             "Monsters have +23(21-25)% Critical Damage Bonus\n"
+             "{ Suffix Modifier \"of the Prism\" (Tier: 1) }\n+32(30-34)% Monster Elemental Resistances\n"
+             "{ Suffix Modifier \"of Shocking\" (Tier: 1) }\nArea has patches of Shocked Ground\n"
+             "{ Suffix Modifier \"of Drought\" (Tier: 1) }\nPlayers gain 32(35-30)% reduced Flask Charges">>,
+    {ok, Item} = retinue_poe2_trade_item:parse(Text, #{inspect => true}),
+    Base = #{<<"name">> => <<"Waystone (Tier 15)">>, <<"item_class">> => <<"Map">>,
+             <<"domain">> => <<"area">>, <<"tags">> => [<<"map_key_high">>, <<"map">>, <<"default">>]},
+    Mod = fun(Name, Type, Affix, Domain) ->
+        Tag = case Domain of <<"area">> -> <<"map_key_high">>; _ -> <<"default">> end,
+        #{<<"name">> => Name, <<"type">> => Type, <<"generation_type">> => Affix,
+          <<"domain">> => Domain, <<"required_level">> => 1, <<"stats">> => [#{}],
+          <<"spawn_weights">> => [#{<<"tag">> => Tag, <<"weight">> => 1}]}
+    end,
+    Mods = #{
+        crit => Mod(<<"Destructive">>, <<"MapMonsterCritIncrease">>, <<"prefix">>, <<"area">>),
+        npc => Mod(<<"Destructive">>, <<"AllDamage">>, <<"prefix">>, <<"heist_npc">>),
+        resist => Mod(<<"of the Prism">>, <<"MapMonsterElementalResistances">>, <<"suffix">>, <<"area">>),
+        ground => Mod(<<"of Shocking">>, <<"MapSpreadShockedGround">>, <<"suffix">>, <<"area">>),
+        monster => Mod(<<"of Shocking">>, <<"MonsterModAlwaysShock">>, <<"suffix">>, <<"monster">>),
+        flask => Mod(<<"of Drought">>, <<"MapPlayerFlaskChargeGain">>, <<"suffix">>, <<"area">>),
+        contract => Mod(<<"of Drought">>, <<"HeistContractPlayersGainReducedFlaskCharges">>, <<"suffix">>, <<"heist_area">>)
+    },
+    {ok, Index} = retinue_poe2_catalog:index(#{<<"bases">> => #{a => Base}, <<"mods">> => Mods,
+                                             <<"stats">> => [#{<<"ids">> => []}]}),
+    #{<<"modifiers">> := Rows} = retinue_poe2_catalog:inspect(Item, Index),
+    ?assertEqual([{<<"MapMonsterCritIncrease">>, undefined}, {<<"MapMonsterCritIncrease">>, undefined},
+                  {<<"MapMonsterElementalResistances">>, 32}, {<<"MapSpreadShockedGround">>, undefined},
+                  {<<"MapPlayerFlaskChargeGain">>, 32}],
+                 [{maps:get(<<"warning_id">>, M), maps:get(<<"warning_roll">>, M, undefined)} || M <- Rows]).
+
+waystone_refresh_test() ->
+    {ok, Item} = retinue_poe2_trade_item:parse(waystone(), #{inspect => true}),
+    Index = waystone_index(),
+    Parent = self(),
+    Loader = fun(Server) ->
+        Server ! {catalog_cached, self(), Index#{valid_until => 0}},
+        Parent ! {loading, self()},
+        receive {finish, Result} -> Result end
+    end,
+    {ok, Server} = retinue_poe2_catalog:start_link(#{name => undefined, loader => Loader}),
+    try
+        {loading, Pid} = gen_server:call(Server, {inspect, Item}),
+        receive {loading, Pid} -> ok after 1000 -> error(no_loader) end,
+        ?assertEqual({loading, Pid}, gen_server:call(Server, {inspect, Item})),
+        ?assertMatch(#{<<"waystone_catalog">> := <<"stale">>}, gen_server:call(Server, {cached_inspect, Item})),
+        ?assertMatch(#{<<"ranking_status">> := <<"ready">>}, retinue_poe2_catalog:enrich(Server, Item)),
+        Ref = monitor(process, Pid),
+        Pid ! {finish, {ok, Index, fetched}},
+        receive {'DOWN', Ref, process, Pid, _} -> ok after 1000 -> error(loader_timeout) end,
+        ?assertMatch(#{<<"waystone_catalog">> := <<"ready">>}, gen_server:call(Server, {inspect, Item})),
+        receive {loading, _} -> error(duplicate_loader) after 0 -> ok end
+    after gen_server:stop(Server) end.
 
 single_roll_only_test() ->
     Roll = fun(Text) -> maps:get(<<"warning_roll">>,

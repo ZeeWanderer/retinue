@@ -1757,6 +1757,10 @@ impl PanelArtwork {
             MUTED,
             true,
         );
+        Self::menu_chevron(p, rect, s);
+    }
+
+    fn menu_chevron(p: &mut Canvas, rect: Rect, s: f32) {
         let x = (rect.x + rect.width - px(10, s)) as f64;
         let y = (rect.y + rect.height / 2) as f64;
         p.draw_line(
@@ -1797,7 +1801,7 @@ impl PanelArtwork {
             .or(interaction.menu_anchor)
             .unwrap_or(bar);
         let width = if matches!(menu, Menu::Warning(_)) {
-            px(238, s)
+            anchor.width
         } else if menu == Menu::Session {
             px(348, s)
         } else if menu == Menu::Settings {
@@ -1813,9 +1817,9 @@ impl PanelArtwork {
         .min(size.0);
         let rows = if let Menu::Warning(index) = menu {
             if interaction.warning_limit(model, index).is_some() {
-                3
+                4
             } else {
-                1
+                2
             }
         } else if menu == Menu::Session {
             8
@@ -2103,12 +2107,12 @@ impl PanelArtwork {
                 query: None,
             });
         }
+        let waystone = action == ItemAction::Inspect && item.waystone_catalog.is_some();
         for (i, m) in item.modifiers.iter().enumerate() {
-            let width = if action == ItemAction::Inspect && item.waystone_catalog.is_some() {
-                CONTENT * 0.78 - 34.0
-            } else {
-                CONTENT - 32.0
-            };
+            if waystone {
+                self.append_waystone_row(&mut rows, item, i, s);
+                continue;
+            }
             let text = match (&m.tier_info, item.stack_size) {
                 (_, Some(count)) if m.id.as_deref() == Some("stock") => {
                     format!("{}: {count}", m.text)
@@ -2128,7 +2132,12 @@ impl PanelArtwork {
                 _ => m.text.clone(),
             };
             rows.push(Row {
-                lines: wrap(&self.item, &text, ITEM_TEXT_SIZE * s, (width * s) as u32),
+                lines: wrap(
+                    &self.item,
+                    &text,
+                    ITEM_TEXT_SIZE * s,
+                    ((CONTENT - 32.) * s) as u32,
+                ),
                 modifier: Some(i),
                 separator: false,
                 query: None,

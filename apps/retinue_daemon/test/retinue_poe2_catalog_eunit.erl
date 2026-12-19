@@ -116,6 +116,15 @@ spawn_weight_order_test() ->
     #{<<"modifiers">> := [Row]} = retinue_poe2_catalog:annotate(item(), Index),
     ?assertEqual(#{<<"current">> => 2, <<"count">> => 2, <<"max">> => 1}, maps:get(<<"tier_info">>, Row)).
 
+equipment_tiers_ignore_other_domains_test() ->
+    Catalog = catalog(),
+    Mods = maps:get(<<"mods">>, Catalog),
+    Other = (maps:get(<<"middle">>, Mods))#{<<"domain">> => <<"monster">>, <<"required_level">> => 50},
+    {ok, Index} = retinue_poe2_catalog:index(Catalog#{<<"mods">> => Mods#{
+        a => Other, b => Other#{<<"type">> => <<"MonsterLife">>}}}),
+    #{<<"modifiers">> := [Row]} = retinue_poe2_catalog:annotate(item(), Index),
+    ?assertMatch(#{<<"count">> := 3, <<"max">> := 2}, maps:get(<<"tier_info">>, Row)).
+
 cache_refresh_and_coalescing_test() ->
     Parent = self(),
     {ok, Data} = retinue_poe2_catalog:index(catalog()),
@@ -191,7 +200,33 @@ reload_safe_callbacks_test() ->
     end, [{retinue_poe2_catalog, [loader, clock]}, {retinue_poe2_trade, [http, enrich, enrich_cached, clock]}]),
     Clock = fun() -> 42 end,
     State = #{clock => Clock, loader => fun retinue_poe2_catalog:load/1},
-    ?assertMatch({ok, #{clock := Clock}}, retinue_poe2_catalog:code_change(old, State, hot_update)).
+    ?assertMatch({ok, #{clock := Clock}}, retinue_poe2_catalog:code_change(old, State, hot_update)),
+    {ok, New} = retinue_poe2_catalog:code_change(old,
+        State#{data => #{mods => #{}}, refresh => 100, local_read => done}, hot_update),
+    ?assertMatch(#{data := undefined, refresh := undefined}, New),
+    ?assertNot(maps:is_key(local_read, New)).
+
+reload_rejects_in_flight_indices_test() ->
+    Parent = self(),
+    Loader = fun(_) -> Parent ! {loading, self()}, receive never -> ok end end,
+    {ok, Server} = retinue_poe2_catalog:start_link(#{name => undefined, loader => Loader}),
+    try
+        spawn(fun() -> Parent ! {reply, retinue_poe2_catalog:enrich(Server, item())} end),
+        Worker = receive {loading, Pid} -> Pid after 1000 -> error(no_loader) end,
+        Ref = monitor(process, Worker),
+        sys:replace_state(Server, fun(S) -> S#{local_read => Parent} end),
+        ok = sys:suspend(Server),
+        ok = sys:change_code(Server, retinue_poe2_catalog, old, hot_update),
+        Server ! {local_index, Parent, {ok, #{old => true}}},
+        Server ! {catalog_cached, Worker, #{old => true}},
+        Server ! {catalog_loaded, Worker, {ok, #{old => true}, cached}},
+        ok = sys:resume(Server),
+        receive {'DOWN', Ref, process, Worker, _} -> ok after 1000 -> error(orphan_loader) end,
+        receive {reply, Result} -> ?assertMatch(#{<<"ranking_status">> := <<"unavailable">>}, Result)
+        after 1000 -> error(lost_waiter) end,
+        ?assertMatch(#{data := undefined, worker := undefined, refresh := undefined, waiters := []},
+                     sys:get_state(Server))
+    after gen_server:stop(Server) end.
 
 await_idle(Server) -> await_idle(Server, 100).
 await_idle(_, 0) -> error(loader_did_not_finish);
@@ -215,11 +250,11 @@ item() -> #{<<"name">> => <<"Dread Loop">>, <<"base">> => <<"Test Ring">>,
 
 catalog() ->
     Mod = fun(Name, Level) -> #{<<"name">> => Name, <<"required_level">> => Level,
-        <<"generation_type">> => <<"prefix">>, <<"type">> => <<"Life">>,
+        <<"generation_type">> => <<"prefix">>, <<"type">> => <<"Life">>, <<"domain">> => <<"item">>,
         <<"stats">> => [#{<<"id">> => <<"base_maximum_life">>}],
         <<"spawn_weights">> => [#{<<"tag">> => <<"ring">>, <<"weight">> => 1}]} end,
     #{<<"bases">> => #{<<"ring">> => #{<<"name">> => <<"Test Ring">>, <<"item_class">> => <<"Ring">>,
-        <<"tags">> => [<<"ring">>, <<"default">>]}},
+        <<"domain">> => <<"item">>, <<"tags">> => [<<"ring">>, <<"default">>]}},
       <<"stats">> => [#{<<"ids">> => [<<"base_maximum_life">>],
                         <<"trade_stats">> => [#{<<"id">> => <<"explicit.life">>}]}],
       <<"mods">> => #{<<"low">> => Mod(<<"Low">>, 1), <<"middle">> => Mod(<<"Healthy">>, 20),

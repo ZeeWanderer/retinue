@@ -1,9 +1,10 @@
 -module(retinue_poe2_catalog).
 -include_lib("kernel/include/file.hrl").
 -define(TTL, 86400).
+-define(LOAD_TIMEOUT, 30000).
 -behaviour(gen_server).
 -export([start_link/0, start_link/1, enrich/1, enrich/2, enrich_cached/1, index/1, annotate/2]).
--export([load/1, clock/0, inspect_local/2, inspect/2]).
+-export([load/1, clock/0, inspect_item/2, inspect/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 start_link() -> start_link(#{}).
@@ -16,28 +17,30 @@ enrich(Item) -> enrich(?MODULE, Item).
 enrich(Server, Item) ->
     enrich(Server, Item, enrich).
 enrich_cached(Item) -> enrich(?MODULE, Item, enrich_cached).
-inspect_local(Item, Wait) ->
+inspect_item(Item, Wait) ->
     try gen_server:call(?MODULE, {inspect, Item}, 200) of
         {loading, _} when not Wait -> Item#{<<"waystone_catalog">> => <<"loading">>};
         {loading, Reader} ->
-            %% Only the follow-up request waits. Never block the catalog server
-            %% or wait on a network refresh initiated by Evaluate.
+            %% Only the cancellable follow-up waits, outside the catalog server.
             Ref = erlang:monitor(process, Reader),
             receive
                 {'DOWN', Ref, process, Reader, _} ->
                     try gen_server:call(?MODULE, {cached_inspect, Item}, 200)
                     catch exit:_ -> Item end
-            after 2000 ->
+            after ?LOAD_TIMEOUT + 500 ->
                 erlang:demonitor(Ref, [flush]),
                 Item
             end;
         Reply -> Reply
     catch exit:_ -> Item end.
 
+fresh(#{valid_until := Until}) -> Until > erlang:system_time(second);
+fresh(_) -> false.
+
 inspect(Item = #{<<"item_class">> := <<"Waystones">>}, #{bases := Bases, mods := Mods} = Index) ->
     case maps:get(maps:get(<<"base">>, Item), Bases, []) of
-        [#{<<"tags">> := Tags, <<"item_class">> := <<"Map">>}] ->
-            Status = case maps:get(valid_until, Index, 0) > erlang:system_time(second) of
+        [#{<<"item_class">> := <<"Map">>} = Base] ->
+            Status = case fresh(Index) of
                 true -> <<"ready">>;
                 false -> <<"stale">>
             end,
@@ -46,7 +49,7 @@ inspect(Item = #{<<"item_class">> := <<"Waystones">>}, #{bases := Bases, mods :=
                 (#{<<"decorator">> := #{<<"group">> := G}}, Acc) -> maps:update_with(G, fun(N) -> N + 1 end, 1, Acc);
                 (_, Acc) -> Acc
             end, #{}, Input),
-            Rows = [waystone_row(Row, Groups, Tags, Mods) || Row <- Input],
+            Rows = [waystone_row(Row, Groups, Base, Mods) || Row <- Input],
             Item#{<<"waystone_catalog">> => Status, <<"modifiers">> => Rows};
         _ -> Item#{<<"waystone_catalog">> => <<"unknown_base">>}
     end;
@@ -63,8 +66,8 @@ inspect(Item, #{bases := Bases, mods := Mods}) ->
 inspect(Item, undefined) -> Item.
 
 waystone_row(#{<<"decorator">> := #{<<"affix">> := Kind, <<"name">> := Name,
-                                    <<"group">> := G}} = Row, Groups, Tags, Mods) ->
-    case lists:usort([maps:get(<<"type">>, M) || M <- matching_mods(Name, string:lowercase(Kind), Tags, Mods)]) of
+                                    <<"group">> := G}} = Row, Groups, Base, Mods) ->
+    case lists:usort([maps:get(<<"type">>, M) || M <- matching_mods(Name, string:lowercase(Kind), Base, Mods)]) of
         [Family] when is_binary(Family), Family =/= <<>> ->
             Resolved = Row#{<<"warning_id">> => Family, <<"resolution">> => <<"resolved">>},
             %% A compound modifier has no single comparable displayed roll.
@@ -86,13 +89,19 @@ init(Options) ->
     {ok, #{loader => maps:get(loader, Options, fun ?MODULE:load/1),
            clock => maps:get(clock, Options, fun ?MODULE:clock/0),
            data => undefined, worker => undefined, waiters => [], refresh => undefined,
-           timeout => maps:get(timeout, Options, 30000)}}.
+           timeout => maps:get(timeout, Options, ?LOAD_TIMEOUT)}}.
 
-handle_call({inspect, #{<<"item_class">> := <<"Waystones">>} = Item}, _, State = #{data := undefined}) ->
-    Next = warm_local(State),
-    case maps:get(local_read, Next, undefined) of
-        Pid when is_pid(Pid) -> {reply, {loading, Pid}, Next};
-        _ -> {reply, Item, Next}
+handle_call({inspect, #{<<"item_class">> := <<"Waystones">>, <<"unidentified">> := false,
+                        <<"modifiers">> := [_ | _]} = Item}, _, State = #{data := Data}) ->
+    case fresh(Data) of
+        true -> {reply, inspect(Item, Data), State};
+        false ->
+            %% Share Evaluate's public metadata loader, never a trade request.
+            Next = refresh(State),
+            case maps:get(worker, Next) of
+                {Pid, _} -> {reply, {loading, Pid}, Next};
+                undefined -> {reply, inspect(Item, Data), Next}
+            end
     end;
 handle_call({cached_inspect, Item}, _, State = #{data := Data}) ->
     {reply, inspect(Item, Data), State};
@@ -118,8 +127,7 @@ handle_call({enrich, Item}, From, State) ->
 handle_call(_, _, State) -> {reply, {error, unsupported_request}, State}.
 handle_cast(_, State) -> {noreply, State}.
 
-%% Inspect never refreshes upstream. Load the local index once, off the request
-%% path, without overwriting a newer catalog from a concurrent Evaluate.
+%% Ordinary equipment only needs optional local tier hints.
 warm_local(State = #{data := undefined, worker := undefined}) when not is_map_key(local_read, State) ->
     Parent = self(),
     Pid = spawn_link(fun() ->
@@ -149,7 +157,10 @@ handle_info({catalog_cached, Pid, Data}, State = #{worker := {Pid, _}}) ->
 handle_info({catalog_loaded, Pid, {ok, Data, Source}}, State = #{worker := {Pid, _}, clock := Clock}) ->
     finish_worker(State),
     reply_waiters(State, fun(Item) -> annotate(Item, Data) end),
-    Delay = case Source of stale -> 300; _ -> 3600 end,
+    Delay = case Source of
+        stale -> 300;
+        _ -> min(3600, max(1, maps:get(valid_until, Data, 0) - erlang:system_time(second)))
+    end,
     {noreply, State#{data => Data, worker => undefined, waiters => [], refresh => Clock() + Delay}};
 handle_info({catalog_loaded, Pid, Error}, State = #{worker := {Pid, _}}) -> failed(Error, State);
 handle_info({'DOWN', Ref, process, Pid, Reason}, State = #{worker := {Pid, Ref}}) -> failed(Reason, State);
@@ -175,12 +186,28 @@ terminate(_, #{worker := {Pid, _}}) -> exit(Pid, shutdown), ok;
 terminate(_, _) -> ok.
 code_change(_, State, _) ->
     Defaults = #{loader => fun ?MODULE:load/1, clock => fun ?MODULE:clock/0},
+    Next = invalidate_index(State),
     {ok, maps:fold(fun(Key, Default, Acc) ->
         case erlang:fun_info(maps:get(Key, Acc), module) of
             {module, ?MODULE} -> Acc#{Key => Default};
             _ -> Acc
         end
-    end, State, Defaults)}.
+    end, Next, Defaults)}.
+
+%% A reader started before the upgrade can still publish an old-format index.
+%% Retire both reader identities, including replies already in the mailbox.
+invalidate_index(State = #{worker := {Pid, _}}) ->
+    finish_worker(State),
+    exit(Pid, shutdown),
+    reply_waiters(State, fun unavailable/1),
+    invalidate_index(maps:remove(timer, State#{worker => undefined, waiters => [], refresh => undefined}));
+invalidate_index(State = #{data := Data}) ->
+    Next = maps:remove(local_read, State),
+    case Data of
+        undefined -> Next;
+        _ -> Next#{data => undefined, refresh => undefined}
+    end;
+invalidate_index(State) -> State.
 
 clock() -> erlang:monotonic_time(second).
 
@@ -205,9 +232,17 @@ dated(Cache, Data) ->
 load(Parent) ->
     Cache = cache_path(),
     case read_cache(Cache) of
-        {ok, Data0} -> Parent ! {catalog_cached, self(), Data0};
-        _ -> ok
-    end,
+        {ok, Data} ->
+            case fresh(Data) of
+                true -> {ok, Data, cached};
+                false ->
+                    Parent ! {catalog_cached, self(), Data},
+                    load_upstream(Cache)
+            end;
+        _ -> load_upstream(Cache)
+    end.
+
+load_upstream(Cache) ->
     case retinue_data_cache:load(#{cache => Cache, ttl => ?TTL,
                                   fetch_fun => fun fetch/0, decode_fun => fun decode/1}) of
         {ok, Data, Source} -> {ok, dated(Cache, Data), Source};
@@ -255,7 +290,7 @@ index(#{<<"bases">> := Bases, <<"mods">> := Mods, <<"stats">> := Stats}) ->
         true = is_list(Stats) andalso length(Stats) > 0 andalso length(Stats) =< 100000,
         BaseIndex = lists:foldl(fun(Base, Acc) ->
             Name = maps:get(<<"name">>, Base),
-            add(Name, maps:with([<<"item_class">>, <<"tags">>], Base), Acc)
+            add(Name, maps:with([<<"item_class">>, <<"domain">>, <<"tags">>], Base), Acc)
         end, #{}, maps:values(Bases)),
         StatIndex = lists:foldl(fun(#{<<"ids">> := Ids} = Stat, Acc) ->
             lists:foldl(fun(#{<<"id">> := Id}, A) -> add(Id, Ids, A) end, Acc,
@@ -270,7 +305,7 @@ index(#{<<"bases">> := Bases, <<"mods">> := Mods, <<"stats">> := Stats}) ->
                     case maps:get(<<"is_essence_only">>, Mod, false) of
                         true -> Acc;
                         false ->
-                            Compact = maps:with([<<"type">>, <<"name">>, <<"stats">>,
+                            Compact = maps:with([<<"type">>, <<"name">>, <<"domain">>, <<"stats">>,
                                 <<"required_level">>, <<"spawn_weights">>, <<"generation_type">>], Mod),
                             add({name, Name}, Compact, add({family, Family}, Compact, Acc))
                     end;
@@ -283,9 +318,9 @@ index(_) -> {error, invalid_ranking_catalog}.
 
 add(Key, Value, Map) -> Map#{Key => lists:usort([Value | maps:get(Key, Map, [])])}.
 
-matching_mods(Name, Affix, Tags, Mods) ->
+matching_mods(Name, Affix, Base, Mods) ->
     [M || M <- maps:get({name, Name}, Mods, []),
-          maps:get(<<"generation_type">>, M) =:= Affix, available(M, Tags)].
+          maps:get(<<"generation_type">>, M) =:= Affix, available(M, Base)].
 
 annotate(Item, #{bases := Bases, stats := Stats, mods := Mods}) ->
     Base = case maps:get(maps:get(<<"base">>, Item), Bases, []) of [B] -> B; _ -> #{} end,
@@ -310,14 +345,13 @@ annotate_row(Row, _, _, _, _) -> Row.
 
 tier(#{<<"decorator">> := #{<<"name">> := Name, <<"tier">> := Current} = Decorator},
      Item, Base, Ids, Mods) ->
-    Tags = maps:get(<<"tags">>, Base, []),
     Affix = string:lowercase(maps:get(<<"affix">>, Decorator, <<>>)),
-    Matches = [M || M <- matching_mods(Name, Affix, Tags, Mods),
+    Matches = [M || M <- matching_mods(Name, Affix, Base, Mods),
         (Ids =:= [] orelse maps:get(<<"id">>, hd(maps:get(<<"stats">>, M))) =:= hd(Ids))],
     case lists:usort([maps:get(<<"type">>, M) || M <- Matches]) of
         [Family] ->
             Levels = lists:usort([maps:get(<<"required_level">>, M)
-                || M <- maps:get({family, Family}, Mods), available(M, Tags),
+                || M <- maps:get({family, Family}, Mods), available(M, Base),
                    maps:get(<<"generation_type">>, M) =:= Affix]),
             Count = max(length(Levels), Current),
             Available = length([L || L <- Levels, L =< maps:get(<<"item_level">>, Item, 0)]),
@@ -328,7 +362,11 @@ tier(#{<<"decorator">> := #{<<"name">> := Name, <<"tier">> := Current} = Decorat
     end;
 tier(_, _, _, _, _) -> undefined.
 
-available(Mod, Tags) ->
+%% A positive default weight only applies inside the base's modifier domain.
+%% For example, both monsters and Waystones can roll "of Shocking".
+available(#{<<"domain">> := Domain} = Mod, #{<<"domain">> := Domain, <<"tags">> := Tags})
+  when is_binary(Domain), Domain =/= <<>> ->
     Weights = [W || #{<<"tag">> := Tag, <<"weight">> := W} <- maps:get(<<"spawn_weights">>, Mod),
                     lists:member(Tag, Tags)],
-    case Weights of [W | _] -> W > 0; [] -> false end.
+    case Weights of [W | _] -> W > 0; [] -> false end;
+available(_, _) -> false.

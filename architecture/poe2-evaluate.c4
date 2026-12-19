@@ -52,7 +52,10 @@ model {
       description 'Admits one active trade worker. Matching callers can share work; a different concurrent request can get a busy response. Exact-query restore bypasses worker admission. For a new sort, recently fetched listing details in the same league can satisfy some or all of a page; explicit refresh bypasses this reuse.'
       metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade.erl' tests 'apps/retinue_daemon/test/retinue_poe2_trade_eunit.erl' }
     }
-    catalog = service 'Trade catalog' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_catalog.erl' } }
+    catalog = service 'Modifier catalog' {
+      description 'Match affixes and tiers within the base domain. Evaluate and identified Waystones share one demand-driven loader and retry window. Equipment inspection reads local data only.'
+      metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_catalog.erl' }
+    }
     prediction = service 'Price estimates' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_prediction.erl' } }
     prices = service 'League currency history' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_prices.erl' tests 'apps/retinue_daemon/test/retinue_poe2_prediction_eunit.erl' } }
     assets = service 'Currency artwork' { metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_assets.erl' } }
@@ -82,7 +85,7 @@ model {
   daemon.poe2.handler -> daemon.poe2.inspection 'Dispatch negotiated item.inspect requests off the trade worker'
   daemon.poe2.inspection -> daemon.poe2.itemFacts 'Parse without trade eligibility checks'
   daemon.poe2.trade -> daemon.poe2.itemFacts 'Parse and derive trade properties'
-  daemon.poe2.inspection -> daemon.poe2.catalog 'Resolve potential tiers or Waystone families and catalog freshness without refreshing upstream'
+  daemon.poe2.inspection -> daemon.poe2.catalog 'Resolve local tiers or request current Waystone families without a trade search'
   daemon.poe2.handler -> daemon.poe2.assets 'Resolves currency images independently of trade'
   daemon.poe2.trade -> daemon.poe2.catalog 'Enriches item data; uses cached metadata on restore'
   daemon.poe2.trade -> daemon.poe2.prediction 'Delegates eligible normalized items without holding the trade worker'
@@ -173,11 +176,12 @@ views {
     daemon.socket -> daemon.poe2.handler 'Dispatch by operation'
     daemon.poe2.handler -> daemon.poe2.inspection 'Start local work'
     daemon.poe2.inspection -> daemon.poe2.itemFacts 'Parse the copied properties and modifiers'
-    daemon.poe2.inspection -> daemon.poe2.catalog 'Look up potential tiers or identify Waystone modifier families and comparable rolls'
+    daemon.poe2.inspection -> daemon.poe2.catalog 'Resolve local tiers or start or join a Waystone catalog lookup'
+    daemon.poe2.catalog -> poeProviders.repo 'Only for missing or expired Waystone data: refresh public metadata asynchronously'
     daemon.poe2.inspection -> daemon.poe2.handler 'Return inspection or parse error'
     daemon.poe2.handler -> client.wire 'Reply with the request ID'
     client.wire -> poe.jobs 'Deliver the correlated result'
-    poe.jobs -> poe.overlayHost 'Wake the host with the original generation; a pending local read allows one follow-up'
+    poe.jobs -> poe.overlayHost 'Wake the host with the original generation; a pending catalog allows one cancellable follow-up'
     poe.overlayHost -> poe.evaluate 'Present Inspect with Wiki and apply saved Waystone highlights only to verified modifiers'
   }
   view poeDataSources of daemon.poe2 {

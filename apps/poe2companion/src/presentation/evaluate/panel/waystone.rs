@@ -20,11 +20,78 @@ pub enum WarningAction {
 
 fn modifier(model: &EvaluateModel, index: usize) -> Option<(&str, &Modifier)> {
     let item = &model.inspection.as_ref()?.item;
+    verified(item, index)
+}
+
+fn verified(item: &Item, index: usize) -> Option<(&str, &Modifier)> {
     if item.waystone_catalog.as_deref()? != "ready" || item.unidentified {
         return None;
     }
     let row = item.modifiers.get(index)?;
     Some((row.warning_id.as_deref()?, row))
+}
+
+// Move only roll annotations like 32(35-30) to the rule menu. Keep ordinary
+// parentheses, including those that describe the effect, on the item.
+fn roll_annotations(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.match_indices('(').filter_map(|(start, _)| {
+        let (range, _) = text[start + 1..].split_once(')')?;
+        (text[..start].ends_with(|c: char| c.is_ascii_digit())
+            && range.bytes().any(|b| b.is_ascii_digit())
+            && range
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-')))
+        .then_some((start, range))
+    })
+}
+
+fn concise_roll(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut from = 0;
+    for (start, range) in roll_annotations(text) {
+        result.push_str(&text[from..start]);
+        from = start + range.len() + 2;
+    }
+    result.push_str(&text[from..]);
+    result
+}
+
+fn same_warning(a: &Modifier, b: &Modifier) -> bool {
+    a.warning_id.is_some()
+        && a.warning_id == b.warning_id
+        && a.warning_roll.is_none()
+        && b.warning_roll.is_none()
+        && a.section == b.section
+}
+
+fn warning_details(model: &EvaluateModel, index: usize) -> String {
+    let Some((id, m)) = modifier(model, index) else {
+        return String::new();
+    };
+    let mut details = Vec::new();
+    if let Some(tier) = &m.tier_info {
+        details.push(format!("Tier {}", tier.current));
+    }
+    if let Some(item) = model.item() {
+        let ranges: Vec<_> = std::iter::once(m)
+            .chain(
+                item.modifiers[index + 1..]
+                    .iter()
+                    .take_while(|other| same_warning(m, other)),
+            )
+            .flat_map(|row| roll_annotations(&row.text).map(|(_, range)| range))
+            .collect();
+        if !ranges.is_empty() {
+            details.push(format!("Range: {}", ranges.join(", ")));
+        }
+    }
+    details.push(match model.waystone_warnings.get(id) {
+        None => "Warning: Off".into(),
+        Some(Warning::Any) => "Warning: Any roll".into(),
+        Some(Warning::Minimum(v)) => format!("Warning: At least {}", number(*v)),
+        Some(Warning::Maximum(v)) => format!("Warning: At most {}", number(*v)),
+    });
+    details.join("    /    ")
 }
 
 impl Interaction {
@@ -137,6 +204,48 @@ fn summary(item: &Item, rules: &Warnings) -> (String, [u8; 4]) {
 }
 
 impl PanelArtwork {
+    pub(super) fn append_waystone_row(
+        &self,
+        rows: &mut Vec<Row>,
+        item: &Item,
+        index: usize,
+        s: f32,
+    ) {
+        let m = &item.modifiers[index];
+        let checked = verified(item, index).is_some();
+        let pending = item.waystone_catalog.as_deref() == Some("loading");
+        let width = if checked || pending {
+            CONTENT
+        } else {
+            CONTENT * 0.78
+        };
+        let text = if checked || pending {
+            concise_roll(&m.text)
+        } else {
+            m.text.clone()
+        };
+        let lines = wrap(
+            &self.item,
+            &text,
+            ITEM_TEXT_SIZE * s,
+            ((width - 32.) * s) as u32,
+        );
+        if checked
+            && let Some(last) = rows.last_mut()
+            && let Some(previous) = last.modifier
+            && same_warning(&item.modifiers[previous], m)
+        {
+            last.lines.extend(lines);
+            return;
+        }
+        rows.push(Row {
+            lines,
+            modifier: Some(index),
+            separator: false,
+            query: None,
+        });
+    }
+
     pub(super) fn paint_waystone_summary(
         &self,
         p: &mut Canvas,
@@ -158,39 +267,35 @@ impl PanelArtwork {
         input: &Interaction,
         s: f32,
     ) {
-        let text = cell(rect, 0., 0.78);
-        let control = cell(rect, 0.78, 0.99);
         let Some((id, m)) = modifier(model, index) else {
-            self.paint_item_row(p, text, row, "", false, s);
-            self.label(p, control, "Unchecked", 11. * s, MUTED, false);
+            if model
+                .item()
+                .and_then(|item| item.waystone_catalog.as_deref())
+                == Some("loading")
+            {
+                self.paint_item_row(p, rect, row, "", false, s);
+                return;
+            }
+            self.paint_item_row(p, cell(rect, 0., 0.78), row, "", false, s);
+            self.label(
+                p,
+                cell(rect, 0.78, 0.99),
+                "Unchecked",
+                11. * s,
+                MUTED,
+                false,
+            );
             return;
         };
         let rule = model.waystone_warnings.get(id);
         let hit = rule.and_then(|r| r.matches(m.warning_roll)) == Some(true);
-        if hit {
-            fill(p, rect, rgba(75, 32, 24, 255));
-        }
-        self.paint_row_text(p, text, row, "", false, if hit { ALERT } else { BLUE }, s);
-        let label = match rule {
-            None => "Warn...".into(),
-            Some(Warning::Any) => "Any roll".into(),
-            Some(Warning::Minimum(v)) => format!("Min {}", number(*v)),
-            Some(Warning::Maximum(v)) => format!("Max {}", number(*v)),
-        };
         let target = Target::Menu(Menu::Warning(index));
-        let height = px(22, s).min(rect.height);
-        self.button(
-            p,
-            Rect {
-                y: control.y + (rect.height - height) / 2,
-                height,
-                ..control
-            },
-            target,
-            &label,
-            input,
-            s,
-        );
+        self.hits.push(Hit { target, rect });
+        if input.hover == Some(target) || input.menu == Some(Menu::Warning(index)) {
+            fill(p, rect, rgba(37, 36, 30, 255));
+        }
+        self.paint_row_text(p, rect, row, "", false, if hit { ALERT } else { BLUE }, s);
+        Self::menu_chevron(p, rect, s);
     }
 
     pub(super) fn paint_warning_menu(
@@ -209,6 +314,15 @@ impl PanelArtwork {
             width: rect.width - px(8, s),
             height: px(30, s),
         };
+        self.label(
+            p,
+            row,
+            &warning_details(model, index),
+            12. * s,
+            ACCENT,
+            false,
+        );
+        row.y += row.height;
         self.button(p, cell(row, 0., 0.5), Target::Warning(Off), "Off", input, s);
         self.button(
             p,
