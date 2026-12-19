@@ -185,6 +185,19 @@ impl LineEdit {
             .map(str::to_owned)
     }
 
+    /// Byte range to replace when splitting the active line in a document.
+    pub fn selection_range(&self) -> std::ops::Range<usize> {
+        self.editor.raw_selection().text_range()
+    }
+
+    pub fn move_caret_to(&mut self, byte: usize) {
+        self.cancel_preedit();
+        if self.editor.raw_text().is_char_boundary(byte) {
+            self.edit(|driver| driver.select_byte_range(byte, byte));
+            self.changed(false);
+        }
+    }
+
     pub fn edit_stamp(&self) -> Instant {
         self.changed
     }

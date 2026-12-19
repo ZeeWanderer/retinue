@@ -17,7 +17,13 @@ use x11rb::{
 
 const MAX_TEXT: u32 = 32 * 1024;
 
-pub fn copy_from_game(class: &str, pid: Option<u32>, stop: &AtomicBool) -> Result<String, String> {
+/// Request fresh text from the focused game. No new selection or an empty
+/// selection is a normal miss, distinct from an input or platform failure.
+pub fn copy_from_game(
+    class: &str,
+    pid: Option<u32>,
+    stop: &AtomicBool,
+) -> Result<Option<String>, String> {
     copy(class, pid, stop).map_err(|e| e.to_string())
 }
 
@@ -25,7 +31,7 @@ fn copy(
     class: &str,
     pid: Option<u32>,
     stop: &AtomicBool,
-) -> Result<String, Box<dyn std::error::Error>> {
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
     cancelled(stop)?;
     let focus = FocusDetector::connect(class)?;
     if !focus.is_active(pid) {
@@ -120,7 +126,7 @@ fn copy(
             }
             Some(Event::SelectionNotify(event)) if event.requestor == window && requested => {
                 if event.property == x11rb::NONE {
-                    return Err("game did not supply item text".into());
+                    return Ok(None);
                 }
                 let data = conn
                     .get_property(true, window, property, AtomEnum::ANY, 0, MAX_TEXT / 4)?
@@ -128,12 +134,13 @@ fn copy(
                 if data.type_ != utf8 || data.format != 8 || data.bytes_after != 0 {
                     return Err("copied item text exceeds the limit or is not UTF-8".into());
                 }
-                return Ok(String::from_utf8(data.value)?);
+                let text = String::from_utf8(data.value)?;
+                return Ok((!text.trim().is_empty()).then_some(text));
             }
             _ => thread::sleep(Duration::from_millis(8)),
         }
     }
-    Err("no fresh item copied; hover an item and try again".into())
+    Ok(None)
 }
 
 fn cancelled(stop: &AtomicBool) -> Result<(), std::io::Error> {

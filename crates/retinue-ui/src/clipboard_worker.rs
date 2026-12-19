@@ -15,7 +15,7 @@ impl<T: Send + 'static> Clipboard<T> {
     ) -> Result<Self, String> {
         let (requests, receiver) = mpsc::sync_channel::<(T, Operation)>(4);
         std::thread::Builder::new()
-            .name("desktop-clipboard".into())
+            .name("clipboard-owner".into())
             .spawn(move || {
                 // Retaining the owner keeps copied text available to other Linux clients.
                 let mut clipboard = None;

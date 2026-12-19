@@ -76,6 +76,8 @@ pub enum Input {
         shift: bool,
     },
     Paste(String),
+    PasteTooLarge,
+    CopyFailed,
     Cut,
     FocusLost,
     PointerLeave,
@@ -85,8 +87,16 @@ pub trait Application {
     fn set_waker(&mut self, _wake: retinue_render::Wake) {}
     fn visible(&self) -> bool;
     fn keyboard_interactive(&self) -> bool;
+    /// Shortcut capture needs key events rather than clipboard actions.
+    fn capture_shortcut(&self) -> bool {
+        false
+    }
     fn text_cursor(&self) -> bool {
         false
+    }
+    /// Maximum UTF-8 bytes accepted by the focused field, capped by the host.
+    fn paste_limit(&self) -> usize {
+        4096
     }
     fn clipboard_text(&self) -> Option<String> {
         None
@@ -322,6 +332,7 @@ fn run_inner(
     while !stopping.load(Ordering::Acquire) && !state.closed {
         let drawable = (!state.mapped || state.drawable()) && state.preparation.can_sample();
         state.preparation.request(state.app.tick(drawable));
+        state.expire_clipboard_writes();
         if !state.app.keyboard_interactive() || state.clipboard.expired() {
             state.cancel_paste();
         }
@@ -828,8 +839,9 @@ impl PointerHandler for Surface {
                 ..
             } = event.kind
                 && let Some(text) = self.app.take_pointer_copy()
+                && !self.clipboard.copy(qh, serial, text)
             {
-                self.clipboard.copy(qh, serial, text);
+                self.preparation.request(self.app.input(Input::CopyFailed));
             }
             if !matches!(event.kind, PointerEventKind::Leave { .. })
                 && let Some(p) = &self.pointer

@@ -8,6 +8,14 @@ model {
     poeAdapter = library 'PoE2 adapter' { metadata { source 'crates/retinue-poe2' player 'crates/retinue-poe2/src/layout/player.rs' } }
   }
   extend ui {
+    windowKeys = component 'Game-window shortcut bindings' {
+      description 'Keep the input event connection across keymap changes. Bind only selected slots to the active game window and sample the initiating key during a hold.'
+      metadata { source 'crates/retinue-ui/src/window_input.rs' tests 'crates/retinue-ui/tests/window_input.rs' }
+    }
+    clipboardWorker = component 'Clipboard owner' {
+      description 'A bounded request queue keeps native clipboard operations off the event loop and retains the owner between requests.'
+      metadata { source 'crates/retinue-ui/src/clipboard_worker.rs' desktop 'crates/retinue-ui/src/desktop.rs' tests 'crates/retinue-ui/tests/window_input.rs' }
+    }
     authoring = component 'View authoring and lowering' { metadata { source 'crates/retinue-ui/src/authoring/compiler.rs' macros 'crates/retinue-ui-macros/src/lib.rs' } }
     presentation = component 'Structural presentation' {
       description 'Reconciles accepted, keyed placements in a common local coordinate space. Surviving geometry retargets from its presentation. Exits retain ink, not layout or input.'
@@ -27,6 +35,7 @@ model {
   adapters.warframeAdapter -> adapters.native 'Uses shared readers'
   adapters.poeAdapter -> adapters.native 'Uses shared readers'
   ui.authoring -> ui.graph 'Instantiates compiled layout descriptions'
+  desktop.shell -> ui.clipboardWorker 'Retain asynchronous clipboard owners and route replies to the requesting editor'
   ui.authoring -> ui.scene 'Independent owners sample the mutation transaction through inherited subtree rules. Keyed reveal and translation share a track; removal retains published ink and extent. The scene projects placement and axis clip for paint and input'
   ui.scene -> ui.presentation 'Publish accepted targets, never provisional solver results'
   ui.graph -> ui.presentation 'Supply published conditional identities; presentation derives their common origin from branch roots without adding a layout box'

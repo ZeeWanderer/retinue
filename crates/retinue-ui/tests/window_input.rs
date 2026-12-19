@@ -28,6 +28,43 @@ impl Drop for Server {
     }
 }
 
+#[cfg(feature = "clipboard-worker")]
+fn clipboard_client(display: &str, role: &str) {
+    assert!(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shortcut_clipboard"])
+            .env("RETINUE_CLIPBOARD_TEST", role)
+            .env("DISPLAY", display)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .env_remove("XDG_RUNTIME_DIR")
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[cfg(feature = "clipboard-worker")]
+#[test]
+fn shortcut_clipboard() {
+    use retinue_ui::clipboard_worker::{Clipboard, Operation};
+    let query = r#""level: \d+"|"fire resistance""#;
+    match std::env::var("RETINUE_CLIPBOARD_TEST").as_deref() {
+        Ok("writer") => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let owner = Clipboard::new(move |(), result| tx.send(result).unwrap()).unwrap();
+            owner.submit((), Operation::Write(query.into())).unwrap();
+            rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+            clipboard_client(&std::env::var("DISPLAY").unwrap(), "reader");
+        }
+        Ok("reader") => assert_eq!(
+            arboard::Clipboard::new().unwrap().get_text().unwrap(),
+            query
+        ),
+        _ => {}
+    }
+}
+
 #[test]
 fn shortcuts_are_scoped_to_one_window_and_release_cleanly() {
     let child = match Command::new("Xvfb")
@@ -58,6 +95,8 @@ fn shortcuts_are_scoped_to_one_window_and_release_cleanly() {
         .unwrap();
     let display = format!(":{}", number.trim());
     let (conn, screen) = RustConnection::connect(Some(&display)).unwrap();
+    #[cfg(feature = "clipboard-worker")]
+    clipboard_client(&display, "writer");
     let root = conn.setup().roots[screen].root;
     let window = || {
         let id = conn.generate_id().unwrap();
@@ -137,10 +176,17 @@ fn shortcuts_are_scoped_to_one_window_and_release_cleanly() {
             keysym: 0xff1b,
             modifiers: ModMask::default(),
         },
+        Binding {
+            keysym: 0xfeedabcd,
+            modifiers: ModMask::default(),
+        },
     ];
     let mut input = WindowInput::connect_display(Some(&display), &bindings).unwrap();
     assert!(input.bind(Some(root), &[0]).is_err());
     assert!(input.bind(Some(game), &[99]).is_err());
+    input.bind(Some(game), &[0, 1]).unwrap();
+    assert!(input.bind(Some(game), &[0, 1, 2]).is_err());
+    input.configure(&bindings[..2]).unwrap();
     input.bind(Some(game), &[0, 1]).unwrap();
     let first = conn.setup().min_keycode;
     let map = conn
@@ -230,6 +276,34 @@ fn shortcuts_are_scoped_to_one_window_and_release_cleanly() {
     inject(escape, false);
     assert_eq!(poll(&mut input), [1]);
     assert!(!drain().contains(&(game, escape)));
+
+    conn.warp_pointer(x11rb::NONE, game, 0, 0, 0, 0, 10, 10)
+        .unwrap()
+        .check()
+        .unwrap();
+    inject(alt, true);
+    inject(e, true);
+    let press = input.presses().unwrap().pop().unwrap();
+    let held = input.begin_hold(&press).unwrap();
+    let sample = input.sample_hold(&held).unwrap().unwrap();
+    assert!(sample.down);
+    assert_eq!(sample.displacement, (0., 0.));
+    conn.warp_pointer(x11rb::NONE, game, 0, 0, 0, 0, 10, 60)
+        .unwrap()
+        .check()
+        .unwrap();
+    assert!((input.sample_hold(&held).unwrap().unwrap().displacement.1 - 50.).abs() < 0.01);
+    inject(alt, false);
+    let other_key = key(b'a' as u32);
+    inject(other_key, true);
+    inject(other_key, false);
+    assert!(drain().contains(&(game, other_key)));
+    assert!(input.sample_hold(&held).unwrap().unwrap().down);
+    inject(e, false);
+    assert!(!input.sample_hold(&held).unwrap().unwrap().down);
+    input.bind(None, &[]).unwrap();
+    assert!(input.sample_hold(&held).unwrap().is_none());
+    input.bind(Some(game), &[0, 1]).unwrap();
 
     focus(other);
     inject(alt, true);

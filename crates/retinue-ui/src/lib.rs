@@ -39,6 +39,8 @@ pub use view::ViewProperties;
 
 #[cfg(feature = "overlay")]
 pub mod clipboard;
+#[cfg(feature = "clipboard-worker")]
+pub mod clipboard_worker;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 

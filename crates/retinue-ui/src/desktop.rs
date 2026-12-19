@@ -1,6 +1,6 @@
+pub use crate::clipboard_worker as clipboard;
 pub use crate::schedule::SceneRequest;
 pub use winit;
-pub mod clipboard;
 
 mod frame_clock;
 mod issue;

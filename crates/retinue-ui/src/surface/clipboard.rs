@@ -12,6 +12,8 @@ use smithay_client_toolkit::{
 };
 use std::{
     io::{Read, Write},
+    os::fd::{AsRawFd, RawFd},
+    rc::Rc,
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -25,12 +27,15 @@ use wayland_client::{
 };
 
 const MIME: [&str; 2] = ["text/plain;charset=utf-8", "text/plain"];
-const LIMIT: usize = 4096;
+const LIMIT: usize = 256 * 1024;
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_WRITES: usize = 8;
 
 pub(super) struct Clipboard {
     manager: Option<DataDeviceManagerState>,
     device: Option<DataDevice>,
-    source: Option<(CopyPasteSource, String)>,
+    source: Option<(CopyPasteSource, Rc<String>)>,
+    writes: Vec<(RawFd, RegistrationToken, Instant)>,
     pending: Option<(RegistrationToken, Instant)>,
 }
 
@@ -40,6 +45,7 @@ impl Clipboard {
             manager: DataDeviceManagerState::bind(globals, qh).ok(),
             device: None,
             source: None,
+            writes: Vec::new(),
             pending: None,
         }
     }
@@ -52,12 +58,15 @@ impl Clipboard {
     pub fn expired(&self) -> bool {
         self.pending
             .as_ref()
-            .is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(2))
+            .is_some_and(|(_, at)| at.elapsed() >= TRANSFER_TIMEOUT)
     }
     pub fn deadline(&self) -> Option<Instant> {
         self.pending
             .as_ref()
-            .map(|(_, at)| *at + Duration::from_secs(2))
+            .map(|(_, at)| *at + TRANSFER_TIMEOUT)
+            .into_iter()
+            .chain(self.writes.iter().map(|(_, _, deadline)| *deadline))
+            .min()
     }
     pub(super) fn copy(&mut self, qh: &QueueHandle<Surface>, serial: u32, text: String) -> bool {
         let (Some(manager), Some(device)) = (&self.manager, &self.device) else {
@@ -68,7 +77,7 @@ impl Clipboard {
         }
         let source = manager.create_copy_paste_source(qh, MIME);
         source.set_selection(device, serial);
-        self.source = Some((source, text));
+        self.source = Some((source, Rc::new(text)));
         true
     }
 }
@@ -86,7 +95,7 @@ impl Surface {
             return;
         }
         let symbol = event.keysym.raw();
-        if self.modifiers.ctrl && !self.modifiers.alt {
+        if self.modifiers.ctrl && !self.modifiers.alt && !self.app.capture_shortcut() {
             match symbol {
                 0x63 | 0x43 | 0x78 | 0x58 => {
                     if let Some(serial) = serial
@@ -116,6 +125,20 @@ impl Surface {
         }));
     }
 
+    pub(super) fn expire_clipboard_writes(&mut self) {
+        if self.clipboard.writes.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        self.clipboard.writes.retain(|&(_, token, deadline)| {
+            if now >= deadline {
+                self.loop_handle.remove(token);
+                return false;
+            }
+            true
+        });
+    }
+
     pub(super) fn cancel_paste(&mut self) {
         if let Some((token, _)) = self.clipboard.pending.take() {
             self.loop_handle.remove(token);
@@ -142,9 +165,10 @@ impl Surface {
         let Ok(pipe) = offer.receive(mime.into()) else {
             return;
         };
+        let limit = self.app.paste_limit().min(LIMIT);
         let mut bytes = Vec::new();
         let result = self.loop_handle.insert_source(pipe, move |_, file, state| {
-            let mut chunk = [0; 1024];
+            let mut chunk = [0; 4096];
             let mut file: &std::fs::File = file;
             let result = match file.read(&mut chunk) {
                 Ok(0) => {
@@ -157,9 +181,15 @@ impl Surface {
                     }
                     PostAction::Remove
                 }
-                Ok(size) if bytes.len() + size <= LIMIT => {
+                Ok(size) if bytes.len() + size <= limit => {
                     bytes.extend_from_slice(&chunk[..size]);
                     PostAction::Continue
+                }
+                Ok(_) if state.app.keyboard_interactive() => {
+                    state
+                        .preparation
+                        .request(state.app.input(Input::PasteTooLarge));
+                    PostAction::Remove
                 }
                 Err(e)
                     if matches!(
@@ -216,6 +246,29 @@ impl DataOfferHandler for Surface {
     ) {
     }
 }
+fn write_chunk(mut pipe: impl Write, data: &[u8], offset: &mut usize) -> PostAction {
+    match pipe.write(&data[*offset..]) {
+        Ok(0) => PostAction::Remove,
+        Ok(n) => {
+            *offset += n;
+            if *offset == data.len() {
+                PostAction::Remove
+            } else {
+                PostAction::Continue
+            }
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            PostAction::Continue
+        }
+        Err(_) => PostAction::Remove,
+    }
+}
+
 impl DataSourceHandler for Surface {
     fn accept_mime(
         &mut self,
@@ -231,13 +284,39 @@ impl DataSourceHandler for Surface {
         _: &QueueHandle<Self>,
         source: &WlDataSource,
         mime: String,
-        mut pipe: WritePipe,
+        pipe: WritePipe,
     ) {
         if let Some((owner, text)) = &self.clipboard.source
             && owner.inner() == source
             && MIME.contains(&mime.as_str())
         {
-            let _ = pipe.write_all(text.as_bytes());
+            use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+            if self.clipboard.writes.len() >= MAX_WRITES {
+                return;
+            }
+            let Ok(flags) = fcntl_getfl(&pipe) else {
+                return;
+            };
+            if fcntl_setfl(&pipe, flags | OFlags::NONBLOCK).is_err() {
+                return;
+            }
+            // The receiver may be this very event loop. Never wait for it to drain a full pipe.
+            let fd = pipe.as_raw_fd();
+            let data = Rc::clone(text);
+            let mut offset = 0;
+            let result = self.loop_handle.insert_source(pipe, move |_, file, state| {
+                let file: &std::fs::File = file;
+                let step = write_chunk(file, data.as_bytes(), &mut offset);
+                if step == PostAction::Remove {
+                    state.clipboard.writes.retain(|(key, _, _)| *key != fd);
+                }
+                step
+            });
+            if let Ok(token) = result {
+                self.clipboard
+                    .writes
+                    .push((fd, token, Instant::now() + TRANSFER_TIMEOUT));
+            }
         }
     }
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
@@ -255,3 +334,46 @@ impl DataSourceHandler for Surface {
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
 }
 delegate_data_device!(Surface);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+
+    #[test]
+    fn large_copy_survives_backpressure_and_stops_when_reader_closes() {
+        let (mut reader, mut writer) = std::io::pipe().unwrap();
+        let flags = fcntl_getfl(&writer).unwrap();
+        fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
+        let payload = b"abcdefghijklmnopqrstuvwxyz".repeat(LIMIT / 26);
+        let mut offset = 0;
+        let mut received = Vec::new();
+        loop {
+            let before = offset;
+            let action = write_chunk(&mut writer, &payload, &mut offset);
+            if action == PostAction::Remove {
+                assert_eq!(offset, payload.len());
+                break;
+            }
+            if before == offset {
+                assert!(offset > received.len());
+                let mut chunk = [0; 4096];
+                let count = reader.read(&mut chunk).unwrap();
+                received.extend_from_slice(&chunk[..count]);
+            }
+        }
+        assert!(!received.is_empty());
+        let rest = payload.len() - received.len();
+        reader
+            .by_ref()
+            .take(rest as u64)
+            .read_to_end(&mut received)
+            .unwrap();
+        assert_eq!(received, payload);
+        drop(reader);
+        assert_eq!(
+            write_chunk(&mut writer, &payload, &mut 0),
+            PostAction::Remove
+        );
+    }
+}
