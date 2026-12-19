@@ -2002,6 +2002,9 @@ name = "poe2companion"
 version = "0.4.0"
 dependencies = [
  "clap",
+ "futures-util",
+ "pulldown-cmark",
+ "regex",
  "retinue-client",
  "retinue-frame",
  "retinue-poe2",
@@ -2014,6 +2017,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

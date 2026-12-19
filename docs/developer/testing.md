@@ -53,6 +53,13 @@ make test-gui GUI_TEST=presentation::foundry::
 make test-poe2companion COMPANION_TEST=clipboard
 ```
 
+To test Market alerts, install the Playwright dependencies in
+`tools/ui-reference` and set `RETINUE_TEST_CHROMIUM` to a Chromium executable
+with DevTools `Extensions.triggerAction` support. Run
+`make test-poe2companion COMPANION_TEST='--lib market_browser_round_trip -- --ignored'`.
+It uses a temporary browser profile, synthetic listings and the companion's
+loopback port (37282). No game or trade login is required.
+
 Tests keep line-table debug information for file/line backtraces instead of full
 type and variable information in every test executable. For debugger inspection,
 use `CARGO_PROFILE_TEST_DEBUG=full make <test-target>`. Development application

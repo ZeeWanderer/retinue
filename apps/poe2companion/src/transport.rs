@@ -17,6 +17,7 @@ const MAX_FRAME: usize = 128 * 1024;
 enum ChannelUse {
     Session,
     Trade,
+    MarketExtended,
     Inspect,
 }
 
@@ -24,6 +25,13 @@ pub struct Connection {
     channel: Channel,
     prediction: bool,
     market: bool,
+    market_groups: bool,
+    market_exchange: bool,
+    market_links: bool,
+    market_share: bool,
+    profiles: bool,
+    rates: bool,
+    session_rates: bool,
     progress: bool,
 }
 
@@ -33,13 +41,28 @@ impl Connection {
     }
 
     async fn connect_interfaces(path: &Path, mode: &str, usage: ChannelUse) -> io::Result<Self> {
-        let trade = usage == ChannelUse::Trade;
+        let trade = matches!(usage, ChannelUse::Trade | ChannelUse::MarketExtended);
         let stream =
             tokio::time::timeout(Duration::from_secs(2), UnixStream::connect(path)).await??;
         let mut connection = Self {
-            channel: Channel::new(stream, MAX_FRAME),
+            // Stat catalogs and multi-offer exchange replies can exceed a normal trade frame.
+            channel: Channel::new(
+                stream,
+                if usage == ChannelUse::MarketExtended {
+                    4 * 1024 * 1024
+                } else {
+                    MAX_FRAME
+                },
+            ),
             prediction: false,
             market: false,
+            market_groups: false,
+            market_exchange: false,
+            market_links: false,
+            market_share: false,
+            profiles: false,
+            rates: false,
+            session_rates: false,
             progress: false,
         };
         let mut hello = json!({"op":"hello", "id":1, "game":"poe2", "envelope":2,
@@ -48,7 +71,17 @@ impl Connection {
             "version":env!("CARGO_PKG_VERSION"), "pid":std::process::id(), "mode":mode});
         if trade {
             hello["interfaces"]["trade"] = json!(6);
-            hello["features"] = json!(["trade.prediction", "trade.market"]);
+            hello["features"] = json!([
+                "trade.prediction",
+                "trade.market",
+                "trade.market.groups",
+                "trade.market.exchange",
+                "trade.market.links",
+                "trade.market.share",
+                "trade.rates",
+                "trade.session.rates",
+                "trade.profiles"
+            ]);
         } else if usage == ChannelUse::Inspect {
             hello["features"] = json!(["item.inspect"]);
         } else {
@@ -81,6 +114,13 @@ impl Connection {
         };
         connection.prediction = enabled("trade.prediction");
         connection.market = enabled("trade.market");
+        connection.market_groups = enabled("trade.market.groups");
+        connection.market_exchange = enabled("trade.market.exchange");
+        connection.market_share = enabled("trade.market.share");
+        connection.rates = enabled("trade.rates");
+        connection.session_rates = enabled("trade.session.rates");
+        connection.profiles = enabled("trade.profiles");
+        connection.market_links = enabled("trade.market.links");
         connection.progress = enabled("session.progress");
         if usage == ChannelUse::Inspect && !enabled("item.inspect") {
             return Err(io::Error::new(
@@ -94,7 +134,61 @@ impl Connection {
 
     pub async fn trade(path: &Path, mut request: Value) -> io::Result<Value> {
         let dataset = trade_dataset(&request)?.to_owned();
-        let mut connection = Self::connect_interfaces(path, "overlay", ChannelUse::Trade).await?;
+        let stats = dataset == "market_catalog" && request["include_stats"] == true;
+        let exchange = matches!(dataset.as_str(), "exchange_catalog" | "exchange_search");
+        let usage =
+            if stats || exchange || matches!(dataset.as_str(), "market_link" | "market_share") {
+                ChannelUse::MarketExtended
+            } else {
+                ChannelUse::Trade
+            };
+        let mut connection = Self::connect_interfaces(path, "overlay", usage).await?;
+        if request.get("recipes").is_some() && !connection.profiles {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Custom Evaluate profiles require an updated daemon",
+            ));
+        }
+        let supports_rates = if request.get("league").is_some() {
+            connection.session_rates
+        } else {
+            connection.rates
+        };
+        if dataset == "trade_rates" && !supports_rates {
+            return Ok(json!({"ok":true,"dataset":"trade_rates","data":{"rates":[]}}));
+        }
+        if dataset == "market_share" && !connection.market_share {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Market sharing requires an updated daemon",
+            ));
+        }
+        if (dataset == "market_link"
+            || (dataset == "market_search"
+                && (request.get("min_price").is_some() || request.get("ungrouped").is_some())))
+            && !connection.market_links
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Trade links and price ranges require an updated daemon",
+            ));
+        }
+        if exchange && !connection.market_exchange {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Market Exchange requires an updated daemon",
+            ));
+        }
+        let advanced = dataset == "market_search"
+            && ["groups", "item_level", "rarity"]
+                .iter()
+                .any(|k| request.get(*k).is_some());
+        if (stats || advanced) && !connection.market_groups {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Advanced Market filters require an updated daemon",
+            ));
+        }
         if request["op"] == "trade_predict" && !connection.prediction {
             return Ok(json!({"ok":true,"dataset":"trade_predict","data":{"estimate":null}}));
         }
@@ -195,7 +289,9 @@ fn trade_dataset(request: &Value) -> io::Result<&str> {
     match request["op"].as_str() {
         Some(
             op @ ("trade_item" | "trade_search" | "trade_fetch" | "trade_restore" | "trade_leagues"
-            | "trade_predict" | "currency_asset" | "market_catalog" | "market_search"),
+            | "trade_predict" | "trade_rates" | "currency_asset" | "market_catalog"
+            | "market_search" | "exchange_catalog" | "exchange_search" | "market_link"
+            | "market_share"),
         ) => Ok(op),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,

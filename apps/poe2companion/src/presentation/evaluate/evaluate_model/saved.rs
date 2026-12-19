@@ -11,6 +11,8 @@ pub(crate) struct SavedSearch {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(flatten)]
     criteria: Criteria,
     status: Option<String>,
@@ -24,7 +26,23 @@ pub(crate) struct SavedSearch {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum Criteria {
-    Market { item: MarketItem, max_price: String },
+    Exchange {
+        exchange: Exchange,
+    },
+    Market {
+        item: MarketItem,
+        #[serde(default)]
+        min_price: String,
+        #[serde(default)]
+        ungrouped: bool,
+        max_price: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stats: Vec<StatGroup>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rarity: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item_level: Option<Filter>,
+    },
     Evaluate(Box<EvaluateFilters>),
 }
 
@@ -44,14 +62,38 @@ struct EvaluateFilters {
 }
 
 impl SavedSearch {
+    pub fn supports_live(&self) -> bool {
+        match &self.criteria {
+            Criteria::Exchange { .. } => false,
+            Criteria::Market { .. } => true,
+            Criteria::Evaluate(filters) => filters.exchange_id.is_none(),
+        }
+    }
+
     pub fn capture(model: &EvaluateModel) -> Result<Self, String> {
         if model.visible
             && let Some(finder) = &model.finder
         {
             model.query()?;
+            if let Some(exchange) = &finder.exchange {
+                return Ok(Self {
+                    name: exchange.summary().chars().take(64).collect(),
+                    folder: None,
+                    color: None,
+                    criteria: Criteria::Exchange {
+                        exchange: exchange.clone(),
+                    },
+                    status: model.exchange_status.clone(),
+                    currency: None,
+                    indexed: None,
+                    sort: model.sort,
+                    descending: model.descending,
+                });
+            }
             let item = finder.selected().ok_or("Select an item")?;
             return Ok(Self {
                 folder: None,
+                color: None,
                 name: item
                     .name
                     .as_ref()
@@ -61,7 +103,13 @@ impl SavedSearch {
                     .collect(),
                 criteria: Criteria::Market {
                     item: item.clone(),
+                    min_price: finder.min_price.clone(),
+                    ungrouped: finder.ungrouped,
                     max_price: finder.max_price.clone(),
+                    stats: finder.groups.saved(),
+                    rarity: model.rarity.clone(),
+                    item_level: (!model.level.min.is_empty() || !model.level.max.is_empty())
+                        .then(|| model.level.clone()),
                 },
                 status: Some(model.status.clone()),
                 currency: model.currency.clone(),
@@ -99,6 +147,7 @@ impl SavedSearch {
         };
         Ok(Self {
             folder: None,
+            color: None,
             name: name.chars().take(64).collect(),
             criteria: Criteria::Evaluate(Box::new(EvaluateFilters {
                 base_type: item.base.clone(),
@@ -133,24 +182,190 @@ impl SavedSearch {
         })
     }
 
+    pub fn shareable(&self) -> bool {
+        !matches!(self.criteria, Criteria::Evaluate(_))
+    }
+
+    pub fn share(&self) -> Result<Value, String> {
+        let mut row = json!({"name":self.name,"sort_by":self.sort.key(),
+            "sort": if self.descending {"desc"} else {"asc"}});
+        if let Some(color) = &self.color {
+            row["color"] = json!(color);
+        }
+        match &self.criteria {
+            Criteria::Evaluate(_) => return Err("Only Market searches can be shared".into()),
+            Criteria::Exchange { exchange } => {
+                let mut draft = exchange.criteria()?;
+                draft["status"] = json!(self.status);
+                row["exchange"] = draft;
+            }
+            Criteria::Market {
+                item,
+                min_price,
+                max_price,
+                stats,
+                ungrouped,
+                rarity,
+                item_level,
+            } => {
+                let groups = stats
+                    .iter()
+                    .map(|g| g.query(true))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if groups.iter().any(Option::is_none) {
+                    return Err("Empty stat group".into());
+                }
+                let mut draft = json!({"item":item,"status":self.status,"currency":self.currency,
+                    "indexed":self.indexed,"groups":groups,"ungrouped":ungrouped});
+                for (key, limit) in [("min_price", min_price), ("max_price", max_price)] {
+                    if let Some(n) = parse_number(limit)? {
+                        draft[key] = json!(n);
+                    }
+                }
+                if let Some(rarity) = rarity {
+                    draft["rarity"] = json!(rarity);
+                }
+                if let Some(level) = item_level {
+                    draft["item_level"] = level.range()?;
+                }
+                row["market"] = draft;
+            }
+        }
+        Ok(row)
+    }
+
+    pub fn from_shared(
+        entry: crate::data::market_link::SharedEntry,
+        catalog: &MarketCatalog,
+    ) -> Result<Self, String> {
+        use super::links::{bind_group, text};
+        let sort = [
+            ListingSort::Price,
+            ListingSort::ItemLevel,
+            ListingSort::RequiredLevel,
+            ListingSort::GemLevel,
+            ListingSort::Sockets,
+            ListingSort::Dps,
+            ListingSort::Quality,
+            ListingSort::Listed,
+            ListingSort::Stock,
+        ]
+        .into_iter()
+        .find(|s| s.key() == entry.sort_by.as_deref().unwrap_or("price"))
+        .ok_or("Unsupported sort")?;
+        let descending = match entry.sort.as_deref() {
+            None | Some("asc") => false,
+            Some("desc") => true,
+            _ => return Err("Unsupported sort direction".into()),
+        };
+        let (criteria, status, currency, indexed) = match (entry.market, entry.exchange) {
+            (Some(m), None) => {
+                let stats = m
+                    .groups
+                    .into_iter()
+                    .map(|g| bind_group(g, &catalog.stats))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let item_level = m.item_level.map(|level| Filter {
+                    enabled: true,
+                    min: text(level.min),
+                    max: text(level.max),
+                });
+                (
+                    Criteria::Market {
+                        item: m.item,
+                        min_price: text(m.min_price),
+                        max_price: text(m.max_price),
+                        stats,
+                        ungrouped: m.ungrouped,
+                        rarity: m.rarity,
+                        item_level,
+                    },
+                    m.status,
+                    m.currency,
+                    m.indexed,
+                )
+            }
+            (None, Some(x)) => {
+                let resolve = |ids: Vec<String>| {
+                    ids.into_iter()
+                        .map(|id| {
+                            catalog
+                                .currencies
+                                .iter()
+                                .find(|c| c.id == id)
+                                .cloned()
+                                .ok_or("Exchange item no longer available")
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                let stock = x.stock.unwrap_or_default();
+                let exchange = Exchange {
+                    have: resolve(x.have)?,
+                    want: resolve(x.want)?,
+                    collapse: x.collapse,
+                    min: text(stock.min),
+                    max: text(stock.max),
+                    picker: None,
+                };
+                (Criteria::Exchange { exchange }, x.status, None, None)
+            }
+            _ => return Err("Expected a Market search".into()),
+        };
+        Ok(Self {
+            name: entry.name,
+            color: entry.color,
+            folder: None,
+            criteria,
+            status: Some(status),
+            currency,
+            indexed,
+            sort,
+            descending,
+        })
+    }
+
     pub fn summary(&self) -> String {
         match &self.criteria {
             Criteria::Evaluate(filters) => filters.summary(),
-            Criteria::Market { item, max_price } => {
-                if max_price.is_empty() {
-                    return item.base.clone();
+            Criteria::Exchange { exchange } => exchange.summary(),
+            Criteria::Market {
+                item,
+                min_price,
+                max_price,
+                stats,
+                ..
+            } => {
+                let mut label = item.base.clone();
+                let count = stats
+                    .iter()
+                    .map(|g| g.filters.iter().filter(|f| !f.disabled).count())
+                    .sum::<usize>();
+                if count > 0 {
+                    label.push_str(&format!(
+                        "  /  {} {}",
+                        count,
+                        if count == 1 { "stat" } else { "stats" }
+                    ));
                 }
+                if max_price.is_empty() && min_price.is_empty() {
+                    return label;
+                }
+                let price = match (min_price.is_empty(), max_price.is_empty()) {
+                    (true, _) => format!("Max {max_price}"),
+                    (_, true) => format!("Min {min_price}"),
+                    _ => format!("{min_price} - {max_price}"),
+                };
                 format!(
-                    "{}  /  Max {} {}",
-                    item.base,
-                    max_price,
+                    "{}  /  {} {}",
+                    label,
+                    price,
                     self.currency.as_deref().unwrap_or("exalted equiv.")
                 )
             }
         }
     }
 
-    fn apply(&self, model: &mut EvaluateModel) -> Result<(), String> {
+    pub(super) fn apply(&self, model: &mut EvaluateModel) -> Result<(), String> {
         for (key, value) in [
             ("status", &self.status),
             ("currency", &self.currency),
@@ -161,16 +376,42 @@ impl SavedSearch {
             }
         }
         match &self.criteria {
-            Criteria::Market { item, max_price } => model
-                .finder
-                .as_mut()
-                .ok_or("Catalog not available")?
-                .restore(item, max_price)?,
+            Criteria::Market {
+                item,
+                min_price,
+                max_price,
+                stats,
+                ungrouped,
+                rarity,
+                item_level,
+            } => {
+                let finder = model.finder.as_mut().ok_or("Catalog not available")?;
+                finder.restore(item, max_price, stats)?;
+                finder.min_price.clone_from(min_price);
+                finder.ungrouped = *ungrouped;
+                model.rarity.clone_from(rarity);
+                model.level = item_level.clone().unwrap_or_default();
+                model.level.enabled = true;
+            }
             Criteria::Evaluate(filters) => filters.apply(model)?,
+            Criteria::Exchange { exchange } => {
+                if !matches!(self.sort, ListingSort::Price | ListingSort::Stock)
+                    || self.currency.is_some()
+                    || self.indexed.is_some()
+                {
+                    return Err("Invalid saved exchange settings".into());
+                }
+                model
+                    .exchange_editor_mut()
+                    .ok_or("Exchange catalog not available")?
+                    .clone_from(exchange);
+            }
         }
         model.sort = self.sort;
         model.descending = self.descending;
-        if model.exchange_id().is_some() {
+        if model.exchange_editor().is_some() {
+            model.exchange_status.clone_from(&self.status);
+        } else if model.exchange_id().is_some() {
             model.exchange_status.clone_from(&self.status);
             model.quote.clone_from(&self.currency);
         } else {
@@ -252,7 +493,11 @@ impl EvaluateFilters {
 impl EvaluateModel {
     pub fn begin_saved(&mut self, saved: SavedSearch, gate: &Gate) -> Result<u64, String> {
         let Criteria::Evaluate(filters) = &saved.criteria else {
-            let id = self.begin_market(gate)?;
+            let id = if matches!(saved.criteria, Criteria::Exchange { .. }) {
+                self.begin_exchange(gate)?
+            } else {
+                self.begin_market(gate)?
+            };
             self.pending_search = Some(Box::new(saved));
             return Ok(id);
         };
@@ -265,6 +510,12 @@ impl EvaluateModel {
         Ok(id)
     }
 
+    pub fn needs_stat_catalog(&self) -> bool {
+        self.pending_search.as_ref().is_some_and(
+            |s| matches!(&s.criteria, Criteria::Market { stats, .. } if !stats.is_empty()),
+        )
+    }
+
     /// Do not issue a less restrictive search if the refreshed catalog lost a
     /// selection. Retain the original criteria for retries after a transient error.
     pub fn apply_pending_search(&mut self) -> Result<bool, String> {
@@ -275,7 +526,9 @@ impl EvaluateModel {
             self.pending_search = Some(saved);
             self.evaluation = None;
             if let Some(finder) = &mut self.finder {
+                let exchange = finder.exchange.is_some().then(Exchange::default);
                 **finder = Finder::default();
+                finder.exchange = exchange;
             }
             self.failed(self.generation, error.clone());
             return Err(error);

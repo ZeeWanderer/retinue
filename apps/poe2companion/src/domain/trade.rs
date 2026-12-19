@@ -1,6 +1,9 @@
+use super::offers::ledger::Request as SessionRates;
 use crate::data::evaluation::{
-    Estimate, Evaluation, Inspection, ListingPage, MarketCatalog, Restoration, Results,
+    Estimate, Evaluation, Inspection, ListingPage, ListingRate, MarketCatalog, RateRequest,
+    Restoration, Results,
 };
+use crate::data::market_link::MarketLink;
 use retinue_client::{paths::Paths, reload};
 use serde_json::Value;
 use std::{
@@ -16,26 +19,43 @@ use tokio::sync::{Notify, mpsc, watch};
 #[derive(Clone)]
 pub enum Job {
     Copy(u64, Option<u32>),
-    Evaluate(u64, String),
-    Catalog(u64),
+    Evaluate(u64, String, Vec<Value>),
+    Catalog { id: u64, include_stats: bool },
+    StashBases(u64),
+    SessionRates(SessionRates),
+    ExchangeCatalog(u64),
+    Link(u64, Value),
     Inspect(u64, String),
     Search(u64, Value),
     Restore(u64, Value, bool),
     Fetch(u64, Value),
     Predict(u64, Value),
 }
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ItemMiss {
+    Empty,
+    Unrecognized,
+}
+
 pub enum Reply {
+    ClientLog(super::client_log::Batch),
+    Listings(super::live_search::Listings),
     Currencies(
         super::currency::Request,
         std::collections::BTreeMap<String, super::currency::Icon>,
     ),
     Copied(u64, String),
+    ItemMiss(u64, ItemMiss),
     Evaluated(u64, Evaluation),
     Catalog(u64, MarketCatalog),
+    StashBases(u64, Option<super::offers::stash::Bases>),
+    Link(u64, Result<Box<MarketLink>, String>),
     Inspected(u64, Inspection),
     Searched(u64, Results),
     Restored(u64, Restoration, bool),
     Fetched(u64, ListingPage),
+    Rates(RateRequest, Vec<ListingRate>),
+    SessionRates(SessionRates, Vec<ListingRate>),
     Predicted(u64, Result<Option<Estimate>, String>),
     Error(u64, String, u64),
 }
@@ -47,6 +67,11 @@ pub struct Worker {
     lookup: watch::Sender<Option<Job>>,
     pub budget: watch::Receiver<Option<super::budget::Snapshot>>,
     pub currencies: watch::Sender<super::currency::Request>,
+    pub note_images: mpsc::Sender<super::notes::Request>,
+    pub rates: watch::Sender<Option<RateRequest>>,
+    pub live_searches: watch::Sender<Vec<String>>,
+    pub client_log: watch::Sender<Option<super::client_log::Source>>,
+    pub offer_sounds: mpsc::Sender<super::offers::audio::Cue>,
     pub receive: mpsc::Receiver<Reply>,
     stop: Arc<AtomicBool>,
     stopped: Arc<Notify>,
@@ -62,6 +87,11 @@ impl Worker {
         let (lookup, mut requests) = watch::channel::<Option<Job>>(None);
         let (budget_updates, budget) = watch::channel(None);
         let (currencies, currency_requests) = watch::channel(super::currency::Request::default());
+        let (note_images, images) = mpsc::channel(2);
+        let (rates, mut rate_requests) = watch::channel::<Option<RateRequest>>(None);
+        let (client_log, log_source) = watch::channel(None);
+        let (live_searches, registrations) = watch::channel(Vec::new());
+        let (offer_sounds, sounds) = mpsc::channel(2);
         let (replies, receive) = mpsc::channel(4);
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
@@ -76,10 +106,15 @@ impl Worker {
             .spawn(move || {
                 runtime.block_on(async move {
                     let currency_task = tokio::spawn(super::currency::run(currency_requests, replies.clone(), wake.clone()));
+                    let image_task = tokio::spawn(super::notes::load_images(images, wake.clone()));
+                    let sound_task=tokio::spawn(super::offers::audio::run(sounds,log_source.clone()));
+                    let live_task = tokio::spawn(super::live_search::listen(registrations, replies.clone(), wake.clone()));
+                    let log_task = tokio::spawn(super::client_log::listen(log_source, replies.clone(), wake.clone()));
                     let mut tasks = tokio::task::JoinSet::new();
                     let mut captures = tokio::task::JoinSet::new();
                     let mut opening = tokio::task::JoinSet::new();
                     let mut estimates = tokio::task::JoinSet::new();
+                    let mut comparisons = tokio::task::JoinSet::new();
                     let mut lookups = tokio::task::JoinSet::new();
                     loop {
                         tokio::select! {
@@ -92,6 +127,14 @@ impl Worker {
                                 opening.spawn(open_link(url, hold));
                             }
                             Some(_) = estimates.join_next(), if !estimates.is_empty() => {},
+                            Some(_) = comparisons.join_next(), if !comparisons.is_empty() => {},
+                            changed = rate_requests.changed() => {
+                                if changed.is_err() { break; }
+                                comparisons.abort_all();
+                                if let Some(request) = rate_requests.borrow_and_update().clone() {
+                                    comparisons.spawn(compare(request, replies.clone(), wake.clone()));
+                                }
+                            }
                             Some(_) = lookups.join_next(), if !lookups.is_empty() => {},
                             changed = requests.changed() => {
                                 if changed.is_err() { break; }
@@ -120,8 +163,13 @@ impl Worker {
                         }
                     }
                     tasks.abort_all();
+                    comparisons.shutdown().await;
                     opening.shutdown().await;
                     currency_task.abort();
+                    log_task.abort();
+                    live_task.abort();
+                    sound_task.abort();
+                    image_task.abort();
                     let _ = currency_task.await;
                     estimates.abort_all();
                     lookups.abort_all();
@@ -141,6 +189,11 @@ impl Worker {
             lookup,
             budget,
             currencies,
+            note_images,
+            rates,
+            client_log,
+            live_searches,
+            offer_sounds,
             receive,
             stop,
             stopped,
@@ -187,6 +240,26 @@ impl Drop for Worker {
     }
 }
 
+async fn compare(
+    request: RateRequest,
+    replies: mpsc::Sender<Reply>,
+    wake: retinue_ui::schedule::Ping,
+) {
+    let path = Paths::from_env().daemon_socket().to_owned();
+    let payload = serde_json::json!({"op":"trade_rates", "search_id":request.search_id,
+        "currencies": request.currencies});
+    // Missing or unavailable quotes leave the original listings usable.
+    let Ok(mut reply) = crate::Connection::trade(&path, payload).await else {
+        return;
+    };
+    if reply["ok"] == true
+        && let Ok(rates) = serde_json::from_value(reply["data"]["rates"].take())
+        && replies.send(Reply::Rates(request, rates)).await.is_ok()
+    {
+        wake.ping();
+    }
+}
+
 async fn respond(
     job: Job,
     cancel: Arc<AtomicBool>,
@@ -197,7 +270,9 @@ async fn respond(
     let reply = if let Job::Inspect(id, text) = job {
         let path = Paths::from_env().daemon_socket().to_owned();
         Some(match inspect(&path, &text, false).await {
-            Ok(mut details) if details.item.waystone_catalog.as_deref() == Some("loading") => {
+            Ok(Some(mut details))
+                if details.item.waystone_catalog.as_deref() == Some("loading") =>
+            {
                 if replies
                     .send(Reply::Inspected(id, details.clone()))
                     .await
@@ -206,13 +281,18 @@ async fn respond(
                     return;
                 }
                 wake.ping();
-                let checked = inspect(&path, &text, true).await.unwrap_or_else(|_| {
-                    details.item.waystone_catalog = Some("unavailable".into());
-                    details
-                });
+                let checked = inspect(&path, &text, true)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        details.item.waystone_catalog = Some("unavailable".into());
+                        details
+                    });
                 Reply::Inspected(id, checked)
             }
-            Ok(details) => Reply::Inspected(id, details),
+            Ok(Some(details)) => Reply::Inspected(id, details),
+            Ok(None) => Reply::ItemMiss(id, ItemMiss::Unrecognized),
             Err(reason) => Reply::Error(id, reason, 0),
         })
     } else {
@@ -225,20 +305,32 @@ async fn respond(
     }
 }
 
-async fn inspect(path: &std::path::Path, text: &str, wait: bool) -> Result<Inspection, String> {
+fn rejected_item(reply: &Value) -> bool {
+    reply["ok"] == false && reply["error"]["reason"] == "invalid_item_text"
+}
+
+async fn inspect(
+    path: &std::path::Path,
+    text: &str,
+    wait: bool,
+) -> Result<Option<Inspection>, String> {
     let reply = crate::Connection::inspect(path, text, wait)
         .await
         .map_err(|e| e.to_string())?;
+    if rejected_item(&reply) {
+        return Ok(None);
+    }
     if reply["ok"] != true {
         return Err("Unable to inspect this item".into());
     }
-    serde_json::from_value(reply["data"].clone()).map_err(|e| format!("Invalid inspection: {e}"))
+    serde_json::from_value(reply["data"].clone())
+        .map(Some)
+        .map_err(|e| format!("Invalid inspection: {e}"))
 }
 
 // Browser handoffs outlive the item panel and must not queue behind HTTP searches.
 async fn open_link(url: String, _hold: reload::Interaction) {
-    if !(url.starts_with("https://www.pathofexile.com/trade2/search/poe2/")
-        || url.starts_with("https://www.pathofexile.com/trade2/exchange/poe2/")
+    if !(super::trade_site::is_trade_url(&url)
         || url.starts_with("https://poe2wiki.net/index.php?search="))
     {
         return;
@@ -267,6 +359,17 @@ async fn perform(
     budget: &watch::Sender<Option<super::budget::Snapshot>>,
 ) -> Option<Reply> {
     let requested = matches!(&job, Job::Restore(_, _, true));
+    if let Job::SessionRates(request) = job {
+        let path = Paths::from_env().daemon_socket().to_owned();
+        let payload = serde_json::json!({"op":"trade_rates","league":request.league,"currencies":request.currencies});
+        let rates = trade_request(&path, payload)
+            .await
+            .ok()
+            .filter(|r| r["ok"] == true)
+            .and_then(|mut r| serde_json::from_value(r["data"]["rates"].take()).ok())
+            .unwrap_or_default();
+        return Some(Reply::SessionRates(request, rates));
+    }
     if let Job::Predict(id, request) = job {
         let path = Paths::from_env().daemon_socket().to_owned();
         let result = match trade_request(&path, request).await {
@@ -285,26 +388,42 @@ async fn perform(
             return Some(
                 match tokio::task::spawn_blocking(move || {
                     retinue_ui::clipboard::copy_from_game("steam_app_2694490", pid, &cancel)
-                        .and_then(validate_item_text)
                 })
                 .await
                 {
-                    Ok(Ok(text)) => Reply::Copied(id, text),
+                    Ok(Ok(None)) => Reply::ItemMiss(id, ItemMiss::Empty),
+                    Ok(Ok(Some(text))) => match validate_item_text(text) {
+                        Ok(text) => Reply::Copied(id, text),
+                        Err(_) => Reply::ItemMiss(id, ItemMiss::Unrecognized),
+                    },
                     Ok(Err(error)) => Reply::Error(id, error, 0),
                     Err(error) => Reply::Error(id, error.to_string(), 0),
                 },
             );
         }
-        Job::Evaluate(id, text) => (
+        Job::Evaluate(id, text, recipes) => {
+            let mut request = serde_json::json!({"op":"trade_item","text":text,"exchange":true});
+            if !recipes.is_empty() {
+                request["recipes"] = Value::Array(recipes);
+            }
+            (id, request, "item")
+        }
+        Job::ExchangeCatalog(id) => (id, serde_json::json!({"op":"exchange_catalog"}), "catalog"),
+        Job::StashBases(id) => (
             id,
-            serde_json::json!({"op":"trade_item","text":text,"exchange":true}),
-            "item",
+            serde_json::json!({"op":"market_catalog","include_stats":false}),
+            "stash_bases",
         ),
-        Job::Catalog(id) => (id, serde_json::json!({"op":"market_catalog"}), "catalog"),
+        Job::Catalog { id, include_stats } => (
+            id,
+            serde_json::json!({"op":"market_catalog","include_stats":include_stats}),
+            "catalog",
+        ),
+        Job::Link(id, request) => (id, request, "link"),
         Job::Search(id, request) => (id, request, "search"),
         Job::Restore(id, request, _) => (id, request, "restore"),
         Job::Fetch(id, request) => (id, request, "fetch"),
-        Job::Predict(..) | Job::Inspect(..) => unreachable!(),
+        Job::Predict(..) | Job::Inspect(..) | Job::SessionRates(_) => unreachable!(),
     };
     let path = Paths::from_env().daemon_socket().to_owned();
     let reply = trade_request(&path, request).await;
@@ -325,8 +444,29 @@ async fn perform(
             });
         }
     }
+    if operation == "stash_bases" {
+        // A failed optional lookup must not invalidate a simultaneous Evaluate request.
+        let bases = reply
+            .ok()
+            .filter(|r| r["ok"] == true)
+            .and_then(|mut r| serde_json::from_value(r["data"]["items"].take()).ok())
+            .and_then(super::offers::stash::Bases::from_items);
+        return Some(Reply::StashBases(id, bases));
+    }
+    if operation == "link" {
+        let result = match reply {
+            Ok(mut reply) if reply["ok"] == true => serde_json::from_value(reply["data"].take())
+                .map_err(|_| "Invalid trade link response".to_string()),
+            Ok(reply) => Err(error_message(&reply)),
+            Err(error) => Err(error.to_string()),
+        };
+        return Some(Reply::Link(id, result));
+    }
     Some(match reply {
         Err(error) => Reply::Error(id, error.to_string(), 0),
+        Ok(reply) if operation == "item" && rejected_item(&reply) => {
+            Reply::ItemMiss(id, ItemMiss::Unrecognized)
+        }
         Ok(reply) if reply["ok"] != true => Reply::Error(
             id,
             error_message(&reply),
@@ -438,6 +578,23 @@ mod tests {
             }
             server.await.unwrap();
         }
+    }
+
+    #[test]
+    fn only_parser_rejections_are_item_misses() {
+        assert!(rejected_item(
+            &json!({"ok":false, "error":{"reason":"invalid_item_text"}})
+        ));
+        for reason in [
+            "feature_not_negotiated",
+            "trade_rate_limited",
+            "invalid_trade_response",
+        ] {
+            assert!(!rejected_item(
+                &json!({"ok":false,"error":{"reason":reason}})
+            ));
+        }
+        assert!(!rejected_item(&json!({"ok":true,"data":{}})));
     }
 
     #[test]

@@ -40,7 +40,7 @@ model {
   }
   poe = application 'Path of Exile 2 companion' {
     metadata { source 'apps/poe2companion' guide 'docs/poe2.md' }
-    evaluate = component 'Evaluate and Inspect panel' { metadata { source 'apps/poe2companion/src/presentation/evaluate/panel.rs' host 'apps/poe2companion/src/presentation/overlay_host.rs' } }
+    evaluate = component 'Evaluate and Inspect panel' { metadata { source 'apps/poe2companion/src/presentation/evaluate/panel.rs' text 'apps/poe2companion/src/presentation/evaluate/panel/item_text.rs' host 'apps/poe2companion/src/presentation/overlay_host.rs' } }
     chrome = component 'Local panel artwork' { metadata { source 'apps/poe2companion/src/presentation/evaluate/artwork.rs' } }
     currencies = component 'Market currency images' { metadata { source 'apps/poe2companion/src/domain/currency.rs' } }
   }

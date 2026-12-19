@@ -1,7 +1,7 @@
 use super::evaluate::panel::direct::Direct;
 use super::evaluate::{
-    evaluate_model::{EvaluateModel, ItemAction},
-    panel::{Frame, Interaction, Menu, PanelArtwork, Target},
+    evaluate_model::{EvaluateModel, GroupMode, ItemAction},
+    panel::{Frame, Hud, Interaction, Menu, PanelArtwork, Target},
 };
 use crate::domain::{budget, currency};
 use retinue_frame::sections::{SurfaceProducts, Target as RenderTarget};
@@ -14,12 +14,49 @@ pub enum PreviewState {
     Xp,
     Launcher,
     Settings,
+    Profiles,
+    Notes,
+    NoteEdit,
+    NoteWheel,
+    NotePreview,
+    Keyboard,
+    WaystoneWarnings,
+    ItemNotice,
+    Shortcuts,
+    StashWheel,
+    CommandEdit,
     Market,
     MarketFolders,
     MarketEdit,
+    MarketLinks,
+    MarketImport,
     MarketSearch,
+    MarketExchange,
+    MarketCurrencies,
+    MarketStats,
     MarketResults,
     Session,
+    SessionAreas,
+    SessionTrades,
+    TipEvaluate,
+    TipInspect,
+    TipPrice,
+    TipDps,
+    TipMarket,
+    SessionMini,
+    SessionMiniAreas,
+    SessionMiniTrades,
+    SessionAfk,
+    SessionClosing,
+    TradeOffers,
+    TradeAlert,
+    MarketAlert,
+    TradeStash,
+    TradeDetails,
+    TradeReplies,
+    TradeWhisper,
+    TradeWindow,
+    TradeCompact,
     Inspect,
     Ready,
     Predicting,
@@ -132,24 +169,273 @@ fn panel_preview(
     let mut layout = Direct::default();
     if matches!(
         state,
-        PreviewState::Xp | PreviewState::Launcher | PreviewState::Settings
+        PreviewState::Xp
+            | PreviewState::TipEvaluate
+            | PreviewState::TipInspect
+            | PreviewState::TipPrice
+            | PreviewState::TipDps
+            | PreviewState::TipMarket
+            | PreviewState::SessionMini
+            | PreviewState::SessionMiniAreas
+            | PreviewState::SessionMiniTrades
+            | PreviewState::SessionAfk
+            | PreviewState::SessionClosing
+            | PreviewState::TradeOffers
+            | PreviewState::TradeAlert
+            | PreviewState::MarketAlert
+            | PreviewState::TradeStash
+            | PreviewState::TradeDetails
+            | PreviewState::TradeReplies
+            | PreviewState::TradeWhisper
+            | PreviewState::TradeWindow
+            | PreviewState::TradeCompact
+            | PreviewState::Launcher
+            | PreviewState::Settings
+            | PreviewState::Keyboard
+            | PreviewState::WaystoneWarnings
+            | PreviewState::ItemNotice
+            | PreviewState::Profiles
+            | PreviewState::Notes
+            | PreviewState::NoteEdit
+            | PreviewState::NoteWheel
+            | PreviewState::NotePreview
+            | PreviewState::Shortcuts
+            | PreviewState::StashWheel
+            | PreviewState::CommandEdit
     ) {
-        if matches!(state, PreviewState::Settings) {
+        let mut model = EvaluateModel::default();
+        if matches!(state, PreviewState::MarketAlert) {
+            model.live = super::live_search::Alerts::preview();
+            interaction.hud.listings = true;
+        } else if matches!(
+            state,
+            PreviewState::TradeOffers
+                | PreviewState::TradeAlert
+                | PreviewState::TradeStash
+                | PreviewState::TradeDetails
+                | PreviewState::TradeReplies
+                | PreviewState::TradeWhisper
+                | PreviewState::TradeWindow
+                | PreviewState::TradeCompact
+        ) {
+            model.offers = super::offers::Inbox::preview();
+            if matches!(
+                state,
+                PreviewState::TradeWhisper | PreviewState::TradeReplies
+            ) {
+                use super::offers::{Action, Command, replies};
+                use crate::domain::offers::replies::Group;
+                let inbox = &mut model.offers;
+                let id = inbox.latest().unwrap().id;
+                inbox
+                    .replies
+                    .set(Group::Incoming, 0, "Still interested in {itemname}?")?;
+                inbox
+                    .replies
+                    .set(Group::Incoming, 1, "I can trade in five minutes, {trader}.")?;
+                if matches!(state, PreviewState::TradeWhisper) {
+                    interaction.hud.offers = true;
+                    interaction.hover = Some(Target::Offer(Action::Copy(id, Command::Reply)));
+                } else {
+                    interaction.open_settings(&Default::default());
+                    interaction.menu = Some(Menu::Offers);
+                    let mut editor = replies::Editor::default();
+                    editor.act(
+                        replies::Action::Tab(Group::Incoming),
+                        &mut inbox.replies,
+                        |_| Ok(()),
+                    )?;
+                    editor.act(replies::Action::Edit(0), &mut inbox.replies, |_| Ok(()))?;
+                    interaction.replies = Some(Box::new(editor));
+                }
+            } else if matches!(state, PreviewState::TradeWindow) {
+                interaction.open_settings(&Default::default());
+                interaction.menu = Some(Menu::Offers);
+                interaction.offer_layout = true;
+            } else if !matches!(state, PreviewState::TradeDetails) {
+                if matches!(state, PreviewState::TradeCompact) {
+                    let window = &mut model.offers.options.window;
+                    window.compact = true;
+                    window.bottom_up = true;
+                    window.pinned = true;
+                    window.height = 60;
+                }
+                model.offers.town = !matches!(state, PreviewState::TradeAlert);
+                if matches!(state, PreviewState::TradeStash) {
+                    model.offers.stash_open = true;
+                    let id = model.offers.focused().unwrap().id;
+                    model.offers.act(super::offers::Action::Locate(id));
+                }
+                interaction.hud.offers = true;
+            } else {
+                interaction.open_settings(&Default::default());
+                interaction.menu = Some(Menu::Offers);
+            }
+        } else if matches!(
+            state,
+            PreviewState::Shortcuts | PreviewState::StashWheel | PreviewState::CommandEdit
+        ) {
+            use super::presets::{Action, Editor};
+            use crate::domain::presets::{Entry, Kind, Presets};
+            let book = Presets {
+                stash: vec![
+                    Entry {
+                        name: "Waystones".into(),
+                        text: "waystone".into(),
+                        key: Some(7),
+                    },
+                    Entry {
+                        name: "Rings and amulets".into(),
+                        text: "ring|amulet".into(),
+                        key: None,
+                    },
+                    Entry {
+                        name: "Crafting".into(),
+                        text: "essence".into(),
+                        key: None,
+                    },
+                ],
+                commands: vec![
+                    Entry {
+                        name: "Hideout".into(),
+                        text: "/hideout".into(),
+                        key: Some(5),
+                    },
+                    Entry {
+                        name: "Time played".into(),
+                        text: "/played".into(),
+                        key: None,
+                    },
+                ],
+                stash_wheel: true,
+                command_wheel: false,
+            };
+            let kind = if matches!(state, PreviewState::CommandEdit) {
+                Kind::Command
+            } else {
+                Kind::Stash
+            };
+            let mut editor = Editor::open(&Default::default(), &book, kind).unwrap();
+            if kind == Kind::Command {
+                editor.act(Action::Edit(0), |_| Ok(()))?;
+            }
+            if matches!(state, PreviewState::StashWheel) {
+                interaction.open_wheel(editor.sectors(), Target::Preset, None);
+                interaction.radial.as_mut().unwrap().selected = Some(1);
+            }
+            interaction.presets = Some(Box::new(editor));
+        } else if matches!(
+            state,
+            PreviewState::Notes
+                | PreviewState::NoteEdit
+                | PreviewState::NoteWheel
+                | PreviewState::NotePreview
+        ) {
+            use super::notes::{Action, Notes};
+            use crate::domain::notes::{Book, Note};
+            let book = Book {
+                notes: [
+                    ("Campaign route", "A2"),
+                    ("Crafting", "C"),
+                    ("Trading", "T"),
+                    ("Waystones", "W"),
+                    ("Boss checklist", "B"),
+                ]
+                .into_iter()
+                .map(|(title, icon)| Note {
+                    title: title.into(),
+                    icon: icon.into(),
+                    image: false,
+                    lines: [
+                        "# Before leaving town",
+                        "",
+                        "- Check resistances",
+                        "- Replace flasks",
+                        "",
+                        "# Next stops",
+                        "1. Return to the caravan",
+                        "2. Check the waypoint",
+                    ]
+                    .map(String::from)
+                    .to_vec(),
+                })
+                .collect(),
+            };
+            let mut notes = Notes::open(&Default::default(), Ok(book.into()), true).unwrap();
+            if matches!(state, PreviewState::NoteWheel) {
+                interaction.open_wheel(notes.sectors(), Target::Note, None);
+                interaction.radial.as_mut().unwrap().selected = Some(0);
+            } else if !matches!(state, PreviewState::Notes) {
+                let (tx, _) = tokio::sync::mpsc::channel(1);
+                notes.act(Action::Show(0), &tx)?;
+                if matches!(state, PreviewState::NoteEdit) {
+                    notes.act(Action::Edit, &tx)?;
+                }
+            }
+            interaction.notes = Some(Box::new(notes));
+        } else if matches!(state, PreviewState::ItemNotice) {
+            interaction.item_notice(crate::domain::trade::ItemMiss::Empty);
+        } else if matches!(state, PreviewState::Keyboard) {
+            interaction.keymap = Some(Box::default());
+        } else if matches!(state, PreviewState::WaystoneWarnings) {
+            use super::evaluate::panel::warning_settings::Editor;
+            use crate::domain::preferences::Preferences;
             interaction.open_settings(&Default::default());
+            interaction.menu = Some(Menu::Waystones);
+            interaction.warning_settings = Some(Box::new(Editor::new(
+                &Preferences::default().waystone_warnings,
+            )));
+        } else if matches!(state, PreviewState::Settings | PreviewState::Profiles) {
+            interaction.open_settings(&Default::default());
+            if matches!(state, PreviewState::Profiles) {
+                use super::evaluate::panel::profiles::{Action, Editor};
+                let mut editor = Editor::new(Default::default());
+                editor.act(Action::Add);
+                *editor.name().unwrap() = "Armour".into();
+                editor.act(Action::Section(0));
+                editor.act(Action::Section(2));
+                editor.act(Action::Bound {
+                    upper: false,
+                    delta: -15,
+                });
+                interaction.profiles = Some(Box::new(editor));
+            }
         } else {
-            interaction.update_hud(
-                matches!(state, PreviewState::Xp).then(super::progress::Line::preview),
-                matches!(state, PreviewState::Launcher),
-            );
+            use super::progress::{Mini, Recap};
+            use crate::domain::preferences::tips::Tip;
+            interaction.update_hud(Hud {
+                tip: match state {
+                    PreviewState::TipEvaluate => Some(Tip::Inventory),
+                    PreviewState::TipInspect => Some(Tip::Waystone),
+                    PreviewState::TipMarket => Some(Tip::Market),
+                    PreviewState::TipPrice => Some(Tip::Price),
+                    PreviewState::TipDps => Some(Tip::Dps),
+                    _ => None,
+                }
+                .map(|kind| super::tutorial::Hint::new(kind, Default::default())),
+                line: matches!(state, PreviewState::Xp).then(super::progress::Line::preview),
+                mini: match state {
+                    PreviewState::SessionMini | PreviewState::SessionClosing => {
+                        Some(Mini::Summary(Recap::preview().session))
+                    }
+                    PreviewState::SessionMiniAreas => Recap::preview().activity.map(Mini::Areas),
+                    PreviewState::SessionMiniTrades => {
+                        let mut inbox = super::offers::Inbox::preview();
+                        while let Some(id) = inbox.latest().map(|entry| entry.id) {
+                            inbox.act(super::offers::Action::Finish(id));
+                        }
+                        inbox.finished.map(Mini::Trades)
+                    }
+                    _ => None,
+                },
+                afk_full: matches!(state, PreviewState::SessionAfk)
+                    .then(super::progress::Recap::preview),
+                closing: matches!(state, PreviewState::SessionClosing).then_some(2),
+                gear: matches!(state, PreviewState::Launcher),
+                ..Default::default()
+            });
         }
-        let page = layout.resolve_at(
-            view,
-            frame,
-            &EvaluateModel::default(),
-            &interaction,
-            None,
-            None,
-        )?;
+        let page = layout.resolve_at(view, frame, &model, &interaction, None, None)?;
         return Ok((page.sections, view.bounds));
     }
     let source = if let Some(path) = input {
@@ -160,7 +446,12 @@ fn panel_preview(
             | PreviewState::Market
             | PreviewState::MarketFolders
             | PreviewState::MarketEdit
+            | PreviewState::MarketImport
+            | PreviewState::MarketLinks
             | PreviewState::MarketSearch
+            | PreviewState::MarketExchange
+            | PreviewState::MarketCurrencies
+            | PreviewState::MarketStats
             | PreviewState::MarketResults
     ) {
         include_bytes!("../../tests/fixtures/evaluate-reference.json").to_vec()
@@ -191,13 +482,117 @@ fn panel_preview(
         );
     } else if matches!(
         state,
-        PreviewState::MarketSearch | PreviewState::MarketResults
+        PreviewState::MarketExchange | PreviewState::MarketCurrencies
+    ) {
+        use super::evaluate::evaluate_model::Side;
+        use crate::data::evaluation::{CatalogChoice, Choice, Listing, MarketCatalog, Results};
+        let id = model.begin_exchange(&Default::default())?;
+        let catalog = MarketCatalog {
+            currencies: [
+                ("alchemy", "Orb of Alchemy"),
+                ("annul", "Orb of Annulment"),
+                ("chaos", "Chaos Orb"),
+                ("divine", "Divine Orb"),
+                ("exalted", "Exalted Orb"),
+                ("mirror", "Mirror of Kalandra"),
+                ("regal", "Regal Orb"),
+                ("vaal", "Vaal Orb"),
+                ("chance", "Orb of Chance"),
+            ]
+            .map(|(id, text)| CatalogChoice {
+                id: id.into(),
+                text: text.into(),
+            })
+            .to_vec(),
+            items: vec![],
+            stats: vec![],
+            leagues: evaluation.leagues,
+            league: evaluation.league,
+            search_options: [(
+                "status".into(),
+                [("online", "Online"), ("any", "Any")]
+                    .map(|(id, text)| Choice {
+                        id: Some(id.into()),
+                        text: text.into(),
+                    })
+                    .to_vec(),
+            )]
+            .into(),
+        };
+        model.catalog_loaded(id, catalog);
+        for name in ["divine", "chaos"] {
+            let finder = model.finder.as_mut().unwrap();
+            finder.pick_side(Some(Side::Want));
+            finder.text = name.into();
+            finder.edited();
+            model.toggle_exchange_choice(0);
+        }
+        let choosing = matches!(state, PreviewState::MarketCurrencies);
+        model
+            .finder
+            .as_mut()
+            .unwrap()
+            .pick_side(choosing.then_some(Side::Want));
+        if !choosing {
+            model.exchange_editor_mut().unwrap().min = "5".into();
+            let listings = [
+                ("Aster", "divine", 48., 1., 12),
+                ("Aster", "chaos", 5., 2., 24),
+                ("Dawn", "divine", 95., 2., 8),
+                ("Ember", "chaos", 3., 1., 19),
+            ]
+            .map(|(seller, base, amount, lot, stock)| Listing {
+                account: seller.into(),
+                id: seller.into(),
+                currency: "exalted".into(),
+                base: base.into(),
+                amount,
+                lot: Some(lot),
+                stock: Some(stock),
+                online: true,
+                ..Default::default()
+            })
+            .to_vec();
+            model.searched(
+                model.generation,
+                Results {
+                    total: 3,
+                    returned: 4,
+                    listings,
+                    ..Default::default()
+                },
+            );
+        }
+    } else if matches!(
+        state,
+        PreviewState::MarketSearch
+            | PreviewState::MarketStats
+            | PreviewState::MarketResults
+            | PreviewState::MarketImport
+            | PreviewState::MarketLinks
     ) {
         use crate::data::evaluation::{MarketCatalog, MarketItem};
         let id = model.begin_market(&Default::default())?;
         model.catalog_loaded(
             id,
             MarketCatalog {
+                currencies: vec![],
+                stats: [
+                    ("explicit.stat_3299347043", "# to maximum Life"),
+                    ("implicit.stat_3299347043", "# to maximum Life"),
+                    ("explicit.life_regen", "Regenerate # Life per second"),
+                    ("pseudo.life", "# total maximum Life"),
+                    ("explicit.fire_res", "#% to Fire Resistance"),
+                    ("explicit.cold_res", "#% to Cold Resistance"),
+                ]
+                .into_iter()
+                .map(|(id, text)| crate::data::evaluation::MarketStat {
+                    id: id.into(),
+                    text: text.into(),
+                    numeric: true,
+                    options: vec![],
+                })
+                .collect(),
                 items: vec![
                     MarketItem {
                         base: "Gold Ring".into(),
@@ -220,9 +615,41 @@ fn panel_preview(
         let finder = model.finder.as_mut().unwrap();
         finder.text = "Gold".into();
         finder.edited();
-        if matches!(state, PreviewState::MarketResults) {
+        if matches!(
+            state,
+            PreviewState::MarketResults
+                | PreviewState::MarketStats
+                | PreviewState::MarketImport
+                | PreviewState::MarketLinks
+        ) {
             finder.select(0);
+            finder.min_price = "1.5".into();
             finder.max_price = "100".into();
+            if !matches!(
+                state,
+                PreviewState::MarketImport | PreviewState::MarketLinks
+            ) {
+                finder.open_stats();
+                finder.stat_text = Some("Life".into());
+                finder.edited();
+            }
+            if matches!(state, PreviewState::MarketResults) {
+                finder.select(0);
+                finder.groups.current_mut().filters[0].min = "50".into();
+                finder.groups.add();
+                finder.groups.current_mut().set_mode(GroupMode::Count);
+                for _ in 0..2 {
+                    finder.open_stats();
+                    finder.stat_text = Some("resistance".into());
+                    finder.edited();
+                    finder.select(0);
+                }
+                for f in &mut finder.groups.current_mut().filters {
+                    f.min = "25".into();
+                }
+                model.level.min = "60".into();
+                model.rarity = Some("rare".into());
+            }
         }
     } else {
         model.evaluated(0, evaluation);
@@ -232,6 +659,20 @@ fn panel_preview(
     }
     model.visible = true;
     match state {
+        PreviewState::MarketImport | PreviewState::MarketLinks => {
+            use super::evaluate::market::{Action, Market};
+            let mut market = Market::empty(&Default::default(), Default::default()).unwrap();
+            market.act(Action::Links, &model)?;
+            if matches!(state, PreviewState::MarketImport) {
+                let rows=serde_json::from_value(serde_json::json!([
+                    {"name":"Levelling","color":"cyan"},{"name":"Rings","parent":0},
+                    {"name":"Life","parent":1,"market":{"item":{"base":"Gold Ring"},"status":"securable",
+                       "ungrouped":false,"groups":[]}}
+                ])).map_err(|e|e.to_string())?;
+                market.preview_import(model.catalog().ok_or("No catalog")?.clone(), rows)?;
+            }
+            interaction.market = Some(Box::new(market));
+        }
         PreviewState::Market | PreviewState::MarketEdit | PreviewState::MarketFolders => {
             use super::evaluate::{
                 evaluate_model::saved::SavedSearch,
@@ -255,10 +696,47 @@ fn panel_preview(
             }
             interaction.market = Some(Box::new(market));
         }
-        PreviewState::Xp | PreviewState::Settings | PreviewState::Launcher => unreachable!(),
+        PreviewState::Xp
+        | PreviewState::Notes
+        | PreviewState::NoteEdit
+        | PreviewState::NoteWheel
+        | PreviewState::NotePreview
+        | PreviewState::Shortcuts
+        | PreviewState::StashWheel
+        | PreviewState::CommandEdit
+        | PreviewState::Settings
+        | PreviewState::Keyboard
+        | PreviewState::WaystoneWarnings
+        | PreviewState::TradeOffers
+        | PreviewState::TradeAlert
+        | PreviewState::MarketAlert
+        | PreviewState::TradeStash
+        | PreviewState::TradeDetails
+        | PreviewState::TradeReplies
+        | PreviewState::TradeWhisper
+        | PreviewState::TradeWindow
+        | PreviewState::TradeCompact
+        | PreviewState::ItemNotice
+        | PreviewState::Profiles
+        | PreviewState::Launcher => unreachable!(),
         PreviewState::Ready
         | PreviewState::Inspect
         | PreviewState::Session
+        | PreviewState::TipEvaluate
+        | PreviewState::TipInspect
+        | PreviewState::TipPrice
+        | PreviewState::TipDps
+        | PreviewState::TipMarket
+        | PreviewState::SessionMini
+        | PreviewState::SessionMiniAreas
+        | PreviewState::SessionMiniTrades
+        | PreviewState::SessionAfk
+        | PreviewState::SessionClosing
+        | PreviewState::SessionAreas
+        | PreviewState::SessionTrades
+        | PreviewState::MarketExchange
+        | PreviewState::MarketCurrencies
+        | PreviewState::MarketStats
         | PreviewState::MarketSearch => {}
         PreviewState::Predicting => model.predicting = true,
         PreviewState::Estimate | PreviewState::EstimateError => {
@@ -282,6 +760,24 @@ fn panel_preview(
             let results = data.get("results").ok_or("fixture has no results")?;
             model.results =
                 Some(serde_json::from_value(results.clone()).map_err(|e| e.to_string())?);
+            if matches!(state, PreviewState::MarketResults) {
+                for row in &mut model.results.as_mut().unwrap().listings {
+                    row.stat_ids = vec![
+                        "explicit.stat_3299347043".into(),
+                        "explicit.fire_res".into(),
+                    ];
+                }
+                if let Some(rates) = data.get("rates")
+                    && let Some(request) = model.comparison_request()
+                {
+                    model.compared(
+                        request,
+                        serde_json::from_value(rates.clone()).map_err(|e| e.to_string())?,
+                    );
+                    interaction.hover = Some(Target::ListingCurrency(0));
+                    interaction.tooltip = true;
+                }
+            }
             if model.exchange_id().is_some() {
                 model.estimate = data
                     .get("estimate")
@@ -330,6 +826,7 @@ fn panel_preview(
     interaction.menu = match data["menu"].as_str() {
         Some("warning") if matches!(state, PreviewState::Inspect) => Some(Menu::Warning(0)),
         Some("settings") => Some(Menu::Settings),
+        Some("trade-language") => Some(Menu::TradeLanguage),
         Some("league") => Some(Menu::League),
         Some("rarity") => Some(Menu::Rarity),
         Some("status") => Some(Menu::Status),
@@ -337,8 +834,21 @@ fn panel_preview(
         Some("indexed") => Some(Menu::Indexed),
         _ => None,
     };
-    if matches!(state, PreviewState::Session) {
+    if matches!(
+        state,
+        PreviewState::Session | PreviewState::SessionAreas | PreviewState::SessionTrades
+    ) {
         interaction.menu = Some(Menu::Session);
+        model.log = super::client_log::Feed::preview_area();
+        use super::evaluate::panel::RecapPage;
+        interaction.recap_page = match state {
+            PreviewState::SessionAreas => RecapPage::Areas(0),
+            PreviewState::SessionTrades => {
+                model.offers = super::offers::Inbox::trades_preview();
+                RecapPage::Trades(0)
+            }
+            _ => RecapPage::Summary,
+        };
         interaction.recap = Some(super::progress::Recap::preview());
     }
     let mut page = layout.resolve_at(view, frame, &model, &interaction, None, None)?;

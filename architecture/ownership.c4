@@ -20,12 +20,13 @@ model {
   poe.evaluate -> frameRuntime.ordered 'Record live named sections; a departure reads the last displayed local ink with its new placement and clip'
   poe.evaluate -> ui.inputRegion 'Publishes pointer regions for the visible panel and popups'
   poe.evaluate -> ui.overlaySurface 'Offers the selected trade note for clipboard publication using the initiating pointer serial'
+  poe.market -> ui.overlaySurface 'Sets the paste limit for the focused editor and offers trade links on a pointer press. The surface streams bounded transfers without blocking input.'
   poe.chrome -> poe.evaluate 'Cached local artwork at the requested size'
   poe.currencies -> poe.evaluate 'Publishes resolved currency images by request generation'
 }
 views {
   view inputAssetOwnership {
-    include desktop.*, wf.surface, wf.relic, wf.media, poe.evaluate, poe.chrome, poe.currencies, ui.input, ui.inputRegion, ui.overlaySurface, ui.desktopSurface, ui.scroll
+    include desktop.*, wf.surface, wf.relic, wf.media, poe.evaluate, poe.market, poe.chrome, poe.currencies, ui.input, ui.inputRegion, ui.overlaySurface, ui.desktopSurface, ui.scroll
   }
   dynamic view desktopKeyboardTransfer {
     ui.desktopSurface -> desktop.shell 'Click the right rail while editing Foundry search'

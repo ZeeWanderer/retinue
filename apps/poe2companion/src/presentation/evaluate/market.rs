@@ -1,3 +1,5 @@
+mod sharing;
+
 use super::evaluate_model::{EvaluateModel, saved::SavedSearch};
 use crate::domain::preferences::save_json;
 use retinue_client::{
@@ -5,7 +7,7 @@ use retinue_client::{
     reload::{Gate, Interaction},
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 pub const PAGE: usize = 6;
 const LIMIT: usize = 128;
@@ -20,8 +22,17 @@ pub enum Folder {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     NewSearch,
+    Exchange,
+    Links,
+    ImportLink,
+    ExportLink,
+    CopyLink,
+    Share,
+    AcceptImport,
     SaveCurrent,
     Run(usize),
+    Live(usize),
+    Alerts,
     Edit(usize),
     Save,
     Replace,
@@ -40,6 +51,10 @@ pub enum Action {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Library {
     pub folders: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parents: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<String, String>,
     pub entries: Vec<SavedSearch>,
 }
 
@@ -51,6 +66,7 @@ impl Library {
         for (i, name) in self.folders.iter().enumerate() {
             validate_folder(name, &self.folders[..i], None)?;
         }
+        self.validate_tree()?;
         if self.entries.iter().any(|entry| {
             !valid_text(&entry.name)
                 || entry
@@ -102,12 +118,23 @@ pub struct FolderEditor {
     pub name: String,
 }
 
+#[derive(Default)]
+pub struct Links {
+    pub input: String,
+    pub sharing: bool,
+    pub preview: Option<Box<sharing::ImportPreview>>,
+    pub pending: Option<u64>,
+    pub exported: Option<String>,
+    pub copied: bool,
+}
+
 pub struct Market {
     _hold: Interaction,
     path: PathBuf,
     pub library: Library,
     pub folder: Folder,
     pub picker: Option<FolderPicker>,
+    pub links: Option<Links>,
     pub position: Option<(u32, u32)>,
     pub first: usize,
     pub editing: Option<usize>,
@@ -162,6 +189,7 @@ impl Market {
             library: Library::default(),
             folder: Folder::All,
             picker: None,
+            links: None,
             position: None,
             first: 0,
             editing: None,
@@ -191,8 +219,8 @@ impl Market {
         {
             File::Grouped(library) => library,
             File::Flat(entries) => Library {
-                folders: Vec::new(),
                 entries,
+                ..Default::default()
             },
         };
         library.validate()?;
@@ -213,6 +241,9 @@ impl Market {
     }
 
     pub fn name_action(&self) -> Option<Action> {
+        if self.links.is_some() {
+            return None;
+        }
         match &self.picker {
             Some(picker) => picker.editor.as_ref().map(|_| Action::SaveFolder),
             None => self.editing.map(|_| Action::Save),
@@ -227,6 +258,10 @@ impl Market {
     }
 
     pub fn back(&mut self) -> bool {
+        if self.links.take().is_some() {
+            self.error = None;
+            return true;
+        }
         if self.confirm.take().is_some() {
             return true;
         }
@@ -270,6 +305,7 @@ impl Market {
                         entry.folder = (!remove).then(|| name.into());
                     }
                 }
+                next.change_parent_links(i, (!remove).then_some(name));
                 if remove {
                     next.folders.remove(i);
                     Folder::Unfiled
@@ -308,17 +344,38 @@ impl Market {
         action: Action,
         model: &EvaluateModel,
     ) -> Result<Option<SavedSearch>, String> {
-        if self.unavailable {
+        if self.unavailable && !matches!(action, Action::Back | Action::Links) {
             return Ok(None);
         }
         self.error = None;
         let confirmed = self.confirm.take() == Some(action);
         match action {
-            Action::NewSearch => return Ok(None),
+            Action::NewSearch
+            | Action::Alerts
+            | Action::Exchange
+            | Action::ImportLink
+            | Action::ExportLink
+            | Action::CopyLink => return Ok(None),
+            Action::Links => self.links = Some(Links::default()),
+            Action::Share => {
+                self.links = Some(Links {
+                    sharing: true,
+                    ..Default::default()
+                })
+            }
+            Action::AcceptImport => self.accept_import()?,
             Action::Back => {
                 self.back();
             }
             Action::Run(index) => return Ok(self.library.entries.get(index).cloned()),
+            Action::Live(index) => {
+                return Ok(self
+                    .library
+                    .entries
+                    .get(index)
+                    .filter(|s| s.supports_live())
+                    .cloned());
+            }
             Action::Edit(index) => {
                 if let Some(entry) = self.library.entries.get(index) {
                     self.name.clone_from(&entry.name);
@@ -391,7 +448,9 @@ impl Market {
                             return Err("Enter a name of up to 64 characters".into());
                         }
                         if action == Action::Replace {
-                            next.entries[index] = SavedSearch::capture(model)?;
+                            let mut replacement = SavedSearch::capture(model)?;
+                            replacement.color = next.entries[index].color.take();
+                            next.entries[index] = replacement;
                         }
                         next.entries[index].name = name.into();
                         next.entries[index].folder = next.assignment(self.destination);
@@ -576,7 +635,7 @@ mod tests {
         search.folder = Some("Missing".into());
         let orphan = Library {
             entries: vec![search],
-            folders: vec![],
+            ..Default::default()
         };
         market.path = path.clone();
         let bad = serde_json::to_vec(&orphan).unwrap();

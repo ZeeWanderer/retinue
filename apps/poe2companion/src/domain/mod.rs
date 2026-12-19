@@ -1,4 +1,10 @@
 pub(crate) mod budget;
+pub(crate) mod client_log;
 pub(crate) mod currency;
+pub(crate) mod live_search;
+pub(crate) mod notes;
+pub(crate) mod offers;
 pub(crate) mod preferences;
+pub(crate) mod presets;
 pub(crate) mod trade;
+pub(crate) mod trade_site;

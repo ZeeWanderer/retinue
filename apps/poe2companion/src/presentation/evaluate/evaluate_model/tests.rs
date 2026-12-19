@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 fn market_catalog() -> MarketCatalog {
     let evaluation = fixture().evaluation.unwrap();
     MarketCatalog {
+        currencies: vec![],
+        stats: vec![],
         items: vec![
             MarketItem {
                 base: "Gold Ring".into(),
@@ -18,6 +20,215 @@ fn market_catalog() -> MarketCatalog {
         leagues: evaluation.leagues.clone(),
         league: evaluation.league.clone(),
         search_options: evaluation.search_options.clone(),
+    }
+}
+
+fn exchange_catalog() -> MarketCatalog {
+    let mut catalog = market_catalog();
+    catalog.items.clear();
+    catalog.currencies = [
+        ("exalted", "Exalted Orb"),
+        ("divine", "Divine Orb"),
+        ("chaos", "Chaos Orb"),
+        ("annul", "Orb of Annulment"),
+    ]
+    .map(|(id, text)| CatalogChoice {
+        id: id.into(),
+        text: text.into(),
+    })
+    .to_vec();
+    catalog.search_options.insert(
+        "status".into(),
+        ["online", "any"]
+            .map(|id| Choice {
+                id: Some(id.into()),
+                text: id.into(),
+            })
+            .to_vec(),
+    );
+    catalog
+}
+
+fn toggle_currency(model: &mut EvaluateModel, side: Side, needle: &str) {
+    let finder = model.finder.as_mut().unwrap();
+    finder.pick_side(Some(side));
+    finder.text = needle.into();
+    finder.edited();
+    assert_eq!(finder.currency_suggestions().count(), 1);
+    model.toggle_exchange_choice(0);
+    model.finder.as_mut().unwrap().pick_side(None);
+}
+
+#[test]
+fn exchange_checks_both_sides_and_rebinds_favorites_by_id_and_label() {
+    let gate = Default::default();
+    let mut model = EvaluateModel::default();
+    let id = model.begin_exchange(&gate).unwrap();
+    let mut catalog = exchange_catalog();
+    assert!(model.catalog_loaded(id, catalog.clone()));
+    assert!(model.query().is_err());
+    let finder = model.finder.as_mut().unwrap();
+    finder.pick_side(Some(Side::Want));
+    assert!(
+        !finder
+            .currency_suggestions()
+            .any(|(_, c)| c.id == "exalted")
+    );
+    toggle_currency(&mut model, Side::Want, "orb DIV");
+    assert_eq!(model.query().unwrap()["collapse"], false);
+    toggle_currency(&mut model, Side::Want, "chaos");
+    assert_eq!(model.query().unwrap()["collapse"], true);
+    model.exchange_editor_mut().unwrap().collapse = false;
+    model.exchange_status = Some("any".into());
+    for (min, max) in [("5", "3"), ("", "0"), ("1.5", ""), ("1000000001", "")] {
+        let editor = model.exchange_editor_mut().unwrap();
+        editor.min = min.into();
+        editor.max = max.into();
+        assert!(model.query().is_err());
+    }
+    let editor = model.exchange_editor_mut().unwrap();
+    editor.min = "3".into();
+    editor.max = "12".into();
+    let query = model.query().unwrap();
+    assert_eq!(
+        query,
+        json!({"op":"exchange_search","have":["exalted"],"want":["divine","chaos"],
+        "status":"any","collapse":false,"league":model.league,"stock":{"min":3,"max":12}})
+    );
+    let saved = serde_json::to_string(&saved::SavedSearch::capture(&model).unwrap()).unwrap();
+    assert!(!saved.contains("Annulment"));
+    catalog.currencies.reverse();
+    for changed in [false, true] {
+        model.dismiss();
+        let id = model
+            .begin_saved(serde_json::from_str(&saved).unwrap(), &gate)
+            .unwrap();
+        if changed {
+            catalog.currencies[2].text = "Other Orb".into();
+        }
+        assert!(model.catalog_loaded(id, catalog.clone()));
+        if changed {
+            assert!(model.apply_pending_search().is_err());
+            assert!(model.search().is_err());
+        } else {
+            assert_eq!(model.apply_pending_search(), Ok(true));
+            assert_eq!(model.query().unwrap(), query);
+            model.exchange_editor_mut().unwrap().swap();
+            assert_eq!(model.query().unwrap()["have"], query["want"]);
+        }
+    }
+}
+
+#[test]
+fn exchange_sorts_a_single_pair_per_unit_locally_and_preserves_mixed_offers() {
+    let mut model = EvaluateModel::default();
+    let gate = Default::default();
+    let id = model.begin_exchange(&gate).unwrap();
+    model.catalog_loaded(id, exchange_catalog());
+    toggle_currency(&mut model, Side::Want, "divine");
+    let id = model.generation;
+    let mut results = Results {
+        listings: vec![
+            Listing {
+                amount: 4.,
+                lot: Some(1.),
+                stock: Some(30),
+                ..Default::default()
+            },
+            Listing {
+                amount: 5.,
+                lot: Some(2.),
+                stock: Some(10),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    model.searched(id, results.clone());
+    assert_eq!(model.results.as_ref().unwrap().listings[0].amount, 5.);
+    model.sort_by(ListingSort::Stock);
+    assert_eq!(model.results.as_ref().unwrap().listings[0].amount, 4.);
+    assert_eq!(model.generation, id);
+    assert!(!model.results_stale);
+    toggle_currency(&mut model, Side::Have, "chaos");
+    results.listings.reverse();
+    model.searched(model.generation, results);
+    assert_eq!(model.results.as_ref().unwrap().listings[0].amount, 5.);
+}
+
+#[test]
+fn trade_links_open_editable_drafts_and_do_not_replace_the_search_on_error() {
+    use crate::data::market_link::MarketLink;
+    let gate = Default::default();
+    let mut model = EvaluateModel::new("Current".into());
+    let catalog = json!({
+        "items":[{"base":"Gold Ring"}], "league":"Standard",
+        "leagues":[{"id":"Standard","text":"Standard"},{"id":"Current","text":"Current"}],
+        "search_options":{"status":[{"id":"securable","text":"Instant"}]},
+        "stats":[{"id":"explicit.life","text":"# Life","numeric":true},
+                 {"id":"explicit.skill","text":"Skill","numeric":false,"options":[{"id":"n:7","text":"Fire"}]}]
+    });
+    let draft = json!({
+        "item":{"base":"Gold Ring"},"status":"securable","min_price":1.25,"max_price":7,
+        "ungrouped":true,"item_level":{"min":10},"groups":[{"mode":"count","min":1,
+            "filters":[{"id":"explicit.life","min":45.5,"disabled":false},
+                {"id":"explicit.skill","option":"n:7","disabled":true}]}]
+    });
+    let item = |market: &Value| {
+        serde_json::from_value::<MarketLink>(json!({"market":market,"catalog":catalog})).unwrap()
+    };
+    model.import_link(item(&draft), &gate).unwrap();
+    assert!(model.visible && !model.loading && model.results.is_none());
+    let query = model.query().unwrap();
+    assert_eq!(query["league"], "Current");
+    assert_eq!(query["min_price"], 1.25);
+    assert_eq!(query["ungrouped"], true);
+    assert_eq!(
+        query["groups"][0]["filters"],
+        json!([{"id":"explicit.life","min":45.5}])
+    );
+    let export = model.export_link().unwrap();
+    assert_eq!(
+        export["market"]["groups"][0]["filters"][1],
+        draft["groups"][0]["filters"][1]
+    );
+    let mut bad = draft.clone();
+    bad["groups"][0]["filters"][1]["option"] = json!("n:8");
+    assert!(model.import_link(item(&bad), &gate).is_err());
+    bad = draft.clone();
+    bad["min_price"] = json!(10);
+    assert!(model.import_link(item(&bad), &gate).is_err());
+    assert_eq!(model.query().unwrap(), query);
+    let bytes = serde_json::to_vec(&saved::SavedSearch::capture(&model).unwrap()).unwrap();
+    model.dismiss();
+    let id = model
+        .begin_saved(serde_json::from_slice(&bytes).unwrap(), &gate)
+        .unwrap();
+    assert!(model.catalog_loaded(id, serde_json::from_value(catalog).unwrap()));
+    assert_eq!(model.apply_pending_search(), Ok(true));
+    assert_eq!(model.export_link().unwrap(), export);
+}
+
+#[test]
+fn trade_link_exchange_preserves_pair_order_and_stock() {
+    use crate::data::market_link::{ExchangeDraft, MarketLink};
+    let mut model = EvaluateModel::default();
+    let draft = json!({"have":["chaos","exalted"],"want":["divine"],
+        "stock":{"min":4,"max":6},"status":"any","collapse":true});
+    let exchange: ExchangeDraft = serde_json::from_value(draft.clone()).unwrap();
+    model
+        .import_link(
+            MarketLink::Exchange {
+                catalog: exchange_catalog(),
+                exchange,
+            },
+            &Default::default(),
+        )
+        .unwrap();
+    assert!(model.visible && !model.loading && model.results.is_none());
+    let export = model.export_link().unwrap();
+    for key in ["have", "want", "stock", "status", "collapse"] {
+        assert_eq!(export["exchange"][key], draft[key]);
     }
 }
 
@@ -48,6 +259,279 @@ fn market_requires_a_catalog_selection_and_never_restores_while_typing() {
     assert!(!finder.select(0));
     model.dismiss();
     assert!(!model.catalog_loaded(id, market_catalog()));
+}
+
+#[test]
+fn market_stats_load_on_demand_and_favorites_rebind_by_id_not_position() {
+    let gate = Default::default();
+    let mut model = EvaluateModel::new(String::new());
+    let id = model.begin_market(&gate).unwrap();
+    let mut catalog = market_catalog();
+    model.catalog_loaded(id, catalog.clone());
+    let finder = model.finder.as_mut().unwrap();
+    finder.text = "Gold".into();
+    finder.edited();
+    finder.select(0);
+    finder.max_price = "5".into();
+    assert!(!finder.open_stats());
+    model.retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+    assert!(!model.can_add_stat());
+    catalog.stats = vec![
+        MarketStat {
+            options: vec![],
+            id: "implicit.life".into(),
+            text: "# to maximum Life".into(),
+            numeric: true,
+        },
+        MarketStat {
+            options: vec![],
+            id: "explicit.life".into(),
+            text: "# to maximum Life".into(),
+            numeric: true,
+        },
+        MarketStat {
+            options: vec![],
+            id: "explicit.immune".into(),
+            text: "Immune to Curses".into(),
+            numeric: false,
+        },
+    ];
+    model.invalidate();
+    assert!(!model.catalog_loaded(id, catalog.clone()));
+    assert!(model.catalog_loaded(model.generation, catalog.clone()));
+    assert!(model.query().is_err());
+    let finder = model.finder.as_mut().unwrap();
+    assert_eq!(finder.max_price, "5");
+    assert_eq!(finder.selected().unwrap().base, "Gold Ring");
+    finder.stat_text = Some("life expl max".into());
+    finder.edited();
+    assert_eq!(finder.stat_suggestions().count(), 1);
+    assert!(finder.select(0));
+    finder.groups.current_mut().filters[0].min = "30".into();
+    finder.groups.current_mut().filters[0].max = "25".into();
+    assert!(model.can_add_stat());
+    model.retry_at = None;
+    assert!(model.query().is_err());
+    let finder = model.finder.as_mut().unwrap();
+    finder.groups.current_mut().filters[0].max = "57.5".into();
+    assert!(finder.open_stats());
+    assert_eq!(finder.stat_suggestions().count(), 2);
+    finder.stat_text = Some("immune".into());
+    finder.edited();
+    assert!(finder.select(0));
+    let query = model.query().unwrap();
+    assert_eq!(
+        query["groups"][0]["filters"],
+        json!([{"id":"explicit.life","min":30.0,"max":57.5},{"id":"explicit.immune"}])
+    );
+    let saved = serde_json::to_value(saved::SavedSearch::capture(&model).unwrap()).unwrap();
+    catalog.stats.reverse();
+    for change in ["order", "missing", "shape", "label"] {
+        model.dismiss();
+        let id = model
+            .begin_saved(serde_json::from_value(saved.clone()).unwrap(), &gate)
+            .unwrap();
+        assert!(model.needs_stat_catalog());
+        let mut next = catalog.clone();
+        match change {
+            "missing" => {
+                next.stats.remove(1);
+            }
+            "shape" => next.stats[1].numeric = false,
+            "label" => next.stats[1].text = "# to maximum Mana".into(),
+            _ => {}
+        }
+        assert!(model.catalog_loaded(id, next));
+        if change == "order" {
+            assert_eq!(model.apply_pending_search(), Ok(true));
+            assert_eq!(model.query().unwrap(), query);
+            let finder = model.finder.as_mut().unwrap();
+            assert!(finder.remove_stat(0));
+            assert!(finder.remove_stat(0));
+            assert!(model.query().unwrap().get("groups").is_none());
+        } else {
+            assert!(model.apply_pending_search().is_err());
+            assert!(model.search().is_err());
+        }
+    }
+}
+
+#[test]
+fn grouped_search_restores_bounds_disabled_rows_and_option_identity() {
+    let gate = Default::default();
+    let mut model = EvaluateModel::new(String::new());
+    let id = model.begin_market(&gate).unwrap();
+    let mut catalog = market_catalog();
+    catalog.search_options.insert(
+        "rarity".into(),
+        vec![Choice {
+            id: Some("rare".into()),
+            text: "Rare".into(),
+        }],
+    );
+    catalog.stats = vec![
+        MarketStat {
+            id: "explicit.life".into(),
+            text: "# Life".into(),
+            numeric: true,
+            options: vec![],
+        },
+        MarketStat {
+            id: "explicit.kind".into(),
+            text: "Kind".into(),
+            numeric: false,
+            options: vec![
+                CatalogChoice {
+                    id: "n:7".into(),
+                    text: "Fire".into(),
+                },
+                CatalogChoice {
+                    id: "s:7".into(),
+                    text: "Cold".into(),
+                },
+            ],
+        },
+    ];
+    model.catalog_loaded(id, catalog.clone());
+    model.rarity = Some("rare".into());
+    model.level.min = "70".into();
+    let finder = model.finder.as_mut().unwrap();
+    finder.text = "Gold Ring".into();
+    finder.edited();
+    assert!(finder.select(0));
+    assert!(!finder.groups.add());
+    assert!(finder.open_stats());
+    assert!(finder.select(0));
+    let group = finder.groups.current_mut();
+    group.filters[0].min = "45".into();
+    assert!(group.set_mode(GroupMode::Not));
+    assert!(finder.groups.add());
+    assert!(finder.groups.current_mut().set_mode(GroupMode::Count));
+    for _ in 0..2 {
+        assert!(finder.open_stats());
+        assert!(finder.select(0));
+    }
+    assert!(model.query().unwrap_err().contains("Choose a stat option"));
+    let group = model.finder.as_mut().unwrap().groups.current_mut();
+    group.filters[0].min = "20".into();
+    group.filters[0].disabled = true;
+    group.filters[1].option = Some(catalog.stats[1].options[0].clone());
+    group.max = "2".into();
+    assert!(
+        model
+            .query()
+            .unwrap_err()
+            .contains("Count exceeds enabled stats")
+    );
+    model.finder.as_mut().unwrap().groups.current_mut().max = "1".into();
+    let query = model.query().unwrap();
+    assert_eq!(query["rarity"], "rare");
+    assert_eq!(query["item_level"], json!({"min":70}));
+    assert_eq!(
+        query["groups"],
+        json!([
+            {"mode":"not","filters":[{"id":"explicit.life","min":45.0}]},
+            {"mode":"count","min":1,"max":1,"filters":[{"id":"explicit.kind","option":"n:7"}]}
+        ])
+    );
+    let saved = serde_json::to_string(&saved::SavedSearch::capture(&model).unwrap()).unwrap();
+    assert!(!saved.contains("Cold"));
+    catalog.stats[1].options.reverse();
+    for changed in [false, true] {
+        model.dismiss();
+        let id = model
+            .begin_saved(serde_json::from_str(&saved).unwrap(), &gate)
+            .unwrap();
+        if changed {
+            catalog.stats[1].options[1].text = "Chaos".into();
+        }
+        assert!(model.catalog_loaded(id, catalog.clone()));
+        if changed {
+            assert!(model.apply_pending_search().is_err());
+            assert!(model.search().is_err());
+        } else {
+            assert_eq!(model.apply_pending_search(), Ok(true));
+            assert_eq!(model.query().unwrap(), query);
+            let groups = &mut model.finder.as_mut().unwrap().groups;
+            groups.select(1);
+            assert_eq!(groups.current().filters[0].min, "20");
+            groups.current_mut().filters[0].disabled = false;
+            assert_eq!(groups.query().unwrap()[1]["filters"][0]["min"], 20.);
+        }
+    }
+}
+
+#[test]
+fn listing_stats_append_atomically_and_only_to_the_chosen_market_generation() {
+    let gate = Default::default();
+    let mut model = EvaluateModel::new(String::new());
+    let id = model.begin_market(&gate).unwrap();
+    let mut catalog = market_catalog();
+    model.catalog_loaded(id, catalog.clone());
+    let finder = model.finder.as_mut().unwrap();
+    finder.text = "Gold".into();
+    finder.edited();
+    assert!(finder.select(0));
+    let results = Results {
+        listings: vec![
+            Listing {
+                stat_ids: vec!["explicit.life".into(), "implicit.life".into()],
+                ..Default::default()
+            },
+            Listing {
+                stat_ids: vec!["explicit.life".into(), "missing.id".into()],
+                ..Default::default()
+            },
+            Listing {
+                stat_ids: vec!["explicit.life".into()],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    model.searched(id, results.clone());
+    let abandoned = model.add_listing_stats(0).unwrap();
+    assert!(model.loading && model.adding_listing());
+    assert!(model.add_listing_stats(2).is_none());
+    model.invalidate();
+    assert!(!model.catalog_loaded(abandoned, catalog.clone()));
+    assert!(!model.adding_listing());
+    model.searched(model.generation, results.clone());
+    let failed = model.add_listing_stats(0).unwrap();
+    model.failed(failed, "Unavailable".into());
+    assert_eq!(model.error.as_deref(), Some("Unavailable"));
+    assert!(!model.adding_listing());
+    let lazy = model.add_listing_stats(0).unwrap();
+    catalog.stats = ["implicit.life", "explicit.life"]
+        .into_iter()
+        .map(|id| MarketStat {
+            id: id.into(),
+            text: "# Life".into(),
+            numeric: true,
+            options: vec![],
+        })
+        .collect();
+    assert!(model.catalog_loaded(lazy, catalog));
+    assert!(model.results.is_none());
+    assert!(!model.adding_listing());
+    let initial = model.query().unwrap();
+    assert_eq!(
+        initial["groups"],
+        json!([{"mode":"and","filters":[{"id":"explicit.life"},{"id":"implicit.life"}]}])
+    );
+    model.searched(model.generation, results);
+    assert_eq!(model.add_listing_stats(1), None);
+    assert!(model.error.is_some());
+    assert!(model.results.is_some());
+    assert_eq!(model.query().unwrap(), initial);
+    assert_eq!(model.add_listing_stats(2), None);
+    let after = model.query().unwrap();
+    assert_eq!(after["groups"][0], initial["groups"][0]);
+    assert_eq!(
+        after["groups"][1],
+        json!({"mode":"and","filters":[{"id":"explicit.life"}]})
+    );
+    assert!(model.results.is_none() && !model.loading && model.error.is_none());
 }
 
 #[test]
@@ -94,6 +578,34 @@ fn market_favorite_rebinds_exact_identity_and_limit_or_declines_replay() {
     model.catalog_loaded(id, catalog);
     assert!(model.apply_pending_search().is_err());
     assert!(model.search().is_err());
+}
+
+#[test]
+fn item_misses_release_reload_but_preserve_replacements_and_saved_errors() {
+    for action in [ItemAction::Inspect, ItemAction::Evaluate] {
+        let stopping = std::sync::atomic::AtomicBool::new(false);
+        let gate = retinue_client::reload::Gate::default();
+        let mut model = EvaluateModel::default();
+        let first = model.try_begin_copy(action, &gate).unwrap();
+        assert!(model.item_missed(first));
+        let second = model.try_begin_copy(action, &gate).unwrap();
+        assert!(!model.item_missed(first));
+        assert!(model.copying);
+        assert!(model.copied(second, "malformed".into()));
+        gate.request();
+        assert!(!gate.quiesce_if_idle(true, &stopping));
+        assert!(model.item_missed(second));
+        assert!(!model.visible && !model.copying);
+        assert!(gate.quiesce_if_idle(true, &stopping));
+    }
+    let mut model = fixture();
+    model.visible = true;
+    model.text = "Rarity: Rare\nGloom Finger\nGold Ring\n--------".into();
+    model.filters[0].enabled = true;
+    let saved = saved::SavedSearch::capture(&model).unwrap();
+    let id = model.begin_saved(saved, &Default::default()).unwrap();
+    assert!(!model.item_missed(id));
+    assert!(model.visible && model.error.as_ref().unwrap().contains("saved item"));
 }
 
 #[test]
@@ -284,6 +796,111 @@ fn page(offset: u32, end: u32, next: Option<u32>) -> ListingPage {
                 ..Listing::default()
             })
             .collect(),
+    }
+}
+
+fn rates(pairs: &[(&str, f64)]) -> Vec<ListingRate> {
+    pairs
+        .iter()
+        .map(|(name, value)| ListingRate {
+            currency: (*name).into(),
+            factor: *value,
+        })
+        .collect()
+}
+
+#[test]
+fn mixed_prices_keep_asks_and_revert_to_server_order_on_partial_coverage() {
+    let mut model = paged_model();
+    let mut first = page(0, 10, Some(10));
+    for (i, row) in first.listings.iter_mut().enumerate() {
+        row.amount = (i + 1) as f64;
+        row.currency = if i % 2 == 0 { "exalted" } else { "divine" }.into();
+    }
+    model.fetch(0, 8).unwrap();
+    model.fetched(0, first);
+    let request = model.comparison_request().unwrap();
+    assert_eq!(request.currencies, ["exalted", "divine"]);
+    model.compared(request.clone(), rates(&[("divine", 50.), ("exalted", 1.)]));
+    let rows = &model.results.as_ref().unwrap().listings;
+    assert_eq!(rows[1].id, "2");
+    assert_eq!(rows[5].amount, 2.);
+    assert_eq!(model.equivalent(&rows[5]), Some(("exalted", 100.)));
+    assert_eq!(model.equivalent(&rows[1]), None);
+    let mut more = page(10, 11, Some(20));
+    more.listings[0].currency = "exalted".into();
+    more.listings[0].amount = 100.;
+    model.fetch(0, 8).unwrap();
+    model.fetched(0, more);
+    assert!(model.comparison_request().is_none());
+    let rows = &model.results.as_ref().unwrap().listings;
+    assert_eq!((&*rows[5].id, &*rows[6].id), ("1", "10"));
+
+    let mut last = page(20, 21, None);
+    last.listings[0].currency = "unknown".into();
+    last.listings[0].amount = 1.;
+    model.fetch(5, 8).unwrap();
+    model.fetched(0, last);
+    let next = model.comparison_request().unwrap();
+    model.compared(request, rates(&[("divine", 99.), ("exalted", 1.)]));
+    assert_eq!(
+        model.equivalent(&model.results.as_ref().unwrap().listings[1]),
+        None
+    );
+    model.compared(next, rates(&[("divine", 50.), ("exalted", 1.)]));
+    let rows = &model.results.as_ref().unwrap().listings;
+    assert!(
+        rows.iter()
+            .enumerate()
+            .all(|(i, row)| row.fetched_index == i)
+    );
+    assert_eq!(model.equivalent(&rows[1]), Some(("exalted", 100.)));
+    assert_eq!(model.equivalent(&rows[11]), None);
+}
+
+#[test]
+fn equivalents_respect_requested_sort_and_skip_exchange_or_single_currency() {
+    for sort in [ListingSort::Price, ListingSort::Quality] {
+        let mut model = paged_model();
+        model.descending = true;
+        model.sort = sort;
+        let mut rows = page(0, 3, None).listings;
+        for row in &mut rows {
+            row.amount = 1.;
+            row.currency = "exalted".into();
+        }
+        model.searched(
+            0,
+            Results {
+                listings: rows.clone(),
+                ..Default::default()
+            },
+        );
+        assert!(model.comparison_request().is_none());
+        rows[2].currency = "divine".into();
+        model.searched(
+            0,
+            Results {
+                listings: rows.clone(),
+                ..Default::default()
+            },
+        );
+        let request = model.comparison_request().unwrap();
+        model.compared(request.clone(), rates(&[("divine", 50.), ("exalted", 1.)]));
+        let first = &model.results.as_ref().unwrap().listings[0];
+        assert_eq!(first.id, if sort == ListingSort::Price { "2" } else { "0" });
+        model.refresh_results();
+        model.compared(request, rates(&[("divine", 50.), ("exalted", 1.)]));
+        assert!(model.equivalent(&rows[2]).is_none());
+        rows[2].lot = Some(2.);
+        model.searched(
+            model.generation,
+            Results {
+                listings: rows,
+                ..Default::default()
+            },
+        );
+        assert!(model.comparison_request().is_none());
     }
 }
 
@@ -520,6 +1137,49 @@ fn fixture() -> EvaluateModel {
 }
 
 #[test]
+fn profile_recipes_are_item_scoped_and_never_replace_saved_filters() {
+    use crate::data::evaluation::{ProfileCategory, ProfileSelection};
+    let mut model = fixture();
+    model.visible = true;
+    model.text = "Rarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82".into();
+    let index = model.profiles.add().unwrap();
+    let id = model.profiles.rules[index].id;
+    model.profiles.defaults[ProfileCategory::Nonunique as usize] = id;
+    let mut eval = (*model.evaluation.take().unwrap()).clone();
+    eval.item.profile_category = Some(ProfileCategory::Nonunique);
+    let rows: Vec<_> = (0..eval.item.modifiers.len())
+        .map(|i| json!({"enabled":i==0, "bounds":{"min":72,"max":88}}))
+        .collect();
+    let selection: ProfileSelection = serde_json::from_value(json!({"id":1,"rows":rows})).unwrap();
+    eval.item.custom_profiles = vec![selection];
+    model.evaluated(model.generation, eval.clone());
+    assert_eq!(model.profile, Some(id));
+    assert!(model.filters[0].enabled);
+    assert_eq!(model.filters[0].min, "72");
+    assert_eq!(model.filters[0].max, "88");
+    assert!(!model.filters[1].enabled);
+    let query = model.query().unwrap();
+    let saved = saved::SavedSearch::capture(&model).unwrap();
+    model.profiles.rules[index].copy = true;
+    model.filters[0].enabled = false;
+    model.apply_profile(id);
+    assert!(!model.filters[0].enabled);
+    eval.item.custom_profiles[0].rows.pop();
+    model.evaluated(model.generation, eval.clone());
+    assert_eq!(model.profile, Some(Profile::Quick));
+    assert!(!model.item().unwrap().profiles.contains(&id));
+    eval.item.profile_category = Some(ProfileCategory::Unique);
+    eval.item.custom_profiles.clear();
+    let mut replay = EvaluateModel::new(model.league.clone());
+    let gen_id = replay.begin_saved(saved, &Default::default()).unwrap();
+    replay.evaluated(gen_id, eval);
+    assert_eq!(replay.profile, Some(Profile::Exact));
+    assert_eq!(replay.apply_pending_search(), Ok(true));
+    assert_eq!(replay.profile, None);
+    assert_eq!(replay.query().unwrap(), query);
+}
+
+#[test]
 fn saved_filters_survive_new_league_and_reordered_rows_without_reusing_results() {
     let mut model = fixture();
     model.text = "Rarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82".into();
@@ -544,6 +1204,7 @@ fn saved_filters_survive_new_league_and_reordered_rows_without_reusing_results()
     let raw = serde_json::to_string(&saved).unwrap();
     assert!(!raw.contains("expiring-id"));
     let mut evaluation = (*model.evaluation.take().unwrap()).clone();
+    evaluation.item.modifiers[0].hidden = true;
     evaluation.item.modifiers.reverse();
     evaluation.leagues[0].id = "Next league".into();
     evaluation.league = "Next league".into();

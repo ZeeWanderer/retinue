@@ -77,6 +77,9 @@ impl PanelArtwork {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Column {
     CopyPrice,
+    AddStats,
+    Pay,
+    Receive,
     Stock,
     Price,
     TradeMethod,
@@ -93,7 +96,7 @@ enum Column {
 impl Column {
     fn sort(self) -> Option<ListingSort> {
         Some(match self {
-            Self::Price => ListingSort::Price,
+            Self::Price | Self::Pay => ListingSort::Price,
             Self::Stock => ListingSort::Stock,
             Self::ItemLevel => ListingSort::ItemLevel,
             Self::RequiredLevel => ListingSort::RequiredLevel,
@@ -107,7 +110,9 @@ impl Column {
     }
     fn title(self) -> &'static str {
         match self {
-            Self::CopyPrice | Self::TradeMethod => "",
+            Self::CopyPrice | Self::AddStats | Self::TradeMethod => "",
+            Self::Pay => "Pay",
+            Self::Receive => "Receive",
             Self::Price => "Price",
             Self::Stock => "Stock",
             Self::ItemLevel => "iLvL",
@@ -123,8 +128,9 @@ impl Column {
 
     fn width(self) -> u32 {
         match self {
-            Self::CopyPrice => 24,
+            Self::CopyPrice | Self::AddStats => 24,
             Self::Price => 90,
+            Self::Pay | Self::Receive => 94,
             Self::Stock => 72,
             Self::TradeMethod => 12,
             Self::ItemLevel | Self::RequiredLevel => 50,
@@ -138,7 +144,9 @@ impl Column {
     fn value(self, listing: &Listing, now: u64) -> String {
         let integer = |value: Option<u32>| value.map(|n| n.to_string()).unwrap_or_default();
         match self {
-            Self::CopyPrice | Self::TradeMethod => String::new(),
+            Self::CopyPrice | Self::AddStats | Self::TradeMethod | Self::Pay | Self::Receive => {
+                String::new()
+            }
             Self::Price => format!(
                 "{} \u{00d7} {}",
                 number(listing.amount),
@@ -161,12 +169,17 @@ fn columns(
     rarity: &str,
     category: &str,
     mixed: bool,
+    add_stats: bool,
     rect: Rect,
     scale: f32,
 ) -> Vec<(Column, Rect)> {
     let exchange = category == "exchange";
-    let mut columns = if exchange {
+    let mut columns = if category == "market_exchange" {
+        vec![Column::Pay, Column::Receive]
+    } else if exchange {
         vec![Column::CopyPrice, Column::Price]
+    } else if add_stats {
+        vec![Column::AddStats, Column::Price]
     } else {
         vec![Column::Price]
     };
@@ -174,7 +187,7 @@ fn columns(
         columns.push(Column::TradeMethod);
     }
     columns.extend(match (rarity, category) {
-        (_, "exchange") => vec![Column::Stock],
+        (_, "exchange" | "market_exchange") => vec![Column::Stock],
         ("Unique", c) if c.starts_with("weapon.") => vec![Column::RequiredLevel, Column::Dps],
         (_, c) if c.starts_with("weapon.") => vec![Column::ItemLevel, Column::Dps],
         ("Gem", _) => vec![Column::GemLevel, Column::Sockets, Column::Quality],
@@ -257,6 +270,22 @@ fn trade_method_icon(p: &mut Canvas, cell: Rect, instant: bool, color: [u8; 4], 
 }
 
 impl PanelArtwork {
+    pub(super) fn price_hint(&self, model: &EvaluateModel, row: &Listing) -> String {
+        if let Some(editor) = model.exchange_editor() {
+            return editor.name(&row.currency).to_owned();
+        }
+        let name = |id: &str| {
+            self.currencies
+                .get(id)
+                .map_or_else(|| id.to_owned(), |icon| icon.source.text.clone())
+        };
+        match model.equivalent(row) {
+            Some((currency, amount)) if amount < 0.01 => format!("<0.01 {}", name(currency)),
+            Some((currency, amount)) => format!("\u{2248} {} {}", number(amount), name(currency)),
+            None => name(&row.currency),
+        }
+    }
+
     pub(super) fn paint_results(
         &mut self,
         p: &mut Canvas,
@@ -284,9 +313,17 @@ impl PanelArtwork {
                 )
             })
             .unwrap_or_default();
+        let editor = model.exchange_editor();
+        let category = if editor.is_some() {
+            "market_exchange"
+        } else {
+            category
+        };
         let mixed = results.listings.iter().any(|l| l.trade_type == "secure")
             && results.listings.iter().any(|l| l.trade_type == "whisper");
-        let columns = columns(rarity, category, mixed, table, s);
+        let add_stats =
+            model.finder.is_some() && results.listings.iter().any(|l| !l.stat_ids.is_empty());
+        let columns = columns(rarity, category, mixed, add_stats, table, s);
         for (column, rect) in &columns {
             let text_x = self.table_text(
                 p,
@@ -299,6 +336,8 @@ impl PanelArtwork {
             );
             if let Some(sort) = column.sort()
                 && !(category == "exchange" && sort == ListingSort::Listed)
+                && editor
+                    .is_none_or(|exchange| exchange.single_pair() && sort != ListingSort::Listed)
             {
                 self.hits.push(Hit {
                     target: Target::Sort(sort),
@@ -410,13 +449,26 @@ impl PanelArtwork {
                     height: row.height,
                     ..*cell
                 };
-                if *column == Column::CopyPrice {
+                if matches!(column, Column::CopyPrice | Column::AddStats) {
                     let button = Rect {
                         x: rect.x + px(1, s),
                         y: row.y + px(5, s),
                         width: px(22, s),
                         height: px(22, s),
                     };
+                    if *column == Column::AddStats {
+                        if !listing.stat_ids.is_empty() && !model.loading && !model.results_stale {
+                            self.icon_button(
+                                p,
+                                button,
+                                Target::ListingStats(index),
+                                Icon::Plus,
+                                interaction,
+                                s,
+                            );
+                        }
+                        continue;
+                    }
                     let target = Target::CopyPrice(index);
                     self.hits.push(Hit {
                         target,
@@ -456,6 +508,41 @@ impl PanelArtwork {
                             rect,
                         });
                         trade_method_icon(p, rect, listing.trade_type == "secure", color, s);
+                    }
+                    continue;
+                }
+                if matches!(column, Column::Pay | Column::Receive) {
+                    let (amount, currency, target) = match column {
+                        Column::Pay => (
+                            listing.amount,
+                            &listing.currency,
+                            Target::ListingCurrency(slot),
+                        ),
+                        _ => (
+                            listing.lot.unwrap_or(1.),
+                            &listing.base,
+                            Target::ListingWant(slot),
+                        ),
+                    };
+                    self.hits.push(Hit { target, rect });
+                    if self.price_icon(currency, s) {
+                        self.listing_price(p, rect, amount, currency, INK, s);
+                    } else {
+                        let short = crate::domain::currency::abbreviation(currency);
+                        let name = if short == currency {
+                            editor.map_or(short, |e| e.name(currency))
+                        } else {
+                            short
+                        };
+                        self.table_text(
+                            p,
+                            rect,
+                            &format!("{} {name}", number(amount)),
+                            true,
+                            false,
+                            INK,
+                            s,
+                        );
                     }
                     continue;
                 }
@@ -634,6 +721,15 @@ impl PanelArtwork {
         } else {
             ITEM_LABEL
         };
+        if let Some((tier, ink)) = &row.style.tier {
+            p.draw_text_vertically_centered(
+                &self.item,
+                TextLine::new(rect.x + px(6, s), rect.y, rect.height),
+                ITEM_TEXT_SIZE * s,
+                tier,
+                *ink,
+            );
+        }
         self.paint_row_text(p, rect, row, rarity, selected, color, s);
     }
 
@@ -668,10 +764,20 @@ impl PanelArtwork {
                     rgba(255, 255, 255, 41),
                 );
             }
-            if let Some((label, value)) = line.split_once(": ")
-                && ((row.modifier.is_none() && row.query.is_none() && row.lines.len() == 1)
-                    || matches!(row.query, Some(Target::Level | Target::Menu(Menu::Rarity)))
-                    || (label == "Stock" && row.modifier.is_some()))
+            if row.style.has_values() {
+                self.paint_value_line(
+                    p,
+                    row,
+                    n,
+                    Rect {
+                        y: text_y,
+                        height: px(20, s),
+                        ..rect
+                    },
+                    s,
+                );
+            } else if let Some((label, value)) = line.split_once(": ")
+                && matches!(row.query, Some(Target::Level | Target::Menu(Menu::Rarity)))
             {
                 let prefix = format!("{label}: ");
                 let x = rect.x
@@ -1231,6 +1337,7 @@ mod tests {
     fn selected_text_includes_reference_side_shadows_without_expanding_the_row() {
         let view = PanelFixture::new().unwrap();
         let row = Row {
+            style: Default::default(),
             lines: vec!["Modifiable".into()],
             modifier: None,
             separator: false,
@@ -1316,7 +1423,7 @@ mod tests {
                 height: px(32, s),
             };
             for rarity in ["Rare", "Unique", "Gem"] {
-                let columns = columns(rarity, "accessory.ring", false, table, s);
+                let columns = columns(rarity, "accessory.ring", false, false, table, s);
                 assert_eq!(columns[0].0, Column::Price);
                 assert_eq!(columns[0].1.x, table.x);
                 assert_eq!(columns[0].1.width, px(90, s));
@@ -1338,10 +1445,10 @@ mod tests {
                 ("Unique", Column::RequiredLevel),
                 ("Rare", Column::ItemLevel),
             ] {
-                let weapon = columns(rarity, "weapon.spear", false, table, s);
+                let weapon = columns(rarity, "weapon.spear", false, false, table, s);
                 assert_eq!((weapon[1].0, weapon[2].0), (level, Column::Dps));
             }
-            let exchange = columns("Currency", "exchange", false, table, s);
+            let exchange = columns("Currency", "exchange", false, false, table, s);
             assert_eq!(exchange[0].0, Column::CopyPrice);
             assert_eq!(exchange[1].1.x, table.x + px(24, s));
         }

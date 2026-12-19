@@ -33,7 +33,20 @@ pub async fn write(writer: &mut OwnedWriteHalf, value: Value) {
         format!("{value}\n").into_bytes()
     } else {
         let packet = if let Some(data) = value.get("data") {
-            let name = if data.get("leagues").is_some() {
+            let name = if matches!(
+                value["dataset"].as_str(),
+                Some("market_catalog" | "exchange_catalog")
+            ) {
+                "MarketCatalog"
+            } else if value["dataset"] == "market_share" {
+                "MarketShare"
+            } else if value["dataset"] == "market_link" {
+                "MarketLink"
+            } else if value["dataset"] == "exchange_search" {
+                "TradeResults"
+            } else if value["dataset"] == "trade_rates" {
+                "TradeRates"
+            } else if data.get("leagues").is_some() {
                 "TradeLeagues"
             } else if data.get("estimate").is_some() {
                 "TradePrediction"
@@ -52,7 +65,21 @@ pub async fn write(writer: &mut OwnedWriteHalf, value: Value) {
         } else {
             native::control(&value).unwrap()
         };
-        native::frame(&packet, 128 * 1024).unwrap()
+        let max = if matches!(
+            value["dataset"].as_str(),
+            Some(
+                "market_catalog"
+                    | "exchange_catalog"
+                    | "exchange_search"
+                    | "market_link"
+                    | "market_share"
+            )
+        ) {
+            4 * 1024 * 1024
+        } else {
+            128 * 1024
+        };
+        native::frame(&packet, max).unwrap()
     };
     writer.write_all(&bytes).await.unwrap();
 }

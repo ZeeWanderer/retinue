@@ -31,30 +31,7 @@ fn verified(item: &Item, index: usize) -> Option<(&str, &Modifier)> {
     Some((row.warning_id.as_deref()?, row))
 }
 
-// Move only roll annotations like 32(35-30) to the rule menu. Keep ordinary
-// parentheses, including those that describe the effect, on the item.
-fn roll_annotations(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.match_indices('(').filter_map(|(start, _)| {
-        let (range, _) = text[start + 1..].split_once(')')?;
-        (text[..start].ends_with(|c: char| c.is_ascii_digit())
-            && range.bytes().any(|b| b.is_ascii_digit())
-            && range
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-')))
-        .then_some((start, range))
-    })
-}
-
-fn concise_roll(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let mut from = 0;
-    for (start, range) in roll_annotations(text) {
-        result.push_str(&text[from..start]);
-        from = start + range.len() + 2;
-    }
-    result.push_str(&text[from..]);
-    result
-}
+use super::item_text::{concise_roll, roll_annotations};
 
 fn same_warning(a: &Modifier, b: &Modifier) -> bool {
     a.warning_id.is_some()
@@ -239,6 +216,7 @@ impl PanelArtwork {
             return;
         }
         rows.push(Row {
+            style: Default::default(),
             lines,
             modifier: Some(index),
             separator: false,

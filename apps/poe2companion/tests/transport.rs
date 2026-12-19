@@ -26,6 +26,55 @@ fn sample(sequence: u64) -> Sample {
 }
 
 #[tokio::test]
+async fn session_rates_negotiate_independently_of_listing_rates() {
+    for enabled in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut reader = BufReader::new(r);
+            let _hello = support::read(&mut reader).await;
+            support::write(&mut w,json!({"id":1,"ok":true,"compatible":true,
+                "game":"poe2","envelope":2,"transport":"protobuf","interfaces":{"session":2,"trade":6,"native":1},
+                "features": if enabled {vec!["trade.session.rates"]} else {vec!["trade.rates"]}})).await;
+            if enabled {
+                let req = support::read(&mut reader).await;
+                assert_eq!(req["op"], "trade_rates");
+                assert_eq!(req["league"], "Standard");
+                assert_eq!(req["currencies"], json!(["exalted", "Divine Orb"]));
+                assert!(req.get("search_id").is_none());
+                support::write(
+                    &mut w,
+                    json!({"id":2,"ok":true,"dataset":"trade_rates",
+                    "data":{"rates":[{"currency":"Divine Orb","factor":50.0}]}}),
+                )
+                .await;
+            } else {
+                let mut tail = Vec::new();
+                tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut tail)
+                    .await
+                    .unwrap();
+                assert!(tail.is_empty());
+            }
+        });
+        let response = Connection::trade(
+            &socket,
+            json!({"op":"trade_rates","league":"Standard",
+            "currencies":["exalted","Divine Orb"]}),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(
+            response["data"]["rates"].as_array().unwrap().len(),
+            usize::from(enabled)
+        );
+    }
+}
+
+#[tokio::test]
 async fn prediction_requires_its_negotiated_optional_feature() {
     for enabled in [false, true] {
         let directory = tempfile::tempdir().unwrap();
@@ -38,7 +87,17 @@ async fn prediction_requires_its_negotiated_optional_feature() {
             let hello = support::read(&mut reader).await;
             assert_eq!(
                 hello["features"],
-                json!(["trade.prediction", "trade.market"])
+                json!([
+                    "trade.prediction",
+                    "trade.market",
+                    "trade.market.groups",
+                    "trade.market.exchange",
+                    "trade.market.links",
+                    "trade.market.share",
+                    "trade.rates",
+                    "trade.session.rates",
+                    "trade.profiles"
+                ])
             );
             support::write(
                 &mut writer,
@@ -71,6 +130,170 @@ async fn prediction_requires_its_negotiated_optional_feature() {
         .await
         .unwrap();
         assert_eq!(reply["data"]["estimate"].is_null(), !enabled);
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn only_extended_market_catalog_accepts_large_stat_lists() {
+    for include_stats in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (reader, mut writer) = stream.into_split();
+            let mut reader = BufReader::new(reader);
+            let _ = support::read(&mut reader).await;
+            support::write(&mut writer, json!({"id":1,"ok":true,"compatible":true,
+                "game":"poe2","envelope":2,"transport":"protobuf","interfaces":{"session":2,"trade":6,"native":1},
+                "features":["trade.market","trade.market.groups"]})).await;
+            let request = support::read(&mut reader).await;
+            assert_eq!(request["include_stats"], include_stats);
+            if include_stats {
+                let stats: Vec<_> = (0..4096).map(|i| json!({
+                    "id":format!("explicit.stat_{i}"),"text":"# to maximum Life","numeric":true
+                })).collect();
+                support::write(
+                    &mut writer,
+                    json!({"id":2,"ok":true,"dataset":"market_catalog",
+                    "data":{"stats":stats}}),
+                )
+                .await;
+            } else {
+                writer.write_u32(128 * 1024 + 1).await.unwrap();
+            }
+        });
+        let reply = Connection::trade(
+            &socket,
+            json!({"op":"market_catalog","include_stats":include_stats}),
+        )
+        .await;
+        if include_stats {
+            let data = reply.unwrap();
+            assert_eq!(data["data"]["stats"][4095]["id"], "explicit.stat_4095");
+        } else {
+            assert_eq!(reply.unwrap_err().kind(), ErrorKind::InvalidData);
+        }
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn exchange_preserves_pair_lists_and_multiple_offers_over_the_socket() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("daemon.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(async move {
+        for dataset in [
+            "exchange_catalog",
+            "exchange_search",
+            "market_link",
+            "market_share",
+        ] {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (reader, mut writer) = stream.into_split();
+            let mut reader = BufReader::new(reader);
+            let _ = support::read(&mut reader).await;
+            support::write(&mut writer, json!({"id":1,"ok":true,"compatible":true,
+                "game":"poe2","envelope":2,"transport":"protobuf","interfaces":{"session":2,"trade":6,"native":1},
+                "features":["trade.market.exchange","trade.market.links","trade.market.share"]})).await;
+            let request = support::read(&mut reader).await;
+            assert_eq!(request["op"], dataset);
+            let data = if dataset == "market_share" {
+                assert_eq!(request["entries"][1]["parent"], 0);
+                assert_eq!(request["entries"][1]["market"]["item"]["base"], "Gold Ring");
+                json!({"code":"a".repeat(192*1024)})
+            } else if dataset == "market_link" {
+                assert_eq!(request["market"]["min_price"], 1.25);
+                assert_eq!(
+                    request["market"]["groups"][0]["filters"][0]["disabled"],
+                    true
+                );
+                json!({"url":"https://pathofexile2.com/trade/search/poe2/A/token"})
+            } else if dataset == "exchange_catalog" {
+                json!({"currencies":[{"id":"divine","text":"Divine Orb"}]})
+            } else {
+                assert_eq!(request["want"], json!(["divine", "chaos"]));
+                assert_eq!(request["have"], json!(["exalted"]));
+                assert_eq!(request["collapse"], false);
+                assert_eq!(request["stock"], json!({"min": 3}));
+                json!({"listings":[
+                    {"id":"same","base":"divine","currency":"exalted","amount":5,"lot":2,"stock":6},
+                    {"id":"same","base":"chaos","currency":"exalted","amount":1,"lot":3,"stock":8}]})
+            };
+            support::write(
+                &mut writer,
+                json!({"id":2,"ok":true,"dataset":dataset,"data":data}),
+            )
+            .await;
+        }
+    });
+    let catalog = Connection::trade(&socket, json!({"op":"exchange_catalog"}))
+        .await
+        .unwrap();
+    assert_eq!(catalog["data"]["currencies"][0]["id"], "divine");
+    let reply = Connection::trade(
+        &socket,
+        json!({"op":"exchange_search", "league":"Standard",
+        "have":["exalted"],"want":["divine","chaos"],"collapse":false,"stock":{"min":3}}),
+    )
+    .await
+    .unwrap();
+    let link = Connection::trade(
+        &socket,
+        json!({"op":"market_link","market":{
+        "item":{"base":"Gold Ring"},"min_price":1.25,"groups":[{"mode":"and",
+        "filters":[{"id":"explicit.life","disabled":true}]}]}}),
+    )
+    .await
+    .unwrap();
+    let shared = Connection::trade(
+        &socket,
+        json!({"op":"market_share","entries":[
+        {"name":"Folder"},{"parent":0,"name":"Rings","market":{"item":{"base":"Gold Ring"}}}]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(shared["data"]["code"].as_str().unwrap().len(), 192 * 1024);
+    assert!(link["data"]["url"].as_str().unwrap().ends_with("/token"));
+    assert_eq!(reply["data"]["listings"][1]["base"], "chaos");
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn market_rejects_unsupported_queries_before_sending_them() {
+    for request in [
+        json!({"op":"market_link","url":"bad"}),
+        json!({"op":"market_share","code":"bad"}),
+        json!({"op":"market_search","item":{"base":"Gold Ring"},"min_price":1}),
+        json!({"op":"market_search","item":{"base":"Gold Ring"},"ungrouped":true}),
+        json!({"op":"exchange_catalog"}),
+        json!({"op":"exchange_search","have":["exalted"],"want":["divine"]}),
+        json!({"op":"market_catalog","include_stats":true}),
+        json!({"op":"market_search","item":{"base":"Gold Ring"},"groups":[{"mode":"and","filters":[{"id":"explicit.life"}]}]}),
+        json!({"op":"market_search","item":{"base":"Gold Ring"},"rarity":"rare"}),
+        json!({"op":"market_search","item":{"base":"Gold Ring"},"item_level":{"min":70}}),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (reader, mut writer) = stream.into_split();
+            let mut reader = BufReader::new(reader);
+            let _ = support::read(&mut reader).await;
+            support::write(&mut writer, json!({"id":1,"ok":true,"compatible":true,
+                "game":"poe2","envelope":2,"transport":"protobuf","interfaces":{"session":2,"trade":6,"native":1},
+                "features":["trade.market"]})).await;
+            let mut tail = Vec::new();
+            tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut tail)
+                .await
+                .unwrap();
+            assert!(tail.is_empty());
+        });
+        let error = Connection::trade(&socket, request).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
         server.await.unwrap();
     }
 }
@@ -167,12 +390,16 @@ async fn progress_requires_a_matching_observation_and_negotiated_reset() {
             let request = support::read(&mut reader).await;
             assert_eq!(request.get("reset_progress").is_some(), seq == 1);
             support::write(&mut writer, json!({"id":seq + 1,"ok":true,"dataset":"session_published",
-                "data":{"revision":1,"progress":{"observed_at":1235,"net_xp":-20,"xp_per_hour":0}}})).await;
+                "data":{"revision":1,"progress":{"observed_at":1235,"net_xp":-20,"xp_per_hour":0,
+                    "activity":{"field_seconds":200,"recent":[{"name":"Deshar","net_gold":-25}]}}}})).await;
         }
     });
     let mut connection = Connection::connect(&socket, "watch").await.unwrap();
     let receipt = connection.publish(&sample(1), true).await.unwrap().unwrap();
     assert_eq!(receipt.net_xp, Some(-20));
+    let activity = receipt.activity.unwrap();
+    assert_eq!(activity.field_seconds, Some(200));
+    assert_eq!(activity.recent[0].net_gold, Some(-25));
     assert_eq!(connection.publish(&sample(2), false).await.unwrap(), None);
     server.await.unwrap();
 }

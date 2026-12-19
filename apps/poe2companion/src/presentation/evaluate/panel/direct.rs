@@ -109,7 +109,11 @@ impl Direct {
         displayed: Option<&Page>,
     ) -> Result<Page, String> {
         let size = render.size;
-        let drawing = if input.settings.is_some() || input.market.is_some() || input.hud.visible() {
+        let drawing = if input.settings.is_some()
+            || input.has_modal()
+            || input.hud.visible()
+            || input.notice.is_some()
+        {
             if self.inputs.is_some() {
                 self.dismiss(art);
             }
@@ -123,7 +127,15 @@ impl Direct {
             let two = model
                 .item()
                 .is_some_and(|item| !item.name.is_empty() && item.name != item.base);
-            let next = art.describe(size, origin, s, &rows, input.item_scroll, two, model);
+            let next = art.describe(
+                size,
+                origin,
+                s,
+                &rows,
+                input.item_offset(rows.len()),
+                two,
+                model,
+            );
             let animate = (model.evaluation.is_some() || model.catalog().is_some())
                 && art.reveal.has_item_on(size, s);
             let layout = self.layout(next, size, clock, animate);

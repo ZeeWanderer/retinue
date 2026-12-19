@@ -10,10 +10,28 @@ pub struct Choice {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Property {
     pub text: String,
+    #[serde(default)]
+    pub spans: Vec<PropertySpan>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct PropertySpan {
+    pub start: usize,
+    pub end: usize,
+    pub kind: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Affix {
+    pub affix: Option<String>,
+    pub tier: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Modifier {
+    pub decorator: Option<Affix>,
+    #[serde(default)]
+    pub augmented: bool,
     pub warning_id: Option<String>,
     pub warning_roll: Option<f64>,
     pub tier_info: Option<TierInfo>,
@@ -33,6 +51,8 @@ pub struct Modifier {
     pub exact_selected: bool,
     #[serde(default)]
     pub base_selected: bool,
+    #[serde(default)]
+    pub hidden: bool,
     #[serde(default)]
     pub ranges: ProfileRanges,
 }
@@ -82,6 +102,9 @@ pub struct Item {
     #[serde(default)]
     pub profiles: Vec<Profile>,
     pub default_profile: Option<Profile>,
+    pub profile_category: Option<ProfileCategory>,
+    #[serde(default)]
+    pub custom_profiles: Vec<ProfileSelection>,
     pub trade_unavailable: Option<String>,
     pub item_level: Option<u32>,
     #[serde(default)]
@@ -115,9 +138,30 @@ pub struct MarketItem {
     pub name: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CatalogChoice {
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MarketStat {
+    pub id: String,
+    pub text: String,
+    pub numeric: bool,
+    // Favorites only persist the chosen option. Rebind to current choices on Run.
+    #[serde(default, skip_serializing)]
+    pub options: Vec<CatalogChoice>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct MarketCatalog {
+    #[serde(default)]
+    pub currencies: Vec<CatalogChoice>,
+    #[serde(default)]
     pub items: Vec<MarketItem>,
+    #[serde(default)]
+    pub stats: Vec<MarketStat>,
     pub leagues: Vec<League>,
     pub league: String,
     pub search_options: BTreeMap<String, Vec<Choice>>,
@@ -165,6 +209,10 @@ pub struct Uncertainty {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Listing {
+    #[serde(skip)]
+    pub fetched_index: usize,
+    #[serde(default)]
+    pub stat_ids: Vec<String>,
     pub stock: Option<u32>,
     pub lot: Option<f64>,
     pub id: String,
@@ -186,6 +234,19 @@ pub struct Listing {
     pub account: String,
     pub online: bool,
     pub indexed: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RateRequest {
+    pub generation: u64,
+    pub search_id: String,
+    pub currencies: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListingRate {
+    pub currency: String,
+    pub factor: f64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -255,6 +316,29 @@ pub enum Profile {
     Exact,
     #[serde(rename = "fuzzy")]
     Broad,
+    Custom(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProfileCategory {
+    Nonunique,
+    Unique,
+    Base,
+    Unmodifiable,
+    RelicFlask,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ProfileSelection {
+    pub id: u32,
+    pub rows: Vec<ProfileRow>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ProfileRow {
+    pub enabled: bool,
+    pub bounds: Range,
 }
 
 impl Profile {
@@ -264,6 +348,7 @@ impl Profile {
             Self::Quick => "Quick Price",
             Self::Exact => "Exact Match",
             Self::Broad => "Broad (-10%)",
+            Self::Custom(_) => "Custom",
         }
     }
 }

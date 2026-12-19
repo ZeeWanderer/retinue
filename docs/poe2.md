@@ -35,6 +35,11 @@ rolls and known tiers without a price search. Weapon DPS is for the item, not
 your character. Potential tiers depend on locally available catalog data.
 **Wiki** opens a lookup for the base item or named unique.
 
+Open **F9 → Waystone warnings** to choose modifiers before you find a
+Waystone. Select a row to toggle it, then **Save**. **Add suggested** enables
+the seven starting warnings without replacing your other rules or limits.
+**Clear all** turns off every warning, including the starting ones.
+
 On an identified Waystone, select a modifier to see its tier, roll range
 and warning rule. Choose
 **Any roll**, or adjust the number and choose **At least** or **At most**.
@@ -48,15 +53,55 @@ could not verify that modifier, not that it passed your rules.
 
 **Alt+Q** and **Alt+E** replace the current panel. **Escape** closes it.
 Both shortcuts work only while the game has focus. KDE may ask permission to
-copy item text.
+copy item text. If the game supplies no item or the text isn't recognized,
+a notice disappears after five seconds. It doesn't capture clicks or delay
+reload. Hover the item and try again.
 
 ## Settings
 
 Press **F9** in game to change UI scale, toggle the XP display or open the
 session recap. With Inspect or Evaluate open, **F9** toggles its gear menu.
+Choose **Evaluate profiles** to [customize search defaults](#evaluate-profiles).
+
+In **Keyboard shortcuts**, click a binding, press the new shortcut and
+choose **Save**. **Defaults** restores the suggested keys. **F9** and **Esc**
+stay fixed. The shortcuts below are defaults; enable each wheel in its own
+panel before using it.
+
+**Trade website** sets the language of result links and Market exports.
+It doesn't switch markets, translate item text or change saved searches.
 
 Enable **Corner button** for a translucent gear at the top right during play.
-It hides while game panels are open. Only the gear intercepts clicks.
+It hides while game panels are open.
+
+**Tips** shows your shortcuts for Evaluate, Inspect and Market as you play.
+Close a tip to dismiss it, or use the shortcut to retire related tips.
+Tips start on for new installs. Turn them off and back on to reset them.
+Only the close button, corner gear and trade alert accept clicks on the HUD.
+
+## Notes And Images
+
+Open **F9 → Notes and images → Add note**. Give it a name and enter or
+paste Markdown. **Enter** starts a new line. **Ctrl+S** saves.
+For a cheat sheet, change **Markdown** to **Image** and enter the absolute
+path to a local PNG, JPEG or WebP file. Keep the file in place.
+
+Turn on the optional **Shift+Space wheel** in Notes. With the panels closed,
+hold **Shift+Space**, point at a note and release **Space** to open it.
+Release in the center to cancel. The wheel shows the first ten notes;
+use **Move up** or **Move down** in a note to change the order.
+
+## Stash Searches And Commands
+
+Open **F9 → Stash searches and commands**. Save up to ten stash searches
+and six chat commands. **Copy** preserves the exact text, including regular
+expressions. Paste it into stash search or chat yourself. Retinue doesn't
+send commands or select a stash tab.
+
+Each tab has an optional wheel. With the panels closed, hold **Alt+Shift+F**
+for searches or **Alt+Shift+Q** for commands. Point at an entry and release
+the letter to copy it, or release in the center to cancel. You can also assign
+**F5–F8** or **F10–F12** to copy one preset directly. Shortcuts start disabled.
 
 ## XP Per Hour
 
@@ -75,18 +120,156 @@ the current area. It works even when the XP line is off. Net gold includes
 spending, and deaths count only observed transitions to zero life. A dash
 means a reading is unavailable.
 
-Changing areas starts a new area column. Reloading the companion keeps the
-session. To clear both columns and the hourly rate, select **Restart session**
-and confirm.
+Turn on **Area log** to show the current area's level and identify Well
+of Souls and Expedition logbook visits. Retinue checks the last 256 KiB
+of the client log when enabled. If the latest area doesn't match the game,
+the recap keeps the name alone until the next matching visit.
+
+**Areas** shows the last 12 completed visits, newest first. The time
+bar separates towns and hideouts from other areas. Loading and unclassified
+time stay gray. Turn on **Mini** for a click-through summary during play.
+Every 15 seconds Mini cycles between session totals, the last four completed
+visits and the last four offers you marked **Done**. Empty pages are skipped.
+Prices are the quoted amounts, not verified earnings.
+
+**Trades** shows the latest 128 offers marked **Done**. The totals include
+older trades from this session. Click the currency at top left to switch
+between Exalted, Chaos, Annulment and Divine Orbs. Net is estimated sales
+minus purchases at current rates, not a change in stash value.
+
+The count shows how many trades could be valued. Trades from another
+league, missing prices and prices without a rate for every currency are
+excluded from the estimate. Their original quotes stay visible.
+
+Use the **AFK** button to choose **Mini**, **Full** or **Off**. These
+click-through views appear when the game reports AFK in its log. On return,
+Full disappears immediately and Mini closes after 2.5 seconds. Leave the
+separate **Mini** switch off to see the summary only while away.
+
+Reloading keeps XP and area progress, but not trade history.
+**Restart session** clears the totals, visits, trades and hourly rate
+after confirmation.
+
+## Trade Offers
+
+Choose **F9 → Trade offers → Listen for offers**. Incoming and outgoing
+whispers appear beside the inventory. **In Area** means the trader
+joined your area. Outside town or a hideout the list collapses to
+items and prices. Click a row for stash coordinates and more actions.
+
+Drag the title bar and choose **Pin** to lock the position. Under
+**Trade offers → Window**, choose when to show the window, switch to
+**Compact** for tighter rows, or grow the list from the bottom. Adjust
+its maximum height and collapsed background opacity there. **Never**
+hides the window without stopping the listener.
+
+**Invite**, **Trade** and replies copy text. Paste it into game chat
+to send it. **Done** and **Dismiss** move the offer to **History** as
+completed or dismissed. Neither changes anything in the game.
+
+Enable **Copy party command on Done** to copy `/kick <buyer>` after a sale
+or `/leave` after a purchase. This also applies to the keypad shortcut.
+You can copy the command later from **History** without enabling the setting.
+
+Under **Trade offers → Replies**, edit **Wait**, **Interested?**, **Sold**
+and **Thanks**, or add up to eight **Incoming** and eight **Outgoing**
+messages. Hover **Whisper** to pick a message. Click **Whisper** itself
+to copy just the recipient.
+
+Use `{trader}`, `{itemname}`, `{price}`, `{area}` and `{player}` for the
+other player, item, quoted price, current area and your character.
+Missing values appear as **N/A**.
+
+The gold edge marks the selected offer. Scrolling doesn't change the selection.
+Hold **Ctrl** and use the numeric keypad while the list is open. Rebind
+these in **F9 → Keyboard shortcuts**.
+
+| Keypad | Action |
+| --- | --- |
+| 7 / 4 | Previous / next offer |
+| 0 | Switch between incoming and outgoing |
+| 6 | Show or hide the stash marker |
+| 8 / 9 | Copy invite / trade request |
+| 5 / 3 | Copy a wait / sold reply for a buyer |
+| / | Copy the command to visit a seller's hideout |
+| `*` / `.` | Mark done / dismiss |
+
+With the stash open, choose **Copy item** on an incoming offer and paste
+into stash search. **Copy type** searches for the base instead, when the
+Market catalog identifies it. Neither button changes tabs.
+
+For a sale with coordinates, open the named stash tab and click **Locate**.
+Set **In folder** and **Quad** to match the tab. The marker uses the
+keyboard and mouse layout and lets clicks through to the game.
+
+**Offer sound** and **Arrival sound** set separate volumes for new buyers
+and traders joining your area. These use Linux desktop sounds through
+`canberra-gtk-play`. The list works without it.
+
+Trade offers, AFK recap and Area log are independent and off by default.
+They share a local reader for `Client.txt` or `KakaoClient.txt`. Only new
+lines can trigger offer or AFK notifications.
+Retinue keeps up to 32 offers in memory. Disabling offers,
+switching characters or reloading the companion clears them.
 
 ## Market
 
 Press **Alt+M** and choose **New search**. Type part of an item name or
-base and select a match. A base includes all rarities. Set **Max price**
-and choose a currency, or leave the amount blank for no limit.
+base and select a match. Narrow a base by rarity, or select a unique by name.
+Set an item level range, price limits and currency as needed. Leave either
+bound blank for no limit. Clear **Group by seller** to see multiple listings
+from the same seller.
 **Exalted Orb Equivalent** includes other currencies. Select **Exalted Orb**
 for listings priced in that currency alone. Press **Search** to see listings.
 Use the trade link for purchases.
+
+Choose **Add stat** and search by words or source (for example, `life explicit`).
+Choose an option or enter a range. Leave both bounds blank to accept any roll.
+Click a stat to disable it without losing its values, or **X** to remove it.
+
+**And** requires every enabled stat in the group. Use **+ Group** to combine
+rules. For example, require life in the first group, then add fire and cold
+resistance to a **Count** group with a minimum of 1. Use **Not** to exclude
+unwanted stats. The arrows beside the group number switch groups.
+
+When a listing has stat IDs, click **+** beside its price to add those stats
+as a new **And** group. Rolls are left blank. Review the options and bounds,
+then press **Search**.
+
+### Exchange
+
+Press **Alt+M** and choose **Exchange**. Select what you can pay under
+**Have** and what you want to receive under **Want**. Each side accepts
+multiple items. Set optional stock limits and press **Search**.
+
+**Group by seller** turns on when you select multiple wanted items.
+Each row shows one offer. For a single pair, sort by price per unit or stock
+without repeating the search.
+
+### Trade links
+
+Press **Alt+M** and choose **Links / import**. Paste a PoE2 trade query URL
+and choose **Load filters**. Check the draft in your current league, then
+press **Search**. Short links to an existing results page don't include
+filters. Unsupported filters leave your current search unchanged.
+
+To share an item or Exchange draft, open **Alt+M** → **Links / import**,
+choose **Create link**, then **Copy link**. Links include disabled stats,
+but not the results or their sort order.
+
+### Sharing favorites
+
+In **Alt+M**, choose **Edit** beside a saved Market search, then
+**Share favorite** and **Copy code**. For a folder, choose **Folders**,
+**Edit**, then **Share folder**. A folder code includes its subfolders.
+Keep item searches and Exchange searches in separate folders. Favorites
+saved from copied Evaluate items stay local.
+
+To import, select a destination in **Folders** first. Open **Links / import**
+and paste the code. Check the name, counts and destination, then choose
+**Import**. Matching folder names get a suffix. Importing never runs a search.
+
+### Saved searches
 
 From a search or **Evaluate**, press **Alt+M** and choose **Save current filters**.
 **Run** searches the currently selected league. **Edit** lets you rename,
@@ -99,8 +282,34 @@ saves into the selected folder. To move a favorite, choose **Edit**, then
 
 Favorites store the selection, filters and any copied item text in
 `$XDG_CONFIG_HOME/retinue/games/poe2/companion/market.json`.
-They don't monitor listings. If an item or modifier is no longer available,
+Saving alone doesn't monitor listings. If an item or modifier is no longer available,
 the search stops instead of dropping the filter.
+
+### Live searches
+
+Choose **Live** beside a saved item search to open the official trade site
+in your default browser. Sign in there and activate live search if prompted.
+Keep the live tab open; it can run in the background. Closing it stops
+alerts. Enable the extension again on any reopened tab. Exchange searches
+don't support Live.
+
+For in-game notifications, load the optional **Market alerts** extension.
+Its folder is `share/retinue/games/poe2/market-alerts` under the Retinue
+install directory. With Homebrew, that directory is `$(brew --prefix retinue)/libexec`.
+For a Flatpak browser, copy the extension folder to Downloads if it isn't visible.
+
+1. In Edge or Chrome, open **Extensions**, enable **Developer mode**
+   and choose **Load unpacked**. Select the **market-alerts** folder.
+   In Firefox, use **This Firefox** → **Load Temporary Add-on** in
+   `about:debugging` and select its `manifest.json` again after each restart.
+2. In **Alt+M**, change **Alerts: off** to **Silent** or **Sound**, then choose **Live**.
+3. Once the live results are ready, click the extension on that tab.
+   **ON** means new listings will appear in game. Click again to stop.
+
+The extension sends a search fingerprint and a count to the companion on
+this computer. Your sign-in stays in the browser. Existing rows don't trigger
+alerts. If you see **!**, check the alert setting and reopen the search from
+Market. The companion remembers the last 20 live searches until it restarts.
 
 ## Evaluate
 
@@ -121,7 +330,14 @@ asking-price listings in batches of ten. Scroll with the wheel
 or drag the results scrollbar; approaching the end loads more.
 Hover an equipment row to compare the listed item's stats with your own.
 The preview follows the row under the pointer as you scroll.
+Property values use the listing's colors when available. On the evaluated
+item, **P** and **S** mark prefix and suffix tiers. Hover a selectable
+modifier to see its copied roll range, separate from your search bounds.
 Click **Price**, **Listed**, or an item-stat heading to sort the full trade search.
+For mixed currencies in Evaluate or Market, hover a price to see its approximate
+value in the most common currency shown. Price sorting compares loaded listings
+only when all rates are available for the league. Otherwise it keeps the trade
+site's order. The seller's asking price stays in its original currency.
 Weapon listings show DPS; gem listings show level, sockets and quality. When
 buyout and in-person listings appear together, hover the icon beside a price
 to see the trade method.
@@ -165,17 +381,38 @@ text to include or exclude it; excluded numeric fields are disabled. Excluding a
 filter preserves its edited bounds. Rarity and item-level controls sit beside
 the item; condition labels such as **Modifiable** toggle their search filters.
 **Quick Price** defaults for ordinary rare items and selects up to four ranked
-properties or modifier groups. Weapon DPS, attack speed, critical chance and
-defence properties can be used as filters. Local modifier scores transfer to
-their properties when the catalog resolves their internal identities; the source
-modifiers are then excluded from profile selection. Modifiable weapon/defence
-values use quality normalization, matching the reference provider.
+properties, totals or modifier groups. Weapon DPS and defences use
+quality-normalized values when the item is modifiable.
+
+Evaluate combines compatible rolls into trade filters for attributes, life,
+mana, resistances and movement speed. For example, 80 life and 20 strength
+give **120 total maximum Life**. Use **Show Hidden Mods** to filter by an
+individual roll instead. Selected filters stay visible when you collapse
+the list. Selecting both a total and a roll requires both to match.
+When the affixes are known, you can also filter by empty prefixes or suffixes.
+A **Desecrated Prefix** or **Desecrated Suffix** occupies a slot. Look for
+**Unrevealed** in the filters. If both kinds are present, **Show Hidden Mods**
+reveals their separate counts.
+
+### Evaluate Profiles
+
 **Crafting Base** matches the base, item level and fixed modifiers;
 **Exact Match** defaults for uniques and unmodifiable items. **Broad (-10%)** keeps
 the selection and relaxes variable bounds. Switching profiles does not submit a
-search or save a category preference. Broader pseudo-stat merging remains
-unsupported; unresolved modifiers are never silently included. Incomplete catalog
-joins can leave a property unranked; it can still be selected manually.
+search or save a category preference. If the catalog cannot identify a roll,
+Evaluate leaves it out of totals. Unranked supported filters remain selectable.
+
+In **Settings → Evaluate profiles**, choose which profiles appear for each
+item category, set a default or reorder the list. **Add profile** lets you
+choose modifier types or keep the current selection and change its bounds.
+For example, a minimum of **-15%** accepts 68 or more on a roll of 80.
+Scroll over a percentage to adjust it, or hold Shift for steps of five.
+**Any** leaves that end open. Fixed rolls don't widen.
+
+**Save** applies the defaults to the next item. Saved Market searches keep
+their own filters, even if you remove the profile.
+
+### Panel Controls
 
 Escape closes an open menu first, then the panel. The close button closes the
 panel directly. Moving outside returns pointer and
@@ -199,12 +436,21 @@ poe2companion preview --output /tmp/evaluate.png --scale 1.25
 `--input FILE` accepts an evaluation/results JSON fixture; `--width` and `--height`
 set the simulated output size. An optional `editor` object with `modifier` index,
 `bound` (`minimum` or `maximum`) and `select_all` previews an active field.
-An optional `menu` (`settings`, `rarity`, `status`, `currency`, `indexed`) opens
+An optional `menu` (`settings`, `trade-language`, `rarity`, `status`, `currency`, `indexed`) opens
 that menu. This uses the live overlay's renderer.
 
 `--full-frame` keeps the requested canvas size and writes a JSON geometry sidecar.
-`--state` includes `xp`, `session`, `inspect`, `market`, `market-folders`, `market-edit`, `market-search`,
-`market-results`, `ready`, `searching`, `results` (default), `listing-preview`,
+`--state` includes `xp`, `session`, `session-areas`, `session-trades`, `session-mini`,
+`session-mini-areas`, `session-mini-trades`, `session-afk`,
+`session-closing`, `tip-evaluate`, `tip-inspect`, `tip-market`,
+`tip-price`, `tip-dps`, `settings`, `keyboard`,
+`profiles`, `waystone-warnings`, `item-notice`, `trade-offers`, `trade-alert`, `trade-details`,
+`trade-replies`, `trade-whisper`, `trade-stash`,
+`notes`, `note-edit`, `note-wheel`,
+`note-preview`, `shortcuts`, `command-edit`, `stash-wheel`, `inspect`,
+`market`, `market-alert`, `market-folders`, `market-edit`, `market-search`,
+`market-stats`, `market-results`, `market-exchange`, `market-currencies`,
+`ready`, `searching`, `results` (default), `listing-preview`,
 `empty`, and `search-error`.
 `make previews-poe2 PREVIEW_MEDIA=image` renders native and reference states at
 1080p and 1440p under `previews/poe2/<resolution>/`.

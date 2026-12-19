@@ -1,7 +1,8 @@
 use super::artwork::Artwork;
-use super::evaluate_model::{EvaluateModel, ItemAction, number};
+use super::evaluate_model::{EvaluateModel, ItemAction, Side, number};
 use super::evaluate_view::{EvaluateView, FILTER_HEIGHT, SECTION_GAP, STATUS_HEIGHT, TABLE_HEADER};
 use crate::data::evaluation::{Evaluation, Inspection, Item, ListingSort, Profile};
+use crate::domain::trade_site::TradeLanguage;
 #[cfg(test)]
 use retinue_render::painter::Painter;
 use retinue_render::{
@@ -23,14 +24,24 @@ pub(crate) mod direct;
 mod fixture;
 #[cfg(test)]
 mod frame_control;
+mod item_text;
+pub(crate) mod keymap;
 mod market;
+mod notes;
+mod offers;
 mod plaques;
+mod presets;
 mod prices;
+pub(crate) mod profiles;
 mod quick;
+pub(in crate::presentation) use quick::Hud;
 mod recap;
 mod results;
 mod reveal;
+mod tutorial;
+pub(crate) mod warning_settings;
 mod waystone;
+mod wheel;
 use waystone::WarningAction;
 #[cfg(test)]
 mod scheduling_benchmark;
@@ -76,47 +87,110 @@ pub enum Target {
     TradeLink,
     Listing(usize),
     CopyPrice(usize),
+    ListingStats(usize),
     Results,
     ResultsScrollbar,
     ItemScroll,
+    HiddenMods,
+    ProfileEditor(profiles::Action),
+    ProfileName,
+    Note(crate::presentation::notes::Action),
+    NoteField(crate::presentation::notes::Field),
+    Preset(crate::presentation::presets::Action),
+    PresetField(crate::presentation::presets::Field),
+    Keymap(keymap::Action),
     EstimateInfo,
     ApplySuggestions,
     Variant(usize),
     EstimateAmount,
     RateBudget,
     ListingCurrency(usize),
+    ListingWant(usize),
     TradeMethod(usize),
     ScaleDown,
     ScaleUp,
     ToggleXp,
     ToggleCorner,
+    ToggleTips,
+    DismissTip(crate::domain::preferences::tips::Tip),
     OpenSettings,
     OpenMarket,
+    Offer(crate::presentation::offers::Action),
+    ReplyField,
     Market(super::market::Action),
     MarketName,
+    TradeUrl,
+    MinPrice,
     ItemName,
     MaxPrice,
+    ExchangeSide(Side),
+    ExchangeSwap,
+    ExchangeClear,
+    GroupBySeller,
+    StockMin,
+    StockMax,
+    AddStat,
+    AddGroup,
+    RemoveGroup,
+    StatGroup(usize),
+    GroupMin,
+    GroupMax,
+    ToggleStat(usize),
+    BackToSearch,
+    StatName,
+    StatMin(usize),
+    StatMax(usize),
+    RemoveStat(usize),
+    StatPage(usize),
     Suggestion(usize),
     ResetSession,
+    ToggleMini,
+    CycleAfk,
+    ToggleAreaLog,
+    RecapPage(RecapPage),
+    TradeUnit,
     Warning(WarningAction),
+    WarningSettings(warning_settings::Action),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RecapPage {
+    #[default]
+    Summary,
+    Areas(usize),
+    Trades(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Menu {
     Settings,
+    TradeLanguage,
+    Profiles,
     Session,
+    Offers,
+    Waystones,
     Warning(usize),
     League,
     Rarity,
     Status,
     Currency,
     Indexed,
+    GroupMode,
+    StatOption(usize),
 }
 
 impl Menu {
     pub fn key(self) -> &'static str {
         match self {
-            Self::Settings | Self::Session | Self::Warning(_) => "",
+            Self::Settings
+            | Self::TradeLanguage
+            | Self::Profiles
+            | Self::Session
+            | Self::Offers
+            | Self::Waystones
+            | Self::Warning(_)
+            | Self::GroupMode
+            | Self::StatOption(_) => "",
             Self::League => "league",
             Self::Rarity => "rarity",
             Self::Status => "status",
@@ -136,6 +210,22 @@ impl Menu {
             .iter()
             .map(|l| (Some(l.id.as_str()), l.text.as_str()))
             .chain(options.iter().map(|o| (o.id.as_deref(), o.text.as_str())))
+            .chain(self.stat_choices(model))
+            .chain(
+                (self == Self::TradeLanguage)
+                    .then_some(TradeLanguage::ALL)
+                    .into_iter()
+                    .flatten()
+                    .map(|lang| (None, lang.label())),
+            )
+            .chain(
+                model
+                    .item()
+                    .into_iter()
+                    .filter(move |_| self == Self::Profiles)
+                    .flat_map(|item| &item.profiles)
+                    .map(|&profile| (None, model.profiles.label(profile))),
+            )
     }
 }
 
@@ -176,10 +266,24 @@ impl Frame {
 #[derive(Default)]
 pub struct Interaction {
     pub show_xp: bool,
+    pub show_mini: bool,
+    pub show_tips: bool,
+    pub recap_page: RecapPage,
+    pub(crate) warning_settings: Option<Box<warning_settings::Editor>>,
+    pub(crate) replies: Option<Box<crate::presentation::offers::replies::Editor>>,
+    pub(crate) offer_layout: bool,
+    pub(crate) offer_drag: Option<crate::presentation::offers::window::Drag>,
     pub corner_button: bool,
     pub(in crate::presentation) hud: quick::Hud,
     pub(in crate::presentation) settings: Option<retinue_client::reload::Interaction>,
     pub(in crate::presentation) market: Option<Box<super::market::Market>>,
+    pub(crate) profiles: Option<Box<profiles::Editor>>,
+    pub(crate) notes: Option<Box<crate::presentation::notes::Notes>>,
+    pub(crate) presets: Option<Box<crate::presentation::presets::Editor>>,
+    pub(crate) keys: crate::domain::preferences::keys::Keys,
+    pub(crate) keymap: Option<Box<keymap::Editor>>,
+    pub(crate) radial: Option<Box<crate::presentation::radial::Wheel<Target>>>,
+    pub(crate) notice: Option<(String, std::time::Instant)>,
     pub(in crate::presentation) recap: Option<crate::presentation::progress::Recap>,
     pub confirm_reset: bool,
     warning_limit: Option<f64>,
@@ -284,6 +388,37 @@ impl Layout {
 }
 
 impl Interaction {
+    pub(crate) fn open_wheel<A>(
+        &mut self,
+        slots: Vec<crate::presentation::radial::Sector<A>>,
+        route: fn(A) -> Target,
+        hold: Option<retinue_ui::window_input::HeldShortcut>,
+    ) {
+        use crate::presentation::radial::{Sector, Wheel};
+        if !slots.is_empty() {
+            let slots = slots
+                .into_iter()
+                .map(|slot| Sector {
+                    title: slot.title,
+                    mark: slot.mark,
+                    action: route(slot.action),
+                })
+                .collect();
+            self.radial = Some(Box::new(Wheel::new(slots, hold)));
+        }
+    }
+    pub(crate) fn has_modal(&self) -> bool {
+        self.market.is_some()
+            || self.profiles.is_some()
+            || self.notes.is_some()
+            || self.presets.is_some()
+            || self.keymap.is_some()
+    }
+
+    fn item_offset(&self, rows: usize) -> usize {
+        self.item_scroll.min(rows.saturating_sub(1))
+    }
+
     pub fn waiting_for_hint(&self) -> bool {
         !self.tooltip && !matches!(self.hover, None | Some(Target::Listing(_)))
     }
@@ -295,6 +430,14 @@ impl Interaction {
         }
         self.menu = None;
         self.recap = None;
+        self.recap_page = RecapPage::Summary;
+        self.warning_settings = None;
+        self.replies = None;
+        self.offer_layout = false;
+        if self.focus == Some(Target::ReplyField) {
+            self.focus = None;
+            self.selecting = false;
+        }
         self.confirm_reset = false;
         self.warning_limit = None;
         self.menu_anchor = None;
@@ -302,36 +445,42 @@ impl Interaction {
         open
     }
 
-    pub fn focus_field(&mut self, target: Target, model: &EvaluateModel) -> bool {
-        if matches!(target, Target::ItemName | Target::MaxPrice) && model.catalog().is_some() {
-            self.focus = Some(target);
-            return true;
+    pub fn can_focus(&self, target: Target, model: &EvaluateModel) -> bool {
+        if let Some(replies) = &self.replies {
+            return replies.draft.is_some() && target == Target::ReplyField;
         }
-        if target == Target::MarketName
-            && self
+        if let Some(presets) = &self.presets {
+            return presets.draft.is_some() && matches!(target, Target::PresetField(_));
+        }
+        if let Some(notes) = &self.notes {
+            return matches!(target, Target::NoteField(_))
+                && notes.page == crate::presentation::notes::Page::Edit;
+        }
+        if let Some(editor) = &self.profiles {
+            return target == Target::ProfileName && editor.current().custom();
+        }
+        match target {
+            Target::TradeUrl => self
                 .market
                 .as_ref()
-                .is_some_and(|market| market.name_action().is_some())
-        {
-            self.focus = Some(target);
-            return true;
-        }
-        if matches!(target, Target::LevelMinimum | Target::LevelMaximum) {
-            if model.level.enabled {
-                self.focus = Some(target);
-                return true;
+                .and_then(|m| m.links.as_ref())
+                .is_some_and(|links| {
+                    !links.sharing && links.preview.is_none() && links.pending.is_none()
+                }),
+            Target::MarketName => self
+                .market
+                .as_ref()
+                .is_some_and(|m| m.name_action().is_some()),
+            Target::LevelMinimum | Target::LevelMaximum => model.level.enabled,
+            Target::Minimum(i) | Target::Maximum(i) => {
+                model.filters.get(i).is_some_and(|f| f.enabled)
             }
-            return false;
+            _ => target.is_market_field(model),
         }
-        let index = match target {
-            Target::Minimum(index) | Target::Maximum(index) => index,
-            _ => return false,
-        };
-        if !model
-            .filters
-            .get(index)
-            .is_some_and(|filter| filter.enabled)
-        {
+    }
+
+    pub fn focus_field(&mut self, target: Target, model: &EvaluateModel) -> bool {
+        if !self.can_focus(target, model) {
             return false;
         }
         self.focus = Some(target);
@@ -370,6 +519,9 @@ pub struct PanelArtwork {
     pub visible_listings: usize,
     listing_bar: Option<results::ListingBar>,
     pub visible_options: usize,
+    offer_window: Option<(crate::presentation::offers::List, usize, usize)>,
+    offer_placement: Option<crate::presentation::offers::window::Placement>,
+    pub note_scroll_max: usize,
     pub editor: LineEdit,
     pub preview_time: Option<u64>,
     scale: f32,
@@ -401,7 +553,9 @@ impl PanelArtwork {
             Target::Results
             | Target::ResultsScrollbar
             | Target::CopyPrice(_)
+            | Target::ListingStats(_)
             | Target::ListingCurrency(_)
+            | Target::ListingWant(_)
             | Target::TradeMethod(_)
             | Target::Listing(_) => {
                 let Some(bar) = self.listing_bar else {
@@ -410,6 +564,7 @@ impl PanelArtwork {
                 (Target::Results, &mut input.scroll, bar.max)
             }
             Target::ItemScroll
+            | Target::HiddenMods
             | Target::Menu(Menu::Warning(_))
             | Target::Modifier(_)
             | Target::ReadOnlyModifier(_)
@@ -474,6 +629,7 @@ impl PanelArtwork {
         let editor = LineEdit::new(&ui).map_err(|e| e.to_string())?;
         Ok(Self {
             currencies: Default::default(),
+            note_scroll_max: 0,
             ui,
             ui_bold: Rc::new(
                 CachedFont::from_bytes(
@@ -528,6 +684,8 @@ impl PanelArtwork {
             visible_listings: 0,
             listing_bar: None,
             visible_options: 0,
+            offer_window: None,
+            offer_placement: None,
             editor,
             preview_time: None,
             scale: 1.0,
@@ -659,9 +817,7 @@ impl PanelArtwork {
             .hits
             .iter()
             .filter_map(|hit| match hit.target {
-                Target::ItemName | Target::MaxPrice if model.catalog().is_some() => {
-                    Some(hit.target)
-                }
+                target if target.is_market_field(model) => Some(hit.target),
                 Target::LevelMinimum | Target::LevelMaximum if model.level.enabled => {
                     Some(hit.target)
                 }
@@ -687,6 +843,8 @@ impl PanelArtwork {
 }
 impl PanelArtwork {
     fn start_artwork(&mut self, scale: f32) {
+        self.offer_window = None;
+        self.offer_placement = None;
         std::mem::swap(&mut self.hits, &mut self.previous_hits);
         self.hits.clear();
         self.panel = Rect::default();
@@ -760,7 +918,9 @@ impl PanelArtwork {
             self.label(&mut p, title_area, "PoE2 - Inspect", 12.0 * s, MUTED, false);
         } else {
             let title_size = 12.0 * s;
-            let prefix = if model.finder.is_some() {
+            let prefix = if model.exchange_editor().is_some() {
+                "PoE2 - Exchange "
+            } else if model.finder.is_some() {
                 "PoE2 - Market "
             } else {
                 "PoE2 - Evaluate "
@@ -892,7 +1052,8 @@ impl PanelArtwork {
                 },
             });
             let mut shown = 0;
-            for (index, row) in rows.iter().enumerate().skip(interaction.item_scroll) {
+            let item_scroll = interaction.item_offset(rows.len());
+            for (index, row) in rows.iter().enumerate().skip(item_scroll) {
                 let Some(mut r) = layout.find_bounds(Node::Row(index)) else {
                     break;
                 };
@@ -934,6 +1095,19 @@ impl PanelArtwork {
                     } else {
                         self.paint_item_row(&mut p, r, row, rarity, false, s);
                     }
+                    continue;
+                }
+                if row.query == Some(Target::HiddenMods) {
+                    self.hits.push(Hit {
+                        target: Target::HiddenMods,
+                        rect: r,
+                    });
+                    let color = if interaction.hover == row.query {
+                        INK
+                    } else {
+                        MUTED
+                    };
+                    self.label(&mut p, r, &row.lines[0], 12.0 * s, color, false);
                     continue;
                 }
                 let mut selected = false;
@@ -1052,7 +1226,7 @@ impl PanelArtwork {
                 }
                 self.paint_item_row(&mut p, r, row, rarity, selected, s);
             }
-            if interaction.item_scroll > 0 || shown < rows.len() {
+            if item_scroll > 0 || shown < rows.len() {
                 let track = Rect {
                     x: item.x + item.width - px(3, s),
                     y: item.y,
@@ -1065,7 +1239,7 @@ impl PanelArtwork {
                     &mut p,
                     Rect {
                         y: track.y
-                            + (track.height - height) * interaction.item_scroll as u32
+                            + (track.height - height) * item_scroll as u32
                                 / rows.len().saturating_sub(shown).max(1) as u32,
                         height,
                         ..track
@@ -1089,45 +1263,61 @@ impl PanelArtwork {
                 let widths: Vec<_> = segments
                     .iter()
                     .map(|profile| {
-                        text_width(&self.ui, profile.label(), 14.0 * s).ceil() as u32 + px(24, s)
+                        text_width(&self.ui, model.profiles.label(*profile), 14.0 * s).ceil() as u32
+                            + px(24, s)
                     })
                     .collect();
-                // Each reference label has a -11px leading and 24px trailing margin.
-                let mut x = (profiles.x
-                    + profiles.width.saturating_sub(
-                        widths.iter().sum::<u32>() + px(13 * segments.len() as u32, s),
-                    ) / 2)
-                    .saturating_sub(px(11, s));
-                for (&profile, width) in segments.iter().zip(widths) {
-                    let target = Target::Profile(profile);
-                    let label = profile.label();
-                    let rect = Rect {
-                        x,
-                        y: profiles.y + px(ITEM_SEPARATOR, s),
-                        height: px(24, s),
-                        width,
-                        ..profiles
-                    };
-                    x += width + px(13, s);
-                    self.hits.push(Hit { target, rect });
-                    let selected = model.profile == Some(profile);
-                    self.artwork.profile_radio(
+                if widths.iter().sum::<u32>() + px(13 * segments.len() as u32, s) > profiles.width {
+                    self.choice_button(
                         &mut p,
                         Rect {
-                            x: rect.x + px(4, s),
-                            y: rect.y + px(4, s),
-                            width: px(16, s),
-                            height: px(16, s),
+                            y: profiles.y + px(ITEM_SEPARATOR, s),
+                            height: px(24, s),
+                            ..profiles
                         },
-                        selected,
+                        Menu::Profiles,
+                        model,
+                        interaction,
+                        s,
                     );
-                    p.draw_text_vertically_centered(
-                        &self.ui,
-                        TextLine::new(rect.x + px(24, s), rect.y, rect.height),
-                        14.0 * s,
-                        label,
-                        MUTED,
-                    );
+                } else {
+                    // Each reference label has a -11px leading and 24px trailing margin.
+                    let mut x = (profiles.x
+                        + profiles.width.saturating_sub(
+                            widths.iter().sum::<u32>() + px(13 * segments.len() as u32, s),
+                        ) / 2)
+                        .saturating_sub(px(11, s));
+                    for (&profile, width) in segments.iter().zip(widths) {
+                        let target = Target::Profile(profile);
+                        let label = model.profiles.label(profile);
+                        let rect = Rect {
+                            x,
+                            y: profiles.y + px(ITEM_SEPARATOR, s),
+                            height: px(24, s),
+                            width,
+                            ..profiles
+                        };
+                        x += width + px(13, s);
+                        self.hits.push(Hit { target, rect });
+                        let selected = model.profile == Some(profile);
+                        self.artwork.profile_radio(
+                            &mut p,
+                            Rect {
+                                x: rect.x + px(4, s),
+                                y: rect.y + px(4, s),
+                                width: px(16, s),
+                                height: px(16, s),
+                            },
+                            selected,
+                        );
+                        p.draw_text_vertically_centered(
+                            &self.ui,
+                            TextLine::new(rect.x + px(24, s), rect.y, rect.height),
+                            14.0 * s,
+                            label,
+                            MUTED,
+                        );
+                    }
                 }
             }
             for x in [body.x, body.x + body.width - u(s)] {
@@ -1177,12 +1367,21 @@ impl PanelArtwork {
         self.paint_menu(&mut p, model, interaction, bar, size, s, zoom);
         if interaction.tooltip {
             if let Some(target) = interaction.hover {
+                let price_hint;
+                let roll_hint;
                 let hint = match target {
                     Target::ScaleDown => Some("Zoom out"),
                     Target::ScaleUp => Some("Zoom in"),
                     Target::Close => Some("Close (Escape)"),
                     Target::Wiki => Some("Open the PoE2 Wiki"),
                     Target::Trade | Target::TradeLink => Some("Open trade search in browser"),
+                    Target::Modifier(index) => {
+                        roll_hint = item_data
+                            .modifiers
+                            .get(index)
+                            .and_then(item_text::roll_hint);
+                        roll_hint.as_deref()
+                    }
                     Target::ReadOnlyModifier(index) => {
                         Some(match item_data.modifiers[index].resolution.as_deref() {
                             Some("ambiguous") => "This modifier has conflicting trade mappings",
@@ -1205,13 +1404,17 @@ impl PanelArtwork {
                     } else {
                         "Trade request usage. A full bar requires a short cooldown."
                     }),
+                    Target::ListingStats(_) => Some("Add this item's stats as a group"),
                     Target::CopyPrice(_) => Some("Copy price for a trade note"),
+                    Target::ListingWant(slot) => {
+                        results::visible_listing(model, interaction, layout, s, slot).and_then(
+                            |row| model.exchange_editor().map(|editor| editor.name(&row.base)),
+                        )
+                    }
                     Target::ListingCurrency(slot) => {
-                        results::visible_listing(model, interaction, layout, s, slot).map(|row| {
-                            self.currencies
-                                .get(&row.currency)
-                                .map_or(row.currency.as_str(), |icon| icon.source.text.as_str())
-                        })
+                        price_hint = results::visible_listing(model, interaction, layout, s, slot)
+                            .map(|row| self.price_hint(model, row));
+                        price_hint.as_deref()
                     }
                     Target::TradeMethod(slot) => {
                         results::visible_listing(model, interaction, layout, s, slot).and_then(
@@ -1247,11 +1450,17 @@ impl PanelArtwork {
                 {
                     let width = (text_width(&self.ui, hint, 12.0 * s).ceil() as u32 + px(16, s))
                         .min(self.bounds.width);
+                    let height = px(26, s);
+                    let below = hit.rect.y + hit.rect.height + px(3, s);
                     let rect = Rect {
                         x: hit.rect.x.min(self.bounds.x + self.bounds.width - width),
-                        y: hit.rect.y + hit.rect.height + px(3, s),
+                        y: if below + height <= self.bounds.y + self.bounds.height {
+                            below
+                        } else {
+                            hit.rect.y.saturating_sub(height + px(3, s))
+                        },
                         width,
-                        height: px(26, s),
+                        height,
                     };
                     fill(&mut p, rect, PANEL);
                     frame(&mut p, rect, BORDER, 1);
@@ -1487,6 +1696,17 @@ impl PanelArtwork {
             .as_ref()
             .is_some_and(|e| e.item.trade_unavailable.is_some());
         if let Some(search) = layout.find_bounds(Node::Search) {
+            if model.finder.as_ref().is_some_and(|f| f.choosing()) {
+                self.button(
+                    p,
+                    search,
+                    Target::BackToSearch,
+                    "Back to search",
+                    interaction,
+                    s,
+                );
+                return;
+            }
             let hovered =
                 !unavailable && cooldown == 0 && interaction.hover == Some(Target::Search);
             let highlighted = hovered || model.loading;
@@ -1512,7 +1732,15 @@ impl PanelArtwork {
                     }));
             }
             let label = if model.loading {
-                if model.evaluation.is_some() || model.catalog().is_some() {
+                if model.catalog().is_some()
+                    && model
+                        .finder
+                        .as_ref()
+                        .is_some_and(|f| f.selected().is_some())
+                    && model.results.is_none()
+                {
+                    "Loading...".into()
+                } else if model.evaluation.is_some() || model.catalog().is_some() {
                     "Searching...".into()
                 } else if model.finder.is_some() {
                     "Loading catalog...".into()
@@ -1575,6 +1803,8 @@ impl PanelArtwork {
             {
                 let message = if model.results_stale && (model.loading || model.fetching) {
                     "Updating results...".to_owned()
+                } else if model.adding_listing() {
+                    "Loading stats...".to_owned()
                 } else if model.loading {
                     "Searching...".to_owned()
                 } else if model.fetching {
@@ -1602,7 +1832,7 @@ impl PanelArtwork {
                 );
             } else {
                 let prefix = "Results from ";
-                let url = "pathofexile.com/trade";
+                let url = "pathofexile2.com/trade";
                 let prefix_width = text_width(&self.ui, prefix, 12.0 * s).round() as u32;
                 let link_width = text_width(&self.ui, url, 12.0 * s).round() as u32;
                 let start = inner.x + inner.width.saturating_sub(prefix_width + link_width) / 2;
@@ -1748,7 +1978,7 @@ impl PanelArtwork {
                 width: label.width.saturating_sub(px(18, s)),
                 ..label
             },
-            model.choice_label(menu.key()),
+            menu.label(model),
             if rect.height >= px(28, s) {
                 14.0 * s
             } else {
@@ -1788,7 +2018,7 @@ impl PanelArtwork {
         zoom: f32,
     ) {
         let Some(menu) = interaction.menu else { return };
-        let anchor_menu = if menu == Menu::Session {
+        let anchor_menu = if matches!(menu, Menu::Session | Menu::Offers | Menu::Waystones) {
             Menu::Settings
         } else {
             menu
@@ -1803,7 +2033,11 @@ impl PanelArtwork {
         let width = if matches!(menu, Menu::Warning(_)) {
             anchor.width
         } else if menu == Menu::Session {
-            px(348, s)
+            px(recap::WIDTH, s)
+        } else if menu == Menu::Offers {
+            px(offers::WIDTH, s)
+        } else if menu == Menu::Waystones {
+            px(warning_settings::WIDTH, s)
         } else if menu == Menu::Settings {
             px(280, s)
         } else {
@@ -1822,7 +2056,11 @@ impl PanelArtwork {
                 2
             }
         } else if menu == Menu::Session {
-            8
+            recap::ROWS
+        } else if menu == Menu::Offers {
+            offers::ROWS
+        } else if menu == Menu::Waystones {
+            warning_settings::ROWS
         } else if menu == Menu::Settings {
             let existing = if model.action == ItemAction::Inspect || model.finder.is_some() {
                 1
@@ -1831,7 +2069,7 @@ impl PanelArtwork {
             } else {
                 6
             };
-            existing + 4
+            existing + quick::GENERAL_ROWS
         } else {
             menu.choices(model).count()
         };
@@ -1860,7 +2098,11 @@ impl PanelArtwork {
         if let Menu::Warning(index) = menu {
             self.paint_warning_menu(p, rect, model, interaction, index, s);
         } else if menu == Menu::Session {
-            self.paint_recap(p, rect, interaction, s);
+            self.paint_recap(p, rect, interaction, model, s);
+        } else if menu == Menu::Offers {
+            self.paint_offers(p, rect, interaction, &model.offers, s);
+        } else if menu == Menu::Waystones {
+            self.paint_warning_settings(p, rect, interaction, s);
         } else if menu == Menu::Settings {
             let row = Rect {
                 x: rect.x + px(6, s),
@@ -1868,7 +2110,15 @@ impl PanelArtwork {
                 width: rect.width - px(12, s),
                 height: px(30, s),
             };
-            self.paint_general_settings(p, row, rows as u32 - 4, interaction, s, zoom);
+            self.paint_general_settings(
+                p,
+                row,
+                (rows - quick::GENERAL_ROWS) as u32,
+                model,
+                interaction,
+                s,
+                zoom,
+            );
             if model.action == ItemAction::Inspect || model.finder.is_some() {
                 return;
             }
@@ -1919,52 +2169,63 @@ impl PanelArtwork {
                 s,
             );
         } else {
-            self.visible_options = ((rect.height.saturating_sub(px(8, s)) as f32 / (30.0 * s))
-                + 0.01)
-                .floor()
-                .max(1.0) as usize;
-            let start = interaction.menu_scroll.min(
-                menu.choices(model)
-                    .count()
-                    .saturating_sub(self.visible_options),
+            self.paint_choices(p, rect, menu, model, interaction, s);
+        }
+    }
+
+    fn paint_choices(
+        &mut self,
+        p: &mut Canvas,
+        rect: Rect,
+        menu: Menu,
+        model: &EvaluateModel,
+        interaction: &Interaction,
+        s: f32,
+    ) {
+        self.visible_options = ((rect.height.saturating_sub(px(8, s)) as f32 / (30.0 * s)) + 0.01)
+            .floor()
+            .max(1.0) as usize;
+        let start = interaction.menu_scroll.min(
+            menu.choices(model)
+                .count()
+                .saturating_sub(self.visible_options),
+        );
+        for (offset, (i, (_, text))) in menu
+            .choices(model)
+            .enumerate()
+            .skip(start)
+            .take(self.visible_options)
+            .enumerate()
+        {
+            let row = Rect {
+                x: rect.x + px(4, s),
+                y: rect.y + px(4 + offset as u32 * 30, s),
+                width: rect.width - px(8, s),
+                height: px(4 + (offset as u32 + 1) * 30, s) - px(4 + offset as u32 * 30, s),
+            };
+            let selected = text == menu.label(model);
+            let target = Target::Option(menu, i);
+            self.hits.push(Hit { target, rect: row });
+            if selected || interaction.hover == Some(target) {
+                fill(p, row, rgba(37, 36, 30, 255));
+            }
+            self.label(
+                p,
+                row,
+                text,
+                12.0 * s,
+                if selected { INK } else { MUTED },
+                true,
             );
-            for (offset, (i, (_, text))) in menu
-                .choices(model)
-                .enumerate()
-                .skip(start)
-                .take(self.visible_options)
-                .enumerate()
-            {
-                let row = Rect {
-                    x: rect.x + px(4, s),
-                    y: rect.y + px(4 + offset as u32 * 30, s),
-                    width: rect.width - px(8, s),
-                    height: px(4 + (offset as u32 + 1) * 30, s) - px(4 + offset as u32 * 30, s),
-                };
-                let selected = text == model.choice_label(menu.key());
-                let target = Target::Option(menu, i);
-                self.hits.push(Hit { target, rect: row });
-                if selected || interaction.hover == Some(target) {
-                    fill(p, row, rgba(37, 36, 30, 255));
-                }
-                self.label(
+            if selected {
+                fill(
                     p,
-                    row,
-                    text,
-                    12.0 * s,
-                    if selected { INK } else { MUTED },
-                    true,
+                    Rect {
+                        width: px(2, s),
+                        ..row
+                    },
+                    ACCENT,
                 );
-                if selected {
-                    fill(
-                        p,
-                        Rect {
-                            width: px(2, s),
-                            ..row
-                        },
-                        ACCENT,
-                    );
-                }
             }
         }
     }
@@ -2035,8 +2296,13 @@ impl PanelArtwork {
         {
             return wrapped.rows.clone();
         }
-        let rows: Rc<[Row]> = self.item_rows_for(item, s, model.action).into();
+        let hidden: Vec<_> = hidden_modifiers(model).collect();
+        let rows: Rc<[Row]> = self
+            .item_rows_for(item, s, model.action, &hidden, model.show_hidden)
+            .into();
         self.wrapped = Some(WrappedRows {
+            hidden,
+            expanded: model.show_hidden,
             evaluation: model.evaluation.as_ref().map(std::sync::Arc::downgrade),
             inspection: model.inspection.as_ref().map(std::sync::Arc::downgrade),
             scale: s,
@@ -2046,7 +2312,7 @@ impl PanelArtwork {
     }
 
     fn rows_for_item(&self, item: &Item, s: f32) -> Vec<Row> {
-        let mut rows = self.item_rows_for(item, s, ItemAction::Evaluate);
+        let mut rows = self.item_rows_for(item, s, ItemAction::Evaluate, &[], false);
         // Listing requirements belong with level, before the separate property group.
         if let Some(at) = rows.iter().position(Row::is_requirement) {
             let mut requirement = rows.remove(at);
@@ -2065,11 +2331,19 @@ impl PanelArtwork {
         rows
     }
 
-    fn item_rows_for(&self, item: &Item, s: f32, action: ItemAction) -> Vec<Row> {
+    fn item_rows_for(
+        &self,
+        item: &Item,
+        s: f32,
+        action: ItemAction,
+        hidden: &[usize],
+        expanded: bool,
+    ) -> Vec<Row> {
         if item.selecting_variant() {
             return (0..item.variants.len())
                 .step_by(3)
                 .map(|first| Row {
+                    style: Default::default(),
                     lines: Vec::new(),
                     modifier: None,
                     separator: false,
@@ -2080,6 +2354,7 @@ impl PanelArtwork {
         let mut rows = Vec::new();
         if matches!(item.rarity.as_str(), "Normal" | "Magic" | "Rare") {
             rows.push(Row {
+                style: Default::default(),
                 lines: vec![format!("Item Rarity: {}", item.rarity)],
                 modifier: None,
                 separator: false,
@@ -2088,6 +2363,7 @@ impl PanelArtwork {
         }
         if let Some(level) = item.item_level {
             rows.push(Row {
+                style: Default::default(),
                 lines: vec![format!("Item Level: {level}")],
                 modifier: None,
                 separator: false,
@@ -2095,48 +2371,51 @@ impl PanelArtwork {
             });
         }
         for property in &item.properties {
-            rows.push(Row {
-                lines: wrap(
-                    &self.item,
-                    &property.text,
-                    ITEM_TEXT_SIZE * s,
-                    ((CONTENT - 32.0) * s) as u32,
-                ),
-                modifier: None,
-                separator: false,
-                query: None,
-            });
+            rows.push(self.property_row(&property.text, &property.spans, false, None, s));
         }
         let waystone = action == ItemAction::Inspect && item.waystone_catalog.is_some();
+        let mut collapsed = hidden.iter().copied().peekable();
         for (i, m) in item.modifiers.iter().enumerate() {
+            if !expanded && collapsed.next_if_eq(&i).is_some() {
+                continue;
+            }
             if waystone {
                 self.append_waystone_row(&mut rows, item, i, s);
                 continue;
             }
-            let text = match (&m.tier_info, item.stack_size) {
-                (_, Some(count)) if m.id.as_deref() == Some("stock") => {
-                    format!("{}: {count}", m.text)
-                }
-                (Some(tier), _)
-                    if action == ItemAction::Inspect
-                        && tier.max.is_some_and(|best| best < tier.current) =>
+            if m.section == "property" {
+                let stock;
+                let text = if let Some(count) = item.stack_size
+                    && m.id.as_deref() == Some("stock")
                 {
-                    format!(
-                        "{}  [T{} / Best T{}]",
-                        m.text,
-                        tier.current,
-                        tier.max.unwrap()
-                    )
-                }
-                (Some(tier), _) if tier.current > 0 => format!("{}  [T{}]", m.text, tier.current),
-                _ => m.text.clone(),
+                    stock = format!("{}: {count}", m.text);
+                    &stock
+                } else {
+                    &m.text
+                };
+                rows.push(self.property_row(text, &[], m.augmented, Some(i), s));
+                continue;
+            }
+            let style = item_text::ItemStyle::modifier(m);
+            let mut text = if action == ItemAction::Evaluate && m.supported {
+                item_text::concise_roll(&m.text)
+            } else {
+                m.text.clone()
             };
+            if action == ItemAction::Inspect
+                && let Some(tier) = &m.tier_info
+                && let Some(best) = tier.max.filter(|&best| best < tier.current)
+            {
+                text.push_str(&format!("  [Best T{best}]"));
+            }
+            let inset = if style.tier.is_some() { 42. } else { 16. };
             rows.push(Row {
+                style,
                 lines: wrap(
                     &self.item,
                     &text,
                     ITEM_TEXT_SIZE * s,
-                    ((CONTENT - 32.) * s) as u32,
+                    ((CONTENT - inset * 2.) * s) as u32,
                 ),
                 modifier: Some(i),
                 separator: false,
@@ -2155,8 +2434,27 @@ impl PanelArtwork {
             };
             rows[index].separator = group(&rows[index]) != group(&rows[index - 1]);
         }
+        if !hidden.is_empty() {
+            let label = if expanded {
+                "Collapse Hidden Mods".to_owned()
+            } else {
+                format!(
+                    "Show {} Hidden Mod{}",
+                    hidden.len(),
+                    if hidden.len() == 1 { "" } else { "s" }
+                )
+            };
+            rows.push(Row {
+                style: Default::default(),
+                lines: vec![label],
+                modifier: None,
+                separator: false,
+                query: Some(Target::HiddenMods),
+            });
+        }
         for (index, condition) in item.conditions.iter().enumerate() {
             rows.push(Row {
+                style: Default::default(),
                 lines: vec![condition.text.clone()],
                 modifier: None,
                 separator: index == 0,
@@ -2187,7 +2485,8 @@ impl PanelArtwork {
         let inspect = model.action == ItemAction::Inspect;
         let budget = !inspect && model.budget.visible();
         let waystone = inspect && model.item().is_some_and(|i| i.waystone_catalog.is_some());
-        let results = model.results.is_some();
+        let results =
+            model.results.is_some() && !model.finder.as_ref().is_some_and(|f| f.choosing());
         let error_height = model
             .error
             .as_ref()
@@ -2397,7 +2696,19 @@ impl PanelArtwork {
     }
 }
 
+fn hidden_modifiers(model: &EvaluateModel) -> impl Iterator<Item = usize> + '_ {
+    model
+        .evaluation
+        .iter()
+        .flat_map(|e| &e.item.modifiers)
+        .zip(&model.filters)
+        .enumerate()
+        .filter_map(|(i, (m, f))| (m.hidden && !f.enabled).then_some(i))
+}
+
 struct WrappedRows {
+    hidden: Vec<usize>,
+    expanded: bool,
     evaluation: Option<std::sync::Weak<Evaluation>>,
     inspection: Option<std::sync::Weak<Inspection>>,
     scale: f32,
@@ -2406,6 +2717,11 @@ struct WrappedRows {
 
 impl WrappedRows {
     fn matches(&self, model: &EvaluateModel) -> bool {
+        if self.expanded != model.show_hidden
+            || !hidden_modifiers(model).eq(self.hidden.iter().copied())
+        {
+            return false;
+        }
         match model.action {
             ItemAction::Evaluate => self
                 .evaluation
@@ -2422,6 +2738,7 @@ impl WrappedRows {
 }
 
 struct Row {
+    style: item_text::ItemStyle,
     lines: Vec<String>,
     modifier: Option<usize>,
     separator: bool,
@@ -2583,6 +2900,720 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_and_shortcuts_have_reachable_targets_at_high_zoom() {
+        use crate::domain::preferences::keys::{Chord, Shortcut};
+        let mut panel = PanelFixture::new().unwrap();
+        let model = EvaluateModel::default();
+        let frame = Frame {
+            size: (1280, 720),
+            scale: 2.,
+            zoom: 2.,
+            phase: 0.,
+        };
+        let mut input = Interaction::default();
+        input.open_settings(&Default::default());
+        panel.present(frame, &model, &input).unwrap();
+        let toggle = panel.field_rect(Target::ToggleTips).unwrap();
+        assert_eq!(
+            panel.hit((toggle.x + 5) as f64, (toggle.y + 5) as f64),
+            Some(Target::ToggleTips)
+        );
+        assert!(
+            panel
+                .field_rect(Target::Keymap(keymap::Action::Open))
+                .is_some()
+        );
+        input.keymap = Some(Box::default());
+        panel.present(frame, &model, &input).unwrap();
+        for page in [
+            keymap::Page::General,
+            keymap::Page::Offers,
+            keymap::Page::Chat,
+        ] {
+            let tab = Target::Keymap(keymap::Action::Show(page));
+            let r = panel.field_rect(tab).unwrap();
+            assert_eq!(
+                panel.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                Some(tab)
+            );
+            input.keymap.as_mut().unwrap().page = page;
+            panel.present(frame, &model, &input).unwrap();
+            for &key in page.keys() {
+                let target = Target::Keymap(keymap::Action::Listen(key));
+                let r = panel.field_rect(target).unwrap();
+                assert_eq!(
+                    panel.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                    Some(target)
+                );
+            }
+        }
+        input.keymap = None;
+        let book = crate::domain::presets::Presets::default();
+        input
+            .keys
+            .assign(Shortcut::Inspect, Chord::function(7), &book)
+            .unwrap();
+        let mut editor = crate::presentation::presets::Editor::open(
+            &Default::default(),
+            &book,
+            crate::domain::presets::Kind::Command,
+        )
+        .unwrap();
+        use crate::presentation::presets::Action;
+        editor.act(Action::New, |_| Ok(())).unwrap();
+        input.presets = Some(Box::new(editor));
+        panel.present(frame, &model, &input).unwrap();
+        assert!(
+            panel
+                .field_rect(Target::Preset(Action::Key(Some(7))))
+                .is_none()
+        );
+        assert!(
+            panel
+                .field_rect(Target::Preset(Action::Key(Some(8))))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn presets_fit_at_capacity_and_only_the_editor_has_pointer_targets() {
+        use crate::{
+            domain::presets::{Entry, Kind, Presets},
+            presentation::presets::{Action, Editor, Field},
+        };
+        let mut panel = PanelFixture::new().unwrap();
+        let model = EvaluateModel::default();
+        let book = Presets {
+            stash: vec![
+                Entry {
+                    name: "Waystone".into(),
+                    text: "waystone".into(),
+                    key: None
+                };
+                10
+            ],
+            ..Default::default()
+        };
+        for (size, scale) in [((640, 640), 1.5), ((1280, 720), 1.25), ((1920, 1080), 2.)] {
+            let frame = Frame {
+                size,
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            let mut input = Interaction::default();
+            input.open_settings(&Default::default());
+            for target in [
+                Target::Preset(Action::Open(Kind::Stash)),
+                Target::Preset(Action::Copy(9)),
+                Target::PresetField(Field::Text),
+                Target::Preset(Action::Save),
+            ] {
+                panel.present(frame, &model, &input).unwrap();
+                let r = panel.field_rect(target).unwrap();
+                assert!(r.x + r.width <= size.0 && r.y + r.height <= size.1);
+                assert_eq!(
+                    panel.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                    Some(target)
+                );
+                match target {
+                    Target::Preset(Action::Open(kind)) => {
+                        input.presets = Editor::open(&Default::default(), &book, kind).map(Box::new)
+                    }
+                    Target::Preset(Action::Copy(i)) => input
+                        .presets
+                        .as_mut()
+                        .unwrap()
+                        .act(Action::Edit(i), |_| Ok(()))
+                        .unwrap(),
+                    _ => {}
+                }
+            }
+            input.open_wheel(
+                input.presets.as_ref().unwrap().sectors(),
+                Target::Preset,
+                None,
+            );
+            panel.present(frame, &model, &input).unwrap();
+            assert!(panel.hits.is_empty());
+            assert_eq!(
+                input.radial.as_ref().unwrap().slots[9].action,
+                Target::Preset(Action::Copy(9))
+            );
+        }
+    }
+
+    #[test]
+    fn notes_have_stable_targets_and_scroll_independently_of_results() {
+        use crate::{
+            domain::notes::{Book, Note},
+            presentation::notes::{Action, Field, Notes},
+        };
+        let mut panel = PanelFixture::new().unwrap();
+        let model = EvaluateModel::default();
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        for (size, scale) in [((640, 640), 1.5), ((1280, 720), 1.25), ((1920, 1080), 2.)] {
+            let frame = Frame {
+                size,
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            let book = Book {
+                notes: vec![Note {
+                    title: "Checklist".into(),
+                    lines: vec!["- First step".into(); 100],
+                    ..Default::default()
+                }],
+            };
+            let mut input = Interaction {
+                notes: Notes::open(&Default::default(), Ok(book.into()), true).map(Box::new),
+                ..Default::default()
+            };
+            for (action, target) in [
+                (Action::Open, Target::Note(Action::Show(0))),
+                (Action::Show(0), Target::Note(Action::Edit)),
+                (Action::Edit, Target::NoteField(Field::Line(1))),
+                (Action::Preview, Target::Note(Action::Back)),
+            ] {
+                input.notes.as_mut().unwrap().act(action, &tx).unwrap();
+                panel.present(frame, &model, &input).unwrap();
+                assert!(
+                    panel.bounds.x + panel.bounds.width <= size.0
+                        && panel.bounds.y + panel.bounds.height <= size.1
+                );
+                let r = panel.field_rect(target).unwrap();
+                assert_eq!(
+                    panel.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                    Some(target)
+                );
+                if action != Action::Open {
+                    assert!(panel.scroll_notes(&mut input, 1.));
+                    assert_eq!(input.notes.as_ref().unwrap().scroll, 1);
+                    assert_eq!(input.scroll, 0);
+                }
+            }
+            input.open_wheel(input.notes.as_ref().unwrap().sectors(), Target::Note, None);
+            panel.present(frame, &model, &input).unwrap();
+            assert!(panel.hits.is_empty());
+        }
+    }
+
+    #[test]
+    fn item_miss_notice_does_not_intercept_input_or_survive_a_focus_change() {
+        use crate::domain::trade::ItemMiss;
+        let mut view = PanelFixture::new().unwrap();
+        let mut input = Interaction::default();
+        let model = EvaluateModel::default();
+        let frame = Frame {
+            size: (1024, 640),
+            scale: 2.,
+            zoom: 2.,
+            phase: 0.,
+        };
+        input.item_notice(ItemMiss::Empty);
+        let until = input.notice.as_ref().unwrap().1;
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.pointer_regions().is_empty());
+        assert!(!input.expire_notice(until - std::time::Duration::from_millis(1), true));
+        assert!(input.expire_notice(until, true));
+
+        input.update_hud(Hud {
+            mini: Some(crate::presentation::progress::Mini::Summary(
+                crate::presentation::progress::Recap::preview().session,
+            )),
+            ..Default::default()
+        });
+        view.present(frame, &model, &input).unwrap();
+        let mini = view.bounds;
+        input.item_notice(ItemMiss::Unrecognized);
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.pointer_regions().is_empty());
+        assert!(view.bounds.y + view.bounds.height > mini.y + mini.height);
+        assert!(view.bounds.y + view.bounds.height <= frame.size.1);
+        assert!(input.expire_notice(std::time::Instant::now(), false));
+        assert!(input.notice.is_none());
+    }
+
+    #[test]
+    fn trade_wheel_keeps_the_keyboard_recipient_when_scrolling_offscreen() {
+        use crate::domain::preferences::keys::Shortcut;
+        use crate::presentation::offers::{Action, Command, Inbox};
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = EvaluateModel::default();
+        model.offers = Inbox::preview();
+        let id = model.offers.focused().unwrap().id;
+        let target = Target::Offer(Action::Copy(id, Command::Invite));
+        let mut input = Interaction::default();
+        input.update_hud(Hud {
+            offers: true,
+            ..Default::default()
+        });
+        let frame = Frame {
+            size: (1280, 720),
+            scale: 1.,
+            zoom: 1.,
+            phase: 0.,
+        };
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.field_rect(target).is_some());
+        assert!(!view.scroll_offers(&mut input, &mut model.offers, -0.25));
+        assert!(view.scroll_offers(&mut input, &mut model.offers, -0.75));
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.field_rect(target).is_none());
+        assert_eq!(
+            model.offers.shortcut(Shortcut::TradeInvite),
+            Some(Action::Copy(id, Command::Invite))
+        );
+        assert!(view.scroll_offers(&mut input, &mut model.offers, 1.));
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.field_rect(target).is_some());
+    }
+
+    #[test]
+    fn stash_marker_does_not_grab_the_game_grid_or_move_with_overlay_zoom() {
+        use crate::presentation::offers::{Action, Command, Inbox};
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = EvaluateModel::default();
+        model.offers = Inbox::preview();
+        model.offers.stash_open = true;
+        let id = model.offers.focused().unwrap().id;
+        model.offers.act(Action::Locate(id));
+        let mut input = Interaction::default();
+        input.update_hud(Hud {
+            offers: true,
+            ..Default::default()
+        });
+        for scale in [1., 1.25, 2.] {
+            let frame = Frame {
+                size: (1920, 1080),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            view.present(frame, &model, &input).unwrap();
+            assert_eq!(view.bounds.x, 333);
+            assert!(!view.pointer_regions().iter().any(|r| r.x < 600));
+            assert_eq!(view.hit(333., 224.), None);
+            for action in [
+                Action::Locate(id),
+                Action::Quad(id),
+                Action::Folder(id),
+                Action::Copy(id, Command::StashItem),
+                Action::Copy(id, Command::StashType),
+            ] {
+                let target = Target::Offer(action);
+                let r = view.field_rect(target).unwrap();
+                assert_eq!(
+                    view.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                    Some(target)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn trade_replies_follow_the_hovered_offer_and_stay_inside_the_viewport() {
+        use crate::domain::offers::replies::{Group, LIMIT};
+        use crate::presentation::offers::{Action, Command, Inbox, replies};
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = EvaluateModel::default();
+        model.offers = Inbox::preview();
+        for i in 0..LIMIT {
+            model
+                .offers
+                .replies
+                .set(Group::Incoming, i, &format!("Reply {i} to {{trader}}"))
+                .unwrap();
+        }
+        let id = model.offers.latest().unwrap().id;
+        let copy = |command| Target::Offer(Action::Copy(id, command));
+        let whisper = copy(Command::Reply);
+        for (size, scale) in [((1920, 1080), 1.), ((1280, 720), 1.25), ((740, 530), 2.)] {
+            let frame = Frame {
+                size,
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            for hud in [true, false] {
+                let mut input = Interaction::default();
+                if hud {
+                    input.hud.offers = true;
+                } else {
+                    assert!(input.open_settings(&Default::default()));
+                    input.menu = Some(Menu::Offers);
+                }
+                view.present(frame, &model, &input).unwrap();
+                let anchor = view.field_rect(whisper).unwrap();
+                input.hover = view.move_pointer(
+                    (anchor.x + anchor.width / 2) as f64,
+                    (anchor.y + anchor.height / 2) as f64,
+                );
+                assert_eq!(input.hover, Some(whisper));
+                view.present(frame, &model, &input).unwrap();
+                for i in [0, LIMIT - 1] {
+                    let choice = copy(Command::Custom(i));
+                    let r = view.field_rect(choice).unwrap();
+                    assert!(r.x + r.width <= size.0 && r.y + r.height <= size.1);
+                    input.hover =
+                        view.move_pointer((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64);
+                    assert_eq!(input.hover, Some(choice));
+                    view.present(frame, &model, &input).unwrap();
+                }
+                input.hover = None;
+                view.present(frame, &model, &input).unwrap();
+                assert!(view.field_rect(copy(Command::Custom(0))).is_none());
+                if !hud {
+                    let mut editor = replies::Editor::default();
+                    editor
+                        .act(replies::Action::Edit(0), &mut model.offers.replies, |_| {
+                            Ok(())
+                        })
+                        .unwrap();
+                    input.replies = Some(Box::new(editor));
+                    view.present(frame, &model, &input).unwrap();
+                    assert!(input.focus_field(Target::ReplyField, &model));
+                    assert!(view.field_rect(Target::ReplyField).is_some());
+                    assert!(view.field_rect(whisper).is_none());
+                    input.close_popup();
+                    assert!(input.focus.is_none() && input.replies.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trade_window_tracks_its_own_caption_and_releases_the_reload_hold() {
+        use crate::presentation::offers::{Action, Inbox, window::Change};
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = EvaluateModel::default();
+        model.offers = Inbox::preview();
+        let frame = Frame {
+            size: (1920, 1080),
+            scale: 1.25,
+            zoom: 1.25,
+            phase: 0.,
+        };
+        let mut input = Interaction::default();
+        input.update_hud(Hud {
+            offers: true,
+            gear: true,
+            ..Default::default()
+        });
+        let gate = retinue_client::reload::Gate::default();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        view.present(frame, &model, &input).unwrap();
+        let caption = Target::Offer(Action::Drag);
+        let from = view.field_rect(caption).unwrap();
+        let pos = ((from.x + 8) as f64, (from.y + 8) as f64);
+        assert_eq!(view.hit(pos.0, pos.1), Some(caption));
+        view.grab_offer_window(&mut input, pos, &gate);
+        gate.request();
+        assert!(!gate.quiesce_if_idle(true, &stop));
+        let drag = input.offer_drag.as_mut().unwrap();
+        assert!(!drag.update(pos.0, pos.1));
+        assert!(drag.update(pos.0 - 100., pos.1 + 75.));
+        view.present(frame, &model, &input).unwrap();
+        let to = view.field_rect(caption).unwrap();
+        assert_eq!((to.x, to.y), (from.x - 100, from.y + 75));
+        assert_eq!(model.offers.options.window.position, None);
+        assert_eq!(input.position, None);
+        let position = input.offer_drag.take().unwrap().pending.unwrap();
+        assert!(gate.quiesce_if_idle(true, &stop));
+        Change::Move(position).apply(&mut model.offers.options.window);
+        view.present(frame, &model, &input).unwrap();
+        assert_eq!(view.field_rect(caption), Some(to));
+        Change::Pin.apply(&mut model.offers.options.window);
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.field_rect(caption).is_none());
+        assert!(
+            view.field_rect(Target::Offer(Action::Window(Change::Pin)))
+                .is_some()
+        );
+        Change::Move([0, 0]).apply(&mut model.offers.options.window);
+        assert_eq!(model.offers.options.window.position, Some(position));
+        Change::ResetPosition.apply(&mut model.offers.options.window);
+        assert_eq!(model.offers.options.window.position, None);
+    }
+
+    #[test]
+    fn compact_bottom_up_trade_offers_preserve_actions_and_hit_regions() {
+        use crate::presentation::offers::{Action, Command, Inbox, window::Change};
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = EvaluateModel::default();
+        model.offers = Inbox::preview();
+        let id = model.offers.focused().unwrap().id;
+        let mut input = Interaction::default();
+        input.update_hud(Hud {
+            offers: true,
+            ..Default::default()
+        });
+        let invite = Target::Offer(Action::Copy(id, Command::Invite));
+        let frame = Frame {
+            size: (1280, 720),
+            scale: 1.,
+            zoom: 1.,
+            phase: 0.,
+        };
+        model.offers.options.window.bottom_up = true;
+        view.present(frame, &model, &input).unwrap();
+        let normal = view.bounds;
+        assert_eq!(normal.y + normal.height, frame.size.1);
+        assert_eq!(view.offer_window.unwrap().2, 1);
+        assert!(view.field_rect(invite).is_some());
+        assert!(view.scroll_offers(&mut input, &mut model.offers, 1.));
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.field_rect(invite).is_none());
+        assert!(view.scroll_offers(&mut input, &mut model.offers, -1.));
+        Change::Compact.apply(&mut model.offers.options.window);
+        view.present(frame, &model, &input).unwrap();
+        // Two compact offers fit in the same 30% budget as one regular offer.
+        assert_eq!(view.offer_window.unwrap().2, 0);
+        assert!(view.bounds.height <= frame.size.1 * 3 / 10);
+        for scale in [1., 1.25, 2.] {
+            let frame = Frame {
+                scale,
+                zoom: scale,
+                ..frame
+            };
+            for stash_open in [false, true] {
+                model.offers.stash_open = stash_open;
+                view.present(frame, &model, &input).unwrap();
+                let r = view.field_rect(invite).unwrap();
+                assert_eq!(
+                    view.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                    Some(invite)
+                );
+                assert_eq!(view.bounds.y + view.bounds.height, frame.size.1);
+                assert_eq!(
+                    view.hit((view.bounds.x + 2) as f64, (frame.size.1 - 2) as f64),
+                    Some(Target::Offer(Action::Fold))
+                );
+                let title = view.field_rect(Target::Offer(Action::Drag)).unwrap();
+                assert!(r.y + r.height <= title.y);
+            }
+        }
+        model.offers.reset();
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.field_rect(Target::Offer(Action::Manage)).is_some());
+        assert!(view.field_rect(invite).is_none());
+        assert!(!view.scroll_offers(&mut input, &mut model.offers, 1.));
+    }
+
+    #[test]
+    fn trade_alert_claims_only_its_own_rectangle_and_only_opening_it_holds_reload() {
+        use crate::presentation::offers::{Action, Command, Inbox};
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = EvaluateModel::default();
+        model.offers = Inbox::preview();
+        let id = model.offers.latest().unwrap().id;
+        for scale in [1., 1.25, 2.] {
+            let frame = Frame {
+                size: (1280, 720),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            let mut input = Interaction::default();
+            input.update_hud(Hud {
+                offers: true,
+                ..Default::default()
+            });
+            view.present(frame, &model, &input).unwrap();
+            let target = Target::Offer(Action::Open(id));
+            assert!(
+                view.pointer_regions()
+                    .iter()
+                    .all(|r| r.intersection(view.bounds) == *r)
+            );
+            assert_eq!(
+                view.hit(view.bounds.x as f64 + 1., view.bounds.y as f64 + 1.),
+                Some(Target::Offer(Action::Fold))
+            );
+            assert_eq!(view.hit(frame.size.0 as f64 - 1., 5.), None);
+            assert!(view.field_rect(target).is_some());
+            let copy = Target::Offer(Action::Copy(id, Command::Invite));
+            assert!(view.field_rect(copy).is_some());
+            model.offers.town = false;
+            view.present(frame, &model, &input).unwrap();
+            assert!(view.field_rect(copy).is_none());
+            assert!(view.field_rect(target).is_some());
+            model.offers.town = true;
+            assert!(input.settings.is_none());
+            let gate = retinue_client::reload::Gate::default();
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            assert!(input.open_settings(&gate));
+            gate.request();
+            assert!(!gate.quiesce_if_idle(true, &stop));
+            input.menu = Some(Menu::Offers);
+            assert!(!input.hud.visible());
+            view.present(frame, &model, &input).unwrap();
+            for action in [
+                Action::Toggle,
+                Action::TogglePartyCopy,
+                Action::Dismiss(id),
+                Action::Copy(id, Command::Invite),
+            ] {
+                let target = Target::Offer(action);
+                let r = view.field_rect(target).unwrap();
+                assert!(r.x + r.width <= frame.size.0 && r.y + r.height <= frame.size.1);
+                assert_eq!(
+                    view.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                    Some(target)
+                );
+            }
+            model.offers.act(Action::Finish(id));
+            model.offers.act(Action::Select(id));
+            view.present(frame, &model, &input).unwrap();
+            let copy_party = Target::Offer(Action::Copy(id, Command::Party));
+            let r = view.field_rect(copy_party).unwrap();
+            assert_eq!(
+                view.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                Some(copy_party)
+            );
+            assert!(view.field_rect(copy).is_none());
+            model.offers = Inbox::preview();
+            drop(input);
+            assert!(gate.quiesce_if_idle(true, &stop));
+        }
+    }
+
+    #[test]
+    fn shortcut_tips_only_claim_the_close_button() {
+        use crate::domain::preferences::tips::Tip;
+        use crate::presentation::tutorial::Hint;
+
+        let mut panel = PanelFixture::new().unwrap();
+        let mut input = Interaction::default();
+        let model = EvaluateModel::default();
+        for (size, scale) in [
+            ((720, 540), 2.),
+            ((1920, 1080), 1.),
+            ((2560, 1440), 1.25),
+            ((3840, 1440), 2.),
+        ] {
+            for tip in [
+                Tip::Inventory,
+                Tip::Market,
+                Tip::Waystone,
+                Tip::Price,
+                Tip::Dps,
+            ] {
+                input.update_hud(Hud {
+                    tip: Some(Hint::new(tip, Default::default())),
+                    ..Default::default()
+                });
+                assert!(input.hud.visible());
+                panel
+                    .present(
+                        Frame {
+                            size,
+                            scale,
+                            zoom: scale,
+                            phase: 0.,
+                        },
+                        &model,
+                        &input,
+                    )
+                    .unwrap();
+                let side = px(28, panel.scale);
+                let button = Rect {
+                    x: panel.bounds.x + panel.bounds.width - side,
+                    y: panel.bounds.y,
+                    width: side,
+                    height: side,
+                };
+                assert_eq!(panel.pointer_regions(), [button]);
+                assert_eq!(
+                    panel.hit(f64::from(button.x + 1), f64::from(button.y + 1)),
+                    Some(Target::DismissTip(tip))
+                );
+                let b = panel.bounds;
+                assert_eq!(
+                    panel.hit(f64::from(b.x + 5), f64::from(b.y + b.height / 2)),
+                    None
+                );
+                assert!(b.x + b.width <= size.0 && b.y + b.height <= size.1);
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_recaps_are_bounded_and_never_claim_input() {
+        use crate::presentation::offers::{Action, Inbox};
+        use crate::presentation::progress::{Mini, Recap};
+        let mut inbox = Inbox::preview();
+        inbox.act(Action::Finish(inbox.latest().unwrap().id));
+        let mut panel = PanelFixture::new().unwrap();
+        let mut input = Interaction::default();
+        let model = EvaluateModel::default();
+        for size in [(720, 540), (1920, 1080), (3440, 1440)] {
+            for hud in [
+                Hud {
+                    mini: Recap::preview().activity.map(Mini::Areas),
+                    ..Default::default()
+                },
+                Hud {
+                    mini: inbox.finished.clone().map(Mini::Trades),
+                    ..Default::default()
+                },
+                Hud {
+                    afk_full: Some(Recap::preview()),
+                    ..Default::default()
+                },
+                Hud {
+                    mini: Some(Mini::Summary(Recap::preview().session)),
+                    closing: Some(2),
+                    ..Default::default()
+                },
+            ] {
+                assert!(hud.visible());
+                input.update_hud(hud);
+                panel
+                    .present(
+                        Frame {
+                            size,
+                            scale: 2.,
+                            zoom: 2.,
+                            phase: 0.,
+                        },
+                        &model,
+                        &input,
+                    )
+                    .unwrap();
+                assert!(panel.pointer_regions().is_empty());
+                assert!(panel.bounds.width > 0 && panel.bounds.x + panel.bounds.width <= size.0);
+                assert!(panel.bounds.height > 0 && panel.bounds.y + panel.bounds.height <= size.1);
+            }
+        }
+    }
+
+    #[test]
+    fn market_notices_are_click_through_at_all_scales() {
+        let mut panel = PanelFixture::new().unwrap();
+        let mut model = EvaluateModel::default();
+        model.live = crate::presentation::live_search::Alerts::preview();
+        let mut input = Interaction::default();
+        assert!(input.update_hud(Hud {
+            listings: true,
+            ..Default::default()
+        }));
+        for scale in [0.75, 1., 1.25, 2.] {
+            let frame = Frame {
+                size: (1920, 1080),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            panel.present(frame, &model, &input).unwrap();
+            assert!(panel.pointer_regions().is_empty());
+            assert!(panel.bounds.x > 960 && panel.bounds.width > 0);
+            assert!(panel.bounds.y + panel.bounds.height <= 756);
+        }
+    }
+
+    #[test]
     fn hud_only_claims_the_corner_button_and_only_settings_blocks_reload() {
         use crate::presentation::progress::Line;
         use retinue_client::reload::Gate;
@@ -2600,11 +3631,28 @@ mod tests {
             let mut input = Interaction::default();
             let gate = Gate::default();
             let stop = AtomicBool::new(false);
-            assert!(input.update_hud(Some(Line::preview()), false));
+            assert!(input.update_hud(Hud {
+                line: Some(Line::preview()),
+                ..Default::default()
+            }));
             panel.present(frame, &model, &input).unwrap();
             assert!(panel.pointer_regions().is_empty());
-            assert!(input.update_hud(Some(Line::preview()), true));
-            assert!(!input.update_hud(Some(Line::preview()), true));
+            assert!(input.update_hud(Hud {
+                line: Some(Line::preview()),
+                mini: Some(crate::presentation::progress::Mini::Summary(
+                    crate::presentation::progress::Recap::preview().session
+                )),
+                gear: true,
+                ..Default::default()
+            }));
+            assert!(!input.update_hud(Hud {
+                line: Some(Line::preview()),
+                mini: Some(crate::presentation::progress::Mini::Summary(
+                    crate::presentation::progress::Recap::preview().session
+                )),
+                gear: true,
+                ..Default::default()
+            }));
             panel.present(frame, &model, &input).unwrap();
             let gear = Rect {
                 x: 1920 - px(28, scale) - px(8, scale),
@@ -2620,6 +3668,14 @@ mod tests {
             assert_eq!(panel.hit(gear.x as f64 - 1., gear.y as f64 + 1.), None);
             assert_eq!(panel.hit(960., 1050.), None);
             assert!(gear.x > 1800 && gear.y < 20);
+            assert!(input.update_hud(Hud {
+                mini: Some(crate::presentation::progress::Mini::Summary(
+                    crate::presentation::progress::Recap::preview().session
+                )),
+                ..Default::default()
+            }));
+            panel.present(frame, &model, &input).unwrap();
+            assert!(panel.pointer_regions().is_empty());
             assert!(input.open_settings(&gate));
             assert!(!input.hud.visible());
             gate.request();
@@ -2630,14 +3686,44 @@ mod tests {
                 Target::ToggleXp,
                 Target::ScaleUp,
                 Target::Menu(Menu::Session),
+                Target::Menu(Menu::Waystones),
+                Target::Menu(Menu::TradeLanguage),
+                Target::Note(crate::presentation::notes::Action::Open),
                 Target::Close,
             ] {
                 let r = panel.field_rect(target).unwrap();
                 assert!(r.y + r.height <= panel.bounds.y + panel.bounds.height);
             }
             assert!(panel.field_rect(Target::Search).is_none());
+            input.menu = Some(Menu::Waystones);
+            input.warning_settings = Some(Box::new(warning_settings::Editor::new(
+                &model.waystone_warnings,
+            )));
+            panel.present(frame, &model, &input).unwrap();
+            for target in [
+                Target::WarningSettings(warning_settings::Action::Toggle(0)),
+                Target::WarningSettings(warning_settings::Action::Save),
+                Target::Menu(Menu::Settings),
+            ] {
+                let r = panel.field_rect(target).unwrap();
+                assert!(r.y + r.height <= panel.bounds.y + panel.bounds.height);
+                assert_eq!(panel.hit((r.x + 1) as f64, (r.y + 1) as f64), Some(target));
+            }
+            input.close_popup();
+            assert!(input.warning_settings.is_none());
+            input.menu = Some(Menu::TradeLanguage);
+            panel.present(frame, &model, &input).unwrap();
+            for index in 0..TradeLanguage::ALL.len() {
+                let target = Target::Option(Menu::TradeLanguage, index);
+                let r = panel.field_rect(target).unwrap();
+                assert!(r.y + r.height <= panel.bounds.y + panel.bounds.height);
+                assert_eq!(panel.hit((r.x + 1) as f64, (r.y + 1) as f64), Some(target));
+            }
             input = Interaction::default();
-            input.update_hud(None, true);
+            input.update_hud(Hud {
+                gear: true,
+                ..Default::default()
+            });
             panel.present(frame, &model, &input).unwrap();
             assert_eq!(panel.pointer_regions(), [gear]);
             assert!(gate.quiesce_if_idle(true, &stop));
@@ -2657,6 +3743,15 @@ mod tests {
             model.catalog_loaded(
                 id,
                 MarketCatalog {
+                    currencies: vec![],
+                    stats: (0..10)
+                        .map(|i| crate::data::evaluation::MarketStat {
+                            id: format!("explicit.stat_{i}"),
+                            text: format!("# to Life {i}"),
+                            numeric: i != 1,
+                            options: vec![],
+                        })
+                        .collect(),
                     league: evaluation.league.clone(),
                     leagues: evaluation.leagues.clone(),
                     search_options: evaluation.search_options.clone(),
@@ -2695,7 +3790,228 @@ mod tests {
             assert!(view.field_rect(Target::Suggestion(2)).is_none());
             assert!(view.field_rect(Target::MaxPrice).is_some());
             assert!(view.field_rect(Target::Search).is_some());
+            assert!(view.field_rect(Target::AddStat).is_some());
+            assert!(model.finder.as_mut().unwrap().open_stats());
+            input.hover = None;
+            view.present(frame, &model, &input).unwrap();
+            assert!(view.field_rect(Target::Search).is_none());
+            assert!(view.field_rect(Target::BackToSearch).is_some());
+            assert!(input.focus_field(Target::StatName, &model));
+            let finder = model.finder.as_mut().unwrap();
+            assert!(view.scroll_suggestions(&mut input, finder, 0, 1.));
+            assert!(finder.select(finder.cursor));
+            assert!(!finder.groups.current().filters[0].stat.numeric);
+            input.focus = None;
+            assert!(finder.open_stats());
+            assert!(finder.select(0));
+            view.present(frame, &model, &input).unwrap();
+            assert!(view.field_rect(Target::StatMin(0)).is_none());
+            assert!(view.field_rect(Target::RemoveStat(0)).is_some());
+            assert!(input.focus_field(Target::StatMin(1), &model));
+            assert_eq!(
+                view.next_field(input.focus, false, &model),
+                Some(Target::StatMax(1))
+            );
+            let finder = model.finder.as_mut().unwrap();
+            for _ in 0..2 {
+                assert!(finder.open_stats());
+                assert!(finder.select(0));
+            }
+            input.focus = None;
+            view.present(frame, &model, &input).unwrap();
+            assert!(view.field_rect(Target::StatPage(0)).is_some());
+            assert!(view.field_rect(Target::RemoveStat(3)).is_some());
+            assert!(model.finder.as_mut().unwrap().remove_stat(3));
+            let groups = &mut model.finder.as_mut().unwrap().groups;
+            assert_eq!(groups.page, 0);
+            assert!(
+                groups
+                    .current_mut()
+                    .set_mode(crate::presentation::evaluate::evaluate_model::GroupMode::Count)
+            );
+            groups.current_mut().filters[1].disabled = true;
+            view.present(frame, &model, &input).unwrap();
+            assert!(!input.focus_field(Target::StatMin(1), &model));
+            for action in [
+                Target::Menu(Menu::GroupMode),
+                Target::GroupMin,
+                Target::GroupMax,
+                Target::AddGroup,
+                Target::ToggleStat(1),
+                Target::LevelMinimum,
+                Target::Search,
+            ] {
+                let rect = view
+                    .field_rect(action)
+                    .unwrap_or_else(|| panic!("Missing {action:?}"));
+                assert!(
+                    rect.y + rect.height <= frame.size.1,
+                    "{action:?} exceeds viewport at {scale}"
+                );
+            }
+            assert!(model.finder.as_mut().unwrap().groups.add());
+            view.present(frame, &model, &input).unwrap();
+            assert!(view.field_rect(Target::StatGroup(0)).is_some());
+            assert!(view.field_rect(Target::RemoveGroup).is_some());
         }
+    }
+
+    #[test]
+    fn exchange_switches_input_and_sort_targets_with_the_current_selection() {
+        use crate::data::evaluation::{
+            CatalogChoice, Listing, ListingSort, MarketCatalog, Results,
+        };
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = fixture();
+        let eval = model.evaluation.clone().unwrap();
+        let gate = Default::default();
+        for scale in [1., 1.2, 2.] {
+            let mut input = Interaction::default();
+            let frame = Frame {
+                size: (1280, 720),
+                scale,
+                zoom: scale,
+                phase: 0.,
+            };
+            let id = model.begin_exchange(&gate).unwrap();
+            let mut currencies = vec![CatalogChoice {
+                id: "exalted".into(),
+                text: "Exalted Orb".into(),
+            }];
+            currencies.extend((0..12).map(|i| CatalogChoice {
+                id: format!("currency{i}"),
+                text: format!("Orb {i}"),
+            }));
+            model.catalog_loaded(
+                id,
+                MarketCatalog {
+                    currencies,
+                    stats: vec![],
+                    items: vec![],
+                    league: eval.league.clone(),
+                    leagues: eval.leagues.clone(),
+                    search_options: eval.search_options.clone(),
+                },
+            );
+            view.present(frame, &model, &input).unwrap();
+            for target in [
+                Target::ExchangeSide(Side::Have),
+                Target::ExchangeSide(Side::Want),
+                Target::StockMin,
+                Target::StockMax,
+                Target::GroupBySeller,
+                Target::ExchangeSwap,
+            ] {
+                assert!(view.field_rect(target).is_some(), "{target:?} at {scale}");
+            }
+            assert!(input.can_focus(Target::StockMin, &model));
+            model.finder.as_mut().unwrap().pick_side(Some(Side::Want));
+            assert!(input.can_focus(Target::ItemName, &model));
+            assert!(!input.can_focus(Target::StockMin, &model));
+            view.present(frame, &model, &input).unwrap();
+            assert!(view.field_rect(Target::BackToSearch).is_some());
+            let r = view.field_rect(Target::Suggestion(0)).unwrap();
+            assert!(view.scroll_suggestions(&mut input, model.finder.as_mut().unwrap(), 1, 1.));
+            view.present(frame, &model, &input).unwrap();
+            assert_eq!(view.field_rect(Target::Suggestion(1)), Some(r));
+            for single in [true, false] {
+                model.toggle_exchange_choice(1);
+                model.finder.as_mut().unwrap().pick_side(None);
+                model.searched(
+                    model.generation,
+                    Results {
+                        total: 1,
+                        returned: 1,
+                        listings: vec![Listing {
+                            currency: "exalted".into(),
+                            base: "currency1".into(),
+                            amount: 3.,
+                            lot: Some(1.),
+                            stock: Some(5),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                );
+                view.present(frame, &model, &input).unwrap();
+                assert!(view.field_rect(Target::ListingCurrency(0)).is_some());
+                assert!(view.field_rect(Target::ListingWant(0)).is_some());
+                for sort in [ListingSort::Price, ListingSort::Stock] {
+                    assert_eq!(view.field_rect(Target::Sort(sort)).is_some(), single);
+                }
+                model.finder.as_mut().unwrap().pick_side(Some(Side::Want));
+                view.present(frame, &model, &input).unwrap();
+                assert!(view.field_rect(Target::BackToSearch).is_some());
+                assert!(view.field_rect(Target::ListingWant(0)).is_none());
+                model.finder.as_mut().unwrap().pick_side(None);
+                view.present(frame, &model, &input).unwrap();
+                assert!(view.field_rect(Target::ListingWant(0)).is_some());
+                model.finder.as_mut().unwrap().pick_side(Some(Side::Want));
+            }
+        }
+    }
+
+    #[test]
+    fn market_only_exposes_listing_stat_actions_for_current_rows_with_ids() {
+        use crate::data::evaluation::{Listing, MarketCatalog, MarketItem, Results};
+        let mut view = PanelFixture::new().unwrap();
+        let mut model = fixture();
+        let eval = model.evaluation.clone().unwrap();
+        let id = model.begin_market(&Default::default()).unwrap();
+        model.catalog_loaded(
+            id,
+            MarketCatalog {
+                currencies: vec![],
+                league: eval.league.clone(),
+                leagues: eval.leagues.clone(),
+                search_options: eval.search_options.clone(),
+                items: vec![MarketItem {
+                    base: "Gold Ring".into(),
+                    name: None,
+                }],
+                stats: vec![],
+            },
+        );
+        let finder = model.finder.as_mut().unwrap();
+        finder.text = "Gold".into();
+        finder.edited();
+        assert!(finder.select(0));
+        let listings = (0..50)
+            .map(|i| Listing {
+                id: i.to_string(),
+                stat_ids: if i == 0 {
+                    vec![]
+                } else {
+                    vec!["explicit.life".into()]
+                },
+                ..Default::default()
+            })
+            .collect();
+        model.searched(
+            id,
+            Results {
+                listings,
+                total: 50,
+                returned: 50,
+                ..Default::default()
+            },
+        );
+        let mut input = Interaction::default();
+        let frame = Frame {
+            size: (1280, 720),
+            scale: 1.25,
+            zoom: 1.25,
+            phase: 0.,
+        };
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.field_rect(Target::ListingStats(0)).is_none());
+        let r = view.field_rect(Target::ListingStats(1)).unwrap();
+        assert!(view.scroll_rows(&mut input, &model, Target::ListingStats(1), 1.));
+        view.present(frame, &model, &input).unwrap();
+        assert_eq!(view.field_rect(Target::ListingStats(2)), Some(r));
+        model.refresh_results();
+        view.present(frame, &model, &input).unwrap();
+        assert!(view.field_rect(Target::ListingStats(2)).is_none());
     }
 
     #[test]
@@ -2724,7 +4040,10 @@ mod tests {
             };
             view.present(frame, &model, &input).unwrap();
             assert!(view.field_rect(Target::Market(Action::Run(5))).is_some());
+            assert!(view.field_rect(Target::Market(Action::Live(5))).is_some());
+            assert!(view.field_rect(Target::Market(Action::Alerts)).is_some());
             assert!(view.field_rect(Target::Market(Action::NewSearch)).is_some());
+            assert!(view.field_rect(Target::Market(Action::Exchange)).is_some());
             assert!(view.field_rect(Target::Market(Action::Run(6))).is_none());
             assert!(view.field_rect(Target::Market(Action::Next)).is_some());
             assert!(view.field_rect(Target::Search).is_none());
@@ -2750,6 +4069,12 @@ mod tests {
                 view.present(frame, &model, input).unwrap();
                 view.hits.iter().map(|hit| hit.target).collect::<Vec<_>>()
             };
+            let links = act(&mut input, Action::Links);
+            assert!(links.contains(&Target::TradeUrl));
+            assert!(links.contains(&Target::Market(Action::ImportLink)));
+            assert!(!links.contains(&Target::Market(Action::ExportLink)));
+            assert!(!links.contains(&Target::Market(Action::Run(0))));
+            assert!(act(&mut input, Action::Back).contains(&Target::Market(Action::Links)));
             let folders = act(&mut input, Action::Folders);
             assert!(folders.contains(&Target::Market(Action::Next)));
             assert!(!folders.contains(&Target::Market(Action::Run(0))));
@@ -2758,6 +4083,8 @@ mod tests {
             assert!(next.contains(&Target::Market(choose)));
             let filtered = act(&mut input, choose);
             assert!(filtered.contains(&Target::Market(Action::Run(6))));
+            assert!(filtered.contains(&Target::Market(Action::Live(6))));
+            assert!(!filtered.contains(&Target::Market(Action::Live(0))));
             assert!(!filtered.contains(&Target::Market(Action::Run(0))));
             act(&mut input, Action::Folders);
             let create = act(&mut input, Action::NewFolder);
@@ -2825,6 +4152,8 @@ mod tests {
         model.dismiss();
 
         let catalog = MarketCatalog {
+            currencies: vec![],
+            stats: vec![],
             items: vec![MarketItem {
                 name: None,
                 base: "Gold Ring".into(),
@@ -2853,11 +4182,16 @@ mod tests {
         click(&mut input, &model, Action::Save);
         input.market = None;
 
-        for (folder, index) in [(Folder::Named(0), 1), (Folder::Unfiled, 0)] {
+        for (folder, index, action) in [
+            (Folder::Named(0), 1, Action::Run(1)),
+            (Folder::Unfiled, 0, Action::Run(0)),
+            (Folder::Named(0), 1, Action::Live(1)),
+            (Folder::Unfiled, 0, Action::Live(0)),
+        ] {
             input.market = Market::open_at(&gate, path.clone()).map(Box::new);
             click(&mut input, &model, Action::Folders);
             click(&mut input, &model, Action::Choose(folder));
-            let saved = click(&mut input, &model, Action::Run(index)).unwrap();
+            let saved = click(&mut input, &model, action).unwrap();
             let id = model.begin_saved(saved, &gate).unwrap();
             input.market = None;
             let expected = if index == 1 {
@@ -3409,6 +4743,86 @@ mod tests {
     }
 
     #[test]
+    fn visit_pages_have_bounded_targets_without_clicks_on_history_rows() {
+        let mut panel = PanelFixture::new().unwrap();
+        let mut input = Interaction::default();
+        input.open_settings(&Default::default());
+        input.menu = Some(Menu::Session);
+        input.recap = Some(crate::presentation::progress::Recap::preview());
+        for page in [None, Some(0), Some(1)] {
+            input.recap_page = page.map_or(RecapPage::Summary, RecapPage::Areas);
+            let frame = Frame {
+                size: (720, 540),
+                scale: 2.,
+                zoom: 2.,
+                phase: 0.,
+            };
+            panel
+                .present(frame, &EvaluateModel::default(), &input)
+                .unwrap();
+            assert!(
+                panel.bounds.x + panel.bounds.width <= 720
+                    && panel.bounds.y + panel.bounds.height <= 540
+            );
+            let change = usize::from(page == Some(0));
+            for target in [
+                Target::ToggleMini,
+                Target::CycleAfk,
+                Target::ToggleAreaLog,
+                Target::ResetSession,
+                Target::RecapPage(RecapPage::Areas(change)),
+                Target::RecapPage(RecapPage::Trades(0)),
+            ] {
+                let r = panel.field_rect(target).unwrap();
+                assert_eq!(
+                    panel.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                    Some(target)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn session_trades_do_not_depend_on_character_data_or_a_search() {
+        let mut panel = PanelFixture::new().unwrap();
+        let mut input = Interaction::default();
+        input.open_settings(&Default::default());
+        input.menu = Some(Menu::Session);
+        input.recap_page = RecapPage::Trades(0);
+        let mut model = EvaluateModel::default();
+        model.offers = crate::presentation::offers::Inbox::trades_preview();
+        let t = model.offers.ledger.totals;
+        assert_eq!((t.count, t.valued, t.earned, t.spent), (3, 3, 8., 100.));
+        let frame = Frame {
+            size: (1280, 720),
+            scale: 1.,
+            zoom: 1.,
+            phase: 0.,
+        };
+        panel.present(frame, &model, &input).unwrap();
+        for target in [
+            Target::TradeUnit,
+            Target::RecapPage(RecapPage::Summary),
+            Target::RecapPage(RecapPage::Areas(0)),
+        ] {
+            let r = panel.field_rect(target).unwrap();
+            assert_eq!(
+                panel.hit((r.x + r.width / 2) as f64, (r.y + r.height / 2) as f64),
+                Some(target)
+            );
+        }
+        assert!(panel.field_rect(Target::ResetSession).is_none());
+        assert!(
+            panel
+                .field_rect(Target::RecapPage(RecapPage::Trades(1)))
+                .is_none()
+        );
+        model.offers.reset_session();
+        assert!(model.offers.finished.is_none());
+        assert_eq!(model.offers.ledger.totals.count, 0);
+    }
+
+    #[test]
     fn menus_capture_hits_and_scale_without_clipping() {
         let mut view = PanelFixture::new().unwrap();
         let model = fixture();
@@ -3420,6 +4834,9 @@ mod tests {
             for menu in [
                 Menu::Settings,
                 Menu::Session,
+                Menu::Offers,
+                Menu::Waystones,
+                Menu::TradeLanguage,
                 Menu::League,
                 Menu::Rarity,
                 Menu::Status,
@@ -3429,6 +4846,8 @@ mod tests {
                 let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
                 let mut interaction = Interaction {
                     menu: Some(menu),
+                    warning_settings: (menu == Menu::Waystones)
+                        .then(|| Box::new(warning_settings::Editor::new(&model.waystone_warnings))),
                     recap: Some(crate::presentation::progress::Recap::preview()),
                     ..Interaction::default()
                 };
@@ -3462,6 +4881,16 @@ mod tests {
                 );
                 if menu == Menu::Session {
                     assert!(view.hits.iter().any(|h| h.target == Target::ResetSession));
+                } else if menu == Menu::Offers {
+                    assert!(
+                        view.hits
+                            .iter()
+                            .any(|h| matches!(h.target, Target::Offer(_)))
+                    );
+                } else if menu == Menu::Waystones {
+                    assert!(view.hits.iter().any(
+                        |h| h.target == Target::WarningSettings(warning_settings::Action::Save)
+                    ));
                 } else if menu != Menu::Settings {
                     let count = menu.choices(&model).count();
                     assert_eq!(
@@ -3481,7 +4910,12 @@ mod tests {
                             | Target::ToggleXp
                             | Target::ToggleCorner
                             | Target::ResetSession
+                            | Target::WarningSettings(_)
+                            | Target::Menu(Menu::Waystones)
                             | Target::Menu(Menu::Session)
+                            | Target::Menu(Menu::Offers)
+                            | Target::Offer(_)
+                            | Target::Menu(Menu::TradeLanguage)
                     )
                 }) {
                     let x = (hit.rect.x + hit.rect.width / 2) as f64;
@@ -3703,6 +5137,8 @@ mod tests {
             ("Gloom Finger", 19.0, 122.118),
             ("Gold Ring", 19.0, 90.037),
             ("Modifiable", ITEM_TEXT_SIZE, 72.457),
+            // Fontin has a blank ffi glyph. Use the separate letter advances.
+            ("Suffix", ITEM_TEXT_SIZE, ITEM_TEXT_SIZE * 5558.0 / 2048.0),
         ] {
             for scale in [1.0, 1.05, 1.2, 1.25, 1.5] {
                 let actual = text_width(&view.item, text, size * scale);
@@ -4072,6 +5508,59 @@ mod tests {
         );
         m
     }
+    #[test]
+    fn collapsed_rolls_keep_their_original_filter_index_and_reappear_when_selected() {
+        let mut panel = PanelFixture::new().unwrap();
+        let mut model = fixture();
+        let evaluation = std::sync::Arc::make_mut(model.evaluation.as_mut().unwrap());
+        evaluation.item.modifiers[0].hidden = true;
+        model.filters[0].enabled = false;
+        let frame = Frame {
+            size: (1920, 1080),
+            scale: 1.25,
+            zoom: 1.25,
+            phase: 0.0,
+        };
+        let input = Interaction::default();
+        panel.present(frame, &model, &input).unwrap();
+        let toggle = panel
+            .hits
+            .iter()
+            .find(|h| h.target == Target::HiddenMods)
+            .unwrap()
+            .rect;
+        assert_eq!(
+            panel.hit((toggle.x + 4) as f64, (toggle.y + 4) as f64),
+            Some(Target::HiddenMods)
+        );
+        let rows = panel.rows(&model, 1.25);
+        assert!(!rows.iter().any(|r| r.modifier == Some(0)));
+        assert!(rows.iter().any(|r| r.modifier == Some(1)));
+        let query = model.restore().unwrap();
+        model.show_hidden = true;
+        assert!(
+            panel
+                .rows(&model, 1.25)
+                .iter()
+                .any(|r| r.modifier == Some(0))
+        );
+        assert_eq!(query, model.restore().unwrap());
+        model.show_hidden = false;
+        assert!(
+            !panel
+                .rows(&model, 1.25)
+                .iter()
+                .any(|r| r.modifier == Some(0))
+        );
+        model.filters[0].enabled = true;
+        let selected = panel.rows(&model, 1.25);
+        assert!(selected.iter().any(|r| r.modifier == Some(0)));
+        assert!(!selected.iter().any(|r| r.query == Some(Target::HiddenMods)));
+        model.show_hidden = true;
+        model.begin_copy(ItemAction::Evaluate);
+        assert!(!model.show_hidden);
+    }
+
     #[test]
     fn title_stays_draggable_beside_the_league_link() {
         let mut view = PanelFixture::new().unwrap();

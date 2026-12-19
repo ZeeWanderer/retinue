@@ -2,7 +2,14 @@ use crate::data::evaluation::*;
 use crate::domain::budget::Budget;
 use serde_json::{Value, json};
 
+mod comparison;
+mod exchange;
+pub use exchange::{Exchange, Side};
 mod finder;
+mod links;
+mod stat_groups;
+pub use stat_groups::{GroupMode, StatGroups};
+use stat_groups::{StatFilter, StatGroup};
 pub(crate) mod saved;
 pub use finder::Finder;
 #[cfg(test)]
@@ -24,8 +31,12 @@ pub enum ItemAction {
 
 #[derive(Default)]
 pub struct EvaluateModel {
+    pub(crate) offers: crate::presentation::offers::Inbox,
+    pub(crate) live: crate::presentation::live_search::Alerts,
+    pub(crate) log: crate::presentation::client_log::Feed,
     item_interaction: Option<retinue_client::reload::Interaction>,
     pending_search: Option<Box<saved::SavedSearch>>,
+    pending_listing_stats: Option<Vec<String>>,
     pub action: ItemAction,
     pub inspection: Option<std::sync::Arc<Inspection>>,
     pub waystone_warnings: crate::domain::preferences::Warnings,
@@ -38,7 +49,10 @@ pub struct EvaluateModel {
     pub evaluation: Option<std::sync::Arc<Evaluation>>,
     pub finder: Option<Box<Finder>>,
     pub filters: Vec<Filter>,
+    pub show_hidden: bool,
     pub profile: Option<Profile>,
+    pub(crate) profiles: crate::domain::preferences::profiles::Profiles,
+    pub(crate) trade_language: crate::domain::trade_site::TradeLanguage,
     pub conditions: Vec<bool>,
     pub league: String,
     pub status: String,
@@ -55,6 +69,7 @@ pub struct EvaluateModel {
     pub level: Filter,
     pub base: bool,
     pub results: Option<Results>,
+    comparison: comparison::Comparison,
     // New search IDs, kept separate from the visible table until there are rows to publish.
     replacement: Option<Results>,
     pub results_stale: bool,
@@ -100,7 +115,12 @@ impl EvaluateModel {
             .iter()
             .flat_map(|r| r.listings.iter().map(|l| l.currency.clone()))
             .chain(self.estimate.iter().map(|e| e.currency.clone()))
-            .chain(self.exchange_id().map(str::to_owned));
+            .chain(self.exchange_id().map(str::to_owned))
+            .chain(
+                self.exchange_editor()
+                    .into_iter()
+                    .flat_map(|editor| editor.side(Side::Want).iter().map(|c| c.id.clone())),
+            );
         crate::domain::currency::Request::new(ids, (20.0 * scale).round() as u32, self.generation)
     }
 
@@ -198,6 +218,7 @@ impl EvaluateModel {
     }
 
     pub fn begin_copy(&mut self, action: ItemAction) -> u64 {
+        self.show_hidden = false;
         self.finder = None;
         self.pending_search = None;
         self.clear_prediction();
@@ -219,13 +240,19 @@ impl EvaluateModel {
     pub fn sort_by(&mut self, column: ListingSort) {
         self.descending = self.sort != column || !self.descending;
         self.sort = column;
-        self.refresh_results();
+        if self.exchange_editor().is_some() {
+            self.sort_offers();
+        } else {
+            self.refresh_results();
+        }
     }
     pub fn invalidate(&mut self) {
+        self.pending_listing_stats = None;
         self.generation = self.generation.wrapping_add(1);
         self.loading = false;
         self.error = None;
         self.results = None;
+        self.comparison = Default::default();
         self.replacement = None;
         self.results_stale = false;
         self.fetching = false;
@@ -246,6 +273,17 @@ impl EvaluateModel {
         self.visible = false;
         self.item_interaction = None;
     }
+    pub fn item_missed(&mut self, id: u64) -> bool {
+        if id != self.generation || self.item().is_some() {
+            return false;
+        }
+        if self.pending_search.is_some() {
+            self.failed(id, "The saved item could not be recognized".into());
+            return false;
+        }
+        self.dismiss();
+        true
+    }
     pub fn copied(&mut self, id: u64, text: String) -> bool {
         if id != self.generation {
             return false;
@@ -263,13 +301,33 @@ impl EvaluateModel {
             self.inspection = Some(std::sync::Arc::new(inspection));
         }
     }
-    pub fn evaluated(&mut self, id: u64, evaluation: Evaluation) {
+    pub fn evaluated(&mut self, id: u64, mut evaluation: Evaluation) {
         if id != self.generation || self.action != ItemAction::Evaluate {
             return;
         }
         self.loading = false;
         self.error = None;
         self.profile = None;
+        self.show_hidden = self.profiles.show_hidden;
+        if let Some(kind) = evaluation.item.profile_category {
+            let item = &mut evaluation.item;
+            item.profiles = self
+                .profiles
+                .applicable(kind)
+                .filter(|profile| match profile {
+                    Profile::Custom(id) => item.custom_profiles.iter().any(|selection| {
+                        selection.id == *id && selection.rows.len() == item.modifiers.len()
+                    }),
+                    _ => true,
+                })
+                .collect();
+            let default = self.profiles.defaults[kind as usize];
+            item.default_profile = if item.profiles.contains(&default) {
+                Some(default)
+            } else {
+                item.profiles.first().copied()
+            };
+        }
         if evaluation.item.exchange_id.is_some() {
             for (name, current) in [
                 ("currency", &mut self.quote),
@@ -333,20 +391,48 @@ impl EvaluateModel {
         if !evaluation.item.profiles.contains(&profile) {
             return;
         }
-        for (modifier, filter) in evaluation.item.modifiers.iter().zip(&mut self.filters) {
-            let range = match profile {
-                Profile::Broad => &modifier.ranges.fuzzy,
-                _ => &modifier.ranges.allmods,
+        let custom = if let Profile::Custom(id) = profile {
+            let Some(rule) = self.profiles.get(profile) else {
+                return;
+            };
+            let Some(selection) = evaluation.item.custom_profiles.iter().find(|selection| {
+                selection.id == id && selection.rows.len() == evaluation.item.modifiers.len()
+            }) else {
+                return;
+            };
+            Some((rule, selection))
+        } else {
+            None
+        };
+        for (i, (modifier, filter)) in evaluation
+            .item
+            .modifiers
+            .iter()
+            .zip(&mut self.filters)
+            .enumerate()
+        {
+            let (range, enabled) = if let Some((rule, selection)) = custom {
+                let row = &selection.rows[i];
+                (
+                    &row.bounds,
+                    if rule.copy {
+                        filter.enabled
+                    } else {
+                        row.enabled
+                    },
+                )
+            } else {
+                match profile {
+                    Profile::Broad => (&modifier.ranges.fuzzy, filter.enabled),
+                    Profile::Base => (&modifier.ranges.allmods, modifier.base_selected),
+                    Profile::Quick => (&modifier.ranges.allmods, modifier.quick_selected),
+                    Profile::Exact => (&modifier.ranges.allmods, modifier.exact_selected),
+                    Profile::Custom(_) => unreachable!(),
+                }
             };
             filter.min = range.min.map(number).unwrap_or_default();
             filter.max = range.max.map(number).unwrap_or_default();
-            filter.enabled = modifier.supported
-                && match profile {
-                    Profile::Base => modifier.base_selected,
-                    Profile::Quick => modifier.quick_selected,
-                    Profile::Exact => modifier.exact_selected,
-                    Profile::Broad => filter.enabled,
-                };
+            filter.enabled = modifier.supported && enabled;
         }
         self.base = profile == Profile::Base
             || evaluation.item.base_required
@@ -362,8 +448,11 @@ impl EvaluateModel {
         };
         self.profile = Some(profile);
     }
-    pub fn searched(&mut self, id: u64, results: Results) {
+    pub fn searched(&mut self, id: u64, mut results: Results) {
         if id == self.generation {
+            for (index, row) in results.listings.iter_mut().enumerate() {
+                row.fetched_index = index;
+            }
             self.loading = false;
             self.error = None;
             if results.listings.is_empty()
@@ -377,6 +466,7 @@ impl EvaluateModel {
                 self.results_stale = true;
             } else {
                 self.results = Some(results);
+                self.sort_offers();
                 self.replacement = None;
                 self.results_stale = false;
             }
@@ -443,10 +533,16 @@ impl EvaluateModel {
         }
         let mut seen: std::collections::HashSet<_> =
             results.listings.iter().map(|row| row.id.clone()).collect();
+        let start = results.listings.len();
         results.listings.extend(
             page.listings
                 .into_iter()
-                .filter(|row| seen.insert(row.id.clone())),
+                .filter(|row| seen.insert(row.id.clone()))
+                .enumerate()
+                .map(|(i, mut row)| {
+                    row.fetched_index = start + i;
+                    row
+                }),
         );
         results.next_offset = page.next_offset;
         if (!results.listings.is_empty() || results.next_offset.is_none())
@@ -489,7 +585,7 @@ impl EvaluateModel {
             self.visible = true;
             self.copying = false;
             self.loading = false;
-            if self.results.is_some() {
+            if self.pending_listing_stats.take().is_none() && self.results.is_some() {
                 self.fetch_error = Some(error);
             } else {
                 self.error = Some(error);
@@ -702,23 +798,7 @@ impl EvaluateModel {
             request["rarity"] = json!(self.rarity);
         }
         if self.level.enabled {
-            let mut range = json!({});
-            for (key, text) in [("min", &self.level.min), ("max", &self.level.max)] {
-                if let Some(value) = parse_number(text)? {
-                    if value.fract() != 0.0 || !(1.0..=100.0).contains(&value) {
-                        return Err("Item level must be a whole number from 1 to 100".into());
-                    }
-                    range[key] = json!(value as u32);
-                }
-            }
-            if range["min"]
-                .as_u64()
-                .zip(range["max"].as_u64())
-                .is_some_and(|(a, b)| a > b)
-            {
-                return Err("Minimum must not exceed maximum".into());
-            }
-            request["item_level"] = range;
+            request["item_level"] = self.level.range()?;
         }
         Ok(request)
     }
@@ -733,7 +813,9 @@ impl EvaluateModel {
                 .unwrap_or(&self.league);
         }
         let value = match key {
-            "status" if self.exchange_id().is_some() => self.exchange_status.as_deref(),
+            "status" if self.exchange_id().is_some() || self.exchange_editor().is_some() => {
+                self.exchange_status.as_deref()
+            }
             "currency" if self.exchange_id().is_some() => self.quote.as_deref(),
             "status" => Some(self.status.as_str()),
             "rarity" => self.rarity.as_deref(),
@@ -752,6 +834,28 @@ impl EvaluateModel {
                 "rarity" => value.unwrap_or("Any"),
                 _ => "",
             })
+    }
+}
+
+impl Filter {
+    fn range(&self) -> Result<Value, String> {
+        let mut range = json!({});
+        for (key, text) in [("min", &self.min), ("max", &self.max)] {
+            if let Some(value) = parse_number(text)? {
+                if value.fract() != 0.0 || !(1.0..=100.0).contains(&value) {
+                    return Err("Item level must be a whole number from 1 to 100".into());
+                }
+                range[key] = json!(value as u32);
+            }
+        }
+        if range["min"]
+            .as_u64()
+            .zip(range["max"].as_u64())
+            .is_some_and(|(a, b)| a > b)
+        {
+            return Err("Minimum must not exceed maximum".into());
+        }
+        Ok(range)
     }
 }
 
