@@ -15,6 +15,7 @@ pub enum PreviewState {
     Launcher,
     Settings,
     Market,
+    MarketFolders,
     MarketEdit,
     MarketSearch,
     MarketResults,
@@ -157,6 +158,7 @@ fn panel_preview(
         state,
         PreviewState::Inspect
             | PreviewState::Market
+            | PreviewState::MarketFolders
             | PreviewState::MarketEdit
             | PreviewState::MarketSearch
             | PreviewState::MarketResults
@@ -230,22 +232,26 @@ fn panel_preview(
     }
     model.visible = true;
     match state {
-        PreviewState::Market | PreviewState::MarketEdit => {
+        PreviewState::Market | PreviewState::MarketEdit | PreviewState::MarketFolders => {
             use super::evaluate::{
                 evaluate_model::saved::SavedSearch,
                 market::{Action, Market},
             };
             let mut market = Market::empty(&Default::default(), Default::default()).unwrap();
             model.text = "Item Class: Rings\nRarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82".into();
-            market.entries.push(SavedSearch::capture(&model)?);
+            market.library.folders = vec!["Levelling".into(), "Endgame gear".into()];
+            market.library.entries.push(SavedSearch::capture(&model)?);
             for filter in &mut model.filters {
                 filter.enabled = true;
             }
             let mut entry = SavedSearch::capture(&model)?;
             entry.name = "Life and resistances".into();
-            market.entries.push(entry);
+            entry.folder = Some("Endgame gear".into());
+            market.library.entries.push(entry);
             if matches!(state, PreviewState::MarketEdit) {
                 market.act(Action::Edit(1), &model)?;
+            } else if matches!(state, PreviewState::MarketFolders) {
+                market.act(Action::Folders, &model)?;
             }
             interaction.market = Some(Box::new(market));
         }

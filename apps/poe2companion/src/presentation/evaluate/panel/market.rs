@@ -1,6 +1,6 @@
 use super::*;
 use crate::presentation::evaluate::evaluate_model::Finder;
-use crate::presentation::evaluate::market::{Action, Market, PAGE};
+use crate::presentation::evaluate::market::{Action, Folder, Market, PAGE};
 
 const ROW: u32 = 28;
 
@@ -149,13 +149,25 @@ impl PanelArtwork {
                     .as_ref()
                     .is_some_and(|f| f.selected().is_some()))
             && model.action == ItemAction::Evaluate;
-        let paged = market.entries.len() > PAGE;
-        let count = market.entries.len().min(PAGE).max(1) as u32;
-        let body_height = if market.editing.is_some() {
-            155
+        let library = &market.library;
+        let picker = market.picker.as_ref();
+        let editor = picker.and_then(|p| p.editor.as_ref());
+        let (first, total) = if let Some(picker) = picker {
+            (picker.first, library.folders.len())
         } else {
-            58 + 45 * count + if paged { 34 } else { 0 }
+            (market.first, library.searches(market.folder).count())
         };
+        let count = total.saturating_sub(first).min(PAGE) as u32;
+        let (content, paged) = if editor.is_some() {
+            (148, false)
+        } else if picker.is_some() {
+            (84 + 36 * count, total > PAGE)
+        } else if market.editing.is_some() {
+            (191, false)
+        } else {
+            (80 + 45 * count.max(1), total > PAGE)
+        };
+        let body_height = content + if paged { 34 } else { 0 };
         let width = px(450, s);
         let height = px(
             28 + body_height + if market.error.is_some() { 26 } else { 0 },
@@ -168,7 +180,18 @@ impl PanelArtwork {
             width,
             height,
         };
-        let body = self.window(p, input, panel, "PoE2 - Market", "poe.market", s);
+        let title = if editor.is_some() {
+            "Market - Folder".to_string()
+        } else if picker.is_some() {
+            "Market - Folders".into()
+        } else if market.editing.is_some() {
+            "Market - Edit search".into()
+        } else if model.league.is_empty() {
+            "PoE2 - Market".into()
+        } else {
+            format!("PoE2 - Market ({})", model.league)
+        };
+        let body = self.window(p, input, panel, &title, "poe.market", s);
         let row = |y, h| Rect {
             x: body.x + px(10, s),
             y: body.y + px(y, s),
@@ -178,25 +201,129 @@ impl PanelArtwork {
         let button = |art: &mut Self, p: &mut Canvas, rect, action, label: &str| {
             art.button(p, rect, Target::Market(action), label, input, s);
         };
-        if let Some(index) = market.editing {
-            let entry = &market.entries[index];
+        if let Some(editor) = editor {
+            self.label(p, row(6, 24), "Folder name", 13. * s, ACCENT, true);
+            self.text_field(
+                p,
+                row(34, 28),
+                Target::MarketName,
+                &editor.name,
+                "Name",
+                true,
+                input,
+                s,
+            );
+            if editor.index.is_some() {
+                button(
+                    self,
+                    p,
+                    row(69, 32),
+                    Action::RemoveFolder,
+                    if market.confirm == Some(Action::RemoveFolder) {
+                        "Confirm removal (keep searches in Unfiled)"
+                    } else {
+                        "Remove folder"
+                    },
+                );
+            }
+            let actions = row(106, 32);
+            button(self, p, cell(actions, 0., 0.49), Action::Back, "Cancel");
+            button(
+                self,
+                p,
+                cell(actions, 0.5, 1.),
+                Action::SaveFolder,
+                if editor.index.is_some() {
+                    "Save"
+                } else {
+                    "Create folder"
+                },
+            );
+        } else if picker.is_some() {
+            let choosing = market.editing.is_some();
+            let header = row(8, 32);
+            button(self, p, cell(header, 0., 0.32), Action::Back, "Back");
+            button(
+                self,
+                p,
+                cell(header, 0.63, 1.),
+                Action::NewFolder,
+                "New folder",
+            );
+            let filters = row(44, 32);
+            if !choosing {
+                button(
+                    self,
+                    p,
+                    cell(filters, 0., 0.49),
+                    Action::Choose(Folder::All),
+                    "All searches",
+                );
+            }
+            button(
+                self,
+                p,
+                cell(filters, if choosing { 0. } else { 0.5 }, 1.),
+                Action::Choose(Folder::Unfiled),
+                "Unfiled",
+            );
+            for (offset, (index, name)) in library
+                .folders
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(PAGE)
+                .enumerate()
+            {
+                let rect = row(80 + 36 * offset as u32, 32);
+                let folder = Folder::Named(index);
+                let select = cell(rect, 0., if choosing { 1. } else { 0.79 });
+                button(self, p, select, Action::Choose(folder), name);
+                if !choosing {
+                    button(
+                        self,
+                        p,
+                        cell(rect, 0.8, 1.),
+                        Action::EditFolder(index),
+                        "Edit",
+                    );
+                }
+            }
+        } else if let Some(index) = market.editing {
+            let entry = &library.entries[index];
             self.label(p, row(6, 24), &entry.summary(), 12. * s, MUTED, true);
             self.text_field(
                 p,
                 row(34, 28),
-                Target::SearchName,
+                Target::MarketName,
                 &market.name,
                 "Name",
                 true,
                 input,
                 s,
             );
+            let folder = row(70, 32);
+            self.label(
+                p,
+                cell(folder, 0., 0.61),
+                library.label(market.destination),
+                13. * s,
+                ACCENT,
+                true,
+            );
+            button(
+                self,
+                p,
+                cell(folder, 0.62, 1.),
+                Action::Folders,
+                "Change folder",
+            );
             let confirm = market.confirm;
             if current {
                 button(
                     self,
                     p,
-                    cell(row(70, 32), 0., 0.65),
+                    cell(row(106, 32), 0., 0.65),
                     Action::Replace,
                     if confirm == Some(Action::Replace) {
                         "Confirm replacing filters"
@@ -208,7 +335,7 @@ impl PanelArtwork {
             button(
                 self,
                 p,
-                cell(row(70, 32), 0.66, 1.),
+                cell(row(106, 32), 0.66, 1.),
                 Action::Delete,
                 if confirm == Some(Action::Delete) {
                     "Confirm delete"
@@ -219,39 +346,48 @@ impl PanelArtwork {
             button(
                 self,
                 p,
-                cell(row(112, 32), 0., 0.49),
+                cell(row(148, 32), 0., 0.49),
                 Action::Back,
                 "Cancel",
             );
-            button(
-                self,
-                p,
-                cell(row(112, 32), 0.5, 1.),
-                Action::Rename,
-                "Save name",
-            );
+            button(self, p, cell(row(148, 32), 0.5, 1.), Action::Save, "Save");
         } else {
             let header = row(8, 32);
-            let title = if model.league.is_empty() || current {
-                "Saved searches".into()
+            let split = if market.unavailable {
+                0.
+            } else if current {
+                0.29
             } else {
-                format!("Saved searches ({})", model.league)
+                0.5
             };
-            self.label(
-                p,
-                cell(header, 0., if current { 0.34 } else { 0.72 }),
-                &title,
-                13. * s,
-                ACCENT,
-                true,
-            );
+            if !market.unavailable {
+                button(
+                    self,
+                    p,
+                    cell(header, 0., split - 0.01),
+                    Action::Folders,
+                    "Folders",
+                );
+                self.label(
+                    p,
+                    row(43, 24),
+                    library.label(market.folder),
+                    13. * s,
+                    ACCENT,
+                    true,
+                );
+            }
             button(
                 self,
                 p,
                 cell(
                     header,
-                    if current { 0.34 } else { 0.72 },
-                    if current { 0.6 } else { 1. },
+                    split,
+                    if current && !market.unavailable {
+                        0.61
+                    } else {
+                        1.
+                    },
                 ),
                 Action::NewSearch,
                 "New search",
@@ -265,18 +401,23 @@ impl PanelArtwork {
                     "Save current filters",
                 );
             }
-            if market.entries.is_empty() && !market.unavailable {
-                self.label(p, row(51, 36), "No saved searches", 12. * s, MUTED, false);
+            if total == 0 && !market.unavailable {
+                self.label(p, row(73, 36), "No saved searches", 12. * s, MUTED, false);
             }
-            for (i, entry) in market
-                .entries
-                .iter()
-                .enumerate()
-                .skip(market.first)
+            for (offset, (i, entry)) in library
+                .searches(market.folder)
+                .skip(first)
                 .take(PAGE)
+                .enumerate()
             {
-                let top = 46 + 45 * (i - market.first) as u32;
+                let top = 68 + 45 * offset as u32;
                 fill(p, row(top, 1), BORDER);
+                let mut summary = entry.summary();
+                if market.folder == Folder::All
+                    && let Some(folder) = &entry.folder
+                {
+                    summary = format!("{folder} / {summary}");
+                }
                 self.label(
                     p,
                     cell(row(top + 3, 21), 0., 0.65),
@@ -288,7 +429,7 @@ impl PanelArtwork {
                 self.label(
                     p,
                     cell(row(top + 23, 18), 0., 0.65),
-                    &entry.summary(),
+                    &summary,
                     11. * s,
                     MUTED,
                     true,
@@ -308,32 +449,28 @@ impl PanelArtwork {
                     "Run",
                 );
             }
-            if paged {
-                let bottom = row(48 + 45 * count, 32);
-                self.label(
+        }
+        if paged {
+            let bottom = row(content - 6, 32);
+            self.label(
+                p,
+                bottom,
+                &format!("{} / {}", first / PAGE + 1, total.div_ceil(PAGE)),
+                12. * s,
+                MUTED,
+                false,
+            );
+            if first > 0 {
+                button(
+                    self,
                     p,
-                    bottom,
-                    &format!(
-                        "{} / {}",
-                        market.first / PAGE + 1,
-                        market.entries.len().div_ceil(PAGE)
-                    ),
-                    12. * s,
-                    MUTED,
-                    false,
+                    cell(bottom, 0., 0.28),
+                    Action::Previous,
+                    "Previous",
                 );
-                if market.first > 0 {
-                    button(
-                        self,
-                        p,
-                        cell(bottom, 0., 0.28),
-                        Action::Previous,
-                        "Previous",
-                    );
-                }
-                if market.first + PAGE < market.entries.len() {
-                    button(self, p, cell(bottom, 0.72, 1.), Action::Next, "Next");
-                }
+            }
+            if first + PAGE < total {
+                button(self, p, cell(bottom, 0.72, 1.), Action::Next, "Next");
             }
         }
         if let Some(error) = &market.error {

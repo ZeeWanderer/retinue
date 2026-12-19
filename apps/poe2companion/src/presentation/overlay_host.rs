@@ -352,7 +352,7 @@ impl Overlay {
     }
     fn field(&mut self) -> Option<&mut String> {
         match self.interaction.focus? {
-            Target::SearchName => Some(&mut self.interaction.market.as_mut()?.name),
+            Target::MarketName => self.interaction.market.as_mut()?.edit_name(),
             Target::ItemName => Some(&mut self.model.finder.as_mut()?.text),
             Target::MaxPrice => Some(&mut self.model.finder.as_mut()?.max_price),
             Target::LevelMinimum => Some(&mut self.model.level.min),
@@ -377,7 +377,7 @@ impl Overlay {
             && *field != value
         {
             *field = value;
-            if self.interaction.focus == Some(Target::SearchName) {
+            if self.interaction.focus == Some(Target::MarketName) {
                 if let Some(market) = self.interaction.market.as_mut() {
                     market.confirm = None;
                     market.error = None;
@@ -394,7 +394,7 @@ impl Overlay {
     }
     fn insert_text(&mut self, text: &str) {
         let accept: fn(&str) -> bool = match self.interaction.focus {
-            Some(Target::SearchName) => market::valid_text,
+            Some(Target::MarketName) => market::valid_text,
             Some(Target::ItemName) => |s| s.len() <= 256 && !s.chars().any(char::is_control),
             Some(Target::MaxPrice) => {
                 |s| !s.starts_with(['-', '+']) && evaluate_model::numeric_edit(s)
@@ -659,7 +659,7 @@ impl Application for Overlay {
     }
     fn text_cursor(&self) -> bool {
         match self.interaction.hover {
-            Some(Target::SearchName | Target::ItemName | Target::MaxPrice) => true,
+            Some(Target::MarketName | Target::ItemName | Target::MaxPrice) => true,
             Some(Target::LevelMinimum | Target::LevelMaximum) => self.model.level.enabled,
             Some(Target::Minimum(index) | Target::Maximum(index)) => self
                 .model
@@ -1154,7 +1154,7 @@ impl Application for Overlay {
                     Some(
                         Target::Minimum(_)
                             | Target::Maximum(_)
-                            | Target::SearchName
+                            | Target::MarketName
                             | Target::ItemName
                             | Target::MaxPrice
                             | Target::LevelMinimum
@@ -1171,7 +1171,7 @@ impl Application for Overlay {
                 } else if let Some(
                     target @ (Target::Minimum(_)
                     | Target::Maximum(_)
-                    | Target::SearchName
+                    | Target::MarketName
                     | Target::ItemName
                     | Target::MaxPrice
                     | Target::LevelMinimum
@@ -1285,8 +1285,14 @@ impl Application for Overlay {
                 }
                 0xff1b => self.escape(),
                 0xff0d | 0xff8d if self.interaction.market.is_some() => {
-                    if self.interaction.focus == Some(Target::SearchName) {
-                        self.market_action(MarketAction::Rename);
+                    if self.interaction.focus == Some(Target::MarketName)
+                        && let Some(action) = self
+                            .interaction
+                            .market
+                            .as_ref()
+                            .and_then(|m| m.name_action())
+                    {
+                        self.market_action(action);
                     }
                 }
                 0xff52 | 0xff54 if self.interaction.focus == Some(Target::ItemName) => {

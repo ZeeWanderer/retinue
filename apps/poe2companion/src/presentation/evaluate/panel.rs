@@ -93,7 +93,7 @@ pub enum Target {
     OpenSettings,
     OpenMarket,
     Market(super::market::Action),
-    SearchName,
+    MarketName,
     ItemName,
     MaxPrice,
     Suggestion(usize),
@@ -307,11 +307,11 @@ impl Interaction {
             self.focus = Some(target);
             return true;
         }
-        if target == Target::SearchName
+        if target == Target::MarketName
             && self
                 .market
                 .as_ref()
-                .is_some_and(|market| market.editing.is_some())
+                .is_some_and(|market| market.name_action().is_some())
         {
             self.focus = Some(target);
             return true;
@@ -2700,7 +2700,7 @@ mod tests {
 
     #[test]
     fn market_takes_over_input_without_requiring_item_focus() {
-        use crate::presentation::evaluate::market::{Action, Market};
+        use crate::presentation::evaluate::market::{Action, Folder, Market};
         let gate = retinue_client::reload::Gate::default();
         let mut view = PanelFixture::new().unwrap();
         let mut model = fixture();
@@ -2711,7 +2711,9 @@ mod tests {
                 .unwrap();
         let mut input = Interaction::default();
         let mut market = Market::empty(&gate, Default::default()).unwrap();
-        market.entries = vec![saved; 7];
+        market.library.entries = vec![saved; 7];
+        market.library.folders = (0..7).map(|i| format!("Folder {i}")).collect();
+        market.library.entries[6].folder = Some("Folder 6".into());
         input.market = Some(Box::new(market));
         for scale in [1., 1.2, 2.] {
             let frame = Frame {
@@ -2737,12 +2739,33 @@ mod tests {
                 .act(Action::Edit(1), &model)
                 .unwrap();
             view.present(frame, &model, &input).unwrap();
-            assert!(input.focus_field(Target::SearchName, &model));
-            view.begin_edit(Target::SearchName, "New name", true);
+            assert!(input.focus_field(Target::MarketName, &model));
+            view.begin_edit(Target::MarketName, "New name", true);
             view.present(frame, &model, &input).unwrap();
             assert_eq!(view.editor.selected_text().as_deref(), Some("New name"));
             input.leave_panel();
             assert!(input.market.as_mut().unwrap().back());
+            let mut act = |input: &mut Interaction, action| {
+                input.market.as_mut().unwrap().act(action, &model).unwrap();
+                view.present(frame, &model, input).unwrap();
+                view.hits.iter().map(|hit| hit.target).collect::<Vec<_>>()
+            };
+            let folders = act(&mut input, Action::Folders);
+            assert!(folders.contains(&Target::Market(Action::Next)));
+            assert!(!folders.contains(&Target::Market(Action::Run(0))));
+            let next = act(&mut input, Action::Next);
+            let choose = Action::Choose(Folder::Named(6));
+            assert!(next.contains(&Target::Market(choose)));
+            let filtered = act(&mut input, choose);
+            assert!(filtered.contains(&Target::Market(Action::Run(6))));
+            assert!(!filtered.contains(&Target::Market(Action::Run(0))));
+            act(&mut input, Action::Folders);
+            let create = act(&mut input, Action::NewFolder);
+            assert!(create.contains(&Target::MarketName));
+            assert!(input.focus_field(Target::MarketName, &model));
+            input.leave_panel();
+            act(&mut input, Action::Back);
+            act(&mut input, Action::Choose(Folder::All));
         }
         model.dismiss();
         let frame = Frame {
@@ -2757,6 +2780,97 @@ mod tests {
                 .is_none()
         );
         assert!(view.field_rect(Target::Market(Action::Run(0))).is_some());
+    }
+
+    #[test]
+    fn market_folder_run_after_reopen_replays_the_clicked_search() {
+        use crate::data::evaluation::{MarketCatalog, MarketItem};
+        use crate::presentation::evaluate::market::{Action, Folder, Market};
+        use retinue_ui::input::Button;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("market.json");
+        let gate = retinue_client::reload::Gate::default();
+        let mut input = Interaction::default();
+        input.market = Market::open_at(&gate, path.clone()).map(Box::new);
+        let mut view = PanelFixture::new().unwrap();
+        let frame = Frame {
+            size: (1920, 1080),
+            scale: 1.25,
+            zoom: 1.25,
+            phase: 0.,
+        };
+        let mut click = |input: &mut Interaction, model: &EvaluateModel, action| {
+            view.present(frame, model, input).unwrap();
+            let rect = view.field_rect(Target::Market(action)).unwrap();
+            let center = (
+                (rect.x + rect.width / 2) as f64,
+                (rect.y + rect.height / 2) as f64,
+            );
+            let target = view.pointer(PointerPhase::Down(Button::Primary), Some(center));
+            view.pointer(PointerPhase::Up(Button::Primary), None);
+            assert_eq!(target, Some(Target::Market(action)));
+            input.market.as_mut().unwrap().act(action, model).unwrap()
+        };
+
+        let mut model = fixture();
+        model.visible = true;
+        model.text = "Rarity: Rare\nDread Loop\nSapphire Ring\n--------".into();
+        model.filters[1].enabled = true;
+        model.filters[1].min = "42".into();
+        model.filters[1].max = "59".into();
+        let evaluation = (**model.evaluation.as_ref().unwrap()).clone();
+        click(&mut input, &model, Action::SaveCurrent);
+        let original = model.search().unwrap();
+        model.dismiss();
+
+        let catalog = MarketCatalog {
+            items: vec![MarketItem {
+                name: None,
+                base: "Gold Ring".into(),
+            }],
+            leagues: evaluation.leagues.clone(),
+            league: evaluation.league.clone(),
+            search_options: evaluation.search_options.clone(),
+        };
+        let id = model.begin_market(&gate).unwrap();
+        assert!(model.catalog_loaded(id, catalog.clone()));
+        let finder = model.finder.as_mut().unwrap();
+        finder.text = "Gold".into();
+        finder.edited();
+        assert!(finder.select(0));
+        finder.max_price = "5".into();
+        click(&mut input, &model, Action::SaveCurrent);
+        let priced = model.search().unwrap();
+        model.dismiss();
+
+        // The Evaluate search is now second in storage but first in its folder.
+        click(&mut input, &model, Action::Edit(1));
+        click(&mut input, &model, Action::Folders);
+        click(&mut input, &model, Action::NewFolder);
+        *input.market.as_mut().unwrap().edit_name().unwrap() = "Upgrades".into();
+        click(&mut input, &model, Action::SaveFolder);
+        click(&mut input, &model, Action::Save);
+        input.market = None;
+
+        for (folder, index) in [(Folder::Named(0), 1), (Folder::Unfiled, 0)] {
+            input.market = Market::open_at(&gate, path.clone()).map(Box::new);
+            click(&mut input, &model, Action::Folders);
+            click(&mut input, &model, Action::Choose(folder));
+            let saved = click(&mut input, &model, Action::Run(index)).unwrap();
+            let id = model.begin_saved(saved, &gate).unwrap();
+            input.market = None;
+            let expected = if index == 1 {
+                model.evaluated(id, evaluation.clone());
+                &original
+            } else {
+                assert!(model.catalog_loaded(id, catalog.clone()));
+                &priced
+            };
+            assert_eq!(model.apply_pending_search(), Ok(true));
+            assert_eq!(&model.search().unwrap(), expected);
+            model.dismiss();
+        }
     }
 
     #[test]

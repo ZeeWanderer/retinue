@@ -93,7 +93,8 @@ output resolution. External requests are blocked. The same rare-item and listing
 fixture feeds the native and reference previews; prices are synthetic.
 
 `--state inspect` opens the separate `ingame-inspect` renderer with the same rare item.
-The `launcher` (corner gear), `settings`, `market`, `market-edit`, `market-search`, `market-results`, `xp` and `session` scenes are
+The `launcher` (corner gear), `settings`, `market`, `market-folders`, `market-edit`,
+`market-search`, `market-results`, `xp` and `session` scenes are
 companion-only and have no side-by-side comparison.
 Evaluate states: `ready`, `predicting`, `estimate`, `estimate-error`, `searching`, `fetching`, `results`,
 `listing-preview`, `empty`, `search-error`, `fetch-error`, `cooldown`, `exchange`, `gem-auto`.

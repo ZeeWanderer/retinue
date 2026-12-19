@@ -90,7 +90,12 @@ Use the trade link for purchases.
 
 From a search or **Evaluate**, press **Alt+M** and choose **Save current filters**.
 **Run** searches the currently selected league. **Edit** lets you rename,
-replace or delete a favorite.
+move, replace or delete a favorite.
+
+Choose **Folders** to browse or create a folder. **Save current filters**
+saves into the selected folder. To move a favorite, choose **Edit**, then
+**Change folder** and **Save**. Removing a folder keeps its searches in
+**Unfiled**.
 
 Favorites store the selection, filters and any copied item text in
 `$XDG_CONFIG_HOME/retinue/games/poe2/companion/market.json`.
@@ -198,7 +203,7 @@ An optional `menu` (`settings`, `rarity`, `status`, `currency`, `indexed`) opens
 that menu. This uses the live overlay's renderer.
 
 `--full-frame` keeps the requested canvas size and writes a JSON geometry sidecar.
-`--state` includes `xp`, `session`, `inspect`, `market`, `market-search`,
+`--state` includes `xp`, `session`, `inspect`, `market`, `market-folders`, `market-edit`, `market-search`,
 `market-results`, `ready`, `searching`, `results` (default), `listing-preview`,
 `empty`, and `search-error`.
 `make previews-poe2 PREVIEW_MEDIA=image` renders native and reference states at

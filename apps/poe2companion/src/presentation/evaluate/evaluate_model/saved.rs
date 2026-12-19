@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct SavedSearch {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(flatten)]
     criteria: Criteria,
     status: Option<String>,
@@ -49,6 +51,7 @@ impl SavedSearch {
             model.query()?;
             let item = finder.selected().ok_or("Select an item")?;
             return Ok(Self {
+                folder: None,
                 name: item
                     .name
                     .as_ref()
@@ -95,6 +98,7 @@ impl SavedSearch {
             &item.name
         };
         Ok(Self {
+            folder: None,
             name: name.chars().take(64).collect(),
             criteria: Criteria::Evaluate(Box::new(EvaluateFilters {
                 base_type: item.base.clone(),

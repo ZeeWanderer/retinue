@@ -165,6 +165,7 @@ fn preview_states_keep_requested_full_frame_resolution() {
             "launcher",
             "settings",
             "market",
+            "market-folders",
             "market-edit",
             "market-search",
             "market-results",

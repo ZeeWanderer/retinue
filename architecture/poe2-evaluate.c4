@@ -6,7 +6,7 @@ model {
     }
     observer = component 'Session observation and publication' { metadata { source 'apps/poe2companion/src/runtime.rs' transport 'apps/poe2companion/src/transport.rs' } }
     market = component 'Market item picker and favorites' {
-      description 'Rank local catalog matches and store selected criteria, never listings or search IDs. Rebind criteria to current item metadata before running a favorite.'
+      description 'Rank local catalog matches and store folders and selected criteria, never listings or search IDs. Folder edits and navigation stay local. Rebind criteria to current item metadata before running a favorite.'
       metadata { source 'apps/poe2companion/src/presentation/evaluate/market.rs' picker 'apps/poe2companion/src/presentation/evaluate/evaluate_model/finder.rs' criteria 'apps/poe2companion/src/presentation/evaluate/evaluate_model/saved.rs' artwork 'apps/poe2companion/src/presentation/evaluate/panel/market.rs' }
     }
     overlayHost = component 'PoE2 overlay host' {
@@ -122,7 +122,7 @@ views {
   }
   dynamic view poeMarketSavedSearch {
     title 'How does Market replay a saved search without relying on stale rows?'
-    poe.overlayHost -> poe.market 'Run a named favorite'
+    poe.overlayHost -> poe.market 'Resolve the selected row in the local folder to its saved search'
     poe.market -> poe.evaluate 'Begin a new generation with the saved identity or copied text and pending criteria'
     poe.evaluate -> poe.jobs 'Request current item metadata'
     poe.jobs -> client.wire 'Send trade_item or market_catalog'

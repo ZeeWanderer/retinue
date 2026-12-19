@@ -100,7 +100,7 @@ done
 case "$game" in
     warframe) ;;
     poe2)
-        poe_native_only=(launcher settings market market-edit market-search market-results xp session)
+        poe_native_only=(launcher settings market market-folders market-edit market-search market-results xp session)
         poe_companion_scenes=("${poe_native_only[@]}" inspect evaluate evaluate-predicting evaluate-estimate evaluate-estimate-error evaluate-searching evaluate-fetching evaluate-results evaluate-listing-preview evaluate-empty evaluate-search-error evaluate-fetch-error evaluate-cooldown evaluate-exchange)
         poe_scenes=("${poe_companion_scenes[@]}" evaluate-gem-auto)
         for requested in $scenes; do

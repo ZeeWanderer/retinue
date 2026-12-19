@@ -62,7 +62,9 @@ fn market_favorite_rebinds_exact_identity_and_limit_or_declines_replay() {
     finder.step(1);
     assert!(finder.select(finder.cursor));
     finder.max_price = "1.25".into();
-    let saved = serde_json::to_value(saved::SavedSearch::capture(&model).unwrap()).unwrap();
+    let mut favorite = saved::SavedSearch::capture(&model).unwrap();
+    favorite.folder = Some("Levelling".into());
+    let saved = serde_json::to_value(favorite).unwrap();
     assert!(saved.get("text").is_none());
     model.dismiss();
     let id = model
@@ -82,6 +84,7 @@ fn market_favorite_rebinds_exact_identity_and_limit_or_declines_replay() {
     assert_eq!(query["league"], "New");
     assert_eq!(query["item"], json!({"base":"Felt Cap","name":"Goldrim"}));
     assert_eq!(query["max_price"], 1.25);
+    assert!(query.get("folder").is_none());
     model.dismiss();
     let id = model
         .begin_saved(serde_json::from_value(saved).unwrap(), &gate)
