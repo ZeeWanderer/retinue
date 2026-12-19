@@ -33,6 +33,7 @@ pub(crate) struct TextFace {
     family: String,
     info: FontInfo,
     ascii_covered: bool,
+    blank_ligatures: Box<[&'static str]>,
     fallbacks: RefCell<fallback::Fallbacks>,
 }
 
@@ -47,6 +48,9 @@ impl TextFace {
         styles.insert(StyleProperty::FontWeight(self.info.weight()));
         styles.insert(StyleProperty::FontStyle(self.info.style()));
         styles.insert(StyleProperty::FontWidth(self.info.width()));
+        if !self.blank_ligatures.is_empty() {
+            styles.insert(StyleProperty::FontFeatures("'liga' 0".into()));
+        }
         editor
     }
 
@@ -146,6 +150,18 @@ impl TextFace {
                 .to_owned();
             let face = Rc::new(Self {
                 ascii_covered: (' '..='~').all(|c| native.contains(c)),
+                // A face can advertise a standard ligature and substitute a
+                // glyph without contours. Probe once per face, not per line.
+                blank_ligatures: [
+                    ('\u{fb00}', "ff"),
+                    ('\u{fb01}', "fi"),
+                    ('\u{fb02}', "fl"),
+                    ('\u{fb03}', "ffi"),
+                    ('\u{fb04}', "ffl"),
+                ]
+                .into_iter()
+                .filter_map(|(c, letters)| native.has_empty_outline(c).then_some(letters))
+                .collect(),
                 fallbacks: Default::default(),
                 native,
                 fonts: RefCell::new(fonts),
@@ -195,6 +211,14 @@ impl TextFace {
             builder.push_default(StyleProperty::FontWidth(self.info.width()));
             builder.push_default(StyleProperty::FontSize(size));
             builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
+            for &letters in &self.blank_ligatures {
+                for (start, _) in text.match_indices(letters) {
+                    builder.push(
+                        StyleProperty::FontFeatures("'liga' 0".into()),
+                        start..start + letters.len(),
+                    );
+                }
+            }
             Ok(builder.build(text))
         })
     }

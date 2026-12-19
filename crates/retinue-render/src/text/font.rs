@@ -55,6 +55,24 @@ impl Font {
             .is_some_and(|id| id.to_u32() != 0)
     }
 
+    /// A mapped TrueType glyph with an explicitly empty outline. Unknown,
+    /// unmapped and non-TrueType glyphs are not evidence of an empty glyph.
+    pub fn has_empty_outline(&self, character: char) -> bool {
+        let Some(id) = self.metrics.charmap().map_unicode(character) else {
+            return false;
+        };
+        let Ok(loca) = FontRef::from_index(self.data.data.data(), self.data.index)
+            .and_then(|face| face.loca(None))
+        else {
+            return false;
+        };
+        let i = id.to_u32() as usize;
+        i != 0
+            && loca
+                .get_raw(i)
+                .is_some_and(|start| loca.get_raw(i + 1) == Some(start))
+    }
+
     pub fn has_script_substitutions(&self, iso15924: [u8; 4]) -> bool {
         let tags = ScriptTags::from_unicode(Tag::new(&iso15924));
         FontRef::from_index(self.data.data.data(), self.data.index)
