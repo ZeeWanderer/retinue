@@ -170,7 +170,7 @@ rebar3 xref
 
 ## Packaging
 
-Treat `prod/` as an installation prefix. Packages must preserve `bin/`, `libexec/`, `BUILD_ID`,
+Treat `prod/` as an installation prefix. Packages must preserve `bin/`, `libexec/`, `share/`, `BUILD_ID`,
 and `BUILD_FLAVOR` together. Executables locate private files relative to that prefix. Package
 adapters may relocate the complete tree but must not split those files across unrelated roots.
 Declare `wfcompanion` runtime tools as package dependencies rather than copying host executables

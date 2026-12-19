@@ -75,6 +75,8 @@ cp "$root/crates/retinue-render/build.rs" "$repo/crates/retinue-render/"
 printf '0.0.0\n' > "$repo/VERSION"
 printf 'fn main() {}\n' > "$repo/crates/retinue-render/src/main.rs"
 touch "$repo/crates/retinue-render/vendor/"{blend2d,asmjit}/CMakeLists.txt
+mkdir -p "$repo/crates/retinue-render/vendor/blend2d/blend2d"
+touch "$repo/crates/retinue-render/vendor/blend2d/blend2d-config.cmake.in"
 printf '%s\n' '-define(ENVELOPE_VERSION, 1).' '-define(INTERFACE_PLAYER, 1).' \
     'interfaces() -> #{<<"player">> => ?INTERFACE_PLAYER}.' \
     > "$repo/apps/retinue_daemon/src/runtime/retinue_local_protocol.erl"
@@ -124,6 +126,9 @@ exec "$@"
 SH
 chmod +x "$repo/commands/sccache"
 export WF_TEST_CALLS="$repo/sccache-calls"
+# CMake's try_compile subprojects also inherit launchers exported by Make.
+CMAKE_C_COMPILER_LAUNCHER="$repo/commands/sccache" \
+CMAKE_CXX_COMPILER_LAUNCHER="$repo/commands/sccache" \
 cmake -S "$root/crates/retinue-render/native" -B "$repo/configure" \
     -DBLEND2D_DIR="$root/crates/retinue-render/vendor/blend2d" \
     -DASMJIT_DIR="$root/crates/retinue-render/vendor/asmjit" \
@@ -161,6 +166,7 @@ mkdir -p "$repo/scripts/lib" "$repo/tools/staging" \
     "$repo/target/wf-luau-decompiler/debug"
 cp "$root/scripts/lib/staging.sh" "$repo/scripts/lib/"
 cp "$root/tools/staging/exchange.c" "$repo/tools/staging/"
+cp -R "$root/tools/poe2-live" "$repo/tools/"
 printf '#!/bin/sh\nexit 0\n' > "$repo/commands/custom-cargo"
 printf '#!/bin/sh\nprintf "old-companion\\n"\n' > "$repo/target/debug/wfcompanion"
 printf '#!/bin/sh\nprintf "poe2-companion\\n"\n' > "$repo/target/debug/poe2companion"
@@ -176,6 +182,11 @@ CARGO="$repo/commands/custom-cargo" CARGO_TARGET_DIR="$repo/target" \
     bash "$repo/scripts/build-companion" dev
 [[ -x "$repo/dev/bin/retinue-inspect" && "$(readlink "$repo/dev/bin/wfinspect")" == retinue-inspect ]] || fail 'inspector public entry or alias missing'
 [[ "$("$repo/dev/bin/poe2companion")" == poe2-companion ]] || fail 'PoE2 companion missing'
+alerts="$repo/dev/share/retinue/games/poe2/market-alerts"
+for file in manifest.json background.js watch.js; do
+    cmp "$root/tools/poe2-live/extension/$file" "$alerts/$file" || fail "PoE2 Market alerts missing $file"
+done
+[[ ! -e "$alerts/browser.test.mjs" ]] || fail 'PoE2 extension includes the test driver'
 [[ -f "$repo/dev/share/licenses/poe2companion/Lato-OFL.txt" && \
    -f "$repo/dev/share/licenses/poe2companion/Fontin-NOTICE.txt" && \
    -f "$repo/dev/share/licenses/fonts/Roboto-LICENSE.txt" ]] || fail 'overlay font licenses missing'

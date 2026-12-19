@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Retinue Market alerts",
+  "description": "Show new listing counts from a live Path of Exile 2 search in Retinue.",
+  "version": "1.0.0",
+  "permissions": ["activeTab", "scripting"],
+  "action": { "default_title": "Toggle Retinue alerts for this live search" },
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "market-alerts@retinue.local",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:37282"
+  }
+}
