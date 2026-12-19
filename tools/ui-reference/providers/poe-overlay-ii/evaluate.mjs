@@ -10,7 +10,7 @@ import { states, exerciseState } from "./states.mjs";
 import { prepareCurrencies } from "./currencies.mjs";
 
 const { values } = parseArgs({ options: {
-  source: { type: "string", default: path.join(root, "research/retinue/providers/extracted/app-poe-overlay-ii-1.73.0/dist") },
+  source: { type: "string", default: path.join(root, "research/retinue/providers/extracted/app-poe-overlay-ii-1.80.0/dist") },
   output: { type: "string" },
   scale: { type: "string", default: "1" },
   width: { type: "string", default: "1920" },
@@ -29,14 +29,24 @@ if (!Number.isInteger(screen.width) || !Number.isInteger(screen.height) ||
   throw new Error("Invalid resolution");
 }
 const inspect = values.state === "inspect";
-const panel = inspect ? "inspect" : "evaluate";
-if (!inspect && !states.includes(values.state)) throw new Error(`Unknown state: ${values.state}`);
+const trade = ["trade-offers", "trade-alert"].includes(values.state);
+const hint = {
+  "tip-evaluate": "ingame-evaluate-item-context",
+  "tip-inspect": "ingame-inspect-waystone-context",
+  "tip-market": "ingame-market-context",
+  "tip-price": "ingame-evaluate-static",
+  "tip-dps": "ingame-inspect-static",
+  "tip-well": "ingame-evaluate-well-context",
+  "tip-expedition": "ingame-evaluate-expedition-context",
+}[values.state];
+const panel = trade ? "trade" : hint ? "tutorial" : inspect ? "inspect" : "evaluate";
+if (!inspect && !trade && !hint && !states.includes(values.state)) throw new Error(`Unknown state: ${values.state}`);
 const output = values.output ?? path.join(root, `previews/poe2/${screen.width}x${screen.height}/reference/${panel}`);
 const exchange = values.state === "exchange";
 const itemFixture = exchange ? "evaluate-exchange.json" : "evaluate-reference.json";
 const sample = JSON.parse(await readFile(path.join(root, "apps/poe2companion/tests/fixtures", itemFixture), "utf8"));
 await mkdir(path.dirname(output), { recursive: true });
-const currencies = inspect ? { assets: [], groups: [] } : await prepareCurrencies();
+const currencies = inspect || trade || hint ? { assets: [], groups: [] } : await prepareCurrencies();
 const browser = await chromium.launch({ headless: true, args: ["--allow-file-access-from-files"] });
 const errors = [];
 try {
@@ -49,7 +59,7 @@ try {
   for (const [url, body] of currencies.assets) {
     await page.route(url, route => route.fulfill({body, contentType: "image/png"}));
   }
-  await page.addInitScript(({fixture, sample, screen, scenario, currencyGroups}) => {
+  await page.addInitScript(({fixture, sample, screen, scenario, currencyGroups, hint}) => {
     const noop = () => {};
     const event = { addListener: noop, removeListener: noop };
     window.overwolf = { games: { inputTracking: { onMouseDown: event, onKeyDown: event } } };
@@ -57,8 +67,8 @@ try {
     let push = Array.prototype.push;
     Object.defineProperty(chunks, "push", {
       get: () => { const forward = push; return chunk => {
-        // The renderer entry changed between 1.73 and 1.76.
-        const entry = [92740, 85533].find(id => chunk[1]?.[id]);
+        // Renderer bootstrap modules in 1.73, 1.76, 1.79 and 1.80 respectively.
+        const entry = [92740, 85533, 75923, 63531].find(id => chunk[1]?.[id]);
         if (entry) {
           const initialize = chunk[1][entry];
           chunk[1][entry] = (module, exports, require) => {
@@ -71,8 +81,9 @@ try {
             } };
           };
         }
-        if (chunk[1]?.[86278]) {
-          chunk[1][86278] = (module, exports, require) => {
+        const bootstrap = [86278, 6869].find(id => chunk[1]?.[id]);
+        if (bootstrap) {
+          chunk[1][bootstrap] = (module, exports, require) => {
             exports.bootstrap = async options => {
               const reducer = options.redux.reducer;
               let state = structuredClone(reducer(undefined, { type: "@@init" }));
@@ -80,67 +91,87 @@ try {
               state.userSettings.zoom = 1;
               state.app.windowStates[options.name] = "normal";
               state.appGame.resolution = { ...screen, logicalWidth: screen.width, logicalHeight: screen.height };
-              state.webTradeConfig.league = sample.evaluation.league;
-              state.webTradeConfig.language = "en";
-              state.webTradeData.leagues = sample.evaluation.leagues;
-              state.webTradeData.staticGroups = currencyGroups;
-              state.evaluateConfig.profiles = [
-                { id: "bases", name: "Crafting Base", categories: ["base"], modsConfig: { minRange: 0, selectedTypes: ["implicit", "fractured", "skill"], copySelectedFromPrevious: false }, preset: true },
-                { id: "nomods", name: "Quick Price", categories: ["nonunique", "base"], modsConfig: { minRange: 0, selectedTypes: [], copySelectedFromPrevious: false }, preset: true },
-                { id: "allmods", name: "Exact Match", categories: ["unique", "unmodifiable", "relic-flask"], modsConfig: { minRange: 0, selectedTypes: [], copySelectedFromPrevious: false }, preset: true },
-                { id: "fuzzy", name: "Broad (-10%)", categories: ["nonunique", "unique", "unmodifiable", "relic-flask", "base"], modsConfig: { minRange: .1, selectedTypes: [], copySelectedFromPrevious: true } },
-              ];
-              const item = sample.evaluation.item;
-              if (scenario === "exchange") {
-                const property = require(29924);
-                state.pricing.currencies = ["exalted", "divine"];
-                state.pricingData.league = state.webTradeConfig.league;
-                state.pricingData.latestTimestamp = Date.now();
-                const history = sample.estimate.history;
-                state.pricingData.prices = {[item.exchange_id]: {[sample.estimate.currency]: history.map((price, i) => ({
-                  price, stock: 10, timestamp: sample.estimate.sample_times[i],
-                }))}};
-                const count = `${item.stack_size}/10`;
-                state.evaluate.item = {
-                  name: "", type: item.base, typeLine: item.base, baseType: item.base,
-                  nameAlt: "", category: "currency", frameTypeId: require(47746).y.Currency,
-                  identified: true, variants: [], sockets: [], requirements: [], explicitMods: [],
-                  properties: [{name: "Stack Size", type: property.l.StackSize, values: [[count, 0]], displayMode: 0}],
-                  extended: {hashes: {}, mods: {}},
-                  raw: `Item Class: Stackable Currency\nRarity: Currency\n${item.base}\n--------\nStack Size: ${count}`,
-                };
-              } else if (scenario === "gem-auto") {
-                const property = require(29924);
-                state.evaluate.item = {
-                  name: "", type: "Tame Beast", typeLine: "Tame Beast", baseType: "Tame Beast",
-                  nameAlt: "", category: "gem.activegem", frameTypeId: require(47746).y.Gem,
-                  identified: true, variants: [], sockets: [], requirements: [], explicitMods: [],
-                  properties: [{name: "Level", type: property.l.GemLevel, values: [["13", 0]], displayMode: 0}],
-                  extended: {hashes: {}, mods: {}},
-                  raw: "Item Class: Skill Gems\nRarity: Gem\nTame Beast\n--------\nLevel: 13",
-                };
+              if (hint) {
+                state.tutorial.activeHint = hint;
+                state.app.hotkeys[24886] = {evaluate: "Alt+E", inspect: "Alt+Q", market: "Alt+M"};
+              } else if (scenario === "trade-offers" || scenario === "trade-alert") {
+                state.tradeConfig.overlayEnabled = true;
+                state.tradeConfig.overlayPinned = true;
+                state.trade.area = scenario === "trade-offers" ? {name: "Hideout", isHideoutOrTown: true} : {name: "Dreadnought", isHideoutOrTown: false};
+                state.trade.offers = [
+                  {id: "1", direction: "incoming", player: "Stormcaller", itemName: "Sapphire Ring",
+                    typeLine: "Sapphire Ring", price: {amount: 3, currency: "exalted"}},
+                  {id: "2", direction: "incoming", player: "Nightfall", itemName: "Terror Carving Waystone (Tier 15)",
+                    typeLine: "Waystone (Tier 15)", price: {amount: 5, currency: "exalted"}},
+                  {id: "3", direction: "outgoing", player: "SilverLeaf", itemName: "20 Chaos Orb",
+                    typeLine: "Chaos Orb", price: {amount: 2, currency: "divine"}},
+                ].map(offer => ({...offer, type: "item", message: "", receivedAt: Date.now() - 10_000,
+                  stash: "Maps", stashX: 7, stashY: 3}));
+                state.trade.selectedId = "2";
+                state.trade.playerJoined = {Nightfall: true};
               } else {
-                state.evaluate.item = {
-                  name: item.name, type: item.base, typeLine: item.base, baseType: item.base,
-                  nameAlt: "", category: "accessory.ring",
-                  rarity: "Rare", frameTypeId: require(47746).y.Rare, itemLevel: 82, ilvl: 82, identified: true,
-                  variants: [], sockets: [], properties: [], requirements: [],
-                  explicitMods: item.modifiers.map(mod => mod.text),
-                  extended: {
-                    hashes: { explicit: item.modifiers.map((mod, i) => [mod.id, [i]]) },
-                    mods: { pseudo: [], explicit: item.modifiers.map(mod => ({ magnitudes: [
-                      { hash: mod.id, value: mod.min, min: mod.min, max: mod.min },
-                    ] })) },
-                  },
-                  raw: "Item Class: Rings\nRarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82\n--------\n+80 to maximum Life\n+35% to Fire Resistance\n+28% to Cold Resistance",
-                };
-              }
-              if (scenario === "inspect") {
-                state.inspect.item = { ...state.evaluate.item, typeLineAlt: item.base };
-              }
-              if (scenario === "cooldown") {
-                state.webRateLimit.policies.preview = {name: "preview", rules: [], retryAfterTimestamp: Date.now() + 10000};
-                state.webRateLimit.resourceToPolicyMap["/api/trade2/search"] = "preview";
+                state.webTradeConfig.league = sample.evaluation.league;
+                state.webTradeConfig.language = "en";
+                state.webTradeData.leagues = sample.evaluation.leagues;
+                state.webTradeData.staticGroups = currencyGroups;
+                state.evaluateConfig.profiles = [
+                  { id: "bases", name: "Crafting Base", categories: ["base"], modsConfig: { minRange: 0, selectedTypes: ["implicit", "fractured", "skill"], copySelectedFromPrevious: false }, preset: true },
+                  { id: "nomods", name: "Quick Price", categories: ["nonunique", "base"], modsConfig: { minRange: 0, selectedTypes: [], copySelectedFromPrevious: false }, preset: true },
+                  { id: "allmods", name: "Exact Match", categories: ["unique", "unmodifiable", "relic-flask"], modsConfig: { minRange: 0, selectedTypes: [], copySelectedFromPrevious: false }, preset: true },
+                  { id: "fuzzy", name: "Broad (-10%)", categories: ["nonunique", "unique", "unmodifiable", "relic-flask", "base"], modsConfig: { minRange: .1, selectedTypes: [], copySelectedFromPrevious: true } },
+                ];
+                const item = sample.evaluation.item;
+                if (scenario === "exchange") {
+                  const property = require(29924);
+                  state.pricing.currencies = ["exalted", "divine"];
+                  state.pricingData.league = state.webTradeConfig.league;
+                  state.pricingData.latestTimestamp = Date.now();
+                  const history = sample.estimate.history;
+                  state.pricingData.prices = {[item.exchange_id]: {[sample.estimate.currency]: history.map((price, i) => ({
+                    price, stock: 10, timestamp: sample.estimate.sample_times[i],
+                  }))}};
+                  const count = `${item.stack_size}/10`;
+                  state.evaluate.item = {
+                    name: "", type: item.base, typeLine: item.base, baseType: item.base,
+                    nameAlt: "", category: "currency", frameTypeId: require(47746).y.Currency,
+                    identified: true, variants: [], sockets: [], requirements: [], explicitMods: [],
+                    properties: [{name: "Stack Size", type: property.l.StackSize, values: [[count, 0]], displayMode: 0}],
+                    extended: {hashes: {}, mods: {}},
+                    raw: `Item Class: Stackable Currency\nRarity: Currency\n${item.base}\n--------\nStack Size: ${count}`,
+                  };
+                } else if (scenario === "gem-auto") {
+                  const property = require(29924);
+                  state.evaluate.item = {
+                    name: "", type: "Tame Beast", typeLine: "Tame Beast", baseType: "Tame Beast",
+                    nameAlt: "", category: "gem.activegem", frameTypeId: require(47746).y.Gem,
+                    identified: true, variants: [], sockets: [], requirements: [], explicitMods: [],
+                    properties: [{name: "Level", type: property.l.GemLevel, values: [["13", 0]], displayMode: 0}],
+                    extended: {hashes: {}, mods: {}},
+                    raw: "Item Class: Skill Gems\nRarity: Gem\nTame Beast\n--------\nLevel: 13",
+                  };
+                } else {
+                  state.evaluate.item = {
+                    name: item.name, type: item.base, typeLine: item.base, baseType: item.base,
+                    nameAlt: "", category: "accessory.ring",
+                    rarity: "Rare", frameTypeId: require(47746).y.Rare, itemLevel: 82, ilvl: 82, identified: true,
+                    variants: [], sockets: [], properties: [], requirements: [],
+                    explicitMods: item.modifiers.map(mod => mod.text),
+                    extended: {
+                      hashes: { explicit: item.modifiers.map((mod, i) => [mod.id, [i]]) },
+                      mods: { pseudo: [], explicit: item.modifiers.map(mod => ({ magnitudes: [
+                        { hash: mod.id, value: mod.min, min: mod.min, max: mod.min },
+                      ] })) },
+                    },
+                    raw: "Item Class: Rings\nRarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82\n--------\n+80 to maximum Life\n+35% to Fire Resistance\n+28% to Cold Resistance",
+                  };
+                }
+                if (scenario === "inspect") {
+                  state.inspect.item = { ...state.evaluate.item, typeLineAlt: item.base };
+                }
+                if (scenario === "cooldown") {
+                  state.webRateLimit.policies.preview = {name: "preview", rules: [], retryAfterTimestamp: Date.now() + 10000};
+                  state.webRateLimit.resourceToPolicyMap["/api/trade2/search"] = "preview";
+                }
               }
               for (const [slice, value] of Object.entries(fixture)) {
                 if (!(slice in state)) throw new Error(`Unknown vendor state slice: ${slice}`);
@@ -170,7 +201,12 @@ try {
                   return action;
                 },
               };
-              window.reference = { store, require, calls: [], actions };
+              function publishListings(fetches) {
+                const request = actions.findLast(action => action.meta?.trigger === "webTrade/fetch");
+                store.dispatch(request);
+                store.dispatch({type: "webTrade/fetch/fulfilled", payload: {type: "search", fetches}});
+              }
+              window.reference = { store, require, calls: [], actions, publishListings };
               const api = new Proxy({}, { get: (_, key) => {
                 if (key === "then") return undefined;
                 return (...args) => {
@@ -187,7 +223,7 @@ try {
       }; },
       set: value => { push = value; },
     });
-  }, {fixture, sample, screen, scenario: values.state, currencyGroups: currencies.groups});
+  }, {fixture, sample, screen, scenario: values.state, currencyGroups: currencies.groups, hint});
   await page.goto(pathToFileURL(path.join(values.source, `renderer/ingame-${panel}.html`)).href);
   await page.waitForFunction(() => window.renderPhase === "mounted" && window.reference?.calls.some(call => call.key === "setSize"));
   const requested = await page.evaluate(() => window.reference.calls.filter(call => call.key === "setSize").at(-1).args[0]);
@@ -197,7 +233,7 @@ try {
   await page.mouse.move(800, 1000);
   await page.waitForTimeout(350);
   await page.evaluate(() => document.fonts.ready);
-  const transitions = inspect ? [] : await exerciseState(page, values.state, sample);
+  const transitions = inspect || trade || hint ? [] : await exerciseState(page, values.state, sample);
   await page.evaluate(() => Promise.all([...document.images].map(img => img.decode().catch(() => {}))));
   if (values.exercise) {
     try {
@@ -225,9 +261,12 @@ try {
         style: Object.fromEntries(["display", "position", "font", "color", "background", "padding", "gap", "border", "borderRadius", "gridTemplateColumns", "flexDirection", "webkitAppRegion"].map(key => [key, style[key]])) }];
     }),
   }));
-  const position = {x: Math.max(0, Math.round((screen.width - (inspect ? 424 : 556) * scale) / 2)), y: Math.round(32 * scale)};
+  const position = trade || hint
+    ? report.calls.filter(call => call.key === "setPosition").map(call => ({x: call.args[0].left, y: call.args[0].top})).at(-1)
+      ?? {x: 0, y: 0}
+    : {x: Math.max(0, Math.round((screen.width - (inspect ? 424 : 556) * scale) / 2)), y: Math.round(32 * scale)};
   await writeFile(`${output}.json`, JSON.stringify({ ...report, screen, scale, scenario: values.state, requested,
-    position: {...position, source: "fixture; the provider retains the user's window position"}, transitions, errors }, null, 2));
+    position: {...position, source: trade || hint ? `initial ${panel} placement` : "fixture; the provider retains the user's window position"}, transitions, errors }, null, 2));
   const windowImage = await captureScreenshot(page, { omitBackground: true });
   const frame = await browser.newPage({viewport: screen, deviceScaleFactor: 1});
   await frame.setContent(`<html style="background:transparent"><body style="margin:0;overflow:hidden">
@@ -236,7 +275,7 @@ try {
   await frame.locator("img").evaluate(image => image.decode());
   await captureScreenshot(frame, { path: `${output}.png`, omitBackground: true });
   console.log(`${output}.png\n${output}.json\n${output}.html`);
-  const itemName = report.state?.[panel].item?.name || report.state?.[panel].item?.typeLine;
+  const itemName = hint ? "Tip" : trade ? "Trade (3)" : report.state?.[panel].item?.name || report.state?.[panel].item?.typeLine;
   if (errors.length || !itemName || !report.text.includes(itemName)) process.exitCode = 1;
   else await rm(`${output}.error.json`, {force: true});
 } catch (error) {

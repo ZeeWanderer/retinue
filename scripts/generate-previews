@@ -100,8 +100,11 @@ done
 case "$game" in
     warframe) ;;
     poe2)
-        poe_native_only=(launcher settings market market-folders market-edit market-search market-results xp session)
-        poe_companion_scenes=("${poe_native_only[@]}" inspect evaluate evaluate-predicting evaluate-estimate evaluate-estimate-error evaluate-searching evaluate-fetching evaluate-results evaluate-listing-preview evaluate-empty evaluate-search-error evaluate-fetch-error evaluate-cooldown evaluate-exchange)
+        poe_native_only=(launcher settings keyboard waystone-warnings item-notice trade-details trade-replies trade-whisper trade-window trade-compact trade-stash market-alert profiles notes note-edit note-wheel note-preview
+            shortcuts command-edit stash-wheel market market-folders market-edit market-links market-import
+            market-search market-exchange market-currencies market-stats market-results tip-evaluate tip-inspect tip-price tip-dps tip-market
+            xp session session-areas session-trades session-mini session-mini-areas session-mini-trades session-afk session-closing)
+        poe_companion_scenes=("${poe_native_only[@]}" trade-offers trade-alert inspect evaluate evaluate-predicting evaluate-estimate evaluate-estimate-error evaluate-searching evaluate-fetching evaluate-results evaluate-listing-preview evaluate-empty evaluate-search-error evaluate-fetch-error evaluate-cooldown evaluate-exchange)
         poe_scenes=("${poe_companion_scenes[@]}" evaluate-gem-auto)
         for requested in $scenes; do
             if [[ "$requested" != all ]] && ! contains_word "$requested" "${poe_scenes[@]}"; then

@@ -8,8 +8,37 @@ import test from "node:test";
 import { repositoryRoot } from "../../shared/paths.mjs";
 import { states } from "./states.mjs";
 
-const source = path.join(repositoryRoot, "research/retinue/providers/extracted/app-poe-overlay-ii-1.73.0/dist/renderer/ingame-evaluate.html");
-const current = path.join(repositoryRoot, "research/retinue/providers/extracted/app-poe-overlay-ii-1.76.0/dist");
+const historical = path.join(repositoryRoot, "research/retinue/providers/extracted/app-poe-overlay-ii-1.73.0/dist");
+const current = path.join(repositoryRoot, "research/retinue/providers/extracted/app-poe-overlay-ii-1.80.0/dist");
+
+test("tutorial uses the active shortcut and places hints beside the relevant panel", {skip: !existsSync(current)}, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "retinue-tips-"));
+  try {
+    for (const [state, key, anchor] of [
+      ["tip-evaluate", "E", "inventory"],
+      ["tip-inspect", "Q", "inventory"],
+      ["tip-price", "E", "notification"],
+      ["tip-dps", "Q", "notification"],
+      ["tip-market", "M", "market"],
+      ["tip-well", "E", "inventory"],
+      ["tip-expedition", "E", "notification"],
+    ]) {
+      const output = path.join(directory, state);
+      const result = spawnSync(process.execPath, ["tools/ui-reference/render.mjs", "poe-overlay-ii", "evaluate",
+        "--state", state, "--output", output], {cwd: repositoryRoot, encoding: "utf8", timeout: 45000});
+      assert.equal(result.status, 0, `${state}: ${result.stderr}`);
+      const report = JSON.parse(await readFile(`${output}.json`, "utf8"));
+      assert.deepEqual(report.errors, []);
+      assert.ok(report.text.includes(`ALT+${key}`));
+      assert.deepEqual(report.requested, {width: 244, height: 156});
+      const side = Math.round(report.screen.height * 8 / 13);
+      const right = report.screen.width - report.requested.width;
+      assert.equal(report.position.x, anchor === "inventory" ? right - side : anchor === "market" ? side : right);
+    }
+  } finally {
+    await rm(directory, {recursive: true, force: true});
+  }
+});
 
 test("request-correlated trade responses reach the fetched listing tooltip", {skip: !existsSync(current)}, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "retinue-listing-"));
@@ -29,7 +58,36 @@ test("request-correlated trade responses reach the fetched listing tooltip", {sk
   }
 });
 
-test("reference listings and estimates use CDN currency icons", {skip: !existsSync(source)}, async () => {
+test("trade offers render synthetic traders in and outside town", {skip: !existsSync(current)}, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "retinue-offers-"));
+  try {
+    for (const state of ["trade-offers", "trade-alert"]) {
+      const output = path.join(directory, state);
+      const result = spawnSync(process.execPath, ["tools/ui-reference/render.mjs", "poe-overlay-ii", "evaluate",
+        "--state", state, "--output", output], {cwd: repositoryRoot, encoding: "utf8", timeout: 45000});
+      assert.equal(result.status, 0, result.stderr);
+      const report = JSON.parse(await readFile(`${output}.json`, "utf8"));
+      assert.deepEqual(report.errors, []);
+      assert.equal(report.requested.width, 322);
+      assert.equal(report.position.x + report.requested.width, report.screen.width - Math.round(report.screen.height * 8 / 13));
+      assert.equal(report.position.y, 0);
+      assert.match(report.text, /Trade \(3\)/);
+      assert.match(report.text, /Incoming \(2\)/);
+      assert.match(report.text, /Outgoing \(1\)/);
+      assert.match(report.text, /Nightfall/);
+      assert.match(report.text, /In Area/);
+      if (state === "trade-offers") {
+        assert.match(report.text, /MAPS/);
+      } else {
+        assert.doesNotMatch(report.text, /MAPS/);
+      }
+    }
+  } finally {
+    await rm(directory, {recursive: true, force: true});
+  }
+});
+
+test("reference listings and estimates use CDN currency icons", {skip: !existsSync(current)}, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "retinue-currencies-"));
   try {
     for (const state of ["results", "estimate"]) {
@@ -41,7 +99,7 @@ test("reference listings and estimates use CDN currency icons", {skip: !existsSy
   } finally { await rm(directory, {recursive: true, force: true}); }
 });
 
-test("original renderer states and search interactions produce named full-resolution artifacts", {skip: !existsSync(source)}, async () => {
+test("original renderer states and search interactions produce named full-resolution artifacts", {skip: !existsSync(current)}, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "retinue-evaluate-"));
   try {
     for (const state of states) {
@@ -72,13 +130,13 @@ test("original renderer states and search interactions produce named full-resolu
   }
 });
 
-test("profile rules match the original ranking, query builder and UI", {skip: !existsSync(source)}, async () => {
+test("profile rules match the original ranking, query builder and UI", {skip: !existsSync(historical)}, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "retinue-profile-"));
   try {
     for (const exercise of ["profile-ranking", "property-ranking", "profile-ranges", "profile-defaults", "profile-interactions", "motion", "plaque-layout", "item-layout", "evaluation-behavior", "parser-oracle"]) {
       const output = path.join(directory, exercise);
       const result = spawnSync(process.execPath, ["tools/ui-reference/render.mjs", "poe-overlay-ii", "evaluate",
-        "--exercise", `tools/ui-reference/providers/poe-overlay-ii/${exercise}.mjs`, "--output", output],
+        "--source", historical, "--exercise", `tools/ui-reference/providers/poe-overlay-ii/${exercise}.mjs`, "--output", output],
         {cwd: repositoryRoot, encoding: "utf8", timeout: 45000});
       assert.equal(result.status, 0, `${exercise}: ${result.stderr}`);
       const report = JSON.parse(await readFile(`${output}.json`, "utf8"));
@@ -89,7 +147,7 @@ test("profile rules match the original ranking, query builder and UI", {skip: !e
   }
 });
 
-test("result refresh preserves the original table while searching", {skip: !existsSync(source)}, async () => {
+test("result refresh preserves the original table while searching", {skip: !existsSync(current)}, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "retinue-results-refresh-"));
   try {
     const result = spawnSync(process.execPath, ["tools/ui-reference/render.mjs", "poe-overlay-ii", "evaluate",

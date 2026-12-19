@@ -4,7 +4,7 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
 const counts = page => page.evaluate(() => ({
   search: window.reference.actions.filter(a => a.meta?.trigger === "webTrade/search").length,
   fetch: window.reference.actions.filter(a => a.meta?.trigger === "webTrade/fetch").length,
-  rows: document.querySelectorAll(".MuiDataGrid-row").length,
+  rows: document.querySelectorAll("[role=grid] [role=row]:has([role=gridcell])").length,
 }));
 
 export default async function exercise(page) {

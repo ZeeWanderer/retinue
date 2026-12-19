@@ -17,7 +17,7 @@ export async function exerciseState(page, state, sample) {
         requests: actions.filter(action => action.type === "ALIASED").map(action => action.meta.trigger),
         searchStatus: data.webTrade.searchState.status, fetchStatus: data.webTrade.fetchState.status,
         table: !!document.querySelector('[role="grid"]'),
-        rows: document.querySelectorAll('.MuiDataGrid-row').length,
+        rows: document.querySelectorAll('[role=grid] [role=row]:has([role=gridcell])').length,
         content: rect ? {x: rect.x, y: rect.y, width: rect.width, height: rect.height} : null,
         preview: tooltip ? {
           bounds: tooltip.getBoundingClientRect().toJSON(),
@@ -96,9 +96,9 @@ export async function exerciseState(page, state, sample) {
   if (state === "predicting" || state === "estimate" || state === "estimate-error") {
     await page.evaluate(() => {
       const {store, require, actions} = window.reference;
-      const action = actions.findLast(action => action.meta?.trigger === "exile-prediction/predict-prices");
+      const action = actions.findLast(action => ["prediction/predict-prices", "exile-prediction/predict-prices"].includes(action.meta?.trigger));
       if (!action) throw new Error("Price prediction was not requested on opening");
-      store.dispatch({type: "exile-prediction/predict-prices/pending",
+      store.dispatch({type: `${action.meta.trigger}/pending`,
         meta: {arg: action.payload[0], requestId: require(56901).X(action.payload[0])}});
     });
     const pending = await record("price prediction pending");
@@ -107,8 +107,8 @@ export async function exerciseState(page, state, sample) {
     if (state !== "predicting") {
       await page.evaluate(() => {
         const {store, require, actions} = window.reference;
-        const action = actions.findLast(action => action.meta?.trigger === "exile-prediction/predict-prices");
-        store.dispatch({type: "exile-prediction/predict-prices/fulfilled",
+        const action = actions.findLast(action => ["prediction/predict-prices", "exile-prediction/predict-prices"].includes(action.meta?.trigger));
+        store.dispatch({type: `${action.meta.trigger}/fulfilled`,
           meta: {arg: action.payload[0], requestId: require(56901).X(action.payload[0])},
           payload: {entries: [{kind: "success", amount: 40, currency: "exalted",
             uncertainty: {low: 30, high: 50, confidence: 75}}]}});
@@ -117,6 +117,7 @@ export async function exerciseState(page, state, sample) {
       assert.match(estimated.text, /Reliability/);
       assert.equal(searchCount(estimated), 0);
       if (state === "estimate-error") {
+        await page.getByRole("button", {name: "Search", exact: true}).click();
         await page.evaluate(() => window.reference.store.dispatch({
           type: "webTrade/search/rejected", payload: {code: 503, message: "Trade service unavailable"},
         }));
@@ -204,10 +205,10 @@ export async function exerciseState(page, state, sample) {
   const completed = await record("fetch returned listings");
   assert.equal(completed.rows, sample.results.listings.length);
   assert.match(completed.text, /ExampleOne/);
-  const quality = page.locator('.MuiDataGrid-row').nth(1).locator('[data-field="quality"]');
+  const quality = page.locator('[role=grid] [role=row]:has([role=gridcell])').nth(1).locator('[data-field="quality"]');
   assert.equal((await quality.innerText()).trim(), "20%");
   if (state === "listing-preview") {
-    await page.locator('.MuiDataGrid-row').nth(1).locator('[data-field="showItem"] button').hover();
+    await page.locator('[role=grid] [role=row]:has([role=gridcell])').nth(1).locator('[data-field="showItem"] button').hover();
     await page.getByRole("tooltip").waitFor({state: "visible"});
     await page.getByRole("tooltip").getByText("Gold Ring", {exact: true}).waitFor({state: "visible"});
     assert.doesNotMatch(await page.getByRole("tooltip").innerText(), /Beast Circle/);

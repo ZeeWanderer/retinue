@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 export default async function exercise(page) {
   const before = await page.locator('[role="grid"]').boundingBox();
-  const link = page.getByText("pathofexile.com/trade", {exact: true});
+  const link = page.getByText(/^pathofexile2?\.com\/trade$/);
   await link.evaluate(link => link.parentElement.parentElement.querySelector("button").click());
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const result = await page.evaluate(() => {
@@ -11,7 +11,7 @@ export default async function exercise(page) {
       status: store.getState().webTrade.searchState.status,
       searches: actions.filter(action => action.meta?.trigger === "webTrade/search").length,
       table: !!document.querySelector('[role="grid"]'),
-      rows: document.querySelectorAll(".MuiDataGrid-row").length,
+      rows: document.querySelectorAll("[role=grid] [role=row]:has([role=gridcell])").length,
       text: document.body.innerText,
     };
   });

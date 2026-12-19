@@ -21,12 +21,12 @@ export default async function exercise(page) {
     const fetches = Object.values(store.getState().webTrade.searchFetches).map((row, i) => ({
       ...row, listing: {...row.listing, price: {...row.listing.price, currency: ids[i]}},
     }));
-    store.dispatch({type: "webTrade/fetch/fulfilled", payload: {type: "search", fetches}});
+    window.reference.publishListings(fetches);
   });
   await page.locator('img[alt="Divine Orb"]').waitFor();
   await page.locator('img[alt="Perfect Exalted Orb"]').waitFor();
   await page.evaluate(() => Promise.all([...document.images].map(image => image.decode().catch(() => {}))));
-  const rows = await page.locator('.MuiDataGrid-row').allTextContents();
+  const rows = await page.locator('[role=grid] [role=row]:has([role=gridcell])').allTextContents();
   assert.match(rows[1], /III/);
   assert.match(rows[2], /future-coin/);
   const tier = await page.locator('img[alt="Perfect Exalted Orb"]').evaluate(image => {
