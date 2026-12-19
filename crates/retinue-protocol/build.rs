@@ -39,14 +39,21 @@ fn main() {
             }
             let full = format!("{package}.{}", message.name());
             let is_poe2 = package == "retinue.poe2.v1";
+            let poe2_list = is_poe2 && message.name().ends_with("List");
+            if poe2_list {
+                assert!(
+                    matches!(message.field.as_slice(), [f] if f.name()=="values" &&
+                    f.label()==prost_types::field_descriptor_proto::Label::Repeated),
+                    "{full} must wrap a single repeated values field"
+                );
+            }
             let poe2_wrapper = is_poe2
                 && (message.name().starts_with("Nullable")
-                    || message.name().ends_with("List")
                     || matches!(message.name(), "Number" | "EventValue"));
             if full != "retinue.wire.v1.Document" && !poe2_wrapper {
                 config.type_attribute(&full, "#[derive(serde::Serialize, serde::Deserialize)]");
                 config.type_attribute(&full, "#[serde(default)]");
-                if message.name() == "FissureFilterList" {
+                if poe2_list || message.name() == "FissureFilterList" {
                     config.type_attribute(&full, "#[serde(transparent)]");
                 }
                 if is_poe2

@@ -11,12 +11,39 @@ request_inventory_test_() ->
         [{<<"trade_item">>, 'TradeItemRequest'}, {<<"trade_search">>, 'TradeSearchRequest'},
          {<<"trade_restore">>, 'TradeRestoreRequest'}, {<<"trade_predict">>, 'TradePredictRequest'}]],
     Other = [{<<"trade_leagues">>, 'TradeLeaguesRequest', #{}},
-             {<<"market_catalog">>, 'MarketCatalogRequest', #{}},
+             {<<"trade_item">>, 'TradeItemRequest', #{<<"text">> => <<"test">>,
+                <<"recipes">> => [#{<<"id">> => 1, <<"lower">> => -10, <<"upper">> => 50,
+                                      <<"sections">> => [<<"explicit">>]},
+                                    #{<<"id">> => 2, <<"lower">> => 0, <<"upper">> => 0,
+                                      <<"sections">> => []}]}},
+             {<<"exchange_catalog">>, 'ExchangeCatalogRequest', #{}},
+             {<<"exchange_search">>, 'ExchangeSearchRequest',
+              #{<<"have">> => [<<"exalted">>, <<"chaos">>], <<"want">> => [<<"divine">>],
+                <<"league">> => <<"Standard">>, <<"status">> => <<"online">>, <<"collapse">> => false,
+                <<"stock">> => #{<<"min">> => 1, <<"max">> => 20}, <<"refresh">> => true}},
+             {<<"market_share">>, 'MarketShareRequest',
+              #{<<"entries">> => [#{<<"name">> => <<"Folder">>},
+                  #{<<"name">> => <<"Offer">>, <<"parent">> => 0,
+                    <<"exchange">> => #{<<"have">> => [<<"divine">>], <<"want">> => [<<"exalted">>]}}]}},
+             {<<"market_link">>, 'MarketLinkRequest',
+              #{<<"market">> => #{<<"item">> => #{<<"base">> => <<"Cap">>},
+                  <<"min_price">> => 1.25, <<"ungrouped">> => true, <<"groups">> =>
+                    [#{<<"mode">> => <<"and">>, <<"filters">> =>
+                        [#{<<"id">> => <<"explicit.life">>, <<"disabled">> => true}]}]}}},
+             {<<"market_catalog">>, 'MarketCatalogRequest', #{<<"include_stats">> => true}},
              {<<"market_search">>, 'MarketSearchRequest',
-              #{<<"item">> => #{<<"base">> => <<"Cap">>, <<"name">> => <<"Unique">>},
+              #{<<"item">> => #{<<"base">> => <<"Cap">>}, <<"rarity">> => <<"rare">>,
+                <<"item_level">> => #{<<"max">> => 80},
+                <<"groups">> => [#{<<"mode">> => <<"count">>, <<"min">> => 1, <<"filters">> =>
+                    [#{<<"id">> => <<"explicit.life">>, <<"min">> => 35},
+                     #{<<"id">> => <<"explicit.skill">>, <<"option">> => <<"n:7">>}]}],
                 <<"max_price">> => 2.5, <<"currency">> => <<"divine">>}},
              {<<"inspect_item">>, 'InspectItemRequest', #{<<"text">> => <<"Rarity: Normal">>}},
              {<<"trade_fetch">>, 'TradeFetchRequest', #{<<"search_id">> => <<"query">>, <<"offset">> => 0}},
+             {<<"trade_rates">>, 'TradeRatesRequest', #{<<"search_id">> => <<"query">>,
+                 <<"currencies">> => [<<"divine">>, <<"exalted">>]}},
+             {<<"trade_rates">>, 'TradeRatesRequest', #{<<"league">> => <<"Standard">>,
+                 <<"currencies">> => [<<"exalted">>, <<"Divine Orb">>]}},
              {<<"currency_asset">>, 'CurrencyAssetRequest', #{<<"currency">> => <<"exalted">>}}],
     [{binary_to_list(Op), fun() ->
         Data = Args#{<<"op">> => Op, <<"id">> => 16#ffffffffffffffff, <<"game">> => <<"poe2">>},
@@ -107,6 +134,10 @@ session_presence_and_integers_test() ->
     roundtrip(<<"session_published">>, #{<<"revision">> => 2, <<"progress">> =>
         #{<<"observed_at">> => 1780000000000, <<"net_xp">> => -25,
           <<"elapsed_seconds">> => 60, <<"xp_per_hour">> => 0}}),
+    roundtrip(<<"session_published">>, #{<<"revision">> => 3, <<"progress">> =>
+        #{<<"activity">> => #{<<"town_seconds">> => 120, <<"field_seconds">> => 15,
+          <<"completed">> => 1, <<"recent">> => [#{<<"name">> => <<"Clearfell">>,
+            <<"in_town">> => true, <<"change_key">> => 3, <<"net_gold">> => -700}]}}}),
     roundtrip(<<"session_published">>, #{<<"revision">> => 1, <<"unchanged">> => false}),
     roundtrip(<<"session_published">>, #{<<"revision">> => 1, <<"unchanged">> => true}).
 
@@ -139,6 +170,7 @@ trade_reply_inventory_test_() ->
              {<<"trade_leagues">>, #{<<"leagues">> => leagues(), <<"league">> => <<"Standard">>,
                                      <<"rate_budget">> => budget()}},
              {<<"trade_search">>, Results},
+             {<<"trade_rates">>, #{<<"rates">> => [#{<<"currency">> => <<"divine">>, <<"factor">> => 0.25}]}},
              {<<"trade_fetch">>, #{<<"search_id">> => <<"query">>, <<"offset">> => 0,
                  <<"next_offset">> => null, <<"listings">> => [listing()], <<"rate_budget">> => budget()}},
              {<<"trade_restore">>, #{<<"results">> => Results, <<"auto_search_allowed">> => false,
@@ -156,7 +188,17 @@ trade_reply_inventory_test_() ->
 
 trade_miss_and_nullable_choices_test() ->
     roundtrip(<<"trade_restore">>, #{<<"results">> => null, <<"auto_search_allowed">> => true}),
+    roundtrip(<<"exchange_catalog">>, #{<<"currencies">> =>
+        [#{<<"id">> => <<"divine">>, <<"text">> => <<"Divine Orb">>}]}),
+    roundtrip(<<"market_share">>, #{<<"entries">> => [#{<<"name">> => <<"Ring">>,
+        <<"market">> => #{<<"item">> => #{<<"base">> => <<"Gold Ring">>}}}]}),
+    roundtrip(<<"market_link">>, #{<<"url">> => <<"https://pathofexile2.com/trade/search/poe2/A/B">>}),
+    roundtrip(<<"market_link">>, #{<<"catalog">> => #{<<"leagues">> => leagues()},
+        <<"exchange">> => #{<<"have">> => [<<"exalted">>], <<"want">> => [<<"divine">>]}}),
     roundtrip(<<"market_catalog">>, #{<<"leagues">> => leagues(), <<"league">> => <<"Standard">>,
+        <<"stats">> => [#{<<"id">> => <<"explicit.life">>, <<"text">> => <<"# Life">>, <<"numeric">> => true},
+            #{<<"id">> => <<"explicit.skill">>, <<"text">> => <<"Skill">>, <<"numeric">> => false,
+              <<"options">> => [#{<<"id">> => <<"n:7">>, <<"text">> => <<"Fire">>}]}],
         <<"items">> => [#{<<"base">> => <<"Cap">>}, #{<<"base">> => <<"Cap">>, <<"name">> => <<"Unique">>}]}),
     roundtrip(<<"trade_predict">>, #{<<"estimate">> => null, <<"reason">> => <<"unsupported_item">>}),
     roundtrip(<<"trade_predict">>, #{<<"estimate">> => #{<<"amount">> => 0,
@@ -213,10 +255,15 @@ sample() ->
 
 item() ->
     #{<<"name">> => <<>>, <<"base">> => <<"Ring">>, <<"rarity">> => <<"Rare">>,
+      <<"profile_category">> => <<"nonunique">>,
+      <<"custom_profiles">> => [#{<<"id">> => 1, <<"rows">> => [
+          #{<<"enabled">> => true, <<"bounds">> => #{<<"min">> => 2}},
+          #{<<"enabled">> => false, <<"bounds">> => #{}}]}],
       <<"item_class">> => <<"Rings">>, <<"category">> => <<"accessory.ring">>,
       <<"ranking_status">> => <<"ready">>, <<"base_required">> => false, <<"auto_search">> => false,
       <<"profiles">> => [<<"allmods">>, <<"fuzzy">>], <<"default_profile">> => <<"allmods">>,
-      <<"item_level">> => 77, <<"properties">> => [#{<<"text">> => <<"Quality: +20%">>}],
+      <<"item_level">> => 77, <<"properties">> => [#{<<"text">> => <<"Quality: +20%">>,
+          <<"spans">> => [#{<<"start">> => 9, <<"end">> => 13, <<"kind">> => 1}]}],
       <<"modifiers">> => [#{<<"key">> => <<"key">>, <<"id">> => <<"stat">>,
           <<"text">> => <<"+10 to Life">>, <<"section">> => <<"explicit">>,
           <<"min">> => 10, <<"max">> => 10.0, <<"supported">> => true,
@@ -229,6 +276,7 @@ item() ->
               <<"tags">> => [<<"Life">>]}, <<"display_template">> => <<"+# to Life">>,
           <<"display_values">> => [10, 1.0], <<"negated">> => false, <<"ranking_score">> => 2.5,
           <<"internal_ids">> => [<<"base_maximum_life">>],
+          <<"merged_into">> => [<<"pseudo.pseudo_total_life">>], <<"hidden">> => true,
           <<"tier_info">> => #{<<"current">> => 2, <<"count">> => 3, <<"max">> => 1}}],
       <<"conditions">> => [#{<<"id">> => <<"modifiable">>, <<"text">> => <<"Modifiable">>,
           <<"filters">> => #{<<"mirrored">> => false, <<"sanctified">> => false,
@@ -236,7 +284,8 @@ item() ->
       <<"corrupted">> => false, <<"unidentified">> => false}.
 
 listing() ->
-    #{<<"id">> => <<"listing">>, <<"name">> => <<>>, <<"base">> => <<"Ring">>,
+    #{<<"stat_ids">> => [<<"implicit.res">>, <<"explicit.life">>],
+      <<"id">> => <<"listing">>, <<"name">> => <<>>, <<"base">> => <<"Ring">>,
       <<"item_level">> => 77, <<"gem_level">> => null, <<"required_level">> => 0,
       <<"gem_sockets">> => null, <<"item">> => item(), <<"type">> => <<"securable">>,
       <<"quality">> => 0, <<"indexed_at">> => -1, <<"amount">> => 1,

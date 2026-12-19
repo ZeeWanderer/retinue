@@ -1,5 +1,6 @@
 -module(retinue_poe2_trade_item).
--export([catalog/1, parse/2, from_listing/1, listing_text/1, sane_number/1, merge_modifiers/1, warning_roll/1]).
+-export([catalog/1, market_stats/2, parse/2, from_listing/1, listing_text/1, sane_number/1,
+         format_number/1, merge_modifiers/1, warning_roll/1, unrevealed/1]).
 
 -define(NUMBER, <<"([+-]?[0-9]+(?:\\.[0-9]+)?)">>).
 -define(MAGNITUDE, <<?NUMBER/binary, "(?:\\(", ?NUMBER/binary, "(?:-", ?NUMBER/binary, ")?\\))?">>).
@@ -10,11 +11,50 @@ catalog(#{<<"result">> := Groups}) when is_list(Groups) ->
                    || Group <- Groups, Entry <- maps:get(<<"entries">>, Group),
                       maps:get(<<"id">>, Group) =/= <<"pseudo">>],
         true = length(Entries) > 0 andalso length(Entries) =< 30000,
+        %% Pseudo stats are synthetic trade criteria, never clipboard matchers.
+        Pseudo = [market_fields(Row, #{id => Id, label => plain_text(Text),
+                    count => length(binary:matches(Text, <<"#">>))})
+                  || #{<<"id">> := <<"pseudo">>, <<"entries">> := Rows} <- Groups,
+                     #{<<"id">> := <<"pseudo.", _/binary>> = Id, <<"text">> := Text} = Row <- Rows,
+                     is_binary(Text), byte_size(Text) =< 4096,
+                     byte_size(Id) =< 160],
+        true = length(Entries) + length(Pseudo) =< 30000,
         {ok, lists:foldl(fun({Section, Stat}, Acc) ->
             Acc#{Section => [Stat | maps:get(Section, Acc, [])]}
-        end, #{}, Entries)}
+        end, #{pseudo => Pseudo}, Entries)}
     catch _:_ -> {error, invalid_stats_metadata} end;
 catalog(_) -> {error, invalid_stats_metadata}.
+
+%% Preserve the trade ID (including its source) and local/global suffixes.
+%% A search only needs the requested rows, not another full picker projection.
+market_stats(Catalog, Selection) ->
+    lists:uniq(fun(#{<<"id">> := Id}) -> Id end,
+      [market_row(Stat) || Rows <- maps:values(Catalog),
+        #{id := Id, label := Label} = Stat <- Rows,
+        (maps:get(selectable, Stat) orelse is_map_key(options, Stat)),
+        (Selection =:= all orelse is_map_key(Id, Selection)),
+        Label =/= <<>>, binary:match(Id, <<",">>) =:= nomatch]).
+
+market_row(#{id := Id, label := Label, options := Options}) ->
+    #{<<"id">> => Id, <<"text">> => Label, <<"numeric">> => false, <<"options">> => Options};
+market_row(#{id := Id, label := Label, count := Count}) ->
+    #{<<"id">> => Id, <<"text">> => Label, <<"numeric">> => Count > 0}.
+
+%% The option ID can be a string or an integer. Keep the distinction across
+%% the string-valued picker and saved searches. Never guess from the spelling.
+market_fields(#{<<"option">> := #{<<"options">> := [_|_] = Rows}}, Stat) when length(Rows) =< 4096 ->
+    Choices = [#{<<"id">> => option_key(Id), <<"text">> => plain_text(Text)}
+               || #{<<"id">> := Id, <<"text">> := Text} <- Rows,
+                  (is_integer(Id) orelse (is_binary(Id) andalso byte_size(Id) =< 160)),
+                  is_binary(Text), byte_size(Text) > 0, byte_size(Text) =< 512],
+    case Choices of
+        [] -> Stat#{selectable => false};
+        _ -> Stat#{selectable => false, options => Choices}
+    end;
+market_fields(Row, Stat) -> Stat#{selectable => not maps:is_key(<<"option">>, Row)}.
+
+option_key(Id) when is_integer(Id) -> <<"n:", (integer_to_binary(Id))/binary>>;
+option_key(Id) -> <<"s:", Id/binary>>.
 
 compile_stat(#{<<"id">> := Id, <<"text">> := Text} = Entry, Group)
   when is_binary(Id), is_binary(Text), byte_size(Text) =< 4096 ->
@@ -27,9 +67,9 @@ compile_stat(#{<<"id">> := Id, <<"text">> := Text} = Entry, Group)
     {ok, RE} = re:compile(Pattern, [unicode]),
     Count = length(Parts) - 1,
     Range = Count =:= 2 andalso binary:match(Plain, <<"# to #">>) =/= nomatch,
-    {Section, #{id => Id, re => RE, count => Count, range => Range, template => Plain,
-                lines => length(binary:split(Text, <<"\n">>, [global])),
-                selectable => not maps:is_key(<<"option">>, Entry)}}.
+    {Section, market_fields(Entry, #{id => Id, re => RE, count => Count, range => Range,
+                template => Plain, label => plain_text(Text),
+                lines => length(binary:split(Text, <<"\n">>, [global]))})}.
 
 escape(Text) ->
     re:replace(Text, <<"([\\\\.\\^\\$\\|\\(\\)\\[\\]\\{\\}\\*\\+\\?])">>, <<"\\\\\\1">>,
@@ -92,9 +132,9 @@ from_listing(Item) ->
             || {Key, Section} <- Groups,
                {Index, Mod} <- lists:enumerate(listing_fields(Key, Item)),
                Text <- [listing_modifier(Mod)], Text =/= <<>>],
-    Properties = [#{<<"text">> => Text}
+    Properties = [property_line(Parts)
                   || Key <- [<<"properties">>, <<"additionalProperties">>, <<"socketableProperties">>],
-                     Text <- listing_properties(Key, Item)],
+                     Parts <- listing_properties(Key, Item)],
     Requirements = listing_properties(<<"requirements">>, Item),
     Double = maps:get(<<"doubleCorrupted">>, Item, false) =:= true,
     Corrupted = Double orelse maps:get(<<"corrupted">>, Item, false) =:= true,
@@ -114,7 +154,7 @@ from_listing(Item) ->
       end,
       <<"properties">> => Properties ++ case Requirements of
           [] -> [];
-          _ -> [#{<<"text">> => iolist_to_binary([<<"Requires ">>, lists:join(<<", ">>, Requirements)])}]
+          _ -> [property_line([<<"Requires ">> | lists:append(lists:join([<<", ">>], Requirements))])]
       end,
       <<"modifiers">> => Mods, <<"conditions">> => conditions(Rarity, State),
       <<"corrupted">> => Corrupted,
@@ -130,20 +170,46 @@ listing_modifier(Text) -> listing_text(Text).
 
 listing_properties(Key, Item) ->
     %% Type 109 is the item class (e.g. "Body Armour"), not a stat.
-    [Text || P <- listing_fields(Key, Item), is_map(P), maps:get(<<"type">>, P, null) =/= 109,
-             Text <- [listing_property(P)], Text =/= <<>>].
+    [Parts || P <- listing_fields(Key, Item), is_map(P), maps:get(<<"type">>, P, null) =/= 109,
+              Parts <- [listing_property(P)], Parts =/= []].
 
 listing_property(Property) ->
     Name = listing_text(maps:get(<<"name">>, Property, <<>>)),
-    Values = [listing_text(V) || [V, _] <- listing_fields(<<"values">>, Property)],
+    Values = [{listing_text(V), color_code(Code)} || [V, Code] <- listing_fields(<<"values">>, Property)],
     case maps:get(<<"displayMode">>, Property, 0) of
-        3 -> lists:foldl(fun({I, V}, Text) ->
-                 binary:replace(Text, <<"{", (integer_to_binary(I))/binary, "}">>, V, [global])
-             end, Name, lists:enumerate(0, Values));
-        1 -> iolist_to_binary(lists:join(<<" ">>, Values ++ [Name]));
-        2 -> iolist_to_binary(lists:join(<<", ">>, Values));
-        _ when Values =:= [] -> Name;
-        _ -> iolist_to_binary([Name, <<": ">>, lists:join(<<", ">>, Values)])
+        3 -> inject_values(Name, Values);
+        1 -> lists:join(<<" ">>, Values ++ [Name]);
+        2 -> lists:join(<<", ">>, Values);
+        _ when Values =:= [], Name =:= <<>> -> [];
+        _ when Values =:= [] -> [Name];
+        _ -> [Name, <<": ">> | lists:join(<<", ">>, Values)]
+    end.
+
+color_code(Code) when is_integer(Code), Code >= 0, Code =< 255 -> Code;
+color_code(_) -> 0.
+
+%% Resolve holes once against the template. Values are data, not more holes.
+inject_values(Name, Values) ->
+    Index = maps:from_list([{<<"{", (integer_to_binary(I))/binary, "}">>, Value}
+                            || {I, Value} <- lists:enumerate(0, Values)]),
+    [maps:get(Part, Index, Part) || Part <- re:split(Name, <<"(\\{[0-9]{1,3}\\})">>, [{return, binary}]),
+                                   Part =/= <<>>].
+
+%% Keep UTF-8 byte ranges into the canonical plain value. Property math consumes
+%% that text without stripping display tags or reconstructing a formatted line.
+property_line(Parts) ->
+    {Chunks, Spans, _} = lists:foldl(fun
+        ({<<>>, _}, Acc) -> Acc;
+        ({Value, Code}, {Text, Tags, Pos}) ->
+            End = Pos + byte_size(Value),
+            Span = #{<<"start">> => Pos, <<"end">> => End, <<"kind">> => Code},
+            {[Value | Text], [Span | Tags], End};
+        (Label, {Text, Tags, Pos}) -> {[Label | Text], Tags, Pos + byte_size(Label)}
+    end, {[], [], 0}, Parts),
+    Property = #{<<"text">> => iolist_to_binary(lists:reverse(Chunks))},
+    case Spans of
+        [] -> Property;
+        _ -> Property#{<<"spans">> => lists:reverse(Spans)}
     end.
 
 conditions(Rarity, Lines) ->
@@ -256,8 +322,13 @@ body([Line | Rest], Catalog, Context = #{section := Section0}, Props, Mods, Leve
                     <<"magnitudes">> => [],
                     <<"id">> => null, <<"min">> => null, <<"max">> => null,
                     <<"supported">> => false},
-            Row = case Context of
-                #{decorator := Decorator} when Section =:= Section0 ->
+            Row = case {unrevealed(Text), Context} of
+                {Affix, _} when Affix =/= undefined ->
+                    %% Each unrevealed slot is a separate affix, even after a
+                    %% decorated hybrid. Do not inherit that group's tier.
+                    Row0#{<<"decorator">> => #{<<"raw">> => Text, <<"group">> => Index,
+                                              <<"affix">> => Affix}};
+                {_, #{decorator := Decorator}} when Section =:= Section0 ->
                     Row0#{<<"decorator">> => Decorator};
                 _ -> Row0
             end,
@@ -274,6 +345,7 @@ modifier_block(_, #{waystone := true}) -> true;
 modifier_block([<<"{", _/binary>> | _], _) -> true;
 modifier_block([Line | Rest], Catalog) ->
     {Section, Clean} = section(Line, <<"explicit">>),
+    unrevealed(Clean) =/= undefined orelse
     %% Advanced copies can include rune or implicit blocks without a decorator.
     (maps:get(inspect, Catalog, false) andalso Section =/= <<"explicit">>) orelse
     case match_lines(clean_modifier(Clean), Rest, maps:get(Section, Catalog, [])) of
@@ -370,12 +442,20 @@ property(Line, Level) ->
         <<"Split">>, <<"Unmodifiable">>, <<"Sanctified">>, <<"Fractured Item">>]) orelse
     re:run(Line, <<"^(Quality|Armour|Evasion Rating|Energy Shield|Ward|Physical Damage|Elemental Damage|Chaos Damage|Critical Hit Chance|Critical Strike Chance|Attacks per Second|Reload Time|Sockets|Requires|Requirements|Level|Str|Dex|Int|Spirit|Block chance|Block Chance|Note):">>) =/= nomatch.
 
+unrevealed(<<"Desecrated Prefix">>) -> <<"Prefix">>;
+unrevealed(<<"Desecrated Suffix">>) -> <<"Suffix">>;
+unrevealed(_) -> undefined.
+
 section(Line, Default) ->
     case re:run(Line, <<"^(.*) \\((implicit|explicit|rune|augment|crafted|fractured|enchant|desecrated)\\)$">>,
                 [{capture, [1, 2], binary}]) of
         {match, [Text, <<"rune">>]} -> {<<"augment">>, Text};
         {match, [Text, Section]} -> {Section, Text};
-        nomatch -> {Default, Line}
+        nomatch ->
+            case unrevealed(Line) of
+                undefined -> {Default, Line};
+                _ -> {<<"desecrated">>, Line}
+            end
     end.
 
 match_lines(Line, Rest, Stats) ->

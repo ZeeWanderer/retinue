@@ -1,7 +1,7 @@
 //! Lossless Serde bridges for the game-owned PoE2 protobuf schema.
 //!
-//! The generator must not derive Serde for Nullable*, *List, Number, or
-//! EventValue. Other PoE2 messages use deny_unknown_fields and `present` on
+//! Lists are generated as transparent wrappers. Nullable*, Number and
+//! EventValue have custom conversions. Other PoE2 messages use `present` on
 //! optional scalars and singular messages, with skip_serializing_if for None.
 
 use crate::{invalid, poe2, wire};
@@ -41,10 +41,15 @@ pub fn encode_request(mut value: Value) -> io::Result<wire::Packet> {
         "inspect_item" => ("InspectItemRequest", None),
         "trade_search" => ("TradeSearchRequest", None),
         "trade_fetch" => ("TradeFetchRequest", None),
+        "trade_rates" => ("TradeRatesRequest", None),
         "trade_restore" => ("TradeRestoreRequest", None),
         "trade_leagues" => ("TradeLeaguesRequest", None),
+        "exchange_catalog" => ("ExchangeCatalogRequest", None),
+        "exchange_search" => ("ExchangeSearchRequest", None),
         "market_catalog" => ("MarketCatalogRequest", None),
         "market_search" => ("MarketSearchRequest", None),
+        "market_share" => ("MarketShareRequest", None),
+        "market_link" => ("MarketLinkRequest", None),
         "trade_predict" => ("TradePredictRequest", None),
         "currency_asset" => ("CurrencyAssetRequest", None),
         _ => return Err(invalid("unsupported PoE2 operation")),
@@ -121,41 +126,6 @@ nullable!(
     poe2::TradeResults
 );
 nullable!(NullableEstimate, nullable_estimate, poe2::Estimate);
-
-macro_rules! list {
-    ($name:ident, $inner:ty) => {
-        impl Serialize for poe2::$name {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                self.values.serialize(serializer)
-            }
-        }
-
-        impl<'de> Deserialize<'de> for poe2::$name {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                Ok(Self {
-                    values: Vec::<$inner>::deserialize(deserializer)?,
-                })
-            }
-        }
-    };
-}
-
-list!(StringList, String);
-list!(NumberList, poe2::Number);
-list!(PartyMemberList, poe2::PartyMember);
-list!(UniqueMonsterList, poe2::UniqueMonster);
-list!(IssueList, poe2::Issue);
-list!(SessionEventList, poe2::SessionEvent);
-list!(FilterList, poe2::Filter);
-list!(PropertyList, poe2::Property);
-list!(MagnitudeList, poe2::Magnitude);
-list!(ModifierList, poe2::Modifier);
-list!(ConditionList, poe2::Condition);
-list!(ChoiceList, poe2::Choice);
-list!(LeagueList, poe2::League);
-list!(MarketItemList, poe2::MarketItem);
-list!(RateWindowList, poe2::RateWindow);
-list!(ListingList, poe2::Listing);
 
 impl Serialize for poe2::Number {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -281,10 +251,15 @@ mod tests {
             ("inspect_item", "InspectItemRequest"),
             ("trade_search", "TradeSearchRequest"),
             ("trade_fetch", "TradeFetchRequest"),
+            ("trade_rates", "TradeRatesRequest"),
             ("trade_restore", "TradeRestoreRequest"),
             ("trade_leagues", "TradeLeaguesRequest"),
+            ("exchange_catalog", "ExchangeCatalogRequest"),
+            ("exchange_search", "ExchangeSearchRequest"),
             ("market_catalog", "MarketCatalogRequest"),
             ("market_search", "MarketSearchRequest"),
+            ("market_share", "MarketShareRequest"),
+            ("market_link", "MarketLinkRequest"),
             ("trade_predict", "TradePredictRequest"),
             ("currency_asset", "CurrencyAssetRequest"),
         ] {
@@ -296,6 +271,14 @@ mod tests {
             assert_eq!(value["op"], op);
             assert_eq!(value["game"], "poe2");
         }
+    }
+
+    #[test]
+    fn comparison_factors_roundtrip_as_a_typed_array() {
+        roundtrip(
+            "TradeRates",
+            json!({"rates":[{"currency":"divine","factor":42.5}]}),
+        );
     }
 
     #[test]
@@ -433,11 +416,7 @@ mod tests {
 
     #[test]
     fn trade_reply_shapes_and_enrichment() {
-        let item = json!({"name":"","base":"Ring","rarity":"Rare","item_class":null,
-            "item_level":77,"category":"accessory.ring","ranking_status":"ready",
-            "base_required":false,"auto_search":false,"profiles":["allmods","fuzzy"],
-            "default_profile":"allmods","properties":[{"text":"Quality: +20%"}],
-            "modifiers":[{"key":"stat","text":"+10 to Life","section":"explicit","id":null,
+        let modifier = json!({"key":"stat","text":"+10 to Life","section":"explicit","id":null,
                 "min":10,"max":10.0,"supported":false,"resolution":"unknown","selected":false,
                 "quick_selected":false,"exact_selected":false,"base_selected":false,
                 "ranges":{"allmods":{"min":null},"fuzzy":{}},
@@ -445,7 +424,15 @@ mod tests {
                 "decorator":{"raw":"{Prefix Modifier}","group":0,"name":"Example",
                     "affix":"Prefix","tier":2,"tags":["Life"]},"display_template":"+# to Life",
                 "display_values":[10,1.0],"negated":false,"ranking_score":2.5,
-                "internal_ids":["base_maximum_life"],"tier_info":{"current":2,"count":3,"max":1}}],
+                "hidden":true,"merged_into":["pseudo.pseudo_total_life"],
+                "internal_ids":["base_maximum_life"],"tier_info":{"current":2,"count":3,"max":1}});
+        let item = json!({"name":"","base":"Ring","rarity":"Rare","item_class":null,
+            "item_level":77,"category":"accessory.ring","ranking_status":"ready",
+            "base_required":false,"auto_search":false,"profiles":["allmods","fuzzy"],
+            "default_profile":"allmods","properties":[{"text":"Quality: +20%",
+                "spans":[{"start":9,"end":13,"kind":1}]}],
+            "profile_category":"nonunique","custom_profiles":[{"id":3,"rows":[{"enabled":false,"bounds":{}}]}],
+            "modifiers":[modifier],
             "conditions":[{"id":null,"text":"Unmodifiable","filters":{}}],
             "corrupted":false,"unidentified":false});
         let budget = json!({"observed_at_ms":9007199254740993u64,

@@ -283,12 +283,60 @@ def execute(stage, root, evidence, report, codec_path):
         buyer = Peer(socket_path, wire, codec)
         try:
             buyer.hello("poe2-market", interfaces={"trade": 6, "native": 1}, features=["trade.market"])
+            for query in ({"id": 186, "op": "trade_item", "text": "test",
+                           "recipes": [{"id": 1, "lower": -10, "upper": 50, "sections": ["explicit"]}]},
+                          {"id": 187, "op": "market_share", "code": "bad"},
+                          {"id": 190, "op": "market_link", "url": "bad"},
+                          {"id": 191, "op": "market_search", "item": {"base": "Gold Ring"}, "min_price": 1},
+                          {"id": 194, "op": "exchange_catalog"},
+                          {"id": 195, "op": "exchange_search", "league": "Standard",
+                           "have": ["exalted"], "want": ["divine"]}):
+                buyer.send(query)
+                denied = buyer.receive()
+                require(denied.get("id") == query["id"] and denied.get("ok") is False
+                        and "feature_not_negotiated" in str(denied), f"Market extension not gated: {denied}")
+            buyer.send({"id": 196, "op": "market_search", "item": {"base": "Gold Ring"},
+                        "groups": [{"mode": "and", "filters": [{"id": "explicit.life", "min": 35}]}]})
+            filtered = buyer.receive()
+            require(filtered.get("id") == 196 and filtered.get("ok") is False
+                    and "feature_not_negotiated" in str(filtered), f"Market filters not gated: {filtered}")
             buyer.send({"id": 198, "op": "market_search", "item": {"base": ""}, "max_price": 1.5})
             invalid = buyer.receive()
             require(invalid.get("id") == 198 and invalid.get("ok") is False
                     and "invalid_trade_request" in str(invalid), f"Bad Market identity accepted: {invalid}")
         finally:
             buyer.sock.close()
+        exchange = Peer(socket_path, wire, codec)
+        try:
+            exchange.hello("poe2-exchange", interfaces={"trade": 6, "native": 1},
+                           features=["trade.market.exchange", "trade.market.links", "trade.market.share",
+                                     "trade.rates", "trade.profiles"])
+            exchange.send({"id": 186, "op": "trade_item", "text": "Rarity: Rare\nBlood Ring\nGold Ring",
+                           "recipes": [{"id": 1, "lower": 35, "upper": -10, "sections": []}]})
+            invalid = exchange.receive()
+            require(invalid.get("id") == 186 and invalid.get("ok") is False
+                    and "invalid_trade_request" in str(invalid), f"Invalid profile accepted: {invalid}")
+            exchange.send({"id": 187, "op": "trade_rates", "search_id": "expired",
+                           "currencies": ["exalted", "divine"]})
+            missing = exchange.receive()
+            require(missing.get("id") == 187 and missing.get("ok") is False
+                    and "search_expired" in str(missing), f"Missing rate source accepted: {missing}")
+            exchange.send({"id": 188, "op": "market_share", "code": "exile-market:2:" + "A" * (192 * 1024)})
+            invalid = exchange.receive()
+            require(invalid.get("id") == 188 and invalid.get("ok") is False
+                    and "unsupported_market_share_version" in str(invalid), "Share frame rejected before decode")
+            exchange.send({"id": 189, "op": "market_link",
+                           "url": "https://pathofexile2.com/trade/search/poe2/Standard/ABC123"})
+            invalid = exchange.receive()
+            require(invalid.get("id") == 189 and invalid.get("ok") is False
+                    and "result_id_is_not_a_trade_query" in str(invalid), f"Bad link reply: {invalid}")
+            for request_id in (192, 193):
+                exchange.send({"id": request_id, "op": "exchange_search", "have": ["exalted"], "want": []})
+                invalid = exchange.receive()
+                require(invalid.get("id") == request_id and invalid.get("ok") is False
+                        and "invalid_trade_request" in str(invalid), f"Empty Exchange side accepted: {invalid}")
+        finally:
+            exchange.sock.close()
         waystone = "Item Class: Waystones\nRarity: Magic\nPainful Waystone (Tier 14)\n" \
                    "--------\nItem Level: 80\n--------\n{ Prefix Modifier \"Painful\" (Tier: 1) }\n" \
                    "20(20-24)% increased Monster Damage"
@@ -331,7 +379,9 @@ def execute(stage, root, evidence, report, codec_path):
             if data["sequence"] == 2:
                 baseline = {"elapsed_seconds": 0, "net_xp": 0, "net_gold": 0, "deaths": 0}
                 require(reply["data"].get("progress") == {
-                    "observed_at": data["observed_at"], **baseline, "area": {"change_key": 7, **baseline}
+                    "observed_at": data["observed_at"], **baseline,
+                    "area": {**data["snapshot"]["area"], **baseline},
+                    "activity": {"town_seconds": 0, "field_seconds": 0, "completed": 0, "recent": []},
                 }, f"missing or invalid XP baseline: {reply}")
             if unchanged:
                 require(reply["data"].get("unchanged") is True, "unchanged sample changed revision")
@@ -396,6 +446,14 @@ def execute(stage, root, evidence, report, codec_path):
         heartbeat = dict(dead, sequence=7, observed_at=dead["observed_at"] + 30000)
         ack = publish(heartbeat, unchanged=True)
         require(ack["revision"] == observed["revision"], "heartbeat changed revision")
+        progress = ack["progress"]
+        # Sample 3 lost area identity. Its 30 seconds belong to neither visit.
+        require(progress["elapsed_seconds"] == 150 and progress["area"]["elapsed_seconds"] == 90
+                and progress["activity"] == {
+                    "field_seconds": 120, "town_seconds": 0, "completed": 1,
+                    "recent": [{**observed_sample["snapshot"]["area"], "elapsed_seconds": 30,
+                                "net_xp": 0, "net_gold": 0, "deaths": 0}],
+                }, f"heartbeat visit accounting mismatch: {progress}")
         require(cache_before == (cache.read_bytes(), cache.stat().st_mtime_ns, cache.stat().st_ino),
                 "retry/heartbeat rewrote durable projection")
         refreshed = status("status-heartbeat")

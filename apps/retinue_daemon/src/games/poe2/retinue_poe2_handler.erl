@@ -45,9 +45,25 @@ request(#{<<"op">> := <<"inspect_item">>} = Request, State = #{game := <<"poe2">
             {ok, State}
     end;
 request(#{<<"op">> := Op} = Request, State = #{game := <<"poe2">>})
-  when Op =:= <<"trade_predict">>; Op =:= <<"market_catalog">>; Op =:= <<"market_search">> ->
-    Feature = case Op of <<"trade_predict">> -> <<"trade.prediction">>; _ -> <<"trade.market">> end,
-    case feature_enabled(Feature, State) of
+  when Op =:= <<"trade_predict">>; Op =:= <<"trade_rates">>; Op =:= <<"market_catalog">>; Op =:= <<"market_search">>;
+       Op =:= <<"exchange_catalog">>; Op =:= <<"exchange_search">>; Op =:= <<"market_link">>; Op =:= <<"market_share">> ->
+    Feature = case Op of
+        <<"trade_predict">> -> <<"trade.prediction">>;
+        <<"trade_rates">> when is_map_key(<<"league">>, Request) -> <<"trade.session.rates">>;
+        <<"trade_rates">> -> <<"trade.rates">>;
+        <<"exchange_catalog">> -> <<"trade.market.exchange">>;
+        <<"exchange_search">> -> <<"trade.market.exchange">>;
+        <<"market_share">> -> <<"trade.market.share">>;
+        <<"market_link">> -> <<"trade.market.links">>;
+        _ -> <<"trade.market">>
+    end,
+    Advanced = maps:get(<<"include_stats">>, Request, false) =:= true orelse
+               maps:is_key(<<"groups">>, Request) orelse maps:is_key(<<"rarity">>, Request) orelse
+               maps:is_key(<<"item_level">>, Request),
+    PriceRange = maps:is_key(<<"min_price">>, Request) orelse maps:is_key(<<"ungrouped">>, Request),
+    case feature_enabled(Feature, State) andalso
+         (not PriceRange orelse feature_enabled(<<"trade.market.links">>, State)) andalso
+         (not Advanced orelse feature_enabled(<<"trade.market.groups">>, State)) of
         true -> submit_trade(Request);
         false -> send_error(maps:get(socket, State), request_id(Request), feature_not_negotiated)
     end,
@@ -56,6 +72,12 @@ request(#{<<"op">> := <<"currency_asset">>, <<"currency">> := Currency} = Reques
         State = #{game := <<"poe2">>}) ->
     {ok, start_local_request(request_id(Request), <<"currency_asset">>,
                              fun() -> retinue_poe2_assets:resolve(Currency) end, State)};
+request(#{<<"op">> := <<"trade_item">>, <<"recipes">> := _} = Request, State = #{game := <<"poe2">>}) ->
+    case feature_enabled(<<"trade.profiles">>, State) of
+        true -> submit_trade(Request);
+        false -> send_error(maps:get(socket, State), request_id(Request), feature_not_negotiated)
+    end,
+    {ok, State};
 request(#{<<"op">> := Op} = Request, State = #{game := <<"poe2">>})
   when Op =:= <<"trade_item">>; Op =:= <<"trade_search">>; Op =:= <<"trade_leagues">>;
        Op =:= <<"trade_fetch">>; Op =:= <<"trade_restore">> ->

@@ -168,7 +168,13 @@ details_keep_only_supported_item_filters_test() ->
                 || Id <- [<<"explicit.stat_123">>, <<"property.ar">>]],
         ?assertMatch({ok, #{<<"estimate">> := #{<<"suggested_filters">> := [<<"explicit.stat_123">>],
             <<"lowering_filters">> := [<<"property.ar">>]}}},
-            retinue_poe2_prediction:request(Server, <<"Standard">>, {details, payload(), Rows}))
+            retinue_poe2_prediction:request(Server, <<"Standard">>, {details, payload(), Rows})),
+        [Source, Property] = Rows,
+        Life = <<"pseudo.pseudo_total_life">>,
+        Combined = [Source#{<<"merged_into">> => [Life]}, Property,
+                    #{<<"id">> => Life, <<"section">> => <<"pseudo">>, <<"supported">> => true}],
+        ?assertMatch({ok, #{<<"estimate">> := #{<<"suggested_filters">> := [Life]}}},
+            retinue_poe2_prediction:request(Server, <<"Standard">>, {details, payload(), Combined}))
     end).
 
 predict(Server, League) -> retinue_poe2_prediction:request(Server, League, payload()).

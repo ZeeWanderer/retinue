@@ -2,6 +2,26 @@
 -include_lib("eunit/include/eunit.hrl").
 -export([fixture/0, item/0, http/4]).
 
+listing_rates_test() ->
+    Now = 700000000,
+    Times = {Now - 1, Now, 0, Now + 1},
+    Ex = <<"exalted">>, Div = <<"divine">>, Chaos = <<"chaos">>, Regal = <<"regal">>,
+    Market = #{Div => #{Ex => [[1, 50, 4], [0, 99, 2], [3, 200, 5]]},
+               Chaos => #{Ex => [[1, 5, 10]], Div => [[1, 0.2, 10]]},
+               Regal => #{Ex => [[2, 2, 1]], Div => [[1, 0.25, 10]]},
+               <<"none">> => #{Ex => [[1, 0, 2], [0, 1, 0], [9, 1, 2]]}},
+    Currencies = [Chaos, Ex, Div, Regal, <<"none">>],
+    Get = fun(Source, Ids) ->
+        retinue_poe2_prices:rates({Times, Market, Source}, <<"Test">>, Ids, Now)
+    end,
+    ?assertEqual([#{<<"currency">> => C, <<"factor">> => F} ||
+                     {C,F} <- [{Chaos,1.0},{Ex,0.2},{Div,10.0},{Regal,2.5}]],
+                 Get(undefined, Currencies)),
+    ?assertEqual(Get(undefined, Currencies), Get(<<"Test">>, Currencies)),
+    ?assertEqual([], Get(<<"Standard">>, Currencies)),
+    ?assertEqual([], Get(null, [<<"unavailable">>, Ex])),
+    ?assertEqual([], retinue_poe2_prices:rates(undefined, <<"Test">>, Currencies, Now)).
+
 parser_test() ->
     {ok, Item} = parse(item()),
     ?assertMatch(#{<<"name">> := <<"Doom Shelter">>, <<"base">> := <<"Felt Cap">>,
@@ -43,6 +63,13 @@ original_parser_case(Case) ->
     with_service(fun(Server, _, _) ->
         {ok, #{<<"item">> := Item}} = retinue_poe2_trade:request(Server,
             #{<<"op">> => <<"trade_item">>, <<"text">> => Text}),
+        ?assertNot(maps:is_key(<<"custom_profiles">>, Item)),
+        Recipe = #{<<"id">> => 4, <<"lower">> => -10, <<"upper">> => 50, <<"sections">> => [<<"explicit">>]},
+        {ok, #{<<"item">> := Profiled}} = retinue_poe2_trade:request(Server,
+            #{<<"op">> => <<"trade_item">>, <<"text">> => Text, <<"recipes">> => [Recipe]}),
+        [#{<<"id">> := 4, <<"rows">> := Projected}] = maps:get(<<"custom_profiles">>, Profiled),
+        ?assertEqual(length(maps:get(<<"modifiers">>, Item)), length(Projected)),
+        ?assertEqual(Item, maps:remove(<<"custom_profiles">>, Profiled)),
         ?assertEqual(maps:get(<<"base">>, Case), maps:get(<<"base">>, Item)),
         ?assertEqual(maps:get(<<"category">>, Case), maps:get(<<"category">>, Item)),
         Rows = [R || R <- maps:get(<<"modifiers">>, Item), maps:get(<<"section">>, R) =/= <<"property">>],
@@ -311,6 +338,199 @@ market_by_name_and_base_test() ->
         after 1000 -> error(missing_base_query) end
     end, HTTP).
 
+market_share_folder_test() ->
+    with_service(fun(Server, Calls, _) ->
+        Ask = fun(Arg) -> retinue_poe2_trade:request(Server, Arg#{<<"op">> => <<"market_share">>}) end,
+        Root = #{<<"name">> => <<"Crafting">>, <<"color">> => <<"lavender">>},
+        Child = #{<<"name">> => <<"Armour">>, <<"parent">> => 0},
+        Stat = #{<<"id">> => <<"explicit.stat_3299347043">>, <<"min">> => 33, <<"disabled">> => false},
+        Draft = #{<<"item">> => #{<<"base">> => <<"Felt Cap">>}, <<"status">> => <<"securable">>,
+                  <<"ungrouped">> => false, <<"min_price">> => 0,
+                  <<"groups">> => [#{<<"mode">> => <<"and">>, <<"filters">> => [Stat]}]},
+        Favorite = #{<<"name">> => <<"Caps">>, <<"sort_by">> => <<"ilvl">>, <<"sort">> => <<"desc">>,
+                     <<"color">> => <<"cyan">>, <<"market">> => Draft},
+        Tree = [Root, Favorite#{<<"parent">> => 0}, Child, Favorite#{<<"parent">> => 2}],
+        {ok, #{<<"code">> := <<"exile-market:1:", Data/binary>> = Code}} = Ask(#{<<"entries">> => Tree}),
+        #{<<"kind">> := <<"search">>, <<"game">> := <<"poe2">>, <<"type">> := <<"folder">>,
+          <<"entry">> := #{<<"favorites">> := [F], <<"children">> := [#{<<"favorites">> := [F]}]}} =
+            json:decode(zlib:gunzip(base64:decode(Data))),
+        ?assertMatch(#{<<"request">> := #{<<"sort">> := #{<<"ilvl">> := <<"desc">>},
+                                           <<"query">> := #{<<"type">> := <<"Felt Cap">>}}}, F),
+        ?assertNot(maps:is_key(<<"parent">>, F)),
+        ?assertMatch({ok, #{<<"entries">> := Tree, <<"catalog">> := #{<<"stats">> := [_|_]}}},
+                     Ask(#{<<"code">> => Code})),
+        Bad = Favorite#{<<"market">> => Draft#{<<"item">> => #{<<"base">> => <<"unknown">>}}},
+        ?assertMatch({error, _}, Ask(#{<<"entries">> => Tree ++ [Bad#{<<"parent">> => 0}]})),
+        ?assertMatch({error, _}, Ask(#{<<"entries">> => [Root, Child#{<<"parent">> => 1}]})),
+        ?assertMatch({error, _}, Ask(#{<<"entries">> => Tree ++ [#{<<"name">> => <<"mix">>,
+                       <<"parent">> => 0, <<"exchange">> => #{}}]})),
+        ?assertEqual(4, atomics:get(Calls, 1))
+    end, fun(get, Path, Headers, Body) -> http(get, Path, Headers, Body) end).
+
+market_share_decode_test() ->
+    Share = fun(Body) -> <<"exile-market:1:", (base64:encode(zlib:gzip(Body)))/binary>> end,
+    Decode = fun(Code) -> retinue_poe2_market_share:prepare(#{<<"code">> => Code}) end,
+    Query = #{<<"have">> => [<<"exalted">>], <<"want">> => [<<"chaos">>],
+              <<"status">> => #{<<"option">> => <<"online">>}},
+    Entry = #{<<"name">> => <<"Orbs">>, <<"request">> => #{<<"engine">> => <<"new">>, <<"query">> => Query}},
+    Root = #{<<"game">> => <<"poe2">>, <<"kind">> => <<"exchange">>,
+             <<"type">> => <<"favorite">>, <<"entry">> => Entry},
+    Code = Share(json:encode(Root)),
+    ?assertMatch({ok, import, exchange, [#{<<"exchange">> := #{<<"want">> := [<<"chaos">>]}}]}, Decode(Code)),
+    [?assertMatch({error, _}, Decode(Share(json:encode(Bad)))) || Bad <- [
+        Root#{<<"game">> => <<"poe1">>}, Root#{<<"kind">> => <<"search">>},
+        Root#{<<"type">> => <<"folder">>}, Root#{<<"entry">> => Entry#{<<"color">> => <<"fake">>}},
+        Root#{<<"entry">> => Entry#{<<"request">> => #{<<"engine">> => <<"new">>,
+              <<"query">> => Query#{<<"account">> => <<"other">>}}}}]],
+    [?assertMatch({error, _}, Decode(Bad)) || Bad <- [<<"exile-market:2:ABC">>, <<"exile-market:1:AB">>,
+        <<Code/binary, " ">>, binary:copy(<<"A">>, 262145), Share(binary:copy(<<"a">>, 262145))]].
+
+market_link_test() ->
+    with_service(fun(Server, Calls, _) ->
+        Link = fun(Arg) -> retinue_poe2_trade:request(Server, Arg#{<<"op">> => <<"market_link">>}) end,
+        Disabled = #{<<"id">> => <<"implicit.stat_3299347043">>, <<"disabled">> => true},
+        Life = #{<<"id">> => <<"explicit.stat_3299347043">>, <<"min">> => 35.5, <<"disabled">> => false},
+        Group = #{<<"mode">> => <<"count">>, <<"min">> => 1, <<"filters">> => [Life, Disabled]},
+        Draft = #{<<"item">> => #{<<"base">> => <<"Felt Cap">>}, <<"status">> => <<"securable">>,
+                  <<"min_price">> => 1.5, <<"max_price">> => 7, <<"ungrouped">> => true,
+                  <<"item_level">> => #{<<"min">> => 21}, <<"groups">> => [Group]},
+        Request = Draft#{<<"league">> => <<"Standard">>},
+        {ok, #{<<"url">> := Url}} = Link(#{<<"market">> => Request}),
+        ?assertMatch(<<"https://pathofexile2.com/trade/search/poe2/Standard/", _/binary>>, Url),
+        Other = binary:replace(Url, <<"/Standard/">>, <<"/Other%20League/">>),
+        {ok, #{<<"catalog">> := #{<<"stats">> := Stats}, <<"market">> := Draft}} = Link(#{<<"url">> => Other}),
+        ?assert(length(Stats) >= 2),
+        ?assertMatch({error, _}, Link(#{<<"url">> => Url, <<"market">> => Request})),
+        ?assertMatch({error, _}, Link(#{<<"market">> => Request#{<<"max_price">> => 1}})),
+        ?assertEqual(4, atomics:get(Calls, 1))
+    end, fun(get, Path, Headers, Body) -> http(get, Path, Headers, Body) end).
+
+trade_link_input_test() ->
+    Prefix = <<"https://pathofexile2.com/trade/search/poe2/Standard/">>,
+    Url = fun(B) ->
+        Token = base64:encode(B, #{mode => urlsafe, padding => false}),
+        <<Prefix/binary, Token/binary>>
+    end,
+    Decode = fun(B) -> retinue_poe2_trade_link:decode(Url(zlib:gzip(B))) end,
+    Query = #{<<"type">> => <<"Gold Ring">>, <<"stats">> => [],
+              <<"status">> => #{<<"option">> => <<"securable">>}},
+    Bytes = zlib:gzip(json:encode(Query)),
+    Valid = Url(Bytes),
+    ?assertMatch({ok, market, #{<<"item">> := #{<<"base">> := <<"Gold Ring">>}}},
+                 retinue_poe2_trade_link:decode(Valid)),
+    lists:foreach(fun({From, To}) ->
+        ?assertMatch({ok, market, _}, retinue_poe2_trade_link:decode(binary:replace(Valid, From, To)))
+    end, [{<<"/trade/">>, <<"/de/trade/">>},
+          {<<"pathofexile2.com/trade/">>, <<"www.pathofexile.com/trade2/">>}]),
+    lists:foreach(fun(Bad) -> ?assertMatch({error, _}, retinue_poe2_trade_link:decode(Bad)) end,
+        [binary:replace(Valid, <<"pathofexile2.com">>, <<"pathofexile2.com.invalid">>),
+         binary:replace(Valid, <<"https:">>, <<"http:">>),
+         binary:replace(Valid, <<"/poe2/">>, <<"/poe1/">>),
+         binary:replace(Valid, <<"/search/">>, <<"/exchange/">>),
+         <<Valid/binary, "?x=1">>, Url(binary:part(Bytes, 0, byte_size(Bytes) - 1)),
+         Url(<<Bytes/binary, Bytes/binary>>), Url(<<"invalid compressed search">>)]),
+    ?assertMatch({error, #{<<"reason">> := <<"result_id_is_not_a_trade_query">>}},
+                 retinue_poe2_trade_link:decode(<<Prefix/binary, "a34B7">>)),
+    ?assertMatch({error, #{<<"reason">> := <<"trade_link_too_long">>}},
+                 retinue_poe2_trade_link:decode(binary:copy(<<"a">>, 16385))),
+    ?assertMatch({error, #{<<"reason">> := <<"trade_query_too_large">>}}, Decode(binary:copy(<<" ">>, 65537))),
+    ?assertMatch({error, #{<<"reason">> := <<"trade_query_too_deep">>}}, Decode(binary:copy(<<"[">>, 18))),
+    ?assertMatch({error, #{<<"reason">> := <<"duplicate_query_key">>}}, Decode(<<"{\"a\":0,\"a\":1}">>)),
+    ?assertMatch({error, #{<<"reason">> := <<"unsupported_trade_filter">>}},
+                 Decode(json:encode(Query#{<<"filters">> => #{<<"armour_filters">> => #{}}}))),
+    ?assertMatch({error, _}, Decode(json:encode(Query#{<<"stats">> =>
+        [#{<<"type">> => <<"and">>, <<"disabled">> => true, <<"filters">> => [#{<<"id">> => <<"life">>}]}]}))).
+
+market_stats_test() ->
+    Parent = self(),
+    HTTP = fun(Method, Path, Headers, Body) ->
+        case Method of post -> Parent ! {criteria, json:decode(Body)}; _ -> ok end,
+        http(Method, Path, Headers, Body)
+    end,
+    with_service(fun(Server, Calls, _) ->
+        Ask = fun(R) -> retinue_poe2_trade:request(Server, R) end,
+        {ok, Base} = Ask(#{<<"op">> => <<"market_catalog">>}),
+        ?assertNot(maps:is_key(<<"stats">>, Base)),
+        {ok, #{<<"stats">> := Stats}} = Ask(#{<<"op">> => <<"market_catalog">>, <<"include_stats">> => true}),
+        Id = <<"explicit.stat_3299347043">>,
+        ?assert(lists:member(#{<<"id">> => Id, <<"numeric">> => true, <<"text">> => <<"# to maximum Life">>}, Stats)),
+        Before = atomics:get(Calls, 1),
+        Req = #{<<"op">> => <<"market_search">>, <<"item">> => #{<<"base">> => <<"Felt Cap">>},
+                <<"league">> => <<"Standard">>},
+        Life = #{<<"id">> => Id, <<"min">> => 35, <<"max">> => 75.5},
+        With = fun(Fs) -> Req#{<<"groups">> => [#{<<"mode">> => <<"and">>, <<"filters">> => Fs}]} end,
+        [?assertMatch({error, _}, Ask(With(Bad))) ||
+            Bad <- [[Life, Life], [Life#{<<"max">> => 5}], [Life#{<<"id">> => <<"fake.stat">>}],
+                    lists:duplicate(33, Life)]],
+        ?assertEqual(Before, atomics:get(Calls, 1)),
+        Query = With([Life, #{<<"id">> => <<"implicit.stat_3299347043">>}]),
+        ?assertMatch({ok, _}, Ask(Query)),
+        receive {criteria, #{<<"query">> := Q}} ->
+            ?assertMatch([#{<<"type">> := <<"and">>, <<"filters">> := [
+                #{<<"id">> := Id, <<"value">> := #{<<"min">> := 35, <<"max">> := 75.5}},
+                #{<<"id">> := <<"implicit.stat_3299347043">>, <<"value">> := #{}}]}], maps:get(<<"stats">>, Q))
+        after 1000 -> error(missing_filtered_query) end,
+        ?assertMatch({ok, _}, Ask(Query)),
+        ?assertEqual(Before + 1, atomics:get(Calls, 1))
+    end, HTTP).
+
+market_stat_kinds_test() ->
+    {ok, Catalog} = retinue_poe2_trade_item:catalog(#{<<"result">> => [
+        #{<<"id">> => <<"explicit">>, <<"entries">> => [
+            #{<<"id">> => <<"explicit.immune">>, <<"text">> => <<"Immune to [Curse|Curses]">>},
+            #{<<"id">> => <<"explicit.choice">>, <<"text">> => <<"Skill #">>, <<"option">> => #{}},
+            #{<<"id">> => <<"explicit.kind">>, <<"text">> => <<"Kind">>, <<"option">> => #{
+                <<"options">> => [#{<<"id">> => 7, <<"text">> => <<"Number">>},
+                                  #{<<"id">> => <<"7">>, <<"text">> => <<"Text">>}]}}]},
+        #{<<"id">> => <<"pseudo">>, <<"entries">> => [
+            #{<<"id">> => <<"pseudo.res">>, <<"text">> => <<"# total resistances">>}]}]}),
+    Stats = retinue_poe2_trade_item:market_stats(Catalog, all),
+    ?assertEqual(3, length(Stats)),
+    [Kind] = [S || #{<<"id">> := <<"explicit.kind">>} = S <- Stats],
+    ?assertMatch(#{<<"numeric">> := false, <<"options">> := [
+        #{<<"id">> := <<"n:7">>}, #{<<"id">> := <<"s:7">>}]}, Kind),
+    ?assert(lists:member(#{<<"id">> => <<"explicit.immune">>, <<"text">> => <<"Immune to Curses">>,
+                           <<"numeric">> => false}, Stats)),
+    ?assert(lists:member(#{<<"id">> => <<"pseudo.res">>, <<"text">> => <<"# total resistances">>,
+                           <<"numeric">> => true}, Stats)).
+
+market_group_query_test() ->
+    {ok, Options} = retinue_poe2_trade_query:options(filter_fixture()),
+    Items = #{bases => [<<"Ring">>], uniques => #{}},
+    Catalog = [#{<<"id">> => <<"explicit.life">>, <<"numeric">> => true},
+               #{<<"id">> => <<"explicit.immune">>, <<"numeric">> => false},
+               #{<<"id">> => <<"mercenary.skill">>, <<"numeric">> => false},
+               #{<<"id">> => <<"explicit.kind">>, <<"numeric">> => false,
+                 <<"options">> => [#{<<"id">> => <<"s:7">>}, #{<<"id">> => <<"n:7">>}]}],
+    Base = #{<<"item">> => #{<<"base">> => <<"Ring">>}, <<"league">> => <<"Standard">>,
+             <<"rarity">> => <<"rare">>, <<"item_level">> => #{<<"min">> => 70}},
+    Build = fun(Groups) -> retinue_poe2_trade_query:build_market(Base#{<<"groups">> => Groups},
+                                          Items, leagues(), Options, Catalog) end,
+    Life = #{<<"id">> => <<"explicit.life">>, <<"min">> => 30},
+    Immune = #{<<"id">> => <<"explicit.immune">>},
+    Kind = #{<<"id">> => <<"explicit.kind">>},
+    Count = #{<<"mode">> => <<"count">>, <<"min">> => 1, <<"max">> => 2,
+              <<"filters">> => [Life, Immune]},
+    Not = #{<<"mode">> => <<"not">>, <<"filters">> => [Kind#{<<"option">> => <<"n:7">>}]},
+    If = #{<<"mode">> => <<"if">>, <<"filters">> => [Kind#{<<"option">> => <<"s:7">>}]},
+    Mercenary = #{<<"mode">> => <<"mercenary">>, <<"min">> => 2,
+                  <<"filters">> => [#{<<"id">> => <<"mercenary.skill">>}]},
+    {ok, #{<<"query">> := Query}} = Build([Count, Not, If, Mercenary]),
+    ?assertMatch(#{<<"filters">> := #{
+        <<"type_filters">> := #{<<"filters">> := #{<<"rarity">> := #{<<"option">> := <<"rare">>}}},
+        <<"misc_filters">> := #{<<"filters">> := #{<<"ilvl">> := #{<<"min">> := 70}}}},
+        <<"stats">> := [#{<<"type">> := <<"count">>, <<"value">> := #{<<"min">> := 1, <<"max">> := 2}},
+            #{<<"type">> := <<"not">>, <<"filters">> := [#{<<"value">> := #{<<"option">> := 7}}]},
+            #{<<"type">> := <<"if">>, <<"filters">> := [#{<<"value">> := #{<<"option">> := <<"7">>}}]},
+            #{<<"type">> := <<"mercenary">>, <<"value">> := #{<<"min">> := 2}}]}, Query),
+    [?assertMatch({error, _}, Build([Bad])) || Bad <- [
+        Count#{<<"min">> => 3}, Count#{<<"max">> => 3}, Count#{<<"filters">> => [Life, Life]},
+        Not#{<<"mode">> => <<"weight">>}, Not#{<<"max">> => 1}, Not#{<<"filters">> => []},
+        Not#{<<"filters">> => [Kind]}, Not#{<<"filters">> => [Kind#{<<"option">> => <<"n:8">>}]},
+        Not#{<<"filters">> => [Life#{<<"option">> => <<"s:7">>}]},
+        Not#{<<"filters">> => [Immune#{<<"min">> => 1}]}, Mercenary#{<<"filters">> => [Life]}]],
+    ?assertMatch({error, _}, Build(lists:duplicate(17, Count))).
+
 query_identity_test() ->
     {ok, Rare} = parse(item()),
     {ok, #{<<"query">> := Query}} = build(search_request(), Rare, leagues()),
@@ -399,6 +619,21 @@ listing_metadata_test() ->
     ?assertEqual(Time div 1000, maps:get(<<"indexed_at">>, Listing)),
     ?assertEqual(20, maps:get(<<"quality">>, Listing)).
 
+listing_stat_ids_are_all_or_nothing_test() ->
+    {ok, 200, _, Bytes} = http(get, <<"/api/trade2/fetch/1,2,3,4,5,6,7,8,9,10?query=test">>, [], <<>>),
+    #{<<"result">> := [Row]} = json:decode(Bytes),
+    Listing = fun(Hashes) ->
+        Item = (maps:get(<<"item">>, Row))#{<<"extended">> => #{<<"hashes">> => Hashes}},
+        {ok, [L]} = retinue_poe2_trade_query:listings(#{<<"result">> => [Row#{<<"item">> => Item}]}),
+        maps:get(<<"stat_ids">>, L, absent)
+    end,
+    Life = [<<"explicit.life">>, [0, 1]],
+    ?assertEqual([<<"explicit.life">>, <<"implicit.life">>],
+        Listing(#{<<"explicit">> => [Life, Life], <<"implicit">> => [[<<"implicit.life">>, [2]]]})),
+    [?assertEqual(absent, Listing(Bad)) || Bad <- [
+        null, #{}, #{<<"explicit">> => [Life, []]}, #{<<"explicit">> => [Life, [123]]},
+        #{<<"implicit">> => null, <<"explicit">> => [Life]}, #{<<"explicit">> => lists:duplicate(33, Life)}]].
+
 listing_item_preview_test() ->
     Item = #{<<"name">> => <<"Beast Circle">>, <<"typeLine">> => <<"Gold Ring">>,
         <<"frameType">> => 2, <<"ilvl">> => 84, <<"identified">> => true,
@@ -415,7 +650,8 @@ listing_item_preview_test() ->
     ?assertEqual(65, maps:get(<<"required_level">>, Listing)),
     Preview = maps:get(<<"item">>, Listing),
     ?assertEqual(<<"Rare">>, maps:get(<<"rarity">>, Preview)),
-    ?assertEqual([#{<<"text">> => <<"Quality: +20%">>}, #{<<"text">> => <<"Requires Level: 65">>}],
+    ?assertMatch([#{<<"text">> := <<"Quality: +20%">>, <<"spans">> := [#{<<"kind">> := 0}]},
+                  #{<<"text">> := <<"Requires Level: 65">>, <<"spans">> := [#{<<"start">> := 16}]}],
                  maps:get(<<"properties">>, Preview)),
     ?assertMatch([#{<<"section">> := <<"implicit">>}, #{<<"section">> := <<"explicit">>,
         <<"text">> := <<"+90 to maximum Life">>, <<"supported">> := false}], maps:get(<<"modifiers">>, Preview)),
@@ -454,6 +690,23 @@ listing_armour_with_keyword_links_and_structured_mods_test() ->
                     #{<<"text">> := <<"+31% to all Elemental Resistances">>}],
                   <<"conditions">> := [#{<<"text">> := <<"Mirrored">>},
                     #{<<"text">> := <<"Twice Corrupted">>}]}, Details).
+
+listing_spans_refer_to_utf8_bytes_after_substitution_test() ->
+    Item = #{<<"properties">> => [
+        #{<<"name">> => <<"D", 16#e9/utf8, "gats {1} / {0} / {1}">>, <<"displayMode">> => 3,
+          <<"values">> => [[<<"{1}">>, 4], [<<"19">>, 6]]},
+        #{<<"name">> => <<"Elemental Damage">>, <<"values">> => [[<<"1-2">>, 4], [<<"3-4">>, 5], [<<"5-6">>, 6]]}],
+        <<"requirements">> => [
+            #{<<"name">> => <<"Level">>, <<"values">> => [[<<"45">>, 0]]},
+            #{<<"name">> => <<"Str">>, <<"displayMode">> => 1, <<"values">> => [[<<"80">>, 2]]}]},
+    #{<<"properties">> := Props} = retinue_poe2_trade_item:from_listing(Item),
+    Values = fun(#{<<"text">> := Text, <<"spans">> := Spans}) ->
+        [{binary:part(Text, Start, End - Start), Kind}
+            || #{<<"start">> := Start, <<"end">> := End, <<"kind">> := Kind} <- Spans]
+    end,
+    ?assertEqual([[{<<"19">>, 6}, {<<"{1}">>, 4}, {<<"19">>, 6}],
+                  [{<<"1-2">>, 4}, {<<"3-4">>, 5}, {<<"5-6">>, 6}],
+                  [{<<"45">>, 0}, {<<"80">>, 2}]], lists:map(Values, Props)).
 
 listing_property_formats_test() ->
     Item = #{<<"properties">> => [
@@ -875,6 +1128,73 @@ upstream_errors_test() ->
     end, [{403, <<"anonymous_trade_unavailable">>}, {500, <<"upstream_unavailable">>},
            {200, <<"invalid_metadata_response">>}, {302, <<"trade_request_rejected">>}]).
 
+session_rates_use_only_verified_leagues_and_unambiguous_names_test() ->
+    HTTP = fun
+        (get, <<"/api/trade2/data/static">>, _, _) ->
+            Entries = [#{<<"id">> => Id, <<"text">> => Text} || {Id, Text} <-
+                [{<<"divine">>, <<"Divine Orb">>}, {<<"exalted">>, <<"Exalted Orb">>},
+                 {<<"chaos">>, <<"Duplicate">>}, {<<"divine">>, <<"Duplicate">>}]],
+            Body = json:encode(#{<<"result">> => [#{<<"entries">> => Entries}]}),
+            {ok, 200, #{<<"cache-control">> => <<"max-age=60">>}, iolist_to_binary(Body)};
+        (get, <<"/api/trade2/data/leagues">> = Path, H, B) -> http(get, Path, H, B)
+    end,
+    {ok, Prices} = retinue_poe2_prices:start_link(),
+    try
+        Feed = {{erlang:system_time(millisecond)},
+                #{<<"divine">> => #{<<"exalted">> => [[0, 50, 3]]}}, <<"Standard">>},
+        Load = fun(Data) -> sys:replace_state(Prices, fun(_) ->
+            {<<"Standard">>, erlang:monotonic_time(second) + 60, Data} end) end,
+        Load(Feed),
+        with_service(fun(Server, _, _) ->
+            Req = fun(R) -> retinue_poe2_trade:request(Server, R) end,
+            R = #{<<"op">> => <<"trade_rates">>, <<"league">> => <<"Standard">>,
+                  <<"currencies">> => [<<"exalted">>, <<"Divine Orb">>, <<"divine">>,
+                                       <<"Exalted Orb">>, <<"Duplicate">>, <<"Unknown">>]},
+            Ex = #{<<"currency">> => <<"exalted">>, <<"factor">> => 1.0},
+            ExName = Ex#{<<"currency">> => <<"Exalted Orb">>},
+            Div = #{<<"currency">> => <<"divine">>, <<"factor">> => 50.0},
+            ?assertEqual({ok, #{<<"rates">> => [Ex, Div#{<<"currency">> => <<"Divine Orb">>}, Div, ExName]}}, Req(R)),
+            ?assertMatch({error, _}, Req(R#{<<"league">> => <<"Not a league">>})),
+            ?assertMatch({error, _}, Req(R#{<<"search_id">> => <<"query">>})),
+            ?assertMatch({error, _}, Req(R#{<<"currencies">> => [<<"unknown">>, <<"divine">>]})),
+            Load(setelement(3, Feed, <<"Hardcore">>)),
+            ?assertEqual({ok, #{<<"rates">> => [Ex, ExName]}}, Req(R)),
+            Load(undefined),
+            ?assertEqual({ok, #{<<"rates">> => [Ex, ExName]}}, Req(R)),
+            ?assertEqual({ok, #{<<"rates">> => [Ex]}}, Req(R#{<<"currencies">> => [<<"exalted">>]}))
+        end, HTTP)
+    after gen_server:stop(Prices) end.
+
+rates_bypass_active_page_fetch_test() ->
+    Parent = self(),
+    HTTP = fun
+        (get, <<"/api/trade2/fetch/", _/binary>> = Path, Headers, Body) ->
+            Parent ! {fetch_waiting, self()},
+            receive continue -> http(get, Path, Headers, Body) after 2000 -> {error, test_timeout} end;
+        (M, P, H, B) -> http(M, P, H, B)
+    end,
+    {ok, Prices} = retinue_poe2_prices:start_link(),
+    try
+        Feed = {{erlang:system_time(millisecond)},
+            #{<<"divine">> => #{<<"exalted">> => [[0, 50, 3]]}}, undefined},
+        sys:replace_state(Prices, fun(_) -> {<<"Standard">>, erlang:monotonic_time(second) + 60, Feed} end),
+        with_service(fun(Server, Calls, _) ->
+            {ok, _} = retinue_poe2_trade:request(Server, search_request()),
+            spawn_link(fun() -> Parent ! {fetched, retinue_poe2_trade:request(Server, fetch_request(0))} end),
+            Worker = receive {fetch_waiting, Pid} -> Pid after 1000 -> error(timeout) end,
+            Count = atomics:get(Calls, 1),
+            Request = #{<<"op">> => <<"trade_rates">>, <<"search_id">> => <<"search-id">>,
+                        <<"currencies">> => [<<"exalted">>, <<"divine">>]},
+            ?assertMatch({ok, #{<<"rates">> := [_, #{<<"factor">> := 50.0}]}},
+                         retinue_poe2_trade:request(Server, Request)),
+            ?assertMatch({error, #{<<"reason">> := <<"invalid_trade_request">>}},
+                retinue_poe2_trade:request(Server, Request#{<<"currencies">> => [<<"x">>, <<"x">>]})),
+            ?assertEqual(Count, atomics:get(Calls, 1)),
+            Worker ! continue,
+            receive {fetched, Result} -> ?assertMatch({ok, _}, Result) after 2000 -> error(timeout) end
+        end, HTTP)
+    after gen_server:stop(Prices) end.
+
 busy_and_dedup_test() ->
     Parent = self(),
     HTTP = fun(Method, Path, Headers, Body) ->
@@ -971,6 +1291,56 @@ unique_variants_are_base_scoped_test() ->
         ?assertMatch({ok, #{<<"query">> := #{<<"name">> := <<"Two">>}}},
             build(Request#{<<"variant">> => <<"Two">>}, Item, leagues())),
         ?assertMatch({error, _}, build(Request#{<<"variant">> => <<"Other">>}, Item, leagues()))
+    end, Http).
+
+market_exchange_test() ->
+    Entry = fun(Id) -> #{<<"id">> => Id, <<"text">> => Id} end,
+    Offer = fun(Have, Want) ->
+        #{<<"exchange">> => #{<<"currency">> => Have, <<"amount">> => 5},
+          <<"item">> => #{<<"currency">> => Want, <<"amount">> => 2, <<"stock">> => 8}}
+    end,
+    Have = [<<"exalted">>, <<"chaos">>],
+    Want = [<<"divine">>, <<"annul">>],
+    Stock = #{<<"min">> => 5, <<"max">> => 12},
+    Http = fun
+        (get, <<"/api/trade2/data/static">>, _, _) ->
+            Catalog = #{<<"result">> => [#{<<"entries">> => lists:map(Entry, Have ++ Want)}]},
+            {ok, 200, #{<<"cache-control">> => <<"max-age=60">>}, iolist_to_binary(json:encode(Catalog))};
+        (post, <<"/api/trade2/exchange/poe2/Standard">>, [], Payload) ->
+            #{<<"engine">> := <<"new">>, <<"query">> := #{<<"have">> := Have,
+              <<"want">> := Want, <<"stock">> := Stock, <<"collapse">> := true,
+              <<"status">> := #{<<"option">> := <<"any">>}}} = Body = json:decode(Payload),
+            false = maps:is_key(<<"sort">>, Body),
+            Seller = #{<<"id">> => <<"offer">>, <<"listing">> => #{
+                <<"account">> => #{<<"name">> => <<"Trader">>}, <<"indexed">> => <<"2026-12-11T10:00:00Z">>,
+                <<"offers">> => [Offer(<<"divine">>, <<"chaos">>), Offer(<<"exalted">>, <<"divine">>),
+                                 Offer(<<"chaos">>, <<"annul">>)]}},
+            {ok, 200, #{}, iolist_to_binary(json:encode(#{<<"id">> => <<"abc">>,
+                <<"total">> => 1, <<"result">> => #{<<"offer">> => Seller}}))};
+        (get, <<"/api/trade2/data/leagues">> = Path, Headers, Body) -> http(get, Path, Headers, Body)
+    end,
+    with_service(fun(Server, Calls, _) ->
+        Req = fun(R) -> retinue_poe2_trade:request(Server, R) end,
+        {ok, #{<<"currencies">> := Choices}} = Req(#{<<"op">> => <<"exchange_catalog">>}),
+        ?assertEqual(lists:sort(Have ++ Want), [Id || #{<<"id">> := Id} <- Choices]),
+        Query = #{<<"op">> => <<"exchange_search">>, <<"league">> => <<"Standard">>,
+                  <<"have">> => Have, <<"want">> => Want, <<"stock">> => Stock,
+                  <<"collapse">> => true, <<"status">> => <<"any">>},
+        lists:foreach(fun(Bad) -> ?assertMatch({error, _}, Req(maps:merge(Query, Bad))) end,
+            [#{<<"want">> => Have}, #{<<"have">> => []}, #{<<"want">> => [<<"missing">>]},
+             #{<<"want">> => Want ++ Want}, #{<<"status">> => <<"invalid">>},
+             #{<<"stock">> => #{<<"min">> => 7, <<"max">> => 6}}]),
+        {ok, #{<<"url">> := Url}} = Req(#{<<"op">> => <<"market_link">>, <<"exchange">> => Query}),
+        ?assertMatch(<<"https://pathofexile2.com/trade/exchange/poe2/Standard/", _/binary>>, Url),
+        Draft = maps:without([<<"op">>, <<"league">>], Query),
+        ?assertMatch({ok, #{<<"catalog">> := #{<<"currencies">> := Choices}, <<"exchange">> := Draft}},
+            Req(#{<<"op">> => <<"market_link">>, <<"url">> => Url})),
+        ?assertEqual(2, atomics:get(Calls, 1)),
+        {ok, #{<<"listings">> := Listings}} = Req(Query),
+        ?assertMatch([#{<<"currency">> := <<"exalted">>, <<"base">> := <<"divine">>, <<"lot">> := 2},
+                      #{<<"currency">> := <<"chaos">>, <<"base">> := <<"annul">>, <<"amount">> := 5}], Listings),
+        ?assertMatch({ok, #{<<"listings">> := Listings}}, Req(Query)),
+        ?assertEqual(3, atomics:get(Calls, 1))
     end, Http).
 
 exchange_and_restore_test() ->

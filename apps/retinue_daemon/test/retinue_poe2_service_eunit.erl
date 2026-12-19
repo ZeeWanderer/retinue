@@ -11,7 +11,7 @@ session_test_() ->
           fun death_requires_continuity/1, fun history_bound/1, fun cache_validation/1,
           fun health_requires_current_producer/1, fun social_observation/1,
           fun experience_recovery/1, fun progress_receipts/1, fun progress_continuity/1,
-          fun progress_window/1, fun progress_visits/1, fun entity_observation/1,
+          fun progress_window/1, fun progress_visits/1, fun progress_history/1, fun entity_observation/1,
           fun monster_death_requires_continuity/1]]}.
 
 receipt(Sample) -> receipt(Sample, false).
@@ -83,6 +83,9 @@ progress_visits(_) ->
     {ok, _} = receipt(with_snapshot(sample(7), #{<<"scene">> => <<"loading">>})),
     {ok, #{<<"progress">> := Return}} = receipt(Down(8)),
     ?assertMatch(#{<<"elapsed_seconds">> := 7, <<"net_gold">> := -30, <<"deaths">> := 1,
+                   <<"activity">> := #{<<"completed">> := 1, <<"field_seconds">> := 6,
+                     <<"recent">> := [#{<<"elapsed_seconds">> := 6, <<"net_gold">> := 0,
+                                       <<"deaths">> := 1, <<"name">> := <<"The Riverbank">>}]},
                    <<"area">> := #{<<"elapsed_seconds">> := 0, <<"deaths">> := 0,
                                    <<"net_gold">> := 0, <<"change_key">> := 7}}, Return),
     Visit = with_snapshot(sample(9), #{<<"area">> => #{<<"change_key">> => 8,
@@ -91,7 +94,27 @@ progress_visits(_) ->
     ?assertMatch(#{<<"deaths">> := 1, <<"area">> := #{<<"change_key">> := 8,
                    <<"elapsed_seconds">> := 0}}, Changed),
     {ok, #{<<"progress">> := Reset}} = receipt(sample(10), true),
-    ?assertMatch(#{<<"deaths">> := 0, <<"net_gold">> := 0, <<"elapsed_seconds">> := 0}, Reset).
+    ?assertMatch(#{<<"deaths">> := 0, <<"net_gold">> := 0, <<"elapsed_seconds">> := 0,
+                   <<"activity">> := #{<<"completed">> := 0, <<"recent">> := []}}, Reset).
+
+progress_history(_) ->
+    Visit = fun(N) ->
+        Area = #{<<"change_key">> => N, <<"name">> => <<"Visit">>, <<"in_town">> => N rem 2 =:= 0},
+        S = with_snapshot(sample(N), #{<<"area">> => Area}),
+        S#{<<"observed_at">> => N * 500}
+    end,
+    lists:foreach(fun(N) -> {ok, _} = receipt(Visit(N)) end, lists:seq(1, 20)),
+    {ok, #{<<"progress">> := Progress}} = receipt(Visit(21)),
+    {ok, #{<<"progress">> := Progress}} = receipt(Visit(21)),
+    #{<<"activity">> := #{<<"field_seconds">> := 5, <<"town_seconds">> := 5,
+                          <<"completed">> := 20, <<"recent">> := Recent}} = Progress,
+    ?assertEqual(lists:seq(20, 9, -1), [maps:get(<<"change_key">>, V) || V <- Recent]),
+    {ok, _} = receipt(with_snapshot(sample(22), #{<<"scene">> => <<"loading">>})),
+    {ok, _} = receipt(with_snapshot(sample(23), #{<<"scene">> => <<"loading">>})),
+    {ok, #{<<"progress">> := Return}} = receipt(sample(24)),
+    ?assertMatch(#{<<"activity">> := #{<<"completed">> := 21, <<"field_seconds">> := 16}}, Return),
+    {ok, #{<<"progress">> := Next}} = receipt(with_player(sample(25), #{<<"name">> => <<"Other">>})),
+    ?assertMatch(#{<<"activity">> := #{<<"completed">> := 0, <<"recent">> := []}}, Next).
 
 progress_window(_) ->
     Fold = fun(N, Window) ->

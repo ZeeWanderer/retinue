@@ -292,10 +292,7 @@ index(#{<<"bases">> := Bases, <<"mods">> := Mods, <<"stats">> := Stats}) ->
             Name = maps:get(<<"name">>, Base),
             add(Name, maps:with([<<"item_class">>, <<"domain">>, <<"tags">>], Base), Acc)
         end, #{}, maps:values(Bases)),
-        StatIndex = lists:foldl(fun(#{<<"ids">> := Ids} = Stat, Acc) ->
-            lists:foldl(fun(#{<<"id">> := Id}, A) -> add(Id, Ids, A) end, Acc,
-                        maps:get(<<"trade_stats">>, Stat, []))
-        end, #{}, Stats),
+        StatIndex = retinue_poe2_stat_identity:index(Stats),
         ModIndex = maps:fold(fun(_, Mod, Acc) ->
             case Mod of
                 #{<<"generation_type">> := Type, <<"name">> := Name,
@@ -332,10 +329,8 @@ annotate(Item, #{bases := Bases, stats := Stats, mods := Mods}) ->
     retinue_poe2_trade_profiles:prepare(Item#{<<"modifiers">> => Rows,
         <<"category">> => Category, <<"ranking_status">> => <<"ready">>}).
 
-annotate_row(#{<<"supported">> := true, <<"id">> := Id} = Row, Item, Base, Stats, Mods) ->
-    Matches = lists:usort(lists:append([maps:get(Key, Stats, [])
-        || Key <- binary:split(Id, <<",">>, [global])])),
-    Ids = case Matches of [Known = [_ | _]] -> Known; _ -> [] end,
+annotate_row(#{<<"supported">> := true} = Row, Item, Base, Stats, Mods) ->
+    Ids = retinue_poe2_stat_identity:resolve(Row, Stats),
     Enriched = case Ids of [] -> Row; _ -> Row#{<<"internal_ids">> => Ids} end,
     case tier(Row, Item, Base, Ids, Mods) of
         undefined -> Enriched;

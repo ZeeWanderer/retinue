@@ -1,32 +1,113 @@
 -module(retinue_poe2_trade_query).
 -compile({no_auto_import, [error/1, error/2]}).
--export([build/4, build_market/4, options/1, search_result/2, listings/1, error/1, error/2]).
+-export([build/4, build_market/5, options/1, search_result/2, listings/1, error/1, error/2]).
 
-build_market(Request, #{bases := Bases, uniques := Names}, Leagues, Options) ->
+build_market(Request, #{bases := Bases, uniques := Names}, Leagues, Options, Catalog) ->
     try
         #{<<"base">> := Base} = Item = maps:get(<<"item">>, Request),
         require(lists:member(Base, Bases), item_not_in_trade_catalog),
         {Identity, Types} = case maps:find(<<"name">>, Item) of
-            error -> {#{<<"type">> => Base}, #{}};
+            error ->
+                Rarity = case maps:find(<<"rarity">>, Request) of
+                    error -> #{};
+                    {ok, _} ->
+                        Selected = option(<<"rarity">>, Request, Options, null),
+                        require(is_binary(Selected), invalid_search_options),
+                        #{<<"rarity">> => #{<<"option">> => Selected}}
+                end,
+                {#{<<"type">> => Base}, Rarity};
             {ok, Name} ->
+                require(not maps:is_key(<<"rarity">>, Request), invalid_search_options),
                 require(lists:member(Name, maps:get(Base, Names, [])), item_not_in_trade_catalog),
                 {#{<<"type">> => Base, <<"name">> => Name}, type_filters(<<"Unique">>)}
         end,
+        Min = maps:get(<<"min_price">>, Request, 0),
+        require(retinue_poe2_trade_item:sane_number(Min) andalso Min >= 0, invalid_bounds),
         Bounds = case maps:find(<<"max_price">>, Request) of
-            error -> #{<<"min">> => 0};
+            error -> #{<<"min">> => Min};
             {ok, Max} ->
-                require(retinue_poe2_trade_item:sane_number(Max) andalso Max > 0, invalid_bounds),
-                #{<<"min">> => 0, <<"max">> => Max}
+                require(retinue_poe2_trade_item:sane_number(Max) andalso Max > 0 andalso Max >= Min, invalid_bounds),
+                #{<<"min">> => Min, <<"max">> => Max}
         end,
         {Status, Trade, Sort} = listing_options(Request, Leagues, Options, Bounds),
-        Query = Identity#{<<"status">> => #{<<"option">> => Status}, <<"stats">> => stat_groups([]),
-                           <<"filters">> => #{<<"type_filters">> => #{<<"filters">> => Types},
-                                              <<"trade_filters">> => #{<<"filters">> => Trade}}},
+        Stats = market_groups(maps:get(<<"groups">>, Request, []), Catalog),
+        Listings = case maps:get(<<"ungrouped">>, Request, false) of
+            false -> Trade;
+            true -> maps:remove(<<"collapse">>, Trade)
+        end,
+        Sections = #{<<"type_filters">> => #{<<"filters">> => Types},
+                     <<"trade_filters">> => #{<<"filters">> => Listings}},
+        Filters = case maps:find(<<"item_level">>, Request) of
+            error -> Sections;
+            {ok, Range} -> Sections#{<<"misc_filters">> => #{<<"filters">> => level_range(Range, #{})}}
+        end,
+        Query = Identity#{<<"status">> => #{<<"option">> => Status},
+                          <<"stats">> => Stats, <<"filters">> => Filters},
         {ok, #{<<"query">> => Query, <<"sort">> => Sort}}
     catch
         throw:Reason -> error(Reason);
         _:_ -> error(invalid_trade_request)
     end.
+
+market_groups([], _) -> stat_groups([]);
+market_groups(Groups, Catalog) when is_list(Groups), length(Groups) =< 32, is_list(Catalog) ->
+    market_groups(Groups, maps:from_list([{Id, Row} || #{<<"id">> := Id} = Row <- Catalog]));
+market_groups(Groups, Rows) when is_list(Groups), length(Groups) =< 32, is_map(Rows) ->
+    require(lists:sum([length(maps:get(<<"filters">>, G)) || G <- Groups]) =< 32, invalid_filters),
+    [market_group(G, Rows) || G <- Groups];
+market_groups(_, _) -> throw(invalid_filters).
+
+market_group(#{<<"mode">> := Mode, <<"filters">> := [_|_] = Filters} = G, Rows) ->
+    require(maps:keys(G) -- [<<"mode">>, <<"filters">>, <<"min">>, <<"max">>] =:= [], invalid_filters),
+    Stats = [market_filter(F, Rows) || F <- Filters],
+    Ids = [maps:get(<<"id">>, F) || F <- Stats],
+    require(length(lists:usort(Ids)) =:= length(Ids), duplicate_filter),
+    Group = #{<<"type">> => Mode, <<"filters">> => Stats},
+    Value = maps:with([<<"min">>, <<"max">>], G),
+    case Mode of
+        <<"count">> ->
+            Min = maps:get(<<"min">>, Value, 0),
+            Enabled = length([ok || #{<<"disabled">> := false} <- Stats]),
+            Limit = case Enabled of 0 -> length(Stats); _ -> Enabled end,
+            Max = maps:get(<<"max">>, Value, Limit),
+            require(map_size(Value) > 0 andalso is_integer(Min) andalso is_integer(Max)
+                    andalso Min >= 0 andalso Min =< Max andalso Max =< Limit, invalid_bounds),
+            Group#{<<"value">> => Value};
+        <<"mercenary">> ->
+            require(lists:all(fun(<<"mercenary.", _/binary>>) -> true; (_) -> false end, Ids), unsupported_filter),
+            require(not maps:is_key(<<"max">>, Value), invalid_bounds),
+            case Value of
+                #{<<"min">> := Min} when is_integer(Min), Min > 0, Min =< 16#ffffffff -> Group#{<<"value">> => Value};
+                _ when map_size(Value) =:= 0 -> Group;
+                _ -> throw(invalid_bounds)
+            end;
+        _ ->
+            require(lists:member(Mode, [<<"and">>, <<"not">>, <<"if">>]), invalid_filters),
+            require(map_size(Value) =:= 0, invalid_bounds),
+            Group
+    end;
+market_group(_, _) -> throw(invalid_filters).
+
+market_filter(#{<<"id">> := Id} = Row, Rows) ->
+    Disabled = maps:get(<<"disabled">>, Row, false),
+    require(is_boolean(Disabled), invalid_filter),
+    F = maps:remove(<<"disabled">>, Row),
+    require(maps:is_key(Id, Rows), unsupported_filter),
+    Value = case maps:get(Id, Rows) of
+        #{<<"options">> := Choices} ->
+            require(maps:keys(F) -- [<<"id">>, <<"option">>] =:= [], invalid_filter),
+            Key = maps:get(<<"option">>, F, undefined),
+            require(lists:any(fun(#{<<"id">> := K}) -> K =:= Key end, Choices), invalid_filter),
+            #{<<"option">> => case Key of
+                <<"n:", N/binary>> -> binary_to_integer(N);
+                <<"s:", Name/binary>> -> Name
+            end};
+        #{<<"numeric">> := Numeric} ->
+            require(maps:keys(F) -- [<<"id">>, <<"min">>, <<"max">>] =:= [], invalid_filter),
+            filter_value(F, Numeric)
+    end,
+    #{<<"id">> => Id, <<"value">> => Value, <<"disabled">> => Disabled};
+market_filter(_, _) -> throw(invalid_filter).
 
 listing_options(Request, Leagues, Options, Bounds) ->
     League = maps:get(<<"league">>, Request, <<>>),
@@ -54,11 +135,8 @@ build(Request, Item, Leagues, Options) ->
         Base = maps:get(<<"base">>, Request, true),
         require(is_boolean(Base), invalid_search_options),
         Filters = maps:get(<<"filters">>, Request, []),
-        require(is_list(Filters) andalso length(Filters) =< 32, invalid_filters),
         Rows = maps:get(<<"modifiers">>, Item),
-        Resolved = [filter(F, Rows) || F <- Filters],
-        Ids = [maps:get(<<"id">>, F) || F <- Filters],
-        require(length(lists:usort(Ids)) =:= length(Ids), duplicate_filter),
+        Resolved = resolve_filters(Filters, Rows),
         Stats = [F || {stat, F} <- Resolved],
         Rarity = maps:get(<<"rarity">>, Item),
         Name = case maps:find(<<"variant">>, Request) of
@@ -87,12 +165,7 @@ build(Request, Item, Leagues, Options) ->
             null -> Misc;
             Range when is_map(Range) ->
                 require(maps:is_key(<<"item_level">>, Item), unsupported_filter),
-                require(maps:keys(Range) -- [<<"min">>, <<"max">>] =:= [], invalid_bounds),
-                MinLevel = maps:get(<<"min">>, Range, null),
-                MaxLevel = maps:get(<<"max">>, Range, null),
-                require(level_bound(MinLevel) andalso level_bound(MaxLevel), invalid_bounds),
-                require(MinLevel =:= null orelse MaxLevel =:= null orelse MinLevel =< MaxLevel, invalid_bounds),
-                Misc#{<<"ilvl">> => Range};
+                level_range(Range, Misc);
             _ -> throw(invalid_bounds)
         end,
         Query0 = #{<<"status">> => #{<<"option">> => Status},
@@ -162,6 +235,15 @@ optional_option(Key, Request, Options, Base) ->
         Value -> Base#{<<"option">> => Value}
     end.
 
+level_range(Range, Misc) when is_map(Range) ->
+    require(maps:keys(Range) -- [<<"min">>, <<"max">>] =:= [], invalid_bounds),
+    Min = maps:get(<<"min">>, Range, null),
+    Max = maps:get(<<"max">>, Range, null),
+    require(level_bound(Min) andalso level_bound(Max), invalid_bounds),
+    require(Min =:= null orelse Max =:= null orelse Min =< Max, invalid_bounds),
+    Misc#{<<"ilvl">> => Range};
+level_range(_, _) -> throw(invalid_bounds).
+
 level_bound(null) -> true;
 level_bound(N) -> is_integer(N) andalso N >= 1 andalso N =< 100.
 
@@ -182,19 +264,20 @@ type_filters(<<"Currency">>) -> #{};
 type_filters(<<"Quest">>) -> #{};
 type_filters(Rarity) -> #{<<"rarity">> => #{<<"option">> => string:lowercase(Rarity)}}.
 
+resolve_filters(Filters, Rows) ->
+    require(is_list(Filters) andalso length(Filters) =< 32, invalid_filters),
+    Resolved = [filter(F, Rows) || F <- Filters],
+    Ids = [maps:get(<<"id">>, F) || F <- Filters],
+    require(length(lists:usort(Ids)) =:= length(Ids), duplicate_filter),
+    Resolved.
+
 filter(F, Rows) when is_map(F) ->
     require(maps:keys(F) -- [<<"id">>, <<"min">>, <<"max">>] =:= [], invalid_filter),
     Id = maps:get(<<"id">>, F, undefined),
     Matches = [R || R = #{<<"id">> := RowId, <<"supported">> := true} <- Rows, RowId =:= Id],
     require(Matches =/= [], unsupported_filter),
-    Min = maps:get(<<"min">>, F, null),
-    Max = maps:get(<<"max">>, F, null),
-    require(bound(Min) andalso bound(Max), invalid_bounds),
-    require(Min =:= null orelse Max =:= null orelse Min =< Max, invalid_bounds),
     [Row | _] = Matches,
-    require(maps:get(<<"min">>, Row) =/= null orelse (Min =:= null andalso Max =:= null),
-            non_numeric_filter),
-    Value = maps:filter(fun(_, V) -> V =/= null end, #{<<"min">> => Min, <<"max">> => Max}),
+    Value = filter_value(F, maps:get(<<"min">>, Row) =/= null),
     case Id of
         <<"property.gem_level">> -> {property, <<"misc_filters">>, <<"gem_level">>, Value};
         <<"property.gem_sockets">> -> {property, <<"misc_filters">>, <<"gem_sockets">>, Value};
@@ -206,6 +289,14 @@ filter(F, Rows) when is_map(F) ->
         end
     end;
 filter(_, _) -> throw(invalid_filter).
+
+filter_value(F, Numeric) ->
+    Min = maps:get(<<"min">>, F, null),
+    Max = maps:get(<<"max">>, F, null),
+    require(bound(Min) andalso bound(Max), invalid_bounds),
+    require(Min =:= null orelse Max =:= null orelse Min =< Max, invalid_bounds),
+    require(Numeric orelse (Min =:= null andalso Max =:= null), non_numeric_filter),
+    maps:filter(fun(_, V) -> V =/= null end, #{<<"min">> => Min, <<"max">> => Max}).
 
 bound(null) -> true;
 bound(N) -> retinue_poe2_trade_item:sane_number(N).
@@ -266,13 +357,36 @@ listing(#{<<"id">> := Id, <<"item">> := Item, <<"listing">> := Listing})
                          {ok, Millis} -> Millis div 1000;
                          error -> null
                      end},
+            WithStats = case listing_stat_ids(Item) of
+                [] -> Row;
+                Ids -> Row#{<<"stat_ids">> => Ids}
+            end,
             {true, case retinue_poe2_trade_properties:listing_dps(Preview) of
-                undefined -> Row;
-                Dps -> Row#{<<"dps">> => Dps}
+                undefined -> WithStats;
+                Dps -> WithStats#{<<"dps">> => Dps}
             end};
         _ -> false
     end;
 listing(_) -> false.
+
+%% An incomplete hash set cannot stand in for the item's stats. Keep the
+%% listing readable, but omit the action rather than silently widening it.
+listing_stat_ids(#{<<"extended">> := #{<<"hashes">> := Groups}})
+  when is_map(Groups), map_size(Groups) =< 32 ->
+    try
+        Rows = [begin
+            true = is_list(L) andalso length(L) =< 32,
+            L
+        end || {_, L} <- maps:to_list(maps:iterator(Groups, ordered))],
+        Ids = lists:uniq([begin
+            [Id|_] = Row,
+            true = is_binary(Id) andalso byte_size(Id) > 0 andalso byte_size(Id) =< 160,
+            Id
+        end || Row <- lists:append(Rows)]),
+        true = length(Ids) =< 32,
+        Ids
+    catch error:{badmatch, _} -> [] end;
+listing_stat_ids(_) -> [].
 
 quality(Item) ->
     case [Value || #{<<"name">> := Name, <<"values">> := [[Value, _] | _]} <-

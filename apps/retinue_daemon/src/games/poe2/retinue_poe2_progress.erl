@@ -5,6 +5,7 @@
 -define(HOUR, 3600000).
 %% Two missed 30-second heartbeats plus scheduling tolerance.
 -define(MAX_GAP, 75000).
+-define(RECENT_VISITS, 12).
 
 observe(#{<<"observed_at">> := Now, <<"stream">> := Stream,
           <<"process">> := #{<<"pid">> := Pid, <<"started">> := Start},
@@ -25,7 +26,7 @@ observe(#{<<"observed_at">> := Now, <<"current">> := #{<<"scene">> := Scene}},
                                         Now >= Last, Now - Last =< ?MAX_GAP ->
     Hidden = Previous#{summary => undefined, life => null},
     case Scene of
-        <<"loading">> -> maps:remove(area, Hidden);
+        <<"loading">> -> finish_visit(Hidden, Now);
         _ -> Hidden
     end;
 observe(_, _) -> undefined.
@@ -37,19 +38,47 @@ advance(Window, Now, Player, Area) ->
     Life = maps:get(<<"life">>, Player, null),
     Died = retinue_poe2_session:observed_death(maps:get(life, Window, null), Life),
     {Session, Totals} = totals(Window, Now, Player, Died),
-    {Visit, Summary} = case Area of
-        #{<<"change_key">> := Key, <<"name">> := Name} ->
-            {Scope, CountDeath} = case maps:get(area, Window, undefined) of
-                #{id := {Key, Name}} = Current -> {Current, Died};
-                _ -> {#{id => {Key, Name}, start => Now}, false}
-            end,
-            {Updated, Stats} = totals(Scope, Now, Player, CountDeath),
-            {Updated, Totals#{<<"area">> => Stats#{<<"change_key">> => Key}}};
-        _ -> {undefined, Totals}
+    Updated = visit(Session, Now, Area, Player, Died),
+    Summary = case Updated of
+        #{area := #{stats := Stats}} -> Totals#{<<"area">> => Stats};
+        _ -> Totals
     end,
     {Samples, Progress} = pace(maps:get(samples, Window), Now, Player,
-                               Summary#{<<"observed_at">> => Now}),
-    Session#{last => Now, life => Life, area => Visit, samples => Samples, summary => Progress}.
+                               Summary#{<<"observed_at">> => Now, <<"activity">> => activity(Updated, Now)}),
+    Updated#{last => Now, life => Life, samples => Samples, summary => Progress}.
+
+visit(Window, Now, #{<<"change_key">> := Key, <<"name">> := Name, <<"in_town">> := Town} = Area,
+      Player, Died) ->
+    Id = {Key, Name, Town},
+    {Base, Scope, CountDeath} = case Window of
+        #{area := #{id := Id} = Current} -> {Window, Current, Died};
+        _ -> {finish_visit(Window, Now), #{id => Id, start => Now}, false}
+    end,
+    {Next, Stats} = totals(Scope, Now, Player, CountDeath),
+    Base#{area => Next#{stats => maps:merge(Area, Stats)}};
+visit(Window, Now, _, _, _) -> finish_visit(Window, Now).
+
+%% Freeze the last observed balances, never the first sample of the next area.
+%% Keep milliseconds for aggregate time so short visits do not lose a second each.
+finish_visit(#{area := #{stats := Stats, start := Start}} = Window, Now) ->
+    Finished = Stats#{<<"elapsed_seconds">> => (Now - Start) div 1000},
+    Recent = [Finished | maps:get(recent, Window, [])],
+    (maps:remove(area, account_time(Window, Now)))#{
+        recent => lists:sublist(Recent, ?RECENT_VISITS),
+        completed => maps:get(completed, Window, 0) + 1};
+finish_visit(Window, _) -> maps:remove(area, Window).
+
+account_time(#{area := #{id := {_, _, Town}, start := Start}} = Window, Now) ->
+    Key = case Town of true -> town_ms; false -> field_ms end,
+    Window#{Key => maps:get(Key, Window, 0) + Now - Start};
+account_time(Window, _) -> Window.
+
+activity(Window, Now) ->
+    WithCurrent = account_time(Window, Now),
+    #{<<"town_seconds">> => maps:get(town_ms, WithCurrent, 0) div 1000,
+      <<"field_seconds">> => maps:get(field_ms, WithCurrent, 0) div 1000,
+      <<"completed">> => maps:get(completed, Window, 0),
+      <<"recent">> => maps:get(recent, Window, [])}.
 
 totals(#{start := Start} = Scope, Now, Player, Died) ->
     Deaths = maps:get(deaths, Scope, 0) + case Died of true -> 1; false -> 0 end,

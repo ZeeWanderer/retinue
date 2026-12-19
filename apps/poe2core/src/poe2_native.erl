@@ -57,10 +57,15 @@ message(<<"session_published">>) -> 'SessionPublished';
 message(<<"trade_item">>) -> 'TradeEvaluation';
 message(<<"inspect_item">>) -> 'Inspection';
 message(<<"trade_leagues">>) -> 'TradeLeagues';
+message(<<"exchange_catalog">>) -> 'MarketCatalog';
+message(<<"exchange_search">>) -> 'TradeResults';
 message(<<"market_catalog">>) -> 'MarketCatalog';
 message(<<"market_search">>) -> 'TradeResults';
+message(<<"market_share">>) -> 'MarketShare';
+message(<<"market_link">>) -> 'MarketLink';
 message(<<"trade_search">>) -> 'TradeResults';
 message(<<"trade_fetch">>) -> 'TradePage';
+message(<<"trade_rates">>) -> 'TradeRates';
 message(<<"trade_restore">>) -> 'TradeRestoration';
 message(<<"trade_predict">>) -> 'TradePrediction';
 message(<<"trade_error">>) -> 'TradeError';
@@ -77,10 +82,15 @@ requests() ->
      {<<"inspect_item">>, 'InspectItemRequest'},
      {<<"trade_search">>, 'TradeSearchRequest'},
      {<<"trade_fetch">>, 'TradeFetchRequest'},
+     {<<"trade_rates">>, 'TradeRatesRequest'},
      {<<"trade_restore">>, 'TradeRestoreRequest'},
      {<<"trade_leagues">>, 'TradeLeaguesRequest'},
+     {<<"exchange_catalog">>, 'ExchangeCatalogRequest'},
+     {<<"exchange_search">>, 'ExchangeSearchRequest'},
      {<<"market_catalog">>, 'MarketCatalogRequest'},
      {<<"market_search">>, 'MarketSearchRequest'},
+     {<<"market_share">>, 'MarketShareRequest'},
+     {<<"market_link">>, 'MarketLinkRequest'},
      {<<"trade_predict">>, 'TradePredictRequest'},
      {<<"currency_asset">>, 'CurrencyAssetRequest'}].
 

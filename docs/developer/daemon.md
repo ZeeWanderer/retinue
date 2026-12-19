@@ -83,7 +83,16 @@ watch instead of resubscribing it. See [companion transport](companion.md#local-
 [api:publish]: retinue.poe2.v1.PublishSessionRequest
 [term:trade.prediction]: retinue_local_protocol:features/1
 [term:trade.market]: retinue_local_protocol:features/1
+[term:trade.market.groups]: retinue_local_protocol:features/1
+[term:trade.market.exchange]: retinue_local_protocol:features/1
+[term:trade.market.links]: retinue_local_protocol:features/1
+[term:trade.market.share]: retinue_local_protocol:features/1
+[term:market_share]: retinue.poe2.v1.MarketShareRequest
+[term:market_link]: retinue.poe2.v1.MarketLinkRequest
+[term:exchange_catalog]: retinue.poe2.v1.ExchangeCatalogRequest
+[term:exchange_search]: retinue.poe2.v1.ExchangeSearchRequest
 [term:market_catalog]: retinue.poe2.v1.MarketCatalogRequest
+[term:include_stats]: retinue.poe2.v1.MarketCatalogRequest.include_stats
 [term:market_search]: retinue.poe2.v1.MarketSearchRequest
 [term:trade_predict]: retinue.poe2.v1.TradePredictRequest
 [term:trade_item]: retinue.poe2.v1.TradeItemRequest
@@ -106,6 +115,44 @@ PoE2's optional `trade.market` feature enables `market_catalog` and `market_sear
 The companion filters the catalog locally. The daemon verifies the base, optional
 unique name, league, currency and price limit against current trade metadata.
 Searches share Evaluate's rate budget, result cache and listing pages.
+
+The optional `trade.market.groups` feature gates rarity, item level, stat
+groups and the `include_stats` catalog extension. The companion loads the
+stat catalog on first use or when replaying a favorite with stats. It checks
+saved IDs, labels, value types and selected options against that catalog.
+Disabled rows stay in the favorite but do not enter the query.
+
+The daemon accepts up to 32 active stats across ordered groups. It validates
+the group mode, count bounds, stat ranges and option IDs. A stat may occur
+in multiple groups but only once per group. Option keys distinguish numeric
+IDs from strings; only the daemon converts them back to trade values.
+
+The optional `trade.market.exchange` feature enables `exchange_catalog` and
+`exchange_search`. The companion searches the static trade catalog locally.
+The daemon validates up to 32 distinct IDs per side, rejects overlapping
+selections and checks stock bounds. Exchange uses the same budget and cache
+as item searches. The response contains full offers, so no listing fetch is
+needed. A seller can return multiple offers; only a single pair has a
+comparable unit price.
+
+The optional `trade.market.links` feature enables `market_link`, minimum
+prices and ungrouped item listings. A request carries either a trade URL
+or an item or Exchange draft. The daemon never fetches the URL. It checks
+the site and path, decodes the base64url and gzip query, and rejects
+duplicate keys or unsupported filters. Limits are 16 KiB per URL, 64 KiB
+per expanded query and 16 levels of nesting.
+
+Both directions use the normal catalog and query validators. Import returns
+an editable draft and its catalog. The companion keeps the current league
+and discards replies for closed dialogs. Neither direction submits a search.
+
+The optional `trade.market.share` feature enables `market_share`. A share
+code carries one search type and includes sorting, unlike trade URLs.
+The daemon bounds both code and decoded JSON to 256 KiB. It validates up
+to 128 folders and 128 favorites using one catalog and stat index.
+On the wire, each parent index points back to a preceding folder.
+The companion previews the entire import before saving it. Export excludes
+item clipboard text, local identifiers and listings.
 
 PoE2's optional `trade.prediction` feature enables `trade_predict` with copied item
 `text` and `league`. `trade_item` reports `prediction_available`; the daemon owns
@@ -263,6 +310,7 @@ Unknown XP is absent on the wire, not zero. Other character fields remain usable
 
 [term:session.progress]: retinue_local_protocol:features/1
 [term:reset_progress]: retinue.poe2.v1.PublishSessionRequest.reset_progress
+[term:SessionActivity]: retinue.poe2.v1.SessionActivity
 
 With `session.progress` negotiated, the session service returns `SessionProgress`
 in the `SessionPublished` acknowledgement. It uses observation timestamps and
@@ -280,6 +328,12 @@ known balances for each scope. A death requires consecutive valid life readings
 from positive to zero. The [recap](../poe2.md#session-recap) compares the
 whole session and the current visit; the [rate](../poe2.md#xp-per-hour)
 covers at most one hour.
+
+`SessionActivity` retains the
+12 latest completed visits, newest first, in memory. Each ends on loading,
+loss of area identity or a different area. Its balances come from its own last
+sample. Town and field totals accumulate milliseconds before rounding, even
+after visits leave the list. Time without an identified area belongs to neither.
 
 ## PoE2 Item Inspection
 
@@ -317,11 +371,14 @@ Switching items cancels the lookup without cancelling the shared refresh.
 [term:trade_search]: retinue.poe2.v1.TradeSearchRequest
 [term:trade_restore]: retinue.poe2.v1.TradeRestoreRequest
 [term:trade_fetch]: retinue.poe2.v1.TradeFetchRequest
+[term:trade.rates]: retinue_local_protocol:features/1
+[term:trade.session.rates]: retinue_local_protocol:features/1
+[term:trade_rates]: retinue.poe2.v1.TradeRatesRequest
 [api:next_offset]: retinue.poe2.v1.TradeResults.next_offset
 [api:results]: retinue.poe2.v1.TradeRestoration.results
 [term:auto_search_allowed]: retinue.poe2.v1.TradeRestoration.auto_search_allowed
 
-PoE2 trade parsing, category defaults, modifier ranking and query construction live
+PoE2 trade parsing, item classification, modifier ranking and query construction live
 in the daemon. The companion consumes profile choices, selected rows and numeric
 bounds. `retinue_poe2_catalog` lazily caches RePoE base items, mods and stat mappings
 at [`$XDG_CACHE_HOME/retinue/games/poe2/trade/enrichment.json`](https://zeewanderer.github.io/retinue/reference/erlang/retinue_daemon/retinue_poe2_catalog/#load/1). A bounded worker serves
@@ -329,18 +386,51 @@ cached data before refreshing; failed refreshes preserve it. Cold requests wait 
 most five seconds for enrichment. Missing internal-stat mappings omit those bonuses,
 not known clipboard tags or rolls. Ambiguous trade modifiers remain unsupported.
 Catalog warnings are retained in the daemon incident log.
-`retinue_poe2_trade_properties` derives quality-normalized DPS/defence filters and
-maps known local-stat identities to their properties. Profiles rank properties
-and modifier groups together and provide `quick_selected`, `exact_selected` and
+`retinue_poe2_stat_identity` prefers direct trade IDs. In the absence of a
+mapping, only an exact English template with a known signature present in the
+catalog is eligible. Conflicting or partially mapped IDs cannot use that fallback.
+
+`retinue_poe2_trade_properties` derives quality-normalized DPS and defence filters.
+Listing properties preserve plain text for calculations. Optional value spans
+identify the trade value type and its half-open UTF-8 byte range in that text.
+The companion splits spans across wrapped lines and chooses the colors.
+`retinue_poe2_pseudo` computes totals from the original rolls and counts affix
+blocks rather than lines. Only numeric filters offered by the current trade
+catalog are emitted. Prediction uses the original item; its suggestions can
+target derived filters through `merged_into`. The companion keeps enabled rows
+visible even when marked `hidden`. Profiles rank properties, totals and groups
+together and provide `quick_selected`, `exact_selected` and
 `base_selected`. The client must not reinterpret Exact Match as enabling every row.
 
-Trade interface 5 separates `trade_search`, `trade_restore` and `trade_fetch`. Search returns its
+With `trade.profiles`, `trade_item` accepts up to eight custom recipes. Each
+supplies a distinct ID, modifier sections and ordered percentage endpoints.
+`retinue_poe2_trade_profiles` computes the bounds, including inverse stats
+and fixed rolls, against the final merged row order. The companion uses the
+returned item category to select a default. Names, ordering and per-category
+preferences stay local. Search and prediction requests never carry recipes.
+
+Trade interface 6 separates `trade_search`, `trade_restore` and `trade_fetch`. Search returns its
 ID, URL, counts and `next_offset`; the daemon retains the upstream listing IDs.
 Fetch accepts that search ID and an offset, returning up to ten normalized listings
 and the next offset (or `null`). Only daemon-issued, retained searches can be fetched.
 Offsets advance by requested IDs, including deleted listings, not by displayed rows.
 Returned rows follow the search order. The client rejects replies from superseded
 requests and starts the next batch when the third-from-last row becomes visible.
+
+With `trade.rates`, `trade_rates` accepts a retained item search ID and 2 to 128
+distinct currency IDs. The first is the comparison currency. The daemon uses
+the search's league and the cached seven-day exchange feed to return available
+multipliers, directly through Exalted Orbs or via Divine Orbs. A missing rate
+is not zero. Comparison runs independently of trade fetches. The client can
+show individual equivalents but only sorts by converted price with full coverage.
+
+With `trade.session.rates`, `trade_rates` instead accepts a league and up to
+128 distinct currency names or IDs, starting with the comparison ID.
+A request cannot specify both a league and a search ID. The daemon checks
+the league, resolves unambiguous names against the static catalog and reuses
+the same exchange feed. Only currency labels and the league cross the socket.
+The companion totals completed offers locally, excluding an entire price
+if any of its currencies cannot be valued.
 
 The daemon retains the ten most recently completed queries, each with at most
 10,000 IDs and eight cached pages. Keys use the canonical query and league; the

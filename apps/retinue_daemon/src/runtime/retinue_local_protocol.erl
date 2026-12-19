@@ -58,7 +58,10 @@ interfaces(<<"poe2">>) -> #{<<"session">> => ?INTERFACE_SESSION, <<"trade">> => 
 interfaces(_) -> #{}.
 
 features(<<"warframe">>) -> features();
-features(<<"poe2">>) -> [<<"trade.prediction">>, <<"trade.market">>, <<"item.inspect">>, <<"session.progress">>];
+features(<<"poe2">>) -> [<<"trade.prediction">>, <<"trade.market">>, <<"trade.market.groups">>, <<"trade.market.exchange">>,
+                       <<"trade.market.links">>, <<"trade.market.share">>,
+                       <<"trade.rates">>, <<"trade.session.rates">>, <<"trade.profiles">>,
+                         <<"item.inspect">>, <<"session.progress">>];
 features(_) -> [].
 
 -doc "Return current Unix-socket handshake contract.".

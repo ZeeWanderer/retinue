@@ -159,6 +159,14 @@ message AreaProgress {
   optional sint64 net_xp = 3;
   optional sint64 net_gold = 4;
   optional uint64 deaths = 5;
+  optional string name = 6;
+  optional bool in_town = 7;
+}
+message SessionActivity {
+  optional uint64 town_seconds = 1;
+  optional uint64 field_seconds = 2;
+  optional uint64 completed = 3;
+  repeated AreaProgress recent = 4;
 }
 message SessionProgress {
   optional uint64 observed_at = 1;
@@ -169,6 +177,7 @@ message SessionProgress {
   optional sint64 net_gold = 6;
   optional uint64 deaths = 7;
   AreaProgress area = 8;
+  SessionActivity activity = 9;
 }
 message SessionPublished {
   optional uint64 revision = 1;
@@ -186,7 +195,26 @@ message LevelRange { NullableUint32 min = 1; NullableUint32 max = 2; }
 message NullableLevelRange { oneof kind { LevelRange value = 1; bool null = 2; } }
 message Range { Number min = 1; Number max = 2; }
 message ProfileRanges { Range allmods = 1; Range fuzzy = 2; }
-message Property { optional string text = 1; }
+message ProfileRecipe {
+  optional uint32 id = 1;
+  optional sint32 lower = 2;
+  optional sint32 upper = 3;
+  StringList sections = 4;
+}
+message ProfileRecipeList { repeated ProfileRecipe values = 1; }
+message ProfileRow { optional bool enabled = 1; Range bounds = 2; }
+message ProfileRowList { repeated ProfileRow values = 1; }
+message ProfileSelection { optional uint32 id = 1; ProfileRowList rows = 2; }
+message ProfileSelectionList { repeated ProfileSelection values = 1; }
+// Half-open UTF-8 byte ranges in the displayed property text. Kind is the
+// numeric value type from a trade property, not a client palette index.
+message PropertySpan {
+  optional uint32 start = 1;
+  optional uint32 end = 2;
+  optional uint32 kind = 3;
+}
+message PropertySpanList { repeated PropertySpan values = 1; }
+message Property { optional string text = 1; PropertySpanList spans = 2; }
 message PropertyList { repeated Property values = 1; }
 message Magnitude { Number value = 1; Number min = 2; Number max = 3; }
 message MagnitudeList { repeated Magnitude values = 1; }
@@ -223,6 +251,9 @@ message Modifier {
   TierInfo tier_info = 21;
   optional string warning_id = 22;
   Number warning_roll = 23;
+  StringList merged_into = 24;
+  optional bool hidden = 25;
+  optional bool augmented = 26;
 }
 message ModifierList { repeated Modifier values = 1; }
 message ConditionFilters {
@@ -261,6 +292,8 @@ message TradeItem {
   optional uint32 stack_size = 19;
   StringList variants = 20;
   optional string waystone_catalog = 21;
+  optional string profile_category = 22;
+  ProfileSelectionList custom_profiles = 23;
 }
 message Inspection {
   TradeItem item = 1;
@@ -298,12 +331,36 @@ message TradeLeagues {
 }
 message MarketItem { optional string base = 1; optional string name = 2; }
 message MarketItemList { repeated MarketItem values = 1; }
+message MarketStat {
+  optional string id = 1;
+  optional string text = 2;
+  optional bool numeric = 3;
+  ChoiceList options = 4;
+}
+message MarketStatList { repeated MarketStat values = 1; }
+message MarketFilter {
+  optional string id = 1;
+  Number min = 2;
+  Number max = 3;
+  optional string option = 4;
+  optional bool disabled = 5;
+}
+message MarketFilterList { repeated MarketFilter values = 1; }
+message MarketGroup {
+  optional string mode = 1;
+  MarketFilterList filters = 2;
+  optional uint32 min = 3;
+  optional uint32 max = 4;
+}
+message MarketGroupList { repeated MarketGroup values = 1; }
 message MarketCatalog {
   LeagueList leagues = 1;
   optional string league = 2;
   SearchOptions search_options = 3;
   MarketItemList items = 4;
   RateBudget rate_budget = 5;
+  MarketStatList stats = 6;
+  ChoiceList currencies = 7;
 }
 message TradeEvaluation {
   TradeItem item = 1;
@@ -333,6 +390,7 @@ message Listing {
   Number dps = 17;
   optional uint32 stock = 18;
   Number lot = 19;
+  StringList stat_ids = 20;
 }
 message ListingList { repeated Listing values = 1; }
 message TradeResults {
@@ -431,9 +489,31 @@ message TradeLeaguesRequest {
   optional uint64 id = 2;
   optional string game = 15;
 }
+message ExchangeCatalogRequest {
+  optional string op = 1;
+  optional uint64 id = 2;
+  optional string game = 15;
+}
+message ExchangeStock {
+  optional uint32 min = 1;
+  optional uint32 max = 2;
+}
+message ExchangeSearchRequest {
+  optional string op = 1;
+  optional uint64 id = 2;
+  optional string league = 3;
+  StringList have = 4;
+  StringList want = 5;
+  optional string status = 6;
+  optional bool collapse = 7;
+  ExchangeStock stock = 8;
+  optional bool refresh = 14;
+  optional string game = 15;
+}
 message MarketCatalogRequest {
   optional string op = 1;
   optional uint64 id = 2;
+  optional bool include_stats = 3;
   optional string game = 15;
 }
 message MarketSearchRequest {
@@ -446,9 +526,55 @@ message MarketSearchRequest {
   NullableString currency = 7;
   NullableString indexed = 8;
   optional string sort = 10;
+  optional string rarity = 11;
+  MarketGroupList groups = 12;
+  LevelRange item_level = 13;
   optional bool refresh = 14;
   optional string game = 15;
   optional string sort_by = 16;
+  Number min_price = 17;
+  optional bool ungrouped = 18;
+}
+// A URL imports a draft. A typed draft exports the inner trade query, not a result ID.
+message MarketLinkRequest {
+  optional string op = 1;
+  optional uint64 id = 2;
+  optional string url = 3;
+  MarketSearchRequest market = 4;
+  ExchangeSearchRequest exchange = 5;
+  optional string game = 15;
+}
+message MarketLink {
+  optional string url = 1;
+  MarketCatalog catalog = 2;
+  MarketSearchRequest market = 3;
+  ExchangeSearchRequest exchange = 4;
+  RateBudget rate_budget = 5;
+}
+// A folder precedes its children. Parent indexes are local to this transfer;
+// no stored IDs, clipboard item text or credentials cross this boundary.
+message MarketShareEntry {
+  optional string name = 1;
+  optional string color = 2;
+  optional uint32 parent = 3;
+  MarketSearchRequest market = 4;
+  ExchangeSearchRequest exchange = 5;
+  optional string sort_by = 6;
+  optional string sort = 7;
+}
+message MarketShareEntryList { repeated MarketShareEntry values = 1; }
+message MarketShareRequest {
+  optional string op = 1;
+  optional uint64 id = 2;
+  optional string code = 3;
+  MarketShareEntryList entries = 4;
+  optional string game = 15;
+}
+message MarketShare {
+  optional string code = 1;
+  MarketShareEntryList entries = 2;
+  MarketCatalog catalog = 3;
+  RateBudget rate_budget = 4;
 }
 message TradeFetchRequest {
   optional string game = 15;
@@ -456,6 +582,22 @@ message TradeFetchRequest {
   optional uint64 id = 2;
   optional string search_id = 3;
   optional uint32 offset = 4;
+}
+message TradeRatesRequest {
+  optional string game = 15;
+  optional string op = 1;
+  optional uint64 id = 2;
+  optional string search_id = 3;
+  StringList currencies = 4; // First is the quote currency.
+  optional string league = 5; // Session valuation only, instead of a listing search ID.
+}
+message ListingRate {
+  optional string currency = 1;
+  optional double factor = 2;
+}
+message ListingRateList { repeated ListingRate values = 1; }
+message TradeRates {
+  ListingRateList rates = 1;
 }
 message CurrencyAssetRequest {
   optional string game = 15;
@@ -467,6 +609,7 @@ message CurrencyAssetRequest {
 // All four text operations accept this argument surface in the existing API.
 // Fields stay flat so each request decodes to the existing handler map.
 message TradeItemRequest {
+  ProfileRecipeList recipes = 18;
   optional bool exchange = 17;
   optional string sort_by = 16;
   optional string game = 15;

@@ -76,9 +76,11 @@ extract(Item) ->
         ({Key, N, #{<<"text">> := Text}}, {P, R, First}) ->
             [Label | _] = binary:split(Text, <<":">>),
             Row0 = row(Key, Label, N),
+            OriginalText = binary:replace(Text, <<" (augmented)">>, <<>>),
             Row = case proplists:get_value(Key, [{K, V} || {K, V, _} <- Parsed]) of
-                N -> Row0#{<<"text">> => binary:replace(Text, <<" (augmented)">>, <<>>)};
-                _ -> Row0
+                N when OriginalText =:= Text -> Row0#{<<"text">> => Text};
+                N -> Row0#{<<"text">> => OriginalText, <<"augmented">> => true};
+                _ -> Row0#{<<"augmented">> => true}
             end,
             Selected = Key =:= <<"quality">> andalso N > Maximum,
             {P, R ++ [Row#{<<"selected">> => Selected}], First};

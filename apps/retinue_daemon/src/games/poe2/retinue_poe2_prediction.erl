@@ -161,8 +161,10 @@ feature_ids(F, Rows) ->
                 lists:member(lists:last(binary:split(S, <<".stat_">>)), Keys) end,
                 binary:split(Id, <<",">>, [global])) of
             true ->
-                case [T || T <- retinue_poe2_trade_properties:targets(Row), lists:member(T, Editable)] of
+                Targets = maps:get(<<"merged_into">>, Row, retinue_poe2_trade_properties:targets(Row)),
+                case [T || T <- Targets, lists:member(T, Editable)] of
                     [] -> [Id];
+                    [First | _] when is_map_key(<<"merged_into">>, Row) -> [First];
                     Properties -> Properties
                 end;
             false -> []
