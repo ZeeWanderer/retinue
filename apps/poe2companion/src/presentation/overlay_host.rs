@@ -1363,7 +1363,7 @@ impl Overlay {
 
 impl Application for Overlay {
     fn visible(&self) -> bool {
-        self.panel_visible() || self.interaction.hud.visible() || self.interaction.notice.is_some()
+        self.panel_visible() || self.interaction.hud_visible() || self.interaction.notice.is_some()
     }
     fn keyboard_interactive(&self) -> bool {
         self.capture_shortcut()
@@ -1423,6 +1423,7 @@ impl Application for Overlay {
     }
     fn deadlines(&self, now: Instant) -> Deadlines {
         let mut deadlines = Deadlines::default();
+        deadlines.visual(self.interaction.hud_deadline());
         deadlines.control(self.model.live.deadline());
         if let Some((_, until)) = &self.interaction.notice {
             deadlines.control(Some(*until));
@@ -1954,9 +1955,9 @@ impl Application for Overlay {
                 )
                 .map(|kind| Hint::new(kind, self.preferences.keys));
         }
-        dirty |= self.interaction.update_hud(hud);
+        dirty |= self.interaction.update_game_hud(hud, show_hud, now);
         let error = self.bind_shortcuts(window, idle).err();
-        if idle && !self.interaction.hud.visible() && self.interaction.notice.is_none() {
+        if idle && !self.interaction.hud_visible() && self.interaction.notice.is_none() {
             self.frames.clear(&mut self.view);
         }
         dirty |= error.is_some() && self.interaction.notice.is_some();

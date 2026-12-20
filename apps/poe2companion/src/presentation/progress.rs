@@ -1,12 +1,9 @@
 use crate::domain::offers::ledger::FinishedTrade;
 use retinue_protocol::poe2::{AreaProgress, SessionActivity, SessionProgress};
-use retinue_render::{
-    Key,
-    painter::{CachedFont, TextLine, css_rgba as rgba},
-};
+use retinue_render::painter::{CachedFont, TextLine, css_rgba as rgba};
 use retinue_ui::{
     Rect,
-    drawing::{PixelLayers, text::text_width},
+    drawing::{PixelCanvas, text::text_width},
 };
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -307,7 +304,7 @@ impl Line {
 
     pub fn draw(
         self,
-        layers: &mut PixelLayers,
+        canvas: &mut PixelCanvas,
         size: (u32, u32),
         scale: f32,
         font: &Rc<CachedFont>,
@@ -323,9 +320,8 @@ impl Line {
             width,
             height,
         };
-        layers.section(Key::new("poe.progress", 0), rect);
-        layers.fill(rect, (3. * scale).round() as u32, rgba(12, 11, 8, 185));
-        layers.draw_text_vertically_centered(
+        canvas.fill(rect, (3. * scale).round() as u32, rgba(12, 11, 8, 185));
+        canvas.draw_text_vertically_centered(
             font,
             TextLine::new(rect.x + pad, rect.y, height),
             em,

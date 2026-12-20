@@ -261,6 +261,11 @@ Retain the existing layer-shell role and focus behavior. Dirty regions are not
 separate Wayland surfaces; creating a surface for every control adds lifecycle and
 input complexity.
 
+While PoE2 stays focused, opening and closing game panels fades the XP line and
+corner gear in place. A departing gear retains its drawing but no click target.
+The surface stays mapped through the last fade, then releases its buffers if
+empty. Losing focus cancels the fade; returning displays the current state.
+
 `schedule::Deadlines` combines monotonic control and visual deadlines. Calloop
 waits for the earliest eligible deadline or an event; it sleeps indefinitely when
 there are neither deadlines nor events. This is an event-loop policy, not another

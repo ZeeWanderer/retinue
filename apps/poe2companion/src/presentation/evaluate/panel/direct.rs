@@ -111,7 +111,7 @@ impl Direct {
         let size = render.size;
         let drawing = if input.settings.is_some()
             || input.has_modal()
-            || input.hud.visible()
+            || input.hud_visible()
             || input.notice.is_some()
         {
             if self.inputs.is_some() {

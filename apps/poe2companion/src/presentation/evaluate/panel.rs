@@ -275,6 +275,7 @@ pub struct Interaction {
     pub(crate) offer_drag: Option<crate::presentation::offers::window::Drag>,
     pub corner_button: bool,
     pub(in crate::presentation) hud: quick::Hud,
+    hud_motion: Option<quick::HudMotion>,
     pub(in crate::presentation) settings: Option<retinue_client::reload::Interaction>,
     pub(in crate::presentation) market: Option<Box<super::market::Market>>,
     pub(crate) profiles: Option<Box<profiles::Editor>>,
@@ -3611,6 +3612,118 @@ mod tests {
             assert!(panel.bounds.x > 960 && panel.bounds.width > 0);
             assert!(panel.bounds.y + panel.bounds.height <= 756);
         }
+    }
+
+    #[test]
+    fn focus_cuts_hud_fades_and_restores_settled_ink() {
+        use crate::presentation::progress::Line;
+        use std::time::{Duration, Instant};
+
+        let mut panel = PanelFixture::new().unwrap();
+        let model = EvaluateModel::default();
+        let frame = Frame {
+            size: (1920, 1080),
+            scale: 1.,
+            zoom: 1.,
+            phase: 0.,
+        };
+        let mut input = Interaction::default();
+        let start = Instant::now();
+        let mut sample = |ms, focused: bool, inventory: bool| {
+            let now = start + Duration::from_millis(ms);
+            let show = focused && !inventory;
+            let hud = Hud {
+                line: show.then(Line::preview),
+                gear: show,
+                ..Default::default()
+            };
+            input.update_game_hud(hud, focused, now);
+            if !input.hud_visible() {
+                assert!(input.hud_deadline().is_none());
+                return None;
+            }
+            panel.present_at(frame, &model, &input, Some(now)).unwrap();
+            let opacity = panel
+                .scene()
+                .sources()
+                .filter(|(key, _)| matches!(key.namespace, "poe.progress" | "poe.launcher"))
+                .map(|(_, source)| source.opacity)
+                .collect::<Vec<_>>();
+            assert_eq!(opacity.len(), 2);
+            assert_eq!(opacity[0], opacity[1]);
+            Some((
+                opacity[0],
+                panel.pointer_regions().len(),
+                input.hud_deadline().is_some(),
+            ))
+        };
+        let settled = Some((255, 1, false));
+        assert_eq!(sample(0, true, false), settled);
+        assert_eq!(sample(10, true, true), Some((255, 0, true)));
+        assert!(matches!(sample(70, true, true), Some((1..=254, 0, true))));
+        assert_eq!(sample(80, false, true), None);
+        assert_eq!(sample(90, true, false), settled);
+        assert_eq!(sample(100, true, true), Some((255, 0, true)));
+        assert_eq!(sample(260, true, true), None);
+        sample(270, true, false);
+        assert!(matches!(sample(330, true, false), Some((1..=254, 1, true))));
+        assert_eq!(sample(340, false, false), None);
+        assert_eq!(sample(350, true, false), settled);
+    }
+
+    #[test]
+    fn hud_fades_in_place_without_reviving_departing_hits() {
+        use crate::presentation::progress::Line;
+        use std::time::{Duration, Instant};
+
+        let mut panel = PanelFixture::new().unwrap();
+        let mut model = EvaluateModel::default();
+        model.live = crate::presentation::live_search::Alerts::preview();
+        let frame = Frame {
+            size: (1920, 1080),
+            scale: 1.25,
+            zoom: 1.25,
+            phase: 0.,
+        };
+        let start = Instant::now();
+        let mut input = Interaction::default();
+        // A listing keeps the surface mapped even while Inventory hides the HUD.
+        let mut sample = |ms, show: bool| {
+            let now = start + Duration::from_millis(ms);
+            input.update_game_hud(
+                Hud {
+                    line: show.then(Line::preview),
+                    gear: show,
+                    listings: true,
+                    ..Default::default()
+                },
+                true,
+                now,
+            );
+            panel.present_at(frame, &model, &input, Some(now)).unwrap();
+            assert_eq!(panel.pointer_regions().len(), usize::from(show));
+            let ink = panel
+                .scene()
+                .sources()
+                .filter(|(key, _)| matches!(key.namespace, "poe.progress" | "poe.launcher"))
+                .map(|(k, s)| (k, s.coverage, s.opacity))
+                .collect::<Vec<_>>();
+            (ink, input.hud_deadline().is_some())
+        };
+        let (initial, moving) = sample(0, true);
+        assert!(!moving && initial.len() == 2 && initial.iter().all(|s| s.2 == 255));
+        assert!(sample(10, false).1);
+        let (early, _) = sample(40, false);
+        let (late, _) = sample(90, false);
+        assert_eq!((early.len(), late.len()), (2, 2));
+        for (a, b) in early.iter().zip(&late) {
+            assert_eq!((a.0, a.1), (b.0, b.1));
+            assert!(255 > a.2 && a.2 > b.2 && b.2 > 0);
+        }
+        assert_eq!(sample(90, true).0, late);
+        assert_eq!(sample(260, true), (initial, false));
+        assert!(sample(270, false).1);
+        assert_eq!(sample(430, false), (vec![], false));
     }
 
     #[test]

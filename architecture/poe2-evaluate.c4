@@ -132,6 +132,7 @@ model {
   poe.overlayHost -> poe.jobs 'Begin a focused item copy; dispatch Inspect or Evaluate for the current generation'
   poe.jobs -> poe.overlayHost 'Return fresh text, an item miss or an operation error tagged with the generation'
   poe.overlayHost -> poe.evaluate 'Set the active item and its controls'
+  poe.evaluate -> ui.presentation 'Sample fixed-position HUD sections independently of item layout; expose the current presentation deadline'
   poe.overlayHost -> poe.waystoneRules 'Edit from Settings without fetching data or set a threshold on an inspected modifier'
   poe.waystoneRules -> poe.evaluate 'Apply saved preferences only to families verified by the daemon'
   poe.overlayHost -> poe.wheel 'Track a held game shortcut only while enabled'
@@ -472,6 +473,16 @@ views {
     poe.observer -> poe.overlayHost 'Supply known open panels; never interpret an unverified object as open'
     poe.overlayHost -> poe.progress 'Suppress passive progress when a tracked panel is open'
     poe.observer -> client.wire 'Publish observations and panel binding failures together'
+  }
+  dynamic view poeHudVisibility {
+    title 'Who animates the passive HUD and owns its input?'
+    poe.observer -> poe.overlayHost 'Supply the observed game panel state'
+    poe.overlayHost -> poe.progress 'Resolve eligible XP from the acknowledged session'
+    poe.overlayHost -> poe.evaluate 'Resolve HUD visibility before mapping. Cancel motion on focus loss and start settled on return'
+    poe.evaluate -> ui.presentation 'During gameplay, retarget XP and launcher opacity in place and schedule the next sample'
+    poe.overlayHost -> ui.overlaySurface 'Stay mapped while a fade is active. Unmap immediately when empty'
+    poe.evaluate -> frameRuntime.ordered 'Reuse the last displayed ink for departures, never their controls'
+    ui.overlaySurface -> ui.inputRegion 'Publish the matching hit region only on frame acceptance'
   }
   dynamic view poeSessionProgress {
     title 'How do session history and XP reach the HUD without a second polling loop?'

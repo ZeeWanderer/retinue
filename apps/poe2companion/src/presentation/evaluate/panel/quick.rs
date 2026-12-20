@@ -1,8 +1,16 @@
 use super::*;
 use crate::presentation::progress::{Line, Mini};
 use retinue_client::reload::Gate;
+use retinue_ui::{
+    Bounds,
+    motion::Presented,
+    transition::{Animation, Tween},
+};
+use std::time::{Duration, Instant};
 
 pub(super) const GENERAL_ROWS: usize = 11;
+const XP: Key = Key::new("poe.progress", 0);
+const GEAR: Key = Key::new("poe.launcher", 0);
 
 #[derive(Default, Debug, PartialEq)]
 pub(in crate::presentation) struct Hud {
@@ -14,6 +22,13 @@ pub(in crate::presentation) struct Hud {
     pub offers: bool,
     pub listings: bool,
     pub tip: Option<crate::presentation::tutorial::Hint>,
+}
+
+pub(super) struct HudMotion {
+    xp: Tween<f32>,
+    gear: Tween<f32>,
+    sampled: Instant,
+    next: Option<Instant>,
 }
 
 impl Hud {
@@ -29,6 +44,76 @@ impl Hud {
 }
 
 impl Interaction {
+    // Resolve visibility before the host decides whether to map the surface.
+    // Only uninterrupted gameplay can own a fade, never a focus change.
+    pub(in crate::presentation) fn update_game_hud(
+        &mut self,
+        hud: Hud,
+        in_game: bool,
+        now: Instant,
+    ) -> bool {
+        if !in_game {
+            let was_moving = self.hud_deadline().is_some();
+            self.hud_motion = None;
+            return self.update_hud(hud) || was_moving;
+        }
+        let xp = f32::from(hud.line.is_some());
+        let gear = f32::from(hud.gear);
+        let motion = self.hud_motion.get_or_insert_with(|| HudMotion {
+            xp: Tween::new(xp),
+            gear: Tween::new(gear),
+            sampled: now,
+            next: None,
+        });
+        let due = motion.next.is_some_and(|at| now >= at);
+        if due || xp != *motion.xp.target() || gear != *motion.gear.target() {
+            let fade = Animation::new(Duration::from_millis(150));
+            motion.xp.set(xp, now, fade);
+            motion.gear.set(gear, now, fade);
+            motion.sampled = now;
+            motion.next = [&mut motion.xp, &mut motion.gear]
+                .into_iter()
+                .filter_map(|alpha| {
+                    alpha.advance(now);
+                    alpha.deadline(now, Duration::from_millis(16))
+                })
+                .min();
+        }
+        self.update_hud(hud) || due
+    }
+
+    pub(in crate::presentation) fn hud_deadline(&self) -> Option<Instant> {
+        self.hud_motion.as_ref()?.next
+    }
+
+    pub(in crate::presentation) fn hud_visible(&self) -> bool {
+        self.hud.visible() || self.hud_deadline().is_some()
+    }
+
+    fn hud_section(&self, key: Key, size: (u32, u32)) -> Option<Presented> {
+        let (live, alpha) = match key {
+            XP => (
+                self.hud.line.is_some(),
+                self.hud_motion.as_ref().map(|m| m.xp.value(m.sampled)),
+            ),
+            GEAR => (
+                self.hud.gear,
+                self.hud_motion.as_ref().map(|m| m.gear.value(m.sampled)),
+            ),
+            _ => unreachable!(),
+        };
+        let opacity = (255. * alpha.unwrap_or(f32::from(live))).round() as u8;
+        let output = Bounds::new(0., 0., size.0 as f32, size.1 as f32);
+        (live || opacity > 0).then_some(Presented {
+            key,
+            parent: None,
+            bounds: output,
+            clip: output,
+            opacity,
+            live,
+        })
+    }
+
     pub(crate) fn item_notice(&mut self, miss: crate::domain::trade::ItemMiss) {
         use crate::domain::trade::ItemMiss;
         let message = match miss {
@@ -149,8 +234,12 @@ impl PanelArtwork {
         } else if input.settings.is_some() {
             self.paint_settings_window(&mut p, input, model, size, s, frame.zoom);
         } else {
-            if let Some(line) = input.hud.line {
-                self.bounds = line.draw(&mut p, size, s, &self.ui_semibold);
+            if let Some(node) = input.hud_section(XP, size) {
+                p.presented_section(XP, node, 1., |p, _, _| {
+                    if let Some(line) = input.hud.line {
+                        self.bounds = line.draw(p, size, s, &self.ui_semibold);
+                    }
+                });
             }
             let mini = input.hud.mini.as_ref().map(|page| {
                 let rect = self.paint_mini(&mut p, size, page, input.hud.closing, s);
@@ -161,27 +250,30 @@ impl PanelArtwork {
                 };
                 rect
             });
-            if input.hud.gear {
-                let side = px(28, s);
-                let rect = Rect {
-                    x: size.0.saturating_sub(side + px(8, s)),
-                    y: px(8, s),
-                    width: side,
-                    height: side,
-                };
-                p.section(Key::new("poe.launcher", 0), rect);
-                let active = input.hover == Some(Target::OpenSettings);
-                p.fill(
-                    rect,
-                    px(3, s),
-                    rgba(22, 21, 18, if active { 240 } else { 128 }),
-                );
-                self.icon_button(&mut p, rect, Target::OpenSettings, Icon::Settings, input, s);
-                self.bounds = if input.hud.line.is_some() || input.hud.mini.is_some() {
-                    self.bounds.union(rect)
-                } else {
-                    rect
-                };
+            if let Some(node) = input.hud_section(GEAR, size) {
+                p.presented_section(GEAR, node, 1., |p, _, hit| {
+                    let side = px(28, s);
+                    let rect = Rect {
+                        x: size.0.saturating_sub(side + px(8, s)),
+                        y: px(8, s),
+                        width: side,
+                        height: side,
+                    };
+                    let active = input.hover == Some(Target::OpenSettings);
+                    p.fill(
+                        rect,
+                        px(3, s),
+                        rgba(22, 21, 18, if active { 240 } else { 128 }),
+                    );
+                    if !hit.is_empty() {
+                        self.icon_button(p, rect, Target::OpenSettings, Icon::Settings, input, s);
+                    }
+                    self.bounds = if input.hud.line.is_some() || input.hud.mini.is_some() {
+                        self.bounds.union(rect)
+                    } else {
+                        rect
+                    };
+                });
             }
             let offers = if input.hud.offers {
                 self.paint_offer_alert(&mut p, input, &model.offers, size, s)
