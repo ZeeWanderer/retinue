@@ -317,6 +317,18 @@ against the same accepted-frame history. An unknown age requires full backing
 repair; it does not imply that the entire window changed for presentation.
 
 Settings resolves one [page projection](../../apps/wfgui/src/presentation/settings/frame.rs) for layout, ink and controls on both Wayland and X11. Button bounds become current only after the window accepts the matching frame; a late completion cannot restore controls from a previous visit. Text draws directly until optional coverage is ready.
+Foundry publishes [pointer targets](../../apps/wfgui/src/presentation/foundry/publication.rs)
+with the accepted scroll position. An outstanding layout cannot move a clickable
+card. If an inventory refresh replaces the item or part at that index, the
+old action is rejected. The [router](../../crates/retinue-ui/src/input/router.rs)
+shares prepared hit regions and binding indexes with the accepted frame.
+Pointer capture and presses stay on the live router.
+
+[Image demand](../../apps/wfgui/src/app/resources.rs) follows the visible and
+prefetched rows, not every pointer move. A scale change, new descriptor, retry,
+cache clear or change to the other pane can require a new request list. Image
+updates only re-record retained cards whose displayed resources changed.
+
 The [desktop projection](../../crates/retinue-ui/src/lowering/programs.rs) binds
 chrome, active page, right rail and their slots in authored paint order. An
 unchanged parent can mount a changed child without recording its own ink

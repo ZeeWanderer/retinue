@@ -117,6 +117,60 @@ fn frame_lab_foundry_scroll_trace() {
 }
 
 #[test]
+fn desktop_input_keeps_displayed_card_until_accept_and_rejects_recycled_rows() {
+    let mut view = view();
+    let next_row = view.grid.columns;
+    let mut matching = view.snapshot.items[0].clone();
+    matching.id = view.snapshot.items[next_row].id.clone();
+    view.snapshot.items[next_row] = matching;
+    view.set_active(false);
+    view.set_active(true);
+    let center = Rect {
+        x: 32,
+        y: 64,
+        width: view.size.0,
+        height: view.size.1,
+    };
+    view.prepare_paint(Default::default());
+    let first = view.presentation_receipt(center).unwrap();
+    let star = view
+        .resolved_composition()
+        .control_bounds(Action::Favorite(0))
+        .unwrap();
+    let point = (
+        (star.x + star.width / 2) as f64,
+        (star.y + star.height / 2) as f64,
+    );
+    assert_eq!(view.hit(point), None);
+    first();
+    assert_eq!(view.hit(point), Some(Action::Favorite(0)));
+    view.jump(view.grid.stride() as f32);
+    view.prepare_paint(Default::default());
+    let accept = view.presentation_receipt(center).unwrap();
+    let next = view.resolved_composition().hit(point);
+    assert_eq!(next, Some(Action::Favorite(next_row)));
+    assert_eq!(view.hit(point), Some(Action::Favorite(0)));
+    view.pointer_button(point, true);
+    accept();
+    assert_eq!(view.hit(point), next);
+    view.pointer_button(point, false);
+    assert!(!view.preferences.is_favorite(&view.snapshot.items[0].id));
+    let row = next_row;
+    assert!(!view.preferences.is_favorite(&view.snapshot.items[row].id));
+    let mut replacement = view.snapshot.clone();
+    replacement.items.swap(row, row + 1);
+    view.update(replacement);
+    assert_eq!(view.hit(point), None);
+    view.prepare_paint(Default::default());
+    let abandoned = view.presentation_receipt(center).unwrap();
+    view.set_active(false);
+    view.set_active(true);
+    abandoned();
+    assert_eq!(view.presented_center(), None);
+    assert_eq!(view.hit(point), None);
+}
+
+#[test]
 fn hover_queries_defer_paint_only_updates() {
     let mut view = view();
     let before = view.resolved_composition().tree.frame().generation();
@@ -1045,8 +1099,12 @@ fn image_progress_only_damages_cards_using_new_pixels() {
         key,
         RasterImage::from_rgba(retinue_render::image::RgbaImage::new(2, 2)).unwrap(),
     );
+    let before = view.resolved_composition().recorded_cards;
+    assert!(before > 1);
     let damage = view.accept_images(vec![(key, image.clone())], Vec::new());
     assert_eq!(damage.bounds(view.size), Some(view.screen_card(0)));
+    assert_eq!(view.resolved_composition().recorded_cards, before + 1);
+    let revision = view.image_revision;
     assert!(matches!(
         view.accept_images(vec![(key, image)], Vec::new()),
         Damage::None
@@ -1055,6 +1113,8 @@ fn image_progress_only_damages_cards_using_new_pixels() {
         view.accept_images(Vec::new(), Vec::new()),
         Damage::None
     ));
+    assert_eq!(view.image_revision, revision);
+    assert_eq!(view.resolved_composition().recorded_cards, before + 1);
 }
 
 #[test]

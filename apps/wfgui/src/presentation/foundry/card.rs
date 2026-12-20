@@ -19,9 +19,17 @@ pub(super) struct PartLayout {
 }
 
 impl CardLayout {
+    pub(super) fn hero_size(view: &Foundry, card: &Card) -> u32 {
+        view.px(if card.group == "warframe" {
+            105.0
+        } else {
+            86.0
+        })
+    }
+
     pub fn new(view: &Foundry, card: &Card) -> Self {
         let warframe = card.group == "warframe";
-        let diameter = view.px(if warframe { 105.0 } else { 86.0 });
+        let diameter = Self::hero_size(view, card);
         let hero = Rect {
             x: view.px(10.0) + view.px(3.0),
             y: if warframe {

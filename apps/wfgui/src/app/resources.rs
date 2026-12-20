@@ -3,9 +3,43 @@ use crate::data::foundry::{Asset, Descriptor};
 use retinue_render::thumbnails::{Key, Request, parse_digest};
 use std::collections::HashSet;
 
+#[derive(PartialEq)]
 pub(super) struct Requests {
     pub assets: Vec<Asset>,
     pub images: Vec<Request>,
+}
+
+/// Only the grid has a cheap, exact demand key. The other pane can change
+/// independently, so include its current requests in the comparison.
+#[derive(Default)]
+pub(super) struct Demand {
+    last: Option<(super::foundry::DemandKey, Requests)>,
+}
+
+impl Demand {
+    pub fn changed(&mut self, view: &Shell) -> Option<Requests> {
+        let Some(key) = view.foundry.demand_key() else {
+            self.last = None;
+            return Some(requests(view));
+        };
+        let extra = Requests {
+            assets: view.pages.assets(),
+            images: view.pages.image_requests(),
+        };
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|(old, other)| *old == key && *other == extra)
+        {
+            return None;
+        }
+        let result = Requests {
+            assets: combine_assets(view, extra.assets.iter().cloned()),
+            images: combine_images(view, extra.images.iter().cloned()),
+        };
+        self.last = Some((key, extra));
+        Some(result)
+    }
 }
 
 pub(super) fn requests(view: &Shell) -> Requests {
@@ -16,16 +50,24 @@ pub(super) fn requests(view: &Shell) -> Requests {
 }
 
 pub(super) fn assets(view: &Shell) -> Vec<Asset> {
+    combine_assets(view, view.pages.assets())
+}
+
+fn combine_assets(view: &Shell, extra: impl IntoIterator<Item = Asset>) -> Vec<Asset> {
     let mut assets = view.foundry.desired_assets();
-    assets.extend(view.pages.assets());
+    assets.extend(extra);
     let mut seen = HashSet::new();
     assets.retain(|asset| seen.insert(asset.id.clone()));
     assets
 }
 
 pub(super) fn images(view: &Shell) -> Vec<Request> {
+    combine_images(view, view.pages.image_requests())
+}
+
+fn combine_images(view: &Shell, extra: impl IntoIterator<Item = Request>) -> Vec<Request> {
     let mut images = view.foundry.image_requests();
-    images.extend(view.pages.image_requests());
+    images.extend(extra);
     let mut seen = HashSet::new();
     images.retain(|image| seen.insert(image.key));
     images
@@ -101,6 +143,59 @@ mod tests {
         d.digest = "cd".repeat(32);
         let replaced = publish(&mut shell, &d, &[key]);
         assert!(replaced.changed && !replaced.retry_submitted);
+    }
+
+    #[test]
+    fn demand_reuses_only_unchanged_visible_and_prefetch_membership() {
+        let mut shell = Shell::new(Some(Snapshot::fixture()), 1.0).unwrap();
+        shell.resize((1440, 900), 1.0).unwrap();
+        shell.set_page(Page::Foundry);
+        let mut fixture = foundry::fixture();
+        for card in &mut fixture.items {
+            card.asset = Some(Asset {
+                id: card.id.clone(),
+                ..Default::default()
+            });
+        }
+        let mut demand = Demand::default();
+        shell.foundry.update(fixture.clone());
+        shell.prepare_paint();
+        let first = demand.changed(&shell).unwrap();
+        assert!(demand.changed(&shell).is_none());
+        let mut d = Descriptor {
+            id: first.assets[0].id.clone(),
+            path: "first".into(),
+            digest: "aa".repeat(32),
+        };
+        let key = d.key(105).unwrap();
+        publish_descriptors(&mut shell, vec![d.clone()], &[]);
+        assert!(
+            demand
+                .changed(&shell)
+                .unwrap()
+                .images
+                .iter()
+                .any(|r| r.key == key)
+        );
+        publish_descriptors(&mut shell, vec![d.clone()], &[key]);
+        assert!(demand.changed(&shell).is_none());
+        d.path = "other".into();
+        assert!(publish_descriptors(&mut shell, vec![d], &[key]).retry_submitted);
+        assert!(demand.changed(&shell).is_some());
+        shell.foundry.jump(300.0);
+        assert!(demand.changed(&shell).unwrap().assets != first.assets);
+        assert!(demand.changed(&shell).is_none());
+        fixture.items.swap(8, 9);
+        shell.foundry.update(fixture);
+        assert!(demand.changed(&shell).is_some());
+        shell.foundry.resize((1440, 900), 1.2);
+        assert!(demand.changed(&shell).is_some());
+        shell.foundry.clear_images();
+        assert!(demand.changed(&shell).is_some());
+        shell.set_page(Page::Settings);
+        assert!(demand.changed(&shell).is_some());
+        shell.set_page(Page::Foundry);
+        assert!(demand.changed(&shell).is_some());
     }
 
     #[test]

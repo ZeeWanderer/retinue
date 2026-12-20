@@ -26,6 +26,7 @@ pub use search::Transfer;
 #[cfg(test)]
 mod interaction_tests;
 mod paint;
+mod publication;
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -171,9 +172,20 @@ pub struct Foundry {
     previous_descriptors: HashMap<String, Descriptor>,
     images: HashMap<Key, Resource<RasterImage>>,
     composition: RefCell<composition::Composition>,
+    publication: Option<std::rc::Rc<RefCell<publication::Publication>>>,
     active: bool,
     layout_revision: u64,
+    demand_revision: u64,
     image_revision: u64,
+}
+
+#[derive(PartialEq)]
+pub(crate) struct DemandKey {
+    revision: u64,
+    demand: u64,
+    scale: f32,
+    visible: std::ops::Range<usize>,
+    prefetch: std::ops::Range<usize>,
 }
 
 impl Foundry {
@@ -242,8 +254,10 @@ impl Foundry {
             previous_descriptors: HashMap::new(),
             images: HashMap::new(),
             composition: RefCell::new(composition::Composition::default()),
+            publication: None,
             active: true,
             layout_revision: 0,
+            demand_revision: 0,
             image_revision: 0,
         })
     }
@@ -262,6 +276,8 @@ impl Foundry {
             return;
         }
         self.active = active;
+        // A desktop visit outlives candidate layouts but not page navigation.
+        self.publication = active.then(Default::default);
         if !active {
             self.composition.get_mut().clear_resources();
             let rank = self.rank_image_key();
@@ -393,6 +409,10 @@ impl Foundry {
         }
     }
     pub fn assets(&mut self, assets: Vec<Descriptor>) {
+        // A retry at the same digest changes demand without changing painted pixels.
+        if !assets.is_empty() {
+            self.demand_revision += 1;
+        }
         for asset in assets {
             self.asset_errors.remove(&asset.id);
             if self
@@ -490,6 +510,16 @@ impl Foundry {
         }
     }
 
+    pub(crate) fn demand_key(&self) -> Option<DemandKey> {
+        self.active.then(|| DemandKey {
+            demand: self.demand_revision,
+            revision: self.layout_revision,
+            scale: self.scale,
+            visible: self.visible(0),
+            prefetch: self.visible(1),
+        })
+    }
+
     pub fn desired_assets(&self) -> Vec<Asset> {
         if !self.active {
             return self.rank_asset().into_iter().collect();
@@ -540,40 +570,49 @@ impl Foundry {
                     .and_then(|key| self.images.get(&key))
             })
     }
+    /// Rank artwork remains visible when a different page owns the grid.
+    fn image_slots(&self) -> impl Iterator<Item = (Option<usize>, &Asset, u32)> {
+        let rank = self
+            .snapshot
+            .profile
+            .as_ref()
+            .and_then(|p| p.rank_asset.as_ref())
+            .map(|asset| (None, asset, self.px(50.0)));
+        let rows = self
+            .active
+            .then(|| self.prioritized_rows())
+            .into_iter()
+            .flatten();
+        let cards = rows.flat_map(move |index| {
+            let card = &self.snapshot.items[self.filtered[index]];
+            let hero = card
+                .asset
+                .as_ref()
+                .map(|asset| (Some(index), asset, card::CardLayout::hero_size(self, card)));
+            let parts =
+                card.components.iter().take(6).filter_map(move |part| {
+                    Some((Some(index), part.asset.as_ref()?, self.px(35.0)))
+                });
+            hero.into_iter().chain(parts)
+        });
+        rank.into_iter().chain(cards)
+    }
+
     pub fn image_requests(&self) -> Vec<Request> {
-        if !self.active {
-            return self
-                .request(self.rank_asset().as_ref(), self.px(50.0))
-                .into_iter()
-                .collect();
-        }
-        let mut icons = self.icons.iter().collect::<Vec<_>>();
+        let mut icons = self
+            .icons
+            .iter()
+            .filter(|_| self.active)
+            .collect::<Vec<_>>();
         icons.sort_by_key(|(id, _)| **id);
         let mut requests = icons
             .into_iter()
             .map(|(_, request)| request.clone())
             .collect::<Vec<_>>();
-        if let Some(request) = self.request(self.rank_asset().as_ref(), self.px(50.0)) {
-            requests.push(request);
-        }
-        for index in self.prioritized_rows() {
-            let card = &self.snapshot.items[self.filtered[index]];
-            if let Some(request) = self.request(
-                card.asset.as_ref(),
-                self.px(if card.group == "warframe" {
-                    105.0
-                } else {
-                    86.0
-                }),
-            ) {
-                requests.push(request);
-            }
-            for part in card.components.iter().take(6) {
-                if let Some(request) = self.request(part.asset.as_ref(), self.px(35.0)) {
-                    requests.push(request);
-                }
-            }
-        }
+        requests.extend(
+            self.image_slots()
+                .filter_map(|(_, asset, size)| self.request(Some(asset), size)),
+        );
         let mut seen = HashSet::new();
         requests.retain(|r| seen.insert(r.key));
         requests
@@ -589,40 +628,57 @@ impl Foundry {
         images: Vec<(Key, Resource<RasterImage>)>,
         errors: Vec<String>,
     ) -> Damage {
-        if !images.is_empty() {
-            self.image_revision += 1;
-        }
-        let mut wanted = self
-            .image_requests()
+        // A delivery needs only the digest/size, not a file path or a fresh disk-cache hash.
+        let incoming: HashSet<_> = images
             .iter()
-            .map(|r| r.key)
-            .collect::<HashSet<_>>();
-        let changed = images
-            .iter()
-            .filter(|(key, _)| wanted.contains(key) && !self.images.contains_key(key))
             .map(|(key, _)| *key)
-            .collect::<HashSet<_>>();
-        self.images
-            .extend(images.into_iter().filter(|(k, _)| wanted.contains(k)));
-        for asset in self.desired_assets() {
-            if let (Some(current), Some(previous)) = (
-                self.descriptors.get(&asset.id),
-                self.previous_descriptors.get(&asset.id),
-            ) {
-                for size in [self.px(35.0), self.px(50.0), self.px(86.0), self.px(105.0)] {
-                    if current.request(size).is_some_and(|r| {
-                        wanted.contains(&r.key) && !self.images.contains_key(&r.key)
-                    }) {
-                        if let Some(r) = previous.request(size) {
-                            wanted.insert(r.key);
-                        }
-                    }
+            .filter(|key| !self.images.contains_key(key))
+            .collect();
+        let mut wanted = HashSet::new();
+        let mut damage = Damage::None;
+        if self.active {
+            for request in self.icons.values() {
+                wanted.insert(request.key);
+                if incoming.contains(&request.key) {
+                    damage = Damage::Full;
                 }
             }
         }
-        let retained_before = self.images.len();
-        self.images.retain(|k, _| wanted.contains(k));
-        if self.images.len() != retained_before {
+        let visible = self.visible(0);
+        let mut last_damaged = None;
+        for (row, asset, size) in self.image_slots() {
+            let Some(key) = self.descriptors.get(&asset.id).and_then(|d| d.key(size)) else {
+                continue;
+            };
+            wanted.insert(key);
+            if incoming.contains(&key) {
+                if let Some(index) = row
+                    && last_damaged != row
+                    && visible.contains(&index)
+                {
+                    damage = damage.union(Damage::rect(self.screen_card(index)));
+                    last_damaged = row;
+                }
+            } else if !self.images.contains_key(&key)
+                && let Some(previous) = self
+                    .previous_descriptors
+                    .get(&asset.id)
+                    .and_then(|d| d.key(size))
+                && self.images.contains_key(&previous)
+            {
+                wanted.insert(previous);
+            }
+        }
+        let before = self.images.len();
+        self.images.retain(|key, _| wanted.contains(key));
+        let evicted = self.images.len() != before;
+        let retained = self.images.len();
+        for (key, image) in images {
+            if wanted.contains(&key) {
+                self.images.entry(key).or_insert(image);
+            }
+        }
+        if evicted || self.images.len() != retained {
             self.image_revision += 1;
         }
         for error in errors {
@@ -630,31 +686,10 @@ impl Foundry {
                 self.image_errors.push(error);
             }
         }
-        if self.icons.values().any(|r| changed.contains(&r.key)) {
-            return Damage::Full;
-        }
-        self.visible(0)
-            .filter(|&index| {
-                let card = &self.snapshot.items[self.filtered[index]];
-                let main = self.request(
-                    card.asset.as_ref(),
-                    self.px(if card.group == "warframe" {
-                        105.0
-                    } else {
-                        86.0
-                    }),
-                );
-                main.is_some_and(|r| changed.contains(&r.key))
-                    || card.components.iter().any(|part| {
-                        self.request(part.asset.as_ref(), self.px(35.0))
-                            .is_some_and(|r| changed.contains(&r.key))
-                    })
-            })
-            .fold(Damage::None, |damage, index| {
-                damage.union(Damage::rect(self.screen_card(index)))
-            })
+        damage
     }
     pub fn clear_images(&mut self) {
+        self.demand_revision += 1;
         self.image_revision += 1;
         self.images.clear();
         self.composition.get_mut().clear_resources();

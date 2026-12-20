@@ -43,6 +43,7 @@ struct LayoutState {
     filters: Option<filters::declaration::Geometry>,
     filter_offset: u32,
     component_bounds: Option<Rect>,
+    component_target: Option<(usize, usize)>,
     component_controls: Vec<(Action, Rect)>,
 }
 
@@ -65,8 +66,17 @@ impl LayoutState {
                 .component_open()
                 .then_some(view.component_panel.popup.bounds),
             component_controls: view.component_controls(),
+            component_target: view.component_target(),
         }
     }
+}
+
+struct Artwork {
+    paint: DrawList,
+    images: Vec<(
+        paint::CardImage,
+        Option<retinue_render::resources::ResourceId>,
+    )>,
 }
 
 pub(super) struct Composition {
@@ -79,7 +89,9 @@ pub(super) struct Composition {
     identities: HashMap<String, u64>,
     next_identity: u64,
     actions: HashMap<ElementKey, Action>,
-    artwork: HashMap<ElementKey, DrawList>,
+    artwork: HashMap<ElementKey, Artwork>,
+    #[cfg(test)]
+    pub(super) recorded_cards: usize,
     #[cfg(all(test, feature = "profiling"))]
     pub paint_profile: std::cell::Cell<[Duration; 3]>,
     #[cfg(all(test, feature = "profiling"))]
@@ -105,6 +117,8 @@ impl Default for Composition {
             next_identity: 0,
             actions: HashMap::new(),
             artwork: HashMap::new(),
+            #[cfg(test)]
+            recorded_cards: 0,
             #[cfg(all(test, feature = "profiling"))]
             paint_profile: Default::default(),
             #[cfg(all(test, feature = "profiling"))]
@@ -427,12 +441,16 @@ impl Composition {
         let card = &view.snapshot.items[row];
         let id = key.value;
         let layout = card::CardLayout::new(view, card);
-        let mut canvas = Canvas::new(view.scale);
-        view.record_card_content(&mut canvas, card, &layout);
-        let artwork = self.artwork(ElementKey::new("foundry.card.content", id), canvas.commands);
+        let artwork = self.record_card(
+            view,
+            card,
+            &layout,
+            ElementKey::new("foundry.card.content", id),
+        );
         let title = self.artwork(
             ElementKey::new("foundry.title", id),
             card::title(view, card, &layout),
+            Vec::new(),
         );
         self.actions.insert(
             ElementKey::new("foundry.favorite", id),
@@ -460,24 +478,68 @@ impl Composition {
         for index in retained {
             let card = &view.snapshot.items[view.filtered[index]];
             let id = self.identities[&card.id];
+            let art = ElementKey::new("foundry.card.content", id);
+            if self.artwork.get(&art).is_some_and(|old| {
+                old.images
+                    .iter()
+                    .all(|(slot, id)| slot.read(view, card).map(|image| image.id()) == *id)
+            }) {
+                continue;
+            }
             let key = ElementKey::new("foundry.card", id);
             let mut content = self.inputs.cards.get(key).expect("mounted Foundry card");
-            let mut canvas = Canvas::new(view.scale);
-            view.record_card_content(&mut canvas, card, &content.layout);
-            content.artwork =
-                self.artwork(ElementKey::new("foundry.card.content", id), canvas.commands);
+            content.artwork = self.record_card(view, card, &content.layout, art);
             self.inputs.cards.set(key, content);
         }
     }
 
-    fn artwork(&mut self, key: ElementKey, commands: Vec<Command>) -> DrawList {
-        if let Some(old) = self.artwork.get(&key)
-            && *old.0 == commands
+    fn record_card(
+        &mut self,
+        view: &Foundry,
+        card: &Card,
+        layout: &CardLayout,
+        key: ElementKey,
+    ) -> DrawList {
+        #[cfg(test)]
         {
-            return old.clone();
+            self.recorded_cards += 1;
+        }
+        let mut canvas = Canvas::new(view.scale);
+        let mut images = self
+            .artwork
+            .get_mut(&key)
+            .map(|a| std::mem::take(&mut a.images))
+            .unwrap_or_default();
+        images.clear();
+        view.record_card_images(&mut canvas, card, layout, |slot, id| {
+            images.push((slot, id))
+        });
+        self.artwork(key, canvas.commands, images)
+    }
+
+    fn artwork(
+        &mut self,
+        key: ElementKey,
+        commands: Vec<Command>,
+        images: Vec<(
+            paint::CardImage,
+            Option<retinue_render::resources::ResourceId>,
+        )>,
+    ) -> DrawList {
+        if let Some(old) = self.artwork.get_mut(&key)
+            && *old.paint.0 == commands
+        {
+            old.images = images;
+            return old.paint.clone();
         }
         let paint = DrawList::from(commands);
-        self.artwork.insert(key, paint.clone());
+        self.artwork.insert(
+            key,
+            Artwork {
+                paint: paint.clone(),
+                images,
+            },
+        );
         paint
     }
 

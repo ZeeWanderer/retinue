@@ -31,8 +31,49 @@ fn pointer(id: u64, phase: PointerPhase, x: f32) -> Event {
     }
 }
 
+#[test]
+fn prepared_routes_do_not_move_live_hits_or_steal_a_press_before_acceptance() {
+    let mut candidate = Router::default();
+    let mut live = Router::default();
+    let mut first = target(1, 0.0);
+    first.input.interaction = None;
+    candidate.update(vec![first.clone()]);
+    live.install(candidate.snapshot().clone());
+    let point = (10.0, 10.0);
+    let down = pointer(0, PointerPhase::Down(Button::Primary), point.0);
+    let up = pointer(0, PointerPhase::Up(Button::Primary), point.0);
+    live.dispatch(&down);
+    let shifted = Bounds::new(80.0, 0.0, 40.0, 40.0);
+    candidate.place_targets(std::iter::once((
+        0,
+        std::iter::once(crate::input::HitRegion {
+            bounds: shifted,
+            clip: shifted,
+        }),
+    )));
+    assert!(live.snapshot().same_bindings(candidate.snapshot()));
+    assert!(!live.snapshot().same_placement(candidate.snapshot()));
+    assert_eq!(live.hit_test(point), Some(ViewId(1)));
+    assert_eq!(candidate.hit_test(point), None);
+    // Discarding a candidate must not change the live press.
+    assert_eq!(live.dispatch(&up).activated, Some(ViewId(1)));
+    live.dispatch(&down);
+    live.install(candidate.snapshot().clone());
+    assert_eq!(live.hit_test(point), None);
+    assert_eq!(live.dispatch(&up).activated, None);
+    assert_eq!(live.hit_test((90.0, 10.0)), Some(ViewId(1)));
+    candidate.update(vec![Target {
+        id: ViewId(2),
+        ..first
+    }]);
+    assert!(!live.snapshot().same_bindings(candidate.snapshot()));
+    assert_eq!(live.hit_test(point), None);
+    live.install(candidate.snapshot().clone());
+    assert_eq!(live.hit_test(point), Some(ViewId(2)));
+}
+
 fn check_status(router: &Router) {
-    for target in &router.targets {
+    for target in router.targets() {
         let status = target.input.interaction.as_ref().unwrap();
         let focused = router.focus == Some(target.id);
         assert_eq!(status.hovered(), router.hovered.contains(&target.id));

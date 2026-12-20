@@ -503,6 +503,7 @@ fn page_switch_cancels_the_shell_press_owner() {
     let mut shell = view(1.0, (1920, 1080));
     shell.set_page(Page::Foundry);
     shell.foundry.update(crate::data::foundry::fixture());
+    present_page(&shell);
     let grid = shell.foundry.capture_bounds("foundry.grid").unwrap();
     let center = shell.geometry.center;
     let point = (
@@ -536,12 +537,12 @@ fn modal_interrupts_a_rail_press_without_activating_it() {
     shell.pointer_button(true, Instant::now());
     assert_eq!(shell.press, Some(PressOwner::Rail));
     shell.settings.activate(settings::Action::ClearRendered);
-    present_settings(&shell);
+    present_page(&shell);
     shell.pointer_button(false, Instant::now());
     assert_eq!(shell.press, None);
     assert!(!shell.pages.rail_tab);
     shell.settings.activate(settings::Action::Cancel);
-    present_settings(&shell);
+    present_page(&shell);
     shell.pages.button(true, false);
     assert!(
         !shell.pages.rail_tab,
@@ -588,6 +589,7 @@ fn foundry_scrollbar_drag_moves_content_at_fractional_scales() {
         let mut shell = view(scale, (2560, 1440));
         shell.set_page(Page::Foundry);
         shell.foundry.update(crate::data::foundry::fixture());
+        present_page(&shell);
         let center = shell.geometry.center;
         let grid = shell.foundry.capture_bounds("foundry.grid").unwrap();
         let x = (center.x + center.width - shell.px(9.0)) as f64;
@@ -616,6 +618,7 @@ fn page_drag_release_over_right_rail_reaches_its_owner() {
         let mut shell = view(scale, (2560, 1440));
         shell.set_page(Page::Foundry);
         shell.foundry.update(crate::data::foundry::fixture());
+        present_page(&shell);
         let center = shell.geometry.center;
         let grid = shell.foundry.capture_bounds("foundry.grid").unwrap();
         let x = (center.x + center.width - shell.px(9.0)) as f64;
@@ -1088,7 +1091,7 @@ fn keyboard_modality_survives_hover_and_focus_transfer_but_ignores_shortcuts() {
     shell.settings.activate(settings::Action::ClearRendered);
     assert_eq!(shell.settings.focus, Some(settings::Action::Cancel));
     assert!(shell.focus_visible.shows(true, false));
-    present_settings(&shell);
+    present_page(&shell);
     shell.settings.activate(settings::Action::Cancel);
     assert_eq!(shell.settings.focus, Some(settings::Action::ClearRendered));
     assert!(shell.focus_visible.shows(true, false));
@@ -1221,10 +1224,10 @@ fn rail_damage_repairs_alternating_buffers_like_a_full_repaint() {
 fn view(scale: f32, size: (u32, u32)) -> Shell {
     let mut view = Shell::new(Some(Snapshot::fixture()), scale).unwrap();
     view.resize(size, 1.0).unwrap();
-    present_settings(&view);
+    present_page(&view);
     view
 }
-fn present_settings(shell: &Shell) {
+fn present_page(shell: &Shell) {
     shell.prepare_paint();
     if let Some(accept) = shell.presentation_receipt() {
         accept();
@@ -1353,11 +1356,11 @@ fn scaled_chrome_does_not_overlap_and_edges_survive_restore() {
 fn settings_confirmation_blocks_chrome_and_keeps_focus_inside_the_modal() {
     let mut shell = view(1.25, (1920, 1080));
     shell.set_focus(Some(Focus::Settings(settings::Action::ClearRendered)));
-    present_settings(&shell);
+    present_page(&shell);
     shell.settings.activate(settings::Action::ClearRendered);
     shell.activate(Control::Left, Instant::now());
     assert!(!shell.left_collapsed);
-    present_settings(&shell);
+    present_page(&shell);
     assert_eq!(shell.settings.focus, Some(settings::Action::Cancel));
     shell.focus_next_group();
     assert_eq!(shell.keyboard, KeyboardOwner::Page);

@@ -30,7 +30,7 @@ struct Run {
     pixels: Vec<u8>,
     programs: Programs,
     target: Offscreen,
-    phases: Vec<[u64; 6]>,
+    phases: Vec<[u64; 7]>,
     offsets: Vec<u32>,
     wake: mpsc::Receiver<()>,
     layout_waits: usize,
@@ -209,9 +209,11 @@ fn frame(run: &mut Run, scenario: &str, index: usize) {
         )
         .unwrap();
     let issued = issue.elapsed();
+    let publication = Instant::now();
     if let Some(accept) = shell.presentation_receipt() {
         accept();
     }
+    let accepted = publication.elapsed();
     #[cfg(feature = "profiling")]
     let detail = capture.finish();
     let total = started.elapsed();
@@ -220,8 +222,18 @@ fn frame(run: &mut Run, scenario: &str, index: usize) {
         assert_eq!(detail.phases_ns.iter().sum::<u64>(), detail.total_ns);
         run.detail.push(detail);
     }
-    run.phases
-        .push([update, layout_wait, record, resolved, issued, total].map(|n| n.as_nanos() as u64));
+    run.phases.push(
+        [
+            update,
+            layout_wait,
+            record,
+            resolved,
+            issued,
+            accepted,
+            total,
+        ]
+        .map(|n| n.as_nanos() as u64),
+    );
 }
 
 fn verify(run: &mut Run) {
@@ -333,7 +345,7 @@ fn shell_execution_benchmark() {
                         }
                         let mut phases = serde_json::Map::new();
                         for (column, name) in
-                            ["update", "layout_wait", "record", "resolve_program", "issue_through_fence", "total"].iter().enumerate()
+                            ["update", "layout_wait", "record", "resolve_program", "issue_through_fence", "accept_input", "total"].iter().enumerate()
                         {
                             let values: Vec<_> =
                                 run.phases.iter().skip(11).map(|n| n[column]).collect();
@@ -415,7 +427,7 @@ fn shell_execution_benchmark() {
     bench::report_with_scope(
         "gui-execution",
         cases,
-        "Full fixture redraws through the production frame graph, no compositor or remote artwork. Both cases use the same cooperative raster path. Only layout execution differs. Issue includes graph compilation, admission, raster and waiting for the native fence.",
+        "Full fixture redraws through the production frame graph, no compositor or remote artwork. Both cases use the same cooperative raster path. Only layout execution differs. Issue includes graph compilation, admission, raster and waiting for the native fence. accept_input captures and applies the receipt after that fence; it excludes compositor latency.",
     );
 }
 

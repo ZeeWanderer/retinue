@@ -89,7 +89,12 @@ impl Foundry {
         let resolved = Instant::now();
         let mut toolbar = Canvas::new(self.scale);
         let mut overlays = Canvas::new(self.scale);
-        self.paint_toolbar(&mut toolbar, focus, self.hit(self.pointer));
+        let hover = self
+            .composition
+            .borrow()
+            .hit(self.pointer)
+            .filter(|a| self.filter_enabled(*a));
+        self.paint_toolbar(&mut toolbar, focus, hover);
         self.paint_overlays(&mut overlays, focus, |a| {
             self.resolved_composition().control_bounds(a)
         });
@@ -333,14 +338,6 @@ impl Foundry {
         p.text(r, self.regular.clone(), text.into(), size, color);
     }
 
-    pub(super) fn record_card_content(
-        &self,
-        p: &mut Canvas,
-        c: &Card,
-        layout: &composition::CardLayout,
-    ) {
-        self.record_card_images(p, c, layout, |_, _| {});
-    }
     pub(super) fn record_card_images(
         &self,
         p: &mut Canvas,

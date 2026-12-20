@@ -18,21 +18,45 @@ impl Foundry {
     }
 
     pub(super) fn hit(&self, p: (f64, f64)) -> Option<Action> {
-        self.input_composition()
-            .hit(p)
+        self.route_hit(p)
             .filter(|action| self.filter_enabled(*action))
     }
-    pub fn pointer_move(&mut self, p: (f64, f64)) -> Damage {
-        let (old, hit) = if self.drag.is_some()
+    fn route_hit(&self, p: (f64, f64)) -> Option<Action> {
+        match &self.publication {
+            Some(input) => input.borrow().hit(self, p),
+            None => self.input_composition().hit(p),
+        }
+    }
+    fn route_pointer(
+        &self,
+        p: (f64, f64),
+        phase: PointerPhase,
+    ) -> (Option<Action>, Option<Action>) {
+        match &self.publication {
+            Some(input) => input.borrow_mut().pointer(self, p, phase),
+            None if phase == PointerPhase::Cancel
+                || (phase == PointerPhase::Move && self.dragging_control()) =>
+            {
+                self.composition.borrow_mut().pointer(p, phase)
+            }
+            None => self.input_composition_mut().pointer(p, phase),
+        }
+    }
+    fn dragging_control(&self) -> bool {
+        self.drag.is_some()
             || self.filter_panel.drag.is_some()
             || (!self.popup_open() && self.pressed == Some(Action::Search))
-        {
-            self.composition.borrow_mut().pointer(p, PointerPhase::Move);
+    }
+    pub fn pointer_move(&mut self, p: (f64, f64)) -> Damage {
+        let (old, hit) = if self.dragging_control() {
+            self.route_pointer(p, PointerPhase::Move);
             (None, None)
         } else {
-            let mut input = self.input_composition_mut();
-            let old = self.popup_open().then(|| input.hit(self.pointer)).flatten();
-            let (hit, _) = input.pointer(p, PointerPhase::Move);
+            let old = self
+                .popup_open()
+                .then(|| self.route_hit(self.pointer))
+                .flatten();
+            let (hit, _) = self.route_pointer(p, PointerPhase::Move);
             (old, hit)
         };
         self.pointer_moved(p, old, hit)
@@ -199,7 +223,7 @@ impl Foundry {
             self.focus = Some(Action::Filters);
             return Damage::Full;
         }
-        let (hit, activated) = self.input_composition_mut().pointer(
+        let (hit, activated) = self.route_pointer(
             p,
             if down {
                 PointerPhase::Down(Button::Primary)
@@ -242,8 +266,10 @@ impl Foundry {
         } else {
             self.drag = None;
             self.filter_panel.drag = None;
-            self.pressed = None;
-            if let Some(action) = activated.filter(|action| self.filter_enabled(*action)) {
+            let pressed = self.pressed.take();
+            if let Some(action) =
+                activated.filter(|action| Some(*action) == pressed && self.filter_enabled(*action))
+            {
                 self.activate(action);
             }
         }
@@ -295,9 +321,7 @@ impl Foundry {
         }
     }
     pub fn cancel_pointer(&mut self) {
-        self.composition
-            .borrow_mut()
-            .pointer(self.pointer, PointerPhase::Cancel);
+        self.route_pointer(self.pointer, PointerPhase::Cancel);
         self.pointer = (-1.0, -1.0);
         self.drag = None;
         self.filter_panel.drag = None;

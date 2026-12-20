@@ -168,8 +168,11 @@ impl Shell {
     }
 
     pub fn presentation_receipt(&self) -> Option<Box<dyn FnOnce()>> {
-        (self.page == Page::Settings)
-            .then(|| self.settings.presentation_receipt(self.geometry.center))
+        match self.page {
+            Page::Settings => Some(self.settings.presentation_receipt(self.geometry.center)),
+            Page::Foundry => self.foundry.presentation_receipt(self.geometry.center),
+            _ => None,
+        }
     }
 
     pub fn with_preferences(

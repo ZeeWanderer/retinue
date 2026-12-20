@@ -53,12 +53,12 @@ impl Shell {
     }
 
     pub(super) fn page_input_center(&self) -> retinue_render::Rect {
-        if self.page == Page::Settings
-            && let Some(center) = self.settings.presented_center()
-        {
-            return center;
+        match self.page {
+            Page::Settings => self.settings.presented_center(),
+            Page::Foundry => self.foundry.presented_center(),
+            _ => None,
         }
-        self.geometry.center
+        .unwrap_or(self.geometry.center)
     }
 
     fn page_position(&self) -> (f64, f64) {

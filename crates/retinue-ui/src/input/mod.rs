@@ -9,7 +9,7 @@ mod target;
 pub use controls::{ControlDispatch, ControlRegion, Controls};
 pub use handler::EventHandler;
 pub use placement::{LocalInputGeometry, PlacedInputGeometry};
-pub use router::{Dispatch, Router};
+pub use router::{Dispatch, RouteSnapshot, Router};
 pub use target::{Activation, FocusPolicy, HitRegion, HitShape, InputOptions, Interaction, Target};
 
 use crate::{Bounds, runtime::ViewId};

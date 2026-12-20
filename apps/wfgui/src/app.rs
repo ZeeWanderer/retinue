@@ -313,6 +313,7 @@ fn start(args: Args) -> Result<(), String> {
                 login: None,
                 page_clipboard: None,
                 images,
+                demand: Default::default(),
                 image_keys: Some(Vec::new()),
                 asset_ids: Vec::new(),
                 refresh: 0,
@@ -562,6 +563,7 @@ struct Gui {
     session: Option<session::Worker>,
     login: Option<login::Login>,
     images: Preparation<foundry::images::Input, foundry::images::Batch>,
+    demand: resources::Demand,
     image_keys: Option<Vec<ImageKey>>,
     asset_ids: Vec<crate::data::foundry::Asset>,
     refresh: u64,
@@ -759,10 +761,13 @@ impl Gui {
     }
 
     fn prepare_resources(&mut self) {
-        let resources::Requests {
+        let Some(resources::Requests {
             assets,
             images: requests,
-        } = resources::requests(&self.view);
+        }) = self.demand.changed(&self.view)
+        else {
+            return;
+        };
         if assets != self.asset_ids {
             self.asset_ids = assets;
             if let Some(worker) = &self.foundry_worker {

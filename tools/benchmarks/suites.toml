@@ -392,6 +392,14 @@ environment = "headless"
 command = "make bench-gui GUI_BENCH_CASE=resource_dispatch_benchmark GUI_BENCH_OUTPUT=<report.json>"
 
 [[manual]]
+id = "gui-foundry-demand"
+source = "apps/wfgui/src/app/benchmark.rs"
+test = "foundry_demand_benchmark"
+purpose = "experiment"
+environment = "headless"
+command = "make bench-gui GUI_BENCH_CASE=foundry_demand_benchmark GUI_BENCH_OUTPUT=<report.json>"
+
+[[manual]]
 id = "native-capture-wire"
 source = "crates/retinue-protocol/tests/views.rs"
 test = "supplied_real_views_match_erlang_projection"

@@ -19,7 +19,10 @@ model {
       description 'Each mounted Text leaf retains its shaped paragraph and placed glyph runs. When the first query supplies a width, the leaf resolves intrinsic metrics and places at that width before exporting glyphs.'
       metadata { source 'crates/retinue-ui/src/view/text.rs' paragraph 'crates/retinue-ui/src/drawing/text/paragraph.rs' }
     }
-    input = component 'Input routing and placed geometry' { metadata { source 'crates/retinue-ui/src/input' guide 'docs/ui/input.md' } }
+    input = component 'Input routing and placed geometry' {
+      description 'Prepared routes share immutable placement and identity data with the accepted frame. Focus, press and pointer capture belong to the live router.'
+      metadata { source 'crates/retinue-ui/src/input' routing 'crates/retinue-ui/src/input/router.rs' guide 'docs/ui/input.md' }
+    }
     scroll = component 'Scroll position and motion' {
       description 'Retains a bounded target per viewport. Wheel input preserves velocity when retargeting. Direct pixels and absolute positioning interrupt motion. The scroll deadline uses the display interval for wheel samples.'
       metadata { source 'crates/retinue-ui/src/scroll.rs' wheel 'crates/retinue-ui/src/scroll/wheel.rs' guide 'docs/ui/input.md' }
@@ -108,6 +111,8 @@ model {
   render.budget -> render.executor 'Bound participants across submitted jobs'
   ui.scene -> render.frame 'Publish program replacements independently of placements. Unchanged visible ink needs no geometry repair; the frame still damages changed pixels.'
   desktop.page -> ui.input 'Registers controls in painter order'
+  desktop.foundry -> ui.graph 'Re-record only affected card image consumers on resource updates'
+  ui.desktopSurface -> desktop.foundry 'Accept matching placement and action identities together'
   ui.desktopSurface -> desktop.settingsPage 'Run the visit-specific receipt only when the submitted scene is accepted'
   desktop.shell -> desktop.settingsPage 'Dispatch page-local pointer coordinates'
   desktop.settingsPage -> ui.input 'Rebuild screen-space button regions and update controls before routing even a move'
@@ -153,6 +158,16 @@ model {
   wf.surface -> frameRuntime.mapped 'Resolve mounted relic or kiosk ink; accept displayed controls on commit'
 }
 views {
+  dynamic view foundryAcceptance {
+    title 'Foundry: pending scroll versus displayed input'
+    desktop.shell -> desktop.foundry 'Prepare the new scroll offset or replace visible cards'
+    desktop.foundry -> ui.graph 'Resolve the candidate and collect changes to image bindings'
+    desktop.demand -> desktop.foundry 'Check visible and prefetch rows, data, scale and descriptor revisions; compare independent rail requests'
+    desktop.foundry -> ui.input 'Snapshot the prepared routes without changing the live pointer state'
+    ui.desktopSurface -> desktop.foundry 'Publish center, targets and item bindings on acceptance for this visit only'
+    desktop.foundry -> ui.input 'Install prepared routes and preserve capture for surviving identities'
+    desktop.shell -> desktop.foundry 'Dispatch using the accepted origin; reject recycled rows and components'
+  }
   dynamic view localProductIssue {
     title 'Raster choice after destination demand'
     frameRuntime.ordered -> frameRuntime.physical 'Declare consumer reads separately from producer extent: small shaded shapes survive viewport cuts; opacity groups require exact crops'

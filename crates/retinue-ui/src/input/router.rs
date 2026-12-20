@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{Bounds, focus_visible::FocusVisible, runtime::ViewId};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Dispatch {
@@ -22,15 +23,44 @@ struct Pointer {
     hit: Option<ViewId>,
 }
 
+#[derive(Clone)]
 struct Hit {
     bounds: Bounds,
     target: usize,
 }
 
-pub struct Router {
+#[derive(Clone, Default)]
+struct Placement {
     targets: Vec<Target>,
     hits: Vec<Hit>,
-    index: HashMap<ViewId, usize>,
+}
+
+/// A prepared hit map, independent of the pointer, capture and focus state.
+/// Geometry can advance without replacing the ordered set of bindings.
+#[derive(Clone, Default)]
+pub struct RouteSnapshot {
+    placement: Rc<Placement>,
+    index: Rc<HashMap<ViewId, usize>>,
+}
+
+impl RouteSnapshot {
+    /// Index in this snapshot's target order. Only snapshots with the same
+    /// bindings can share data indexed by these positions.
+    pub fn index_of(&self, id: ViewId) -> Option<usize> {
+        self.index.get(&id).copied()
+    }
+
+    pub fn same_bindings(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.index, &other.index)
+    }
+
+    pub fn same_placement(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.placement, &other.placement)
+    }
+}
+
+pub struct Router {
+    routes: RouteSnapshot,
     focus: Option<ViewId>,
     capture: HashMap<PointerId, ViewId>,
     pointers: HashMap<PointerId, Pointer>,
@@ -50,9 +80,7 @@ pub struct Router {
 impl Default for Router {
     fn default() -> Self {
         Self {
-            targets: Vec::new(),
-            hits: Vec::new(),
-            index: HashMap::default(),
+            routes: RouteSnapshot::default(),
             focus: None,
             capture: HashMap::default(),
             pointers: HashMap::default(),
@@ -79,10 +107,14 @@ impl Router {
         self.capture.get(&pointer).copied()
     }
     pub fn target(&self, id: ViewId) -> Option<&Target> {
-        self.index.get(&id).map(|&index| &self.targets[index])
+        self.routes.index_of(id).map(|index| &self.targets()[index])
     }
     pub fn targets(&self) -> &[Target] {
-        &self.targets
+        &self.routes.placement.targets
+    }
+
+    pub fn snapshot(&self) -> &RouteSnapshot {
+        &self.routes
     }
 
     pub(crate) fn can_patch_handler(
@@ -102,7 +134,8 @@ impl Router {
     }
 
     pub(crate) fn patch_handler(&mut self, id: ViewId, handler: Option<super::EventHandler>) {
-        self.targets[self.index[&id]].input.handler = handler;
+        let placement = Rc::make_mut(&mut self.routes.placement);
+        placement.targets[self.routes.index[&id]].input.handler = handler;
     }
 
     pub fn hit_test(&self, position: (f32, f32)) -> Option<ViewId> {
@@ -111,7 +144,11 @@ impl Router {
         }
         #[cfg(test)]
         self.scans.set(self.scans.get() + 1);
-        Self::scan(&self.targets, &self.hits, position)
+        Self::scan(
+            &self.routes.placement.targets,
+            &self.routes.placement.hits,
+            position,
+        )
     }
 
     fn scan(targets: &[Target], hits: &[Hit], position: (f32, f32)) -> Option<ViewId> {
@@ -124,7 +161,9 @@ impl Router {
                 .then_some(target.id)
         })
     }
+}
 
+impl Placement {
     fn rebuild_hits(&mut self) {
         self.hits.clear();
         for (index, target) in self.targets.iter().enumerate() {
@@ -167,28 +206,49 @@ impl Router {
             self.hits = Vec::new();
         }
     }
+}
 
+impl Router {
     pub fn update(&mut self, targets: Vec<Target>) {
-        let placement_only = targets.len() == self.targets.len()
-            && targets.iter().zip(&self.targets).all(|(new, old)| {
+        let placement_only = targets.len() == self.targets().len()
+            && targets.iter().zip(self.targets()).all(|(new, old)| {
                 new.id == old.id
                     && new.parent == old.parent
                     && new.enabled == old.enabled
                     && new.input == old.input
             });
-        if placement_only {
-            self.targets = targets;
-            self.rebuild_hits();
+        let index = if placement_only {
+            self.routes.index.clone()
+        } else {
+            let index: HashMap<_, _> = targets.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+            assert_eq!(index.len(), targets.len(), "duplicate input identity");
+            Rc::new(index)
+        };
+        let hits = Rc::get_mut(&mut self.routes.placement)
+            .map(|old| std::mem::take(&mut old.hits))
+            .unwrap_or_else(|| Vec::with_capacity(targets.len()));
+        let mut placement = Placement { targets, hits };
+        placement.rebuild_hits();
+        self.install(RouteSnapshot {
+            placement: Rc::new(placement),
+            index,
+        });
+    }
+
+    /// Adopt prepared geometry on presentation. Never copy in-flight interaction
+    /// state from the producer or rebuild its hit map on the presentation path.
+    pub fn install(&mut self, routes: RouteSnapshot) {
+        if self.routes.same_placement(&routes) {
+            return;
+        }
+        if self.routes.same_bindings(&routes) {
+            self.routes = routes;
             self.refresh_hover();
             self.publish_status();
             return;
         }
-        let index: HashMap<_, _> = targets
-            .iter()
-            .enumerate()
-            .map(|(i, target)| (target.id, i))
-            .collect();
-        assert_eq!(index.len(), targets.len(), "duplicate input identity");
+        let index = &routes.index;
+        let targets = &routes.placement.targets;
         let enabled = |id: ViewId| index.get(&id).is_some_and(|&i| targets[i].enabled);
         let lost: Vec<_> = self
             .capture
@@ -212,7 +272,7 @@ impl Router {
             }
         }
         self.hovered.retain(|id| enabled(*id));
-        for old in &self.targets {
+        for old in self.targets() {
             let retained_status = index
                 .get(&old.id)
                 .and_then(|&i| targets[i].input.interaction.as_ref());
@@ -222,11 +282,9 @@ impl Router {
                 }
             }
         }
-        self.targets = targets;
-        self.rebuild_hits();
-        self.index = index;
+        self.routes = routes;
         self.refresh_hover();
-        for target in &self.targets {
+        for target in self.targets() {
             self.publish_target(target);
         }
         self.status_dirty.clear();
@@ -236,17 +294,18 @@ impl Router {
         &mut self,
         placements: impl Iterator<Item = (usize, I)>,
     ) -> bool {
-        let mut changed = false;
+        let mut placements = placements.peekable();
+        if placements.peek().is_none() {
+            return false;
+        }
+        let placement = Rc::make_mut(&mut self.routes.placement);
         for (index, regions) in placements {
-            self.targets[index].place(regions);
-            changed = true;
+            placement.targets[index].place(regions);
         }
-        if changed {
-            self.rebuild_hits();
-            self.refresh_hover();
-            self.publish_status();
-        }
-        changed
+        placement.rebuild_hits();
+        self.refresh_hover();
+        self.publish_status();
+        true
     }
 
     pub fn focus(&mut self, id: Option<ViewId>) -> bool {
@@ -419,7 +478,7 @@ impl Router {
         let mut path = Vec::new();
         while let Some(target) = self.target(id) {
             // Input descriptions are a tree; guard a malformed low-level host graph.
-            if path.len() >= self.targets.len() {
+            if path.len() >= self.targets().len() {
                 break;
             }
             path.push(id);
@@ -539,7 +598,7 @@ impl Router {
 
     fn focus_next(&mut self, reverse: bool) -> bool {
         let order: Vec<_> = self
-            .targets
+            .targets()
             .iter()
             .filter(|t| t.enabled && t.input.focus.tab_stop() && t.visible())
             .map(|t| t.id)
@@ -600,7 +659,11 @@ impl Router {
         #[cfg(test)]
         self.scans.set(self.scans.get() + self.pointers.len());
         for pointer in self.pointers.values_mut() {
-            pointer.hit = Self::scan(&self.targets, &self.hits, pointer.position);
+            pointer.hit = Self::scan(
+                &self.routes.placement.targets,
+                &self.routes.placement.hits,
+                pointer.position,
+            );
         }
         self.update_hover();
     }
@@ -655,7 +718,7 @@ mod tests;
 
 impl Drop for Router {
     fn drop(&mut self) {
-        for target in &self.targets {
+        for target in self.targets() {
             if let Some(status) = &target.input.interaction {
                 status.reset();
             }
