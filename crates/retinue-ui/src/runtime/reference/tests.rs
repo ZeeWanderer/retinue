@@ -51,12 +51,12 @@ fn only_dirty_bodies_run_and_idle_does_not_touch_the_scene() {
     update(&mut tree);
     let generation = tree.frame().generation();
     assert!(tree.scene().stats.layout_computations > 0);
-    let visible = tree.scene().stats.visible_chunks;
+    let visible = tree.scene().visible_chunks();
     assert_eq!(update(&mut tree), Damage::None);
     assert_eq!(tree.scene().stats.layout_computations, 0);
     assert_eq!(tree.scene().stats.recordings, 0);
     assert_eq!(tree.scene().stats.nodes, 0);
-    assert_eq!(tree.scene().stats.visible_chunks, visible);
+    assert_eq!(tree.scene().visible_chunks(), visible);
     assert_eq!(tree.frame().generation(), generation);
     assert_eq!((a.calls.get(), b.calls.get()), (1, 1));
     assert!(!tree.needs_update());

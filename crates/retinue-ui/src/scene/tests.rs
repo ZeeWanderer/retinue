@@ -842,7 +842,7 @@ fn sibling_patch_ranges_repair_ancestor_overflow_and_reappearing_content() {
         assert_eq!(scene.stats.recordings, 0);
     }
     assert_eq!(scene.bounds(0.into()).unwrap().paint, original);
-    assert_eq!(scene.stats.visible_chunks, 2);
+    assert_eq!(scene.visible_chunks(), 2);
 }
 
 #[test]
@@ -1217,7 +1217,7 @@ fn hidden_elements_clear_old_pixels_and_stop_receiving_input() {
         Damage::None
     );
     assert_eq!(scene.hit_test((1.0, 1.0)), None);
-    assert_eq!(scene.stats.visible_chunks, 0);
+    assert_eq!(scene.visible_chunks(), 0);
 }
 
 #[test]

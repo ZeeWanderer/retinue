@@ -817,10 +817,7 @@ impl InstanceGraph {
         if !scale.is_finite() || scale <= 0.0 {
             return Err("composition scale must be positive and finite");
         }
-        self.scene.stats = crate::scene::UpdateStats {
-            visible_chunks: self.scene.stats.visible_chunks,
-            ..Default::default()
-        };
+        self.scene.stats = Default::default();
         let mut topology = self
             .topology_changed()
             .then(|| self.topology())
@@ -915,19 +912,14 @@ impl InstanceGraph {
     ) -> Result<Update> {
         #[cfg(feature = "profiling")]
         let _scope = crate::profiling::Scope::enter(crate::profiling::Phase::Bindings);
-        let active = topology.as_ref().map(|plan| {
-            self.active
-                .intersection(&plan.active)
-                .copied()
-                .collect::<Set<_>>()
-        });
+        let proposed = topology.as_ref().map(|plan| &plan.active);
         let mut work = Work::default();
         for &id in &self.dirty {
-            let prepared = self
-                .banks
-                .get_mut(&id)
-                .unwrap()
-                .prepare(active.as_ref().unwrap_or(&self.active), changes)?;
+            let prepared =
+                self.banks
+                    .get_mut(&id)
+                    .unwrap()
+                    .prepare(&self.active, proposed, changes)?;
             work.sources_compared += prepared.sources_compared;
             work.bindings_emitted += prepared.bindings_emitted;
             work.instances_changed += prepared.instances_changed;
@@ -956,7 +948,7 @@ impl InstanceGraph {
             || self.failed
             || self.scene.frame().size() != size
             || self.scene.frame().scale() != scale;
-        let future_active = topology.as_ref().map_or(&self.active, |plan| &plan.active);
+        let future_active = proposed.unwrap_or(&self.active);
         if self.host_routes_input {
             changes.inputs.clear();
         }
@@ -987,12 +979,11 @@ impl InstanceGraph {
             self.banks.get_mut(&id).unwrap().accept();
         }
         if let Some(plan) = topology {
-            work.instances_unmounted = self.active.difference(&plan.active).count();
-            for handle in self.active.difference(&plan.active) {
-                self.timing.remove(*handle);
+            for &handle in self.active.difference(&plan.active) {
+                self.timing.remove(handle);
+                self.retired.insert(handle);
+                work.instances_unmounted += 1;
             }
-            self.retired
-                .extend(self.active.difference(&plan.active).copied());
             self.active = plan.active;
             self.root = plan.root;
             self.unpublished_parents = plan.parent_changes;
@@ -1008,12 +999,13 @@ impl InstanceGraph {
         self.inputs.accept(&self.active);
         self.links.extend(self.pending_links.drain());
         self.pending_root = None;
-        work.instances_mounted = self.born.intersection(&self.active).count();
-        self.retired.extend(
-            self.born
-                .drain()
-                .filter(|handle| !self.active.contains(handle)),
-        );
+        for handle in self.born.drain() {
+            if self.active.contains(&handle) {
+                work.instances_mounted += 1;
+            } else {
+                self.retired.insert(handle);
+            }
+        }
         self.failed = completion.is_err();
         if matches!(completion, Ok(Poll::Ready(_))) {
             self.publish();

@@ -31,7 +31,7 @@ fn idle_and_equivalent_updates_report_no_backend_work() {
     graph.advance((800, 200), 1.0, None).unwrap();
     assert!(graph.scene().stats.layout_computations > 0);
     assert!(graph.scene().stats.recordings > 0);
-    let visible = graph.scene().stats.visible_chunks;
+    let visible = graph.scene().visible_chunks();
     for staged in [false, true] {
         if staged {
             graph.stage(root, inputs.clone()).unwrap();
@@ -42,7 +42,7 @@ fn idle_and_equivalent_updates_report_no_backend_work() {
         assert_eq!(stats.nodes, 0);
         assert_eq!(stats.layout_computations, 0);
         assert_eq!(stats.recordings, 0);
-        assert_eq!(stats.visible_chunks, visible);
+        assert_eq!(graph.scene().visible_chunks(), visible);
     }
 }
 

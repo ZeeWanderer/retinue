@@ -271,7 +271,7 @@ impl Composition {
             "bodies":stats.bodies,"mounted":stats.mounted,
             "unmounted":stats.unmounted,"projected":stats.projected,
         },
-            "nodes":self.scene().stats.nodes,"chunks":self.scene().stats.visible_chunks,"layout_computations":self.scene().stats.layout_computations,"recordings":self.scene().stats.recordings,
+            "nodes":self.scene().stats.nodes,"chunks":self.scene().visible_chunks(),"layout_computations":self.scene().stats.layout_computations,"recordings":self.scene().stats.recordings,
             "child_views":children.len(),
             "geometry":self.host.named_geometry().chain(children.iter().flat_map(|m| m.named_geometry())).map(|node|serde_json::json!({
                 "scope":node.key.namespace,"id":node.key.value,"parent":node.parent.map(|key|(key.namespace,key.value)),

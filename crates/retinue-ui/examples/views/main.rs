@@ -46,7 +46,7 @@ struct Args {
 fn geometry(demo: &Demo) -> Value {
     json!({
         "scale": demo.scale, "size": demo.size,
-        "stats": { "nodes": demo.view.scene().stats.nodes, "layout_computations": demo.view.scene().stats.layout_computations, "recordings": demo.view.scene().stats.recordings, "visible_chunks": demo.view.scene().stats.visible_chunks },
+        "stats": { "nodes": demo.view.scene().stats.nodes, "layout_computations": demo.view.scene().stats.layout_computations, "recordings": demo.view.scene().stats.recordings, "visible_chunks": demo.view.scene().visible_chunks() },
         "declaration": {
             "items_created":demo.work.instances_mounted,
             "owners_evaluated":demo.work.owners_evaluated,

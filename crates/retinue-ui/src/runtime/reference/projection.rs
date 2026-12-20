@@ -28,10 +28,7 @@ impl ViewTree {
             if resized {
                 timed!(self, scene, self.scene.resize_with(size, scale, execution))
             } else {
-                self.scene.stats = scene::UpdateStats {
-                    visible_chunks: self.scene.stats.visible_chunks,
-                    ..scene::UpdateStats::default()
-                };
+                self.scene.stats = Default::default();
                 Ok(Poll::Ready(Damage::default()))
             }
         } else if let Some(owners) = self.property_owners() {

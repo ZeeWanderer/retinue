@@ -135,12 +135,6 @@ impl Scene {
         } else {
             self.project_changes()
         };
-        self.stats.visible_chunks = self
-            .frame
-            .instances()
-            .iter()
-            .filter(|chunk| !chunk.visible_bounds().is_empty())
-            .count();
         self.tree.state.changed.clear();
         #[cfg(feature = "profiling")]
         {

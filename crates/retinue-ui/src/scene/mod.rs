@@ -149,7 +149,6 @@ pub struct UpdateStats {
     pub nodes: usize,
     pub layout_computations: usize,
     pub recordings: usize,
-    pub visible_chunks: usize,
 }
 
 #[cfg(feature = "profiling")]
@@ -273,6 +272,15 @@ impl InputMotion {
 }
 
 impl Scene {
+    /// Count painted chunks on demand. This scans the current frame, even on an idle update.
+    pub fn visible_chunks(&self) -> usize {
+        self.frame
+            .instances()
+            .iter()
+            .filter(|chunk| !chunk.visible_bounds().is_empty())
+            .count()
+    }
+
     pub fn frame(&self) -> &PaintFrame {
         &self.frame
     }

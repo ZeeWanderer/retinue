@@ -34,7 +34,12 @@ pub(super) trait Pool: Any {
         out: &mut Vec<scene::layout::Subtree>,
         edits: &mut Edits,
     ) -> Result<()>;
-    fn prepare(&mut self, active: &FxHashSet<Handle>, changes: &mut Edits) -> Result<Work>;
+    fn prepare(
+        &mut self,
+        active: &FxHashSet<Handle>,
+        proposed: Option<&FxHashSet<Handle>>,
+        changes: &mut Edits,
+    ) -> Result<Work>;
     fn changed(&self, active: &FxHashSet<Handle>) -> bool;
     fn request(&mut self, handle: Handle) -> Option<bool>;
     fn take_reader(&mut self, handle: Handle) -> Result<Option<Reader>>;
@@ -148,7 +153,7 @@ impl<P> Bank<P> {
         accept: impl FnOnce(Vec<scene::Change>) -> Result<()>,
     ) -> Result<Work> {
         let mut changes = Edits::default();
-        let work = self.prepare(None, &mut changes)?;
+        let work = self.prepare(None, None, &mut changes)?;
         assert!(
             changes.inputs.is_empty(),
             "input bindings require InstanceGraph"
@@ -160,7 +165,12 @@ impl<P> Bank<P> {
         Ok(work)
     }
 
-    fn prepare(&mut self, active: Option<&FxHashSet<Handle>>, changes: &mut Edits) -> Result<Work> {
+    fn prepare(
+        &mut self,
+        active: Option<&FxHashSet<Handle>>,
+        proposed: Option<&FxHashSet<Handle>>,
+        changes: &mut Edits,
+    ) -> Result<Work> {
         self.prepared = false;
         let mut work = Work::default();
         for pending in &mut self.pending {
@@ -169,12 +179,14 @@ impl<P> Bank<P> {
                 .revision
                 .checked_add(1)
                 .ok_or("instance revision exhausted")?;
-            let instance_work = if active.is_none_or(|active| {
-                active.contains(&Handle {
-                    bank: self.id,
-                    id: pending.id,
-                })
-            }) {
+            let handle = Handle {
+                bank: self.id,
+                id: pending.id,
+            };
+            // New instances are lowered from their proposed inputs, not patched in place.
+            let instance_work = if active.is_none_or(|set| set.contains(&handle))
+                && proposed.is_none_or(|set| set.contains(&handle))
+            {
                 instance.program.diff(
                     &instance.input,
                     &pending.input,
@@ -304,8 +316,13 @@ impl<P: 'static> Pool for Bank<P> {
             edits,
         )
     }
-    fn prepare(&mut self, active: &FxHashSet<Handle>, changes: &mut Edits) -> Result<Work> {
-        self.prepare(Some(active), changes)
+    fn prepare(
+        &mut self,
+        active: &FxHashSet<Handle>,
+        proposed: Option<&FxHashSet<Handle>>,
+        changes: &mut Edits,
+    ) -> Result<Work> {
+        self.prepare(Some(active), proposed, changes)
     }
     fn changed(&self, active: &FxHashSet<Handle>) -> bool {
         self.pending.iter().any(|pending| {
