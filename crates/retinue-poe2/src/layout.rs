@@ -5,7 +5,9 @@ use pelite::pe64::{Pe, PeFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod panels;
 mod player;
+pub use panels::{PanelLayout, PanelSlot};
 pub use player::PlayerLayout;
 
 // GEP 312's SmartFind anchors, with operands captured instead of build-specific addresses.
@@ -88,12 +90,6 @@ pub struct GoldLayout {
     pub server_offset: u32,
     pub data_offset: u32,
     pub value_offset: u32,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct PanelLayout {
-    pub root_rva: u64,
-    pub flags_offset: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -183,10 +179,7 @@ impl Layout {
             section(image, root, 24, true)?;
             let flags_offset = signature::<2>(image, "UI visibility", VISIBILITY)?[1];
             field(flags_offset, 4)?;
-            Ok(PanelLayout {
-                root_rva: root.into(),
-                flags_offset,
-            })
+            panels::discover(image, root, flags_offset)
         })();
         let social = (|| {
             let server_offset = server.clone()?;
@@ -282,6 +275,7 @@ impl Layout {
                 return Err("invalid PoE2 UI root".into());
             }
             field(panels.flags_offset, 4)?;
+            panels.validate(self.image_size)?;
         }
         if let Ok(social) = &self.social {
             social.validate()?;

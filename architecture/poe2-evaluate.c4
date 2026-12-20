@@ -465,6 +465,14 @@ views {
     poe.progress -> poe.overlayHost 'Require a fresh matching receipt, unobscured scene and living character'
     poe.overlayHost -> ui.overlaySurface 'Draw the recap without input regions or reload guard'
   }
+  dynamic view poePanelVisibility {
+    title 'Which game panels suppress the XP display and corner button?'
+    poe.observer -> adapters.poeAdapter 'On process discovery, bind inventory, stash, passive tree, character sheet and shop by constructor identity and paired visibility checks'
+    adapters.poeAdapter -> adapters.native 'On each poll, read the current UI and verify panel types before sampling visibility'
+    poe.observer -> poe.overlayHost 'Supply known open panels; never interpret an unverified object as open'
+    poe.overlayHost -> poe.progress 'Suppress passive progress when a tracked panel is open'
+    poe.observer -> client.wire 'Publish observations and panel binding failures together'
+  }
   dynamic view poeSessionProgress {
     title 'How do session history and XP reach the HUD without a second polling loop?'
     poe.observer -> adapters.poeAdapter 'Sample the local character'

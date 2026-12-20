@@ -69,8 +69,9 @@ pub fn compatibility(bytes: &[u8]) -> Checks {
             layout
                 .panels
                 .as_ref()
-                .map(|_| "root and visibility")
-                .map_err(Clone::clone),
+                .map_err(Clone::clone)
+                .and_then(|panels| panels.check())
+                .map(|_| "root, visibility and panel types"),
         );
         checks.check(
             "server",
@@ -264,12 +265,11 @@ pub(super) fn read_validated(
             }
             social_frame = Some((ingame, frame));
         }
-        match reader.panels() {
-            Ok(panels) => snapshot.panels = panels,
-            Err(reason) => snapshot.issues.push(Issue {
+        if let Err(reason) = reader.panels(&mut snapshot.panels) {
+            snapshot.issues.push(Issue {
                 field: "panels".into(),
                 reason,
-            }),
+            });
         }
         if reader.pointer(ingame + u64::from(layout.ingame_data_offset))? != frame {
             return Err("in-game data changed during observation".into());
@@ -596,28 +596,44 @@ impl Reader<'_> {
         Ok(self.u32(data + u64::from(layout.value_offset))? as i32)
     }
 
-    fn panels(&self) -> Result<BTreeMap<String, Option<bool>>, String> {
+    fn panels(&self, panels: &mut BTreeMap<String, Option<bool>>) -> Result<(), String> {
         let layout = self.layout.panels.as_ref().map_err(Clone::clone)?;
         let root = self.pointer(self.base + layout.root_rva + 8)?;
         let ui = self.pointer(root + 8)?;
-        let mut panels = BTreeMap::new();
-        for (name, offset) in [
-            ("passive_tree", 0x718),
-            ("stash", 0x6f8),
-            ("inventory", 0x6f0),
-            ("character_sheet", 0x728),
-            ("market", 0xa60),
-        ] {
-            let panel = self.u64(ui + offset)?;
-            let visible = if panel == 0 {
-                None
-            } else {
+        let mut status = layout.check();
+        for (name, slot) in &layout.slots {
+            let visible = (|| {
+                let panel = self.u64(ui + u64::from(slot.offset))?;
+                if panel == 0 {
+                    return Ok(None);
+                }
                 self.valid_pointer(panel)?;
-                Some(self.u32(panel + u64::from(layout.flags_offset))? & 0x800 != 0)
-            };
-            panels.insert(name.into(), visible);
+                if self.u64(panel)? != self.base + u64::from(slot.vtable_rva) {
+                    return Err("unexpected panel type".to_owned());
+                }
+                Ok(Some(
+                    self.u32(panel + u64::from(layout.flags_offset))? & 0x800 != 0,
+                ))
+            })();
+            panels.insert(
+                name.clone(),
+                visible.unwrap_or_else(|reason| {
+                    status = Err(format!("{name}: {reason}"));
+                    None
+                }),
+            );
         }
-        Ok(panels)
+        if self.pointer(self.base + layout.root_rva + 8).ok() != Some(root)
+            || self.pointer(root + 8).ok() != Some(ui)
+        {
+            panels.clear();
+            return Err("UI root changed during observation".into());
+        }
+        status?;
+        if panels.values().all(Option::is_none) {
+            return Err("no live panel objects".into());
+        }
+        Ok(())
     }
 }
 

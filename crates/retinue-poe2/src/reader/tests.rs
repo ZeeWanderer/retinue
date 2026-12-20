@@ -54,7 +54,8 @@ fn fixture(patch: impl FnOnce(&mut [u8])) -> (ProcessMemory, Layout) {
         (0x1b008, 0x1b040),
         (0x3008, 0x19000),
         (0x19008, 0x1a000),
-        (0x1a6f0, 0x25000),
+        (0x1a840, 0x25000),
+        (0x25000, 0x6000),
     ] {
         u64_at(&mut bytes, at, BASE + value);
     }
@@ -113,6 +114,25 @@ fn fixture(patch: impl FnOnce(&mut [u8])) -> (ProcessMemory, Layout) {
         panels: Ok(PanelLayout {
             root_rva: 0x3000,
             flags_offset: 0x168,
+            slots: [
+                "inventory",
+                "stash",
+                "passive_tree",
+                "character_sheet",
+                "market",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                (
+                    name.into(),
+                    crate::layout::PanelSlot {
+                        offset: 0x840 + i as u32 * 8,
+                        vtable_rva: 0x6000 + i as u32 * 16,
+                    },
+                )
+            })
+            .collect(),
         }),
         social: Ok(SocialLayout {
             server_offset: 0x5b0,
@@ -273,6 +293,21 @@ fn reads_player_area_and_panels_without_executing_getters() {
     assert!(snapshot.area.unwrap().in_town);
     assert_eq!(snapshot.panels["inventory"], Some(true));
     assert_eq!(snapshot.panels["stash"], None);
+}
+
+#[test]
+fn a_wrong_panel_type_cannot_publish_visibility_or_hide_other_observations() {
+    let (memory, layout) = fixture(|bytes| {
+        u64_at(bytes, 0x1a848, BASE + 0x25000);
+    });
+    let snapshot = read(&memory, BASE, &layout).unwrap();
+    assert_eq!(snapshot.panels["stash"], None);
+    assert_eq!(snapshot.panels["inventory"], Some(true));
+    assert_eq!(snapshot.player.unwrap().experience, Some(72_456));
+    assert!(
+        snapshot.issues.iter().any(|issue| issue.field == "panels"
+            && issue.reason.contains("stash: unexpected panel type"))
+    );
 }
 
 #[test]

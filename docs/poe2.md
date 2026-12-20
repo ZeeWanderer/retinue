@@ -489,6 +489,12 @@ diagnostics. XP must fit the reported level. If it cannot be verified, `doctor`
 reports the XP failure separately. The next valid reading restarts the hourly
 rate calculation without clearing session totals.
 
+Inventory, Stash, the passive tree, the character sheet and the shop hide
+the XP display and corner button while open. If either stays hidden, check
+`poe2cli doctor` for **Panels** (installed game) and **Panel memory** (live
+objects). The reader checks each panel's type before reporting visibility.
+An unrecognized panel is unknown, not open.
+
 `snapshot` uses the same reader as the companion; `--output` saves
 the reads for offline replay in a new private directory. See the
 [inspector guide](wfinspect.md) for generic memory queries.

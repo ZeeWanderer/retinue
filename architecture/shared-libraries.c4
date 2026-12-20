@@ -5,7 +5,10 @@ model {
   extend adapters {
     native = library 'Shared process observation' { metadata { source 'crates/retinue-native' } }
     warframeAdapter = library 'Warframe adapter' { metadata { source 'crates/retinue-warframe' } }
-    poeAdapter = library 'PoE2 adapter' { metadata { source 'crates/retinue-poe2' player 'crates/retinue-poe2/src/layout/player.rs' } }
+    poeAdapter = library 'PoE2 adapter' {
+      description 'Cache executable bindings for the observed process. Reacquire live objects and verify their types before reporting visibility.'
+      metadata { source 'crates/retinue-poe2' player 'crates/retinue-poe2/src/layout/player.rs' panels 'crates/retinue-poe2/src/layout/panels.rs' observation 'crates/retinue-poe2/src/inspect.rs' reader 'crates/retinue-poe2/src/reader.rs' }
+    }
   }
   extend ui {
     windowKeys = component 'Game-window shortcut bindings' {

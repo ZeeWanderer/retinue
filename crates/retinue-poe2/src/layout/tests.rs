@@ -181,6 +181,110 @@ fn current_fixture(code: usize, fields: u32) -> Vec<u8> {
     bytes
 }
 
+// Two visibility tests share the same instruction pattern, and two stash
+// instances share a factory. Only the intersection identifies the main one.
+fn panel_initializers(bytes: &mut [u8], shift: u32) {
+    for (site, first, second) in [(0x1d40, 0x280, 0x270), (0x1d80, 0x880, 0x820)] {
+        emit(
+            bytes,
+            site,
+            "48 8b 81 00 00 00 00 48 8b d9 48 85 c0 74 30
+            8b 80 00 00 00 00 c1 e8 0b a8 01 74 20 48 8b 81 00 00 00 00
+            48 85 c0 74 0d 8b 80 00 00 00 00 c1 e8 0b a8 01",
+        );
+        put32(bytes, site + 3, first + shift);
+        put32(bytes, site + 17, 0x168 + shift);
+        put32(bytes, site + 31, second + shift);
+        put32(bytes, site + 42, 0x168 + shift);
+    }
+    put32(bytes, 0x104, 16);
+    put32(bytes, 0x120, 0x2700);
+    put32(bytes, 0x124, 12 * 12);
+    let function = |bytes: &mut [u8], i, start, size| {
+        put32(bytes, 0x2700 + i * 12, start as u32);
+        put32(bytes, 0x2704 + i * 12, (start + size) as u32);
+    };
+    function(bytes, 0, 0x1de0, 6 * 12);
+    for (i, offset) in [0x880, 0x820, 0x8a0, 0x790, 0x6c0, 0x990]
+        .into_iter()
+        .enumerate()
+    {
+        let at = 0x1de0 + i * 12;
+        emit(bytes, at, "e8 00 00 00 00 48 89 83 00 00 00 00");
+        relative(bytes, at + 1, 0x1e50 + 16 * if i == 5 { 1 } else { i });
+        put32(bytes, at + 8, offset + shift);
+    }
+    for (i, label) in [
+        "Art/2DArt/UIImages/InGame/InventoryPanel/Inventory",
+        "stash_control",
+        "Art/2DArt/UIImages/Common/FourIconPassivePointRefundAll",
+        "Art/2DArt/UIImages/InGame/CharacterPanel/CharacterPanelFrame",
+        "EshopMainPage",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let factory = 0x1e50 + i * 16;
+        let constructor = 0x1f00 + i * 32;
+        let table = 0x2800 + shift as usize + i * 16;
+        let data = 0x2a00 + i * 128;
+        function(bytes, i + 1, factory, 6);
+        emit(bytes, factory, "e8 00 00 00 00 c3");
+        relative(bytes, factory + 1, constructor);
+        function(bytes, i + 6, constructor, 18);
+        emit(bytes, constructor, "48 8d 05 00 00 00 00 48 89 07");
+        relative(bytes, constructor + 3, table);
+        put32(bytes, table, factory as u32);
+        let init = if i == 3 {
+            emit(bytes, constructor + 10, "e8 00 00 00 00 90 90 c3");
+            relative(bytes, constructor + 11, 0x1fe0);
+            function(bytes, 11, 0x1fe0, 8);
+            0x1fe0
+        } else {
+            constructor + 10
+        };
+        emit(bytes, init, "48 8d 15 00 00 00 00 c3");
+        relative(bytes, init + 3, data);
+        for (n, unit) in label.encode_utf16().enumerate() {
+            let at = data + n * 2;
+            bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+    }
+}
+
+#[test]
+fn panel_discovery_rejects_aliases_and_unverified_types() {
+    use retinue_native::compatibility::State;
+    let mut bytes = fixture(0, 0, 0);
+    panel_initializers(&mut bytes, 0);
+    let result = |bytes: &[u8]| {
+        crate::reader::compatibility(bytes)
+            .0
+            .into_iter()
+            .find(|c| c.id == "panels")
+            .unwrap()
+            .state
+    };
+    assert_eq!(result(&bytes), State::Verified);
+    let mut missing = bytes.clone();
+    missing[0x2a00] = 0;
+    let partial = Layout::discover(&missing).unwrap().panels.unwrap();
+    assert!(!partial.slots.contains_key("inventory"));
+    assert_eq!(partial.slots.len(), 4);
+    assert_eq!(result(&missing), State::Failed);
+    for at in [0x1d80 + 42, 0x2800 + 4 * 16 + 1, 0x2a00 + 2 * 128] {
+        let mut changed = bytes.clone();
+        changed[at] ^= 0x80;
+        assert_eq!(result(&changed), State::Failed, "changed field at {at:x}");
+    }
+    put32(&mut bytes, 0x1d40 + 3, 0x880);
+    put32(&mut bytes, 0x1d40 + 31, 0x990);
+    let panels = Layout::discover(&bytes).unwrap().panels.unwrap();
+    assert!(!panels.slots.contains_key("stash"));
+    assert!(panels.slots.contains_key("inventory"));
+    assert_eq!(result(&bytes), State::Failed);
+}
+
 #[test]
 fn current_area_queries_survive_new_ids_fields_and_code_generation() {
     for (code, fields) in [(0, 0), (0x100, 0x38)] {
@@ -220,11 +324,17 @@ fn area_queries_require_independent_ids_same_chain_and_town_agreement() {
 #[test]
 fn discovers_relocated_code_data_and_fields() {
     for (code, data, fields) in [(0, 0, 0), (0x200, 0x180, 16)] {
-        let layout = Layout::discover(&fixture(code, data, fields)).unwrap();
+        let mut bytes = fixture(code, data, fields);
+        panel_initializers(&mut bytes, fields);
+        let layout = Layout::discover(&bytes).unwrap();
         assert_eq!(layout.root_rva, 0x3100 + data as u64);
         let panels = layout.panels.unwrap();
         assert_eq!(panels.root_rva, 0x3300 + data as u64);
         assert_eq!(panels.flags_offset, 0x168 + fields);
+        panels.check().unwrap();
+        assert_eq!(panels.slots["inventory"].offset, 0x880 + fields);
+        assert_eq!(panels.slots["stash"].offset, 0x820 + fields);
+        assert_eq!(panels.slots["character_sheet"].vtable_rva, 0x2830 + fields);
         assert_eq!(layout.ingame_data_offset, 0x290 + fields);
         let area = layout.area.unwrap();
         assert_eq!(
@@ -253,6 +363,7 @@ fn discovers_relocated_code_data_and_fields() {
 #[test]
 fn server_witnesses_allow_either_site_but_not_disagreement() {
     let mut bytes = fixture(0, 0, 0);
+    panel_initializers(&mut bytes, 0);
     let suffix = 0x1300 + 47;
     emit(
         &mut bytes,
