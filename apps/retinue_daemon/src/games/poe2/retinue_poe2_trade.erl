@@ -43,14 +43,9 @@ start_request(#{<<"op">> := <<"trade_restore">>} = Request, _, State) ->
     {Reply, _} = execute(Request, State),
     {reply, with_budget(Reply, State), State};
 start_request(Request, From, State = #{active := undefined}) ->
-    Parent = self(),
-    {Pid, Ref} = spawn_opt(fun() ->
-        {Reply, Next} = execute(Request, State),
-        Parent ! {trade_done, self(), Reply, Next}
-    end, [link, monitor]),
-    Timer = erlang:send_after(42000, self(), {trade_timeout, Pid}),
-    {noreply, State#{active => #{pid => Pid, ref => Ref, timer => Timer,
-                                request => Request, waiters => [From]}}};
+    Active = #{request => Request, waiters => [From],
+               deadline => erlang:monotonic_time(millisecond) + 42000},
+    advance(fun() -> execute(Request, State) end, Active, State);
 start_request(Request, From, State = #{active := #{request := Request, waiters := Waiters} = Active})
   when length(Waiters) < 16 ->
     {noreply, State#{active => Active#{waiters => [From | Waiters]}}};
@@ -68,7 +63,55 @@ handle_cast({request, Recipient, Id, Request0}, State) ->
             end
     end;
 handle_cast(_, State) -> {noreply, State}.
-handle_info({trade_done, Pid, Reply, Next}, State = #{active := #{pid := Pid} = Active}) ->
+handle_info({trade_io, Pid, Result}, State = #{active := #{pid := Pid, resume := Resume} = Active}) ->
+    retire(Active),
+    Pending = maps:without([pid, timer, ref, resume], Active),
+    advance(fun() -> Resume(Result) end, Pending, State#{active => undefined});
+%% A worker already running across a hot upgrade can still return the old envelope.
+handle_info({trade_done, Pid, Reply, Next}, State = #{active := #{pid := Pid} = Active})
+  when not is_map_key(resume, Active) ->
+    retire(Active),
+    complete(Reply, Next, Active);
+handle_info({trade_timeout, Pid}, State = #{active := #{pid := Pid} = Active}) ->
+    exit(Pid, kill),
+    retire(Active),
+    failed(upstream_timeout, Active, State);
+handle_info({'DOWN', Ref, process, _, _}, State = #{active := #{ref := Ref} = Active}) ->
+    retire(Active),
+    failed(upstream_unavailable, Active, State);
+handle_info(_, State) -> {noreply, State}.
+
+%% Only Work crosses a process boundary. Resume and the decoded cache stay on
+%% the owner heap, where cache-only requests remain available during I/O.
+advance(Step, Active, State) ->
+    try Step() of
+        {await, Work, Resume, Limits} ->
+            Remaining = maps:get(deadline, Active) - erlang:monotonic_time(millisecond),
+            case Remaining > 0 of
+                false -> failed(upstream_timeout, Active, State);
+                true ->
+                    Parent = self(),
+                    {Pid, Ref} = spawn_opt(fun() ->
+                        Parent ! {trade_io, self(), Work()}
+                    end, [link, monitor]),
+                    Timer = erlang:send_after(Remaining, self(), {trade_timeout, Pid}),
+                    Running = Active#{pid => Pid, ref => Ref, timer => Timer, resume => Resume},
+                    {noreply, State#{active => Running, limits => Limits}}
+            end;
+        {Reply, Next} -> complete(Reply, Next, Active)
+    catch
+        Class:_:Stack ->
+            Frames = [{M, F, case A of N when is_integer(N) -> N; Args -> length(Args) end}
+                      || {M,F,A,_} <- Stack],
+            logger:error("Trade request failed (~p): ~p", [Class, Frames]),
+            failed(upstream_unavailable, Active, State)
+    end.
+
+then({await, Work, Resume, Limits}, Continue) ->
+    {await, Work, fun(Result) -> then(Resume(Result), Continue) end, Limits};
+then(Result, Continue) -> Continue(Result).
+
+complete(Reply, Next, Active) ->
     finish(with_budget(Reply, Next), Active),
     Cache = case maps:get(discard_stats, Active, false) of
         true -> maps:without([stats, items], maps:get(cache, Next));
@@ -82,14 +125,7 @@ handle_info({trade_done, Pid, Reply, Next}, State = #{active := #{pid := Pid} = 
         true -> [];
         false -> maps:get(recent_details, Next, [])
     end,
-    {noreply, State#{cache => Cache, limits => maps:get(limits, Next), recent_details => Recent,
-                    results => Results, active => undefined}};
-handle_info({trade_timeout, Pid}, State = #{active := #{pid := Pid} = Active}) ->
-    exit(Pid, kill),
-    failed(upstream_timeout, Active, State);
-handle_info({'DOWN', Ref, process, _, _}, State = #{active := #{ref := Ref} = Active}) ->
-    failed(upstream_unavailable, Active, State);
-handle_info(_, State) -> {noreply, State}.
+    {noreply, Next#{cache => Cache, recent_details => Recent, results => Results, active => undefined}}.
 
 failed(Reason, Active, State) ->
     Limits = maps:get(limits, State),
@@ -102,9 +138,11 @@ with_budget({Status, Data}, State) when is_map(Data) ->
         maps:get(limits, State), now(State))}};
 with_budget(Reply, _) -> Reply.
 
-finish(Reply, #{ref := Ref, timer := Timer, waiters := Waiters}) ->
+retire(#{ref := Ref, timer := Timer}) ->
     erlang:cancel_timer(Timer),
-    erlang:demonitor(Ref, [flush]),
+    erlang:demonitor(Ref, [flush]).
+
+finish(Reply, #{waiters := Waiters}) ->
     lists:foreach(fun(From) -> reply(From, Reply) end, Waiters).
 
 reply(From, {overview, League, Id, Quote}) -> retinue_poe2_prices:submit(From, League, Id, Quote);
@@ -204,16 +242,15 @@ valid_currencies(Currencies) ->
 %% price service, and the ordinary trade worker is released before the fetch.
 execute(#{<<"op">> := <<"trade_rates">>, <<"league">> := League,
           <<"currencies">> := [Quote | _] = Labels}, State) ->
-    maybe
-        {ok, Leagues, S1} ?= metadata(leagues, State),
-        {true, _} ?= {lists:any(fun(#{<<"id">> := Id}) -> Id =:= League end, Leagues), S1},
-        {ok, Catalog, S2} ?= metadata(static, S1),
-        Names = retinue_poe2_exchange:currency_ids(Catalog, Labels),
-        {{session_rates, League, Quote, Names}, S2}
-    else
-        {false, Failed} -> {retinue_poe2_trade_query:error(invalid_search_options), Failed};
-        {error, Reason, Failed} -> {{error, Reason}, Failed}
-    end;
+    with_metadata([leagues], State, fun([Leagues], S1) ->
+        case lists:any(fun(#{<<"id">> := Id}) -> Id =:= League end, Leagues) of
+            false -> {retinue_poe2_trade_query:error(invalid_search_options), S1};
+            true -> with_metadata([static], S1, fun([Catalog], S2) ->
+                Names = retinue_poe2_exchange:currency_ids(Catalog, Labels),
+                {{session_rates, League, Quote, Names}, S2}
+            end)
+        end
+    end);
 execute(#{<<"op">> := <<"market_share">>} = Request, State) ->
     case retinue_poe2_market_share:prepare(Request) of
         {ok, Direction, Kind, Rows} ->
@@ -236,9 +273,7 @@ execute(#{<<"op">> := <<"market_link">>, <<"exchange">> := Draft}, State) ->
     link_query(export, exchange, Draft, State);
 execute(#{<<"op">> := Op} = Request, State)
   when Op =:= <<"exchange_catalog">>; Op =:= <<"exchange_search">> ->
-    maybe
-        {ok, Leagues, S1} ?= metadata(leagues, State),
-        {ok, Catalog, Ready} ?= metadata(static, S1),
+    with_metadata([leagues, static], State, fun([Leagues, Catalog], Ready) ->
         Editor = fun() -> maps:merge(league_context(Leagues), retinue_poe2_exchange:editor(Catalog)) end,
         case Op of
             <<"exchange_catalog">> ->
@@ -247,16 +282,11 @@ execute(#{<<"op">> := Op} = Request, State)
                 Build = fun(R) -> retinue_poe2_exchange:build_market(R, Catalog, Leagues) end,
                 market_request(exchange, Request, Leagues, Build, Editor, Ready)
         end
-    else
-        {error, Reason, Failed} -> {{error, Reason}, Failed}
-    end;
+    end);
 execute(#{<<"op">> := Op} = Request, State)
   when Op =:= <<"market_catalog">>; Op =:= <<"market_search">> ->
-    maybe
-        {ok, Leagues, S1} ?= metadata(leagues, State),
-        {ok, Items, S2} ?= metadata(items, S1),
-        {ok, Options, S3} ?= metadata(filters, S2),
-        {ok, Stats, Ready} ?= market_stats(Request, S3),
+    with_metadata([leagues, items, filters, {market_stats, Request}], State,
+                  fun([Leagues, Items, Options, Stats], Ready) ->
         Editor = fun() -> market_editor(Leagues, Items, Options, Stats) end,
         case Op of
             <<"market_catalog">> -> {{ok, Editor()}, Ready};
@@ -268,19 +298,17 @@ execute(#{<<"op">> := Op} = Request, State)
                 Build = fun(R) -> retinue_poe2_trade_query:build_market(R, Items, Leagues, Options, Index) end,
                 market_request(market, Request, Leagues, Build, Editor, Ready)
         end
-    else
-        {error, Reason, Failed} -> {{error, Reason}, Failed}
-    end;
+    end);
 execute(#{<<"op">> := <<"trade_leagues">>}, State) ->
-    case metadata(leagues, State) of
-        {ok, Leagues, Next} -> {{ok, league_context(Leagues)}, Next};
-        {error, Error, Next} -> {{error, Error}, Next}
-    end;
+    then(metadata(leagues, State), fun
+        ({ok, Leagues, Next}) -> {{ok, league_context(Leagues)}, Next};
+        ({error, Error, Next}) -> {{error, Error}, Next}
+    end);
 execute(#{<<"op">> := <<"trade_fetch">>, <<"search_id">> := Id, <<"offset">> := Offset}, State) ->
     fetch(Id, Offset, State);
 execute(#{<<"op">> := <<"trade_predict">>} = Request, State) ->
-    case prepare(Request, State) of
-        {ok, Item, Leagues, Next} ->
+    then(prepare(Request, State), fun
+        ({ok, Item, Leagues, Next}) ->
             League = maps:get(<<"league">>, Request, undefined),
             case lists:any(fun(L) -> maps:get(<<"id">>, L) =:= League end, Leagues) of
                 true when is_map_key(<<"exchange_id">>, Item) ->
@@ -295,13 +323,13 @@ execute(#{<<"op">> := <<"trade_predict">>} = Request, State) ->
                     {{predict, League, Input}, Next};
                 false -> {retinue_poe2_trade_query:error(invalid_league), Next}
             end;
-        {error, Error, Next} -> {{error, Error}, Next}
-    end;
+        ({error, Error, Next}) -> {{error, Error}, Next}
+    end);
 execute(Request, State) ->
-    case prepare(Request, State) of
-        {ok, Item, Leagues, Next} ->
-            case search_options(Item, metadata_source(Request), Next) of
-                {ok, Options, Ready} ->
+    then(prepare(Request, State), fun
+        ({ok, Item, Leagues, Next}) ->
+            then(search_options(Item, metadata_source(Request), Next), fun
+                ({ok, Options, Ready}) ->
                     case maps:get(<<"op">>, Request) of
                         <<"trade_item">> -> {{ok, (league_context(Leagues))#{
                             <<"item">> => retinue_poe2_trade_profiles:configure(
@@ -323,12 +351,24 @@ execute(Request, State) ->
                                 Error -> {Error, Ready}
                             end
                     end;
-                {error, cache_miss, Ready} -> restore_reply(null, Ready);
-                {error, Error, Failed} -> {{error, Error}, Failed}
-            end;
-        {error, cache_miss, Next} -> restore_reply(null, Next);
-        {error, Error, Next} -> {{error, Error}, Next}
-    end.
+                ({error, cache_miss, Ready}) -> restore_reply(null, Ready);
+                ({error, Error, Failed}) -> {{error, Error}, Failed}
+            end);
+        ({error, cache_miss, Next}) -> restore_reply(null, Next);
+        ({error, Error, Next}) -> {{error, Error}, Next}
+    end).
+
+with_metadata([], State, Done) -> Done([], State);
+with_metadata([Name | Rest], State, Done) ->
+    Step = case Name of
+        {market_stats, Request} -> market_stats(Request, State);
+        _ -> metadata(Name, State)
+    end,
+    then(Step, fun
+        ({ok, Value, Next}) ->
+            with_metadata(Rest, Next, fun(Values, Ready) -> Done([Value | Values], Ready) end);
+        ({error, Reason, Failed}) -> {{error, Reason}, Failed}
+    end).
 
 restore_reply(Result, State) ->
     {{ok, #{<<"results">> => Result,
@@ -344,7 +384,7 @@ market_editor(Leagues, #{bases := Bases, uniques := Names}, Options, Stats) ->
         _ -> Data#{<<"stats">> => Stats}
     end.
 
-%% The marker is private to this worker. Both link directions go through the
+%% The marker is private to this request. Both link directions go through the
 %% ordinary catalog validators, but neither submits a search or reads its cache.
 link_query(Direction, Kind, Draft, State) when is_map(Draft) ->
     Op = case Kind of market -> <<"market_search">>; exchange -> <<"exchange_search">> end,
@@ -388,11 +428,11 @@ market_stats(#{<<"groups">> := [_|_] = Groups}, State) when length(Groups) =< 32
 market_stats(_, State) -> {ok, undefined, State}.
 
 stat_rows(Selection, State) ->
-    case metadata(stats, State) of
-        {ok, Catalog, Next} ->
+    then(metadata(stats, State), fun
+        ({ok, Catalog, Next}) ->
             {ok, retinue_poe2_trade_item:market_stats(Catalog, Selection), Next};
-        Error -> Error
-    end.
+        (Error) -> Error
+    end).
 
 metadata_source(#{<<"op">> := <<"trade_restore">>}) -> cached;
 metadata_source(_) -> upstream.
@@ -406,47 +446,56 @@ league_context(Leagues) ->
 
 parsed(#{currency_item := Item}, _, State) -> {ok, Item, #{}, State};
 parsed(#{<<"text">> := Text}, Source, State) ->
-    case metadata(stats, Source, State) of
-        {ok, Catalog, Next} ->
+    then(metadata(stats, Source, State), fun
+        ({ok, Catalog, Next}) ->
             {ok, Item} = retinue_poe2_trade_item:parse(Text, Catalog),
             {ok, Item, retinue_poe2_pseudo:labels(Catalog), Next};
-        Error -> Error
-    end.
+        (Error) -> Error
+    end).
 
 prepare(Request, State) ->
     Source = metadata_source(Request),
-    case metadata(leagues, Source, State) of
-        {ok, Leagues, State1} ->
-            case parsed(Request, Source, State1) of
-                {ok, Item, Labels, State2} ->
-                    case resolve_item(Item, Request, Source, State2) of
-                        {ok, #{<<"exchange_id">> := _} = Exchange, State3} ->
+    then(metadata(leagues, Source, State), fun
+        ({ok, Leagues, State1}) ->
+            then(parsed(Request, Source, State1), fun
+                ({ok, Item, Labels, State2}) ->
+                    then(resolve_item(Item, Request, Source, State2), fun
+                        ({ok, Exchange = #{<<"exchange_id">> := _}, State3}) ->
                             {ok, Exchange, Leagues, State3};
-                        {ok, Resolved, State3} ->
-                            Enrich = case Source of
-                                cached -> maps:get(enrich_cached, State3, fun retinue_poe2_catalog:enrich_cached/1);
-                                upstream -> maps:get(enrich, State3, fun retinue_poe2_catalog:enrich/1)
-                            end,
-                            Payload = retinue_poe2_prediction_item:build(Resolved),
-                            Prepared = Enrich(Resolved#{pseudo_labels => Labels}),
-                            {ok, Prepared#{prediction_item => Payload}, Leagues, State3};
-                        Error -> Error
-                    end;
-                Error -> Error
-            end;
-        Error -> Error
+                        ({ok, Resolved, State3}) ->
+                            enrich(Resolved, Labels, Source, Leagues, State3);
+                        (Error) -> Error
+                    end);
+                (Error) -> Error
+            end);
+        (Error) -> Error
+    end).
+
+enrich(Item, Labels, Source, Leagues, State) ->
+    Payload = retinue_poe2_prediction_item:build(Item),
+    Input = Item#{pseudo_labels => Labels},
+    Finish = fun(Prepared) ->
+        {ok, Prepared#{prediction_item => Payload}, Leagues, State}
+    end,
+    case Source of
+        cached ->
+            Cached = maps:get(enrich_cached, State, fun retinue_poe2_catalog:enrich_cached/1),
+            Finish(Cached(Input));
+        upstream ->
+            Enrich = maps:get(enrich, State, fun retinue_poe2_catalog:enrich/1),
+            {await, fun() -> Enrich(Input) end, Finish, maps:get(limits, State)}
     end.
 
 resolve_item(#{<<"rarity">> := <<"Currency">>, <<"base">> := Base} = Item,
              #{<<"exchange">> := true, <<"text">> := Text}, Source, State) ->
-    case metadata(static, Source, State) of
-        {ok, Catalog, Next} ->
+    then(metadata(static, Source, State), fun
+        ({ok, Catalog, Next}) ->
             case maps:get(Base, Catalog, []) of
                 [Id] -> {ok, retinue_poe2_exchange:item(Item, Text, Id), Next};
                 _ -> resolve_base(Item, Source, Next)
             end;
-        {error, _, Next} -> resolve_base(Item, Source, Next)
-    end;
+        ({error, _, Next}) -> resolve_base(Item, Source, Next)
+    end);
 resolve_item(Item, _, Source, State) -> resolve_base(Item, Source, State).
 
 search_options(#{<<"exchange_id">> := Id}, _, State) ->
@@ -455,19 +504,19 @@ search_options(_, Source, State) -> metadata(filters, Source, State).
 
 resolve_base(#{<<"rarity">> := <<"Unique">>, <<"unidentified">> := true,
                <<"name">> := <<>>, <<"base">> := Base} = Item, Source, State) ->
-    case metadata(items, Source, State) of
-        {ok, #{uniques := ByBase}, Next} ->
+    then(metadata(items, Source, State), fun
+        ({ok, #{uniques := ByBase}, Next}) ->
             Resolved = case maps:get(Base, ByBase, []) of
                 [Name] -> Item#{<<"name">> => Name};
                 [] -> Item#{<<"trade_unavailable">> => <<"not_in_trade_catalog">>};
                 Names -> Item#{<<"variants">> => Names}
             end,
             {ok, Resolved, Next};
-        Error -> Error
-    end;
+        (Error) -> Error
+    end);
 resolve_base(Item = #{<<"rarity">> := <<"Magic">>, <<"base">> := Name}, Source, State) ->
-    case metadata(items, Source, State) of
-        {ok, #{bases := Bases}, Next} ->
+    then(metadata(items, Source, State), fun
+        ({ok, #{bases := Bases}, Next}) ->
             Matches = [B || B <- Bases, string:find(<<" ", Name/binary, " ">>,
                                                    <<" ", B/binary, " ">>) =/= nomatch],
             Sorted = lists:reverse(lists:sort([{byte_size(B), B} || B <- Matches])),
@@ -476,19 +525,19 @@ resolve_base(Item = #{<<"rarity">> := <<"Magic">>, <<"base">> := Name}, Source, 
                 [{_, Base} | _] -> {ok, Item#{<<"base">> => Base}, Next};
                 [] -> failure(unknown_item_base, Next)
             end;
-        Error -> Error
-    end;
+        (Error) -> Error
+    end);
 resolve_base(Item = #{<<"rarity">> := Rarity, <<"base">> := Base}, Source, State)
   when Rarity =:= <<"Currency">>; Rarity =:= <<"Quest">> ->
-    case metadata(items, Source, State) of
-        {ok, #{bases := Bases}, Next} ->
+    then(metadata(items, Source, State), fun
+        ({ok, #{bases := Bases}, Next}) ->
             Resolved = case lists:member(Base, Bases) of
                 true -> Item;
                 false -> Item#{<<"trade_unavailable">> => <<"not_in_trade_catalog">>}
             end,
             {ok, Resolved, Next};
-        Error -> Error
-    end;
+        (Error) -> Error
+    end);
 resolve_base(Item, _, State) -> {ok, Item, State}.
 
 metadata(Name, cached, State = #{cache := Cache}) ->
@@ -506,17 +555,17 @@ metadata(Name, State = #{cache := Cache}) ->
         false ->
             Path = <<"/api/trade2/data/", (atom_to_binary(Name))/binary>>,
             Headers = maps:get(headers, Old, #{}),
-            case http(metadata, get, Path, retinue_poe2_trade_http:validators(Headers), <<>>, State) of
-                {ok, 304, NewHeaders, _, Next} when is_map_key(data, Old) ->
+            then(http(metadata, get, Path, retinue_poe2_trade_http:validators(Headers), <<>>, State), fun
+                ({ok, 304, NewHeaders, _, Next}) when is_map_key(data, Old) ->
                     store_metadata(Name, maps:get(data, Old), maps:merge(Headers, NewHeaders), Next);
-                {ok, 200, NewHeaders, Body, Next} ->
+                ({ok, 200, NewHeaders, Body, Next}) ->
                     case decode_metadata(Name, Body) of
                         {ok, Data} -> store_metadata(Name, Data, NewHeaders, Next);
                         {error, Reason} -> failure(Reason, Next)
                     end;
-                {ok, _, _, _, Next} -> failure(invalid_metadata_response, Next);
-                Error -> Error
-            end
+                ({ok, _, _, _, Next}) -> failure(invalid_metadata_response, Next);
+                (Error) -> Error
+            end)
     end.
 
 store_metadata(Name, Data, Headers, State = #{cache := Cache}) ->
@@ -562,8 +611,8 @@ search(League, Query, Refresh, State) ->
                 _ -> <<"search">>
             end,
             Path = <<"/api/trade2/", Kind/binary, "/poe2/", (uri_string:quote(League))/binary>>,
-            case http(search, post, Path, [], iolist_to_binary(json:encode(Query)), State) of
-                {ok, 200, _, Body, Next} ->
+            then(http(search, post, Path, [], iolist_to_binary(json:encode(Query)), State), fun
+                ({ok, 200, _, Body, Next}) ->
                     case decode(Body) of
                         {ok, Json} ->
                             case search_result(Kind, Json, League, Query) of
@@ -574,9 +623,9 @@ search(League, Query, Refresh, State) ->
                             end;
                         Error -> {Error, Next}
                     end;
-                {ok, _, _, _, Next} -> {retinue_poe2_trade_query:error(invalid_search_response), Next};
-                {error, Error, Next} -> {{error, Error}, Next}
-            end
+                ({ok, _, _, _, Next}) -> {retinue_poe2_trade_query:error(invalid_search_response), Next};
+                ({error, Error, Next}) -> {{error, Error}, Next}
+            end)
     end.
 
 search_result(<<"exchange">>, Json, League, Query) ->
@@ -613,8 +662,8 @@ fetch_page(Key = {League, _}, Entry = #{data := Data, ids := All, pages := Pages
         false -> recent_details(League, Ids, State)
     end,
     Missing = [I || I <- Ids, not maps:is_key(I, Known)],
-    case fetch_details(Id, League, Missing, State) of
-        {{ok, Fetched}, Next} ->
+    then(fetch_details(Id, League, Missing, State), fun
+        ({{ok, Fetched}, Next}) ->
             ById = maps:merge(Known, Fetched),
             Ordered = [Row || I <- Ids, #{} = Row <- [maps:get(I, ById, missing)]],
             After = Offset + length(Ids),
@@ -628,8 +677,8 @@ fetch_page(Key = {League, _}, Entry = #{data := Data, ids := All, pages := Pages
             Cached = maps:get(Key, Results),
             Updated = Cached#{value => Entry#{pages => Bounded#{Offset => Result}}},
             {{ok, Result}, Next#{results => Results#{Key => Updated}}};
-        Error -> Error
-    end.
+        (Error) -> Error
+    end).
 
 %% Only actual network observations extend reuse. Keep four ten-ID batches for
 %% quick re-sorts, scoped to the league. A missing row supersedes an older quote.
@@ -647,8 +696,8 @@ fetch_details(Id, League, Ids, State) ->
     Joined = iolist_to_binary(lists:join(<<",">>, Ids)),
     Path = <<"/api/trade2/fetch/", Joined/binary, "?query=",
              (uri_string:quote(Id))/binary, "&realm=poe2">>,
-    case http(fetch, get, Path, [], <<>>, State) of
-        {ok, 200, _, Body, Next} ->
+    then(http(fetch, get, Path, [], <<>>, State), fun
+        ({ok, 200, _, Body, Next}) ->
             case decode(Body) of
                 {ok, Json} ->
                     case retinue_poe2_trade_query:listings(Json) of
@@ -661,9 +710,9 @@ fetch_details(Id, League, Ids, State) ->
                     end;
                 Error -> {Error, Next}
             end;
-        {ok, _, _, _, Next} -> {retinue_poe2_trade_query:error(invalid_fetch_response), Next};
-        {error, Error, Next} -> {{error, Error}, Next}
-    end.
+        ({ok, _, _, _, Next}) -> {retinue_poe2_trade_query:error(invalid_fetch_response), Next};
+        ({error, Error, Next}) -> {{error, Error}, Next}
+    end).
 
 cached_result(Key, #{results := Results}) ->
     case maps:get(Key, Results, undefined) of
@@ -692,8 +741,9 @@ http(Group, Method, Path, Headers, Body, State = #{limits := Limits, http := HTT
     case retinue_poe2_trade_http:cooldown(Group, Limits, Now) of
         0 ->
             Spent = retinue_poe2_trade_http:spend(Group, Limits, Now),
-            case HTTP(Method, Path, Headers, Body) of
-                {ok, Status, RawHeaders, Response} ->
+            Work = fun() -> HTTP(Method, Path, Headers, Body) end,
+            Resume = fun
+                ({ok, Status, RawHeaders, Response}) ->
                     Safe = retinue_poe2_trade_http:headers(RawHeaders),
                     Observed = retinue_poe2_trade_http:observe(Group, Status, Safe, Spent, now(State)),
                     Next = State#{limits => Observed},
@@ -705,8 +755,9 @@ http(Group, Method, Path, Headers, Body, State = #{limits := Limits, http := HTT
                         N when N >= 500 -> http_failure(upstream_unavailable, Group, Next);
                         _ -> failure(trade_request_rejected, Next)
                     end;
-                {error, Reason} -> failure(Reason, State#{limits => Spent})
-            end;
+                ({error, Reason}) -> failure(Reason, State#{limits => Spent})
+            end,
+            {await, Work, Resume, Spent};
         Seconds -> {error, element(2, retinue_poe2_trade_query:error(rate_limited, Seconds)), State}
     end.
 

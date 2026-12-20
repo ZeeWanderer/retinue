@@ -77,7 +77,7 @@ model {
       metadata { source 'apps/poe2companion/src/domain/preferences/waystones.rs' editor 'apps/poe2companion/src/presentation/evaluate/panel/warning_settings.rs' item 'apps/poe2companion/src/presentation/evaluate/panel/waystone.rs' }
     }
     jobs = component 'Item request workers' {
-      description 'Clipboard acquisition and daemon requests run off the event loop. Inspect and cached search restore share a latest-request lane independent of live trade work. A cold Waystone check posts the item first, then makes one cancellable follow-up for the same generation. Browser handoff checks the global trade route or wiki destination and uses a separate bounded queue.'
+      description 'Clipboard acquisition and daemon requests run off the event loop. Inspect and cached search restore share a latest-request lane independent of live trade work. Search and pagination share one replaceable request; abandoning the query cancels local retries, not accepted upstream work. A cold Waystone check posts the item first, then makes one cancellable follow-up for the same generation. Browser handoff checks the global trade route or wiki destination and uses a separate bounded queue.'
       metadata { source 'apps/poe2companion/src/domain/trade.rs' destination 'apps/poe2companion/src/domain/trade_site.rs' consumer 'apps/poe2companion/src/presentation/overlay_host.rs' }
     }
   }
@@ -112,8 +112,12 @@ model {
       description 'Return local properties, current item DPS, modifier rolls, Waystone coverage and a wiki link without a trade query.'
       metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_inspect.erl' tests 'apps/retinue_daemon/test/retinue_poe2_inspect_eunit.erl' }
     }
+    tradeIo = component 'Trade I/O worker' {
+      description 'Run one HTTP or enrichment operation, bounded by the remaining request deadline. No cache or continuation travels with it.'
+      metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade.erl' http 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade_http.erl' }
+    }
     trade = service 'Evaluate and trade requests' {
-      description 'Admits one active trade worker. Matching callers can share work; a different concurrent request can get a busy response. Exact-query restore bypasses worker admission. For a new sort, recently fetched listing details in the same league can satisfy some or all of a page; explicit refresh bypasses this reuse.'
+      description 'Owns decoded catalogs, result pages and budgets. One active request can suspend for HTTP or enrichment; the worker receives only that operation, not the cache. Matching callers can share work; a different concurrent request can get a busy response. Exact-query restore bypasses worker admission. For a new sort, recently fetched listing details in the same league can satisfy some or all of a page; explicit refresh bypasses this reuse.'
       metadata { source 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade.erl' links 'apps/retinue_daemon/src/games/poe2/retinue_poe2_trade_link.erl' sharing 'apps/retinue_daemon/src/games/poe2/retinue_poe2_market_share.erl' tests 'apps/retinue_daemon/test/retinue_poe2_trade_eunit.erl' }
     }
     catalog = service 'Modifier catalog' {
@@ -202,14 +206,17 @@ model {
   daemon.poe2.trade -> daemon.poe2.itemFacts 'Parse copied items for filters and normalize fetched listing details for preview'
   daemon.poe2.inspection -> daemon.poe2.catalog 'Resolve local tiers or request current Waystone families without a trade search'
   daemon.poe2.handler -> daemon.poe2.assets 'Resolves currency images independently of trade'
-  daemon.poe2.trade -> daemon.poe2.catalog 'Enriches item data; uses cached metadata on restore'
+  daemon.poe2.trade -> daemon.poe2.catalog 'Use only cached enrichment on restore'
+  daemon.poe2.trade -> daemon.poe2.tradeIo 'Issue one operation; keep waiters and continuation local'
+  daemon.poe2.tradeIo -> daemon.poe2.catalog 'Enrich an uncached item'
+  daemon.poe2.tradeIo -> daemon.poe2.trade 'Resume the pending request only for the active worker'
   daemon.poe2.catalog -> daemon.poe2.profiles 'Derive eligible filters from annotated rolls and current trade templates'
   daemon.poe2.trade -> daemon.poe2.profiles 'Apply negotiated custom recipes to the final item rows for Evaluate only'
   daemon.poe2.profiles -> daemon.poe2.itemFacts 'Use local property filters and consolidate matching rolls'
   daemon.poe2.trade -> daemon.poe2.prediction 'Send the original item for valuation and derived filter identities for local suggestions'
   daemon.poe2.trade -> daemon.poe2.prices 'Requests exchange history or rates scoped to a retained search or a validated session league'
   daemon.poe2.prices -> poeProviders.history 'Caches one league overview independently of trade searches'
-  daemon.poe2.trade -> poeProviders.trade 'Requests sorted IDs, listing details, exchange offers and metadata subject to rate budgets'
+  daemon.poe2.tradeIo -> poeProviders.trade 'Requests sorted IDs, listing details, exchange offers and metadata subject to rate budgets'
   daemon.poe2.catalog -> poeProviders.repo 'Populates catalog on demand'
   daemon.poe2.prediction -> poeProviders.estimate 'Requests an estimate for eligible items'
   daemon.poe2.assets -> poeProviders.trade 'Resolves currency identifiers from static trade data'
@@ -217,6 +224,16 @@ model {
 }
 
 views {
+  dynamic view poeTradeAdmission {
+    title 'Search and pagination: request lifetime'
+    poe.overlayHost -> poe.jobs 'Replace obsolete requests and stop their local busy retries'
+    poe.jobs -> client.wire 'Request the current page'
+    daemon.poe2.handler -> daemon.poe2.trade 'Join a matching request or admit one new request'
+    daemon.poe2.trade -> daemon.poe2.tradeIo 'Spend the rate budget and pass only HTTP inputs'
+    daemon.poe2.tradeIo -> poeProviders.trade 'Fetch missing rows'
+    daemon.poe2.tradeIo -> daemon.poe2.trade 'Return response for the active continuation'
+    daemon.poe2.trade -> daemon.poe2.handler 'Update retained pages and notify waiters'
+  }
   dynamic view poeMarketLive {
     title 'How does a saved search produce an in-game listing alert?'
     poe.overlayHost -> poe.market 'Select Live on an item favorite'

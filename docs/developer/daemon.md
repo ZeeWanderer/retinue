@@ -414,8 +414,13 @@ ID, URL, counts and `next_offset`; the daemon retains the upstream listing IDs.
 Fetch accepts that search ID and an offset, returning up to ten normalized listings
 and the next offset (or `null`). Only daemon-issued, retained searches can be fetched.
 Offsets advance by requested IDs, including deleted listings, not by displayed rows.
-Returned rows follow the search order. The client rejects replies from superseded
-requests and starts the next batch when the third-from-last row becomes visible.
+Returned rows follow the search order. The client requests the next batch when
+the third-from-last row becomes visible. Replacing a query cancels queued work
+and local retries. The daemon still accounts for requests already sent upstream.
+
+`retinue_poe2_trade` owns the decoded catalogs and pages. Only blocking HTTP
+and enrichment calls go to workers. Identical requests can share a single
+in-flight operation; unrelated searches wait for a retry.
 
 With `trade.rates`, `trade_rates` accepts a retained item search ID and 2 to 128
 distinct currency IDs. The first is the comparison currency. The daemon uses

@@ -61,6 +61,8 @@ pub enum Reply {
 }
 pub struct Worker {
     send: mpsc::Sender<Job>,
+    listings: watch::Sender<Option<Job>>,
+    generation: u64,
     capture: mpsc::Sender<Job>,
     browser: mpsc::Sender<(String, reload::Interaction)>,
     prediction: watch::Sender<Option<(u64, Value)>>,
@@ -81,6 +83,7 @@ pub struct Worker {
 impl Worker {
     pub fn start(wake: retinue_ui::schedule::Ping) -> Result<Self, String> {
         let (send, mut jobs) = mpsc::channel(4);
+        let (listings, listing_requests) = watch::channel(None);
         let (capture, mut copies) = mpsc::channel(1);
         let (browser, mut links) = mpsc::channel(1);
         let (prediction, mut predictions) = watch::channel::<Option<(u64, Value)>>(None);
@@ -110,6 +113,10 @@ impl Worker {
                     let sound_task=tokio::spawn(super::offers::audio::run(sounds,log_source.clone()));
                     let live_task = tokio::spawn(super::live_search::listen(registrations, replies.clone(), wake.clone()));
                     let log_task = tokio::spawn(super::client_log::listen(log_source, replies.clone(), wake.clone()));
+                    let listing_task = tokio::spawn(listen_listings(listing_requests, {
+                        let deps = (stopping.clone(), replies.clone(), budget_updates.clone(), wake.clone());
+                        move |job| respond(job, deps.0.clone(), deps.1.clone(), deps.2.clone(), deps.3.clone())
+                    }));
                     let mut tasks = tokio::task::JoinSet::new();
                     let mut captures = tokio::task::JoinSet::new();
                     let mut opening = tokio::task::JoinSet::new();
@@ -163,6 +170,8 @@ impl Worker {
                         }
                     }
                     tasks.abort_all();
+                    listing_task.abort();
+                    let _ = listing_task.await;
                     comparisons.shutdown().await;
                     opening.shutdown().await;
                     currency_task.abort();
@@ -183,6 +192,8 @@ impl Worker {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             send,
+            listings,
+            generation: 0,
             capture,
             browser,
             prediction,
@@ -206,7 +217,22 @@ impl Worker {
             .map_err(|_| "Could not queue browser request".into())
     }
 
+    pub fn retain_listings(&mut self, generation: u64) {
+        if self.generation == generation {
+            return;
+        }
+        self.generation = generation;
+        self.listings
+            .send_if_modified(|slot| retire_listings(slot, generation));
+    }
+
     pub fn submit(&self, job: Job) -> Result<(), String> {
+        if matches!(job, Job::Search(..) | Job::Fetch(..)) {
+            return self
+                .listings
+                .send(Some(job))
+                .map_err(|_| "Listing worker stopped".into());
+        }
         // Local lookups supersede one another and never queue behind HTTP searches.
         if matches!(job, Job::Inspect(..) | Job::Restore(..)) {
             return self
@@ -236,6 +262,38 @@ impl Drop for Worker {
         self.receive.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+    }
+}
+
+fn retire_listings(slot: &mut Option<Job>, generation: u64) -> bool {
+    if matches!(slot, Some(Job::Search(id, _) | Job::Fetch(id, _)) if *id != generation) {
+        *slot = None;
+        return true;
+    }
+    false
+}
+
+// The model only requests the next page after accepting the previous one.
+// Replacing this slot cancels local dispatch/backoff, not work at the daemon.
+async fn listen_listings<F: std::future::Future<Output = ()>>(
+    mut requests: watch::Receiver<Option<Job>>,
+    mut run: impl FnMut(Job) -> F,
+) {
+    loop {
+        let job = requests.borrow_and_update().clone();
+        if let Some(job) = job {
+            tokio::select! {
+                biased;
+                change = requests.changed() => {
+                    if change.is_err() { return; }
+                    continue;
+                }
+                _ = run(job) => {}
+            }
+        }
+        if requests.changed().await.is_err() {
+            return;
         }
     }
 }
@@ -519,6 +577,41 @@ mod tests {
     use retinue_protocol::{encode_value, wire};
     use serde_json::json;
     use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn only_current_listings_can_start_or_retry() {
+        let (send, rx) = watch::channel(None);
+        let (tx, mut events) = mpsc::unbounded_channel();
+        send.send(Some(Job::Search(1, Value::Null))).unwrap();
+        send.send(Some(Job::Search(2, Value::Null))).unwrap();
+        let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+        let release = gate.clone();
+        let worker = tokio::spawn(listen_listings(rx, move |job| {
+            let gate = gate.clone();
+            let tx = tx.clone();
+            async move {
+                let (Job::Search(id, _) | Job::Fetch(id, _)) = job else {
+                    unreachable!()
+                };
+                tx.send(id).unwrap();
+                gate.notified().await;
+                tx.send(id + 100).unwrap();
+            }
+        }));
+        assert_eq!(events.recv().await, Some(2));
+        assert!(send.send_if_modified(|slot| retire_listings(slot, 3)));
+        send.send(Some(Job::Search(3, Value::Null))).unwrap();
+        assert_eq!(events.recv().await, Some(3));
+        assert!(!send.send_if_modified(|slot| retire_listings(slot, 3)));
+        release.notify_one();
+        assert_eq!(events.recv().await, Some(103));
+        send.send(Some(Job::Fetch(3, Value::Null))).unwrap();
+        assert_eq!(events.recv().await, Some(3));
+        assert!(send.send_if_modified(|slot| retire_listings(slot, 4)));
+        drop(send);
+        worker.await.unwrap();
+        assert_eq!(events.recv().await, None);
+    }
 
     #[tokio::test]
     async fn busy_retries_but_upstream_cooldowns_are_returned() {

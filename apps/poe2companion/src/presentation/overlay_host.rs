@@ -2035,6 +2035,7 @@ impl Application for Overlay {
         if drawable && self.panel_visible() && self.interaction.focus.is_some() {
             dirty |= self.view.editor.tick();
         }
+        self.worker.retain_listings(self.model.generation);
         SceneRequest::when(dirty)
     }
     fn input(&mut self, event: Input) -> SceneRequest {

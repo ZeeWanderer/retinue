@@ -1195,6 +1195,27 @@ rates_bypass_active_page_fetch_test() ->
         end, HTTP)
     after gen_server:stop(Prices) end.
 
+io_does_not_inherit_cached_terms_test() ->
+    Parent = self(),
+    Http = fun(Method, Path, Headers, Body) ->
+        Parent ! {blocked, self()},
+        receive continue -> http(Method, Path, Headers, Body) after 2000 -> {error, test_timeout} end
+    end,
+    with_service(fun(Server, _, _) ->
+        sys:replace_state(Server, fun(State = #{cache := Cache}) ->
+            State#{cache => Cache#{marker => binary:copy(<<"x">>, 65537)}}
+        end),
+        Req = #{<<"op">> => <<"trade_leagues">>},
+        spawn_link(fun() -> Parent ! {fetched, retinue_poe2_trade:request(Server, Req)} end),
+        Worker = receive {blocked, Pid} -> Pid after 1000 -> error(timeout) end,
+        {binary, Owned} = process_info(Server, binary),
+        {binary, Sent} = process_info(Worker, binary),
+        Worker ! continue,
+        ?assert(lists:keymember(65537, 2, Owned)),
+        ?assertNot(lists:keymember(65537, 2, Sent)),
+        receive {fetched, Reply} -> ?assertMatch({ok, _}, Reply) after 2000 -> error(timeout) end
+    end, Http).
+
 busy_and_dedup_test() ->
     Parent = self(),
     HTTP = fun(Method, Path, Headers, Body) ->
