@@ -31,7 +31,8 @@ export function rowsFor(points, workload, metric) {
     let change;
     if (value != null && previous && previous.series !== config.series) {
       const fields = {compiler: 'Rust', nativeCompiler: 'native compiler', kernel: 'kernel',
-        affinity: 'CPU affinity', features: 'build features', fixture: 'fixture'};
+        affinity: 'CPU affinity', governors: 'CPU governor', locale: 'locale',
+        features: 'build features', fixture: 'fixture'};
       change = Object.entries(fields)
         .filter(([key]) => JSON.stringify(previous[key]) !== JSON.stringify(config[key]))
         .map(([, label]) => label).join(', ') || 'other recorded settings';

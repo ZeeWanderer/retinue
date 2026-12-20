@@ -11,7 +11,7 @@ function link(url, text) {
   return a;
 }
 
-export function sessionRows(d, {median, spread, range, change, percent, timestamp, commitURL, recordURL}) {
+export function sessionRows(d, {median, spread, range, change, percent, sameBinary, timestamp, commitURL, recordURL}) {
   const config = d.config;
   const source = link(commitURL, d.revision.slice(0, 8));
   const record = link(recordURL, d.id.slice(0, 8));
@@ -34,6 +34,7 @@ export function sessionRows(d, {median, spread, range, change, percent, timestam
   if (percent) row.lastElementChild.append(element('span', percent, 'secondary'));
   cell('runs', d.runs);
   cell('source', source);
+  if (sameBinary) row.lastElementChild.append(element('span', 'Same binary', 'secondary'));
   if (d.version) row.lastElementChild.append(element('span', 'v' + d.version, 'secondary'));
   cell('record', record);
   if (baseline) row.lastElementChild.append(element('span', 'Baseline', 'secondary'));
@@ -52,8 +53,12 @@ export function sessionRows(d, {median, spread, range, change, percent, timestam
     ['Middle 50%', spread], ['Min–max', range], ['Runs', d.runs],
     ['Source', source.cloneNode(true)],
     ['Data', [record.cloneNode(true), baseline ? ' · Baseline' : '']],
-    ['Binary', d.binary], ['Changed', d.change], ['Rust', config.compiler],
+    ['Binary', d.binary], ['Changed since previous session', d.change], ['Rust', config.compiler],
     ['Native compiler', config.nativeCompiler], ['Kernel', config.kernel],
+    ['Host load (1 min)', d.load1?.toFixed(2)],
+    ['Involuntary switches / CPU second', d.switchesPerCpuSecond?.toFixed(1)],
+    ['CPU governor', config.governors?.join(', ')],
+    ['Locale', Object.entries(config.locale ?? {}).filter(([, v]) => v).map(([k, v]) => k + '=' + v).join(', ')],
     ['CPU affinity', config.affinity?.join(', ')], ['Build features', config.features?.join(', ')],
     ['Configuration', config.series],
   ];

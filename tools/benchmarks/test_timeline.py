@@ -82,6 +82,9 @@ class TimelineTests(unittest.TestCase):
                 report["provenance"].update(binary_sha256=binary * 64)
                 if i == 2:
                     report["provenance"]["version"] = "1.2.3"
+                    for j, run in enumerate(report["runs"]):
+                        run.update(load_average=[j, 0, 0], position=j*2,
+                                   cpu_seconds=0.5, involuntary_switches=j)
                 path = root / (str(i) + ".json")
                 write_json(path, report)
                 archive(root, path)
@@ -92,6 +95,12 @@ class TimelineTests(unittest.TestCase):
             self.assertEqual(len({p["binary"] for p in points}), 2)
             self.assertEqual(len({p["revision"] for p in points}), 1)
             self.assertEqual([p.get("version") for p in points], [None, None, "1.2.3"])
+            self.assertEqual([p.get("load1") for p in points], [None, None, 3])
+            self.assertEqual([p.get("switchesPerCpuSecond") for p in points], [None, None, 6])
+            public = read_json(root / "site" / "records" / (points[2]["id"] + ".json"))
+            self.assertEqual(public["runLoad1"], list(range(7)))
+            self.assertEqual(public["runSwitchesPerCpuSecond"], list(range(0, 14, 2)))
+            self.assertEqual(public["runPositions"], list(range(0, 14, 2)))
 
     def test_publication_rechecks_provenance_even_for_existing_files(self):
         with tempfile.TemporaryDirectory() as temp:

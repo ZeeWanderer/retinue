@@ -2,6 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {rowsFor, timeline, trendsFor} from '../src/history-series.mjs';
 
+test('changed locale and kernel stay visible alongside the same executable and run load', () => {
+  const data = {values: {w: {m: [1, 2]}}};
+  const points = ['old', 'new'].map((series, index) => ({
+    index, data, binary: 'same', load1: 1 + index,
+    config: {series, kernel: series, locale: {LANG: series}},
+  }));
+  const [first, last] = rowsFor(points, 'w', 'm');
+  assert.equal(last.change, 'kernel, locale');
+  assert.equal(first.binary, last.binary);
+  assert.equal(last.load1, 2);
+});
+
 test('interleaved configurations retain sample identity and missing metrics stay missing', () => {
   const part = (series, dates, values, spreads = {}, ranges = {}) => ({
     config: {trend: 'setup', series, compiler: series, count: dates.length, last: dates.at(-1)},

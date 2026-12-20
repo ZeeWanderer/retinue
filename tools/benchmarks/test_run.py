@@ -9,10 +9,31 @@ import unittest
 from unittest.mock import patch
 
 from reports import ROOT, digest, fixture_digest, write_json
-from run import balanced_order, build_command, catalog, check_selector, clean_environment, executable, measured_config, open_report, record
+from run import balanced_order, build_command, catalog, check_selector, clean_environment, executable, measure_pair, measured_config, open_report, record
 
 
 class RunnerTests(unittest.TestCase):
+    def test_pair_preserves_round_and_position_in_each_report(self):
+        jobs = [{"report": {"suite": "test", "machine": {}, "compatibility": {}}} for _ in range(2)]
+        with patch("run.run_once") as run, patch("run.finish_report"):
+            measure_pair(jobs, balanced_order(2))
+        self.assertEqual(jobs[0]["report"]["pair_id"], jobs[1]["report"]["pair_id"])
+        self.assertEqual([call.kwargs["position"] for call in run.call_args_list], list(range(4)))
+        self.assertEqual([call.args[0] is jobs[0] for call in run.call_args_list], [True, False, False, True])
+
+    def test_control_balances_all_six_orders(self):
+        jobs = [{"report": {"suite": "test", "machine": {}, "compatibility": {}}} for _ in range(3)]
+        with patch("run.run_once") as run, patch("run.finish_report"):
+            with self.assertRaisesRegex(ValueError, "multiple of 6"):
+                balanced_order(8, control=True)
+            measure_pair(jobs, balanced_order(12, control=True))
+        self.assertTrue(all(job["report"]["round_size"] == 3 for job in jobs))
+        calls = [id(call.args[0]) for call in run.call_args_list]
+        orders = [tuple(calls[i:i+3]) for i in range(0, len(calls), 3)]
+        self.assertEqual(len(set(orders)), 6)
+        self.assertEqual(orders[:6], orders[6:])
+        self.assertTrue(all(set(order) == set(map(id, jobs)) for order in orders))
+
     def test_record_all_uses_catalog_and_isolates_reports(self):
         suites = catalog()["suite"]
         with tempfile.TemporaryDirectory() as temp, patch("run.prepare") as prepare, \

@@ -54,7 +54,9 @@ const detail = (d) =>
   ' runs · min–max: ' + interval(d.range) + ' · middle 50%: ' + interval(d.spread) + ' · ' +
   sourceLabel(d) +
   ' · binary ' +
-  (d.binary?.slice(0, 8) ?? 'unknown') + (d.change ? ' · Changed: ' + d.change : '');
+  (d.binary?.slice(0, 8) ?? 'unknown') +
+  (d.load1 != null ? ' · 1 min load: ' + d.load1.toFixed(2) : '') +
+  (d.change ? ' · Configuration changed: ' + d.change : '');
 function graph(rows) {
   const valid = rows.filter((d) => d.value != null),
     timed = axis.value === 'time';
@@ -181,7 +183,8 @@ function draw() {
         percent = (pct > 0 ? '+' : '') + pct.toFixed(1) + '%';
       }
     }
-    rendered.push(sessionRows(d, {median: pretty(d.value), spread: interval(d.spread), range: interval(d.range), change, percent,
+    const sameBinary = ref?.value != null && d.id !== ref.id && d.binary && d.binary === ref.binary;
+    rendered.push(sessionRows(d, {median: pretty(d.value), spread: interval(d.spread), range: interval(d.range), change, percent, sameBinary,
       timestamp: utc(d.date), commitURL: panel.dataset.repository + '/commit/' + d.revision,
       recordURL: new URL('records/' + d.id + '.json', base)}));
     previous = d;

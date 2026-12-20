@@ -4,10 +4,12 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
 import platform
+import resource
 import shlex
 import shutil
 import subprocess
@@ -143,7 +145,7 @@ def open_report(snapshot_path, destination, config, repeats):
             "directory": destination, "report": report}
 
 
-def run_once(job):
+def run_once(job, *, position=None):
     directory, report, spec = job["directory"], job["report"], job["snapshot"]["spec"]
     config = report["compatibility"]["config"]
     run_dir = directory / f"run-{len(report['runs']) + 1:02d}"
@@ -161,17 +163,26 @@ def run_once(job):
         path = run_dir / name.lower()
         path.mkdir()
         env[f"XDG_{name}_HOME"] = str(path)
+    # This runner waits for one child at a time. Exclude the compiler, selector
+    # checks and report processing from the benchmark's scheduling counters.
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.monotonic()
     with (run_dir / "process.log").open("w") as log:
         result = subprocess.run([str(job["binary"]), spec["test"], "--exact", "--ignored",
                                  "--nocapture", "--test-threads=1"], cwd=ROOT, env=env,
                                 stdout=log, stderr=subprocess.STDOUT, timeout=config["timeout"])
+    elapsed = time.monotonic() - start
+    end = resource.getrusage(resource.RUSAGE_CHILDREN)
     if result.returncode:
         raise ValueError(f"benchmark failed; see {run_dir / 'process.log'}")
     raw_path = run_dir / spec["raw"]
     run = {"raw": str(raw_path.relative_to(directory)), "raw_sha256": digest(raw_path),
-           "elapsed_seconds": time.monotonic() - start, "load_average": os.getloadavg(),
+           "elapsed_seconds": elapsed, "load_average": os.getloadavg(),
+           "cpu_seconds": (end.ru_utime - usage.ru_utime) + (end.ru_stime - usage.ru_stime),
+           "involuntary_switches": end.ru_nivcsw - usage.ru_nivcsw,
            "cases": normalize(read_json(raw_path), spec["adapter"])}
+    if position is not None:
+        run["position"] = position
     report["runs"].append(run)
     validate_report(report, complete=False)
     if machine() != report["machine"]:
@@ -180,8 +191,26 @@ def run_once(job):
     print(f"{report['suite']}: run {len(report['runs'])}, {len(run['cases'])} cases", flush=True)
 
 
-def balanced_order(rounds):
+def balanced_order(rounds, *, control=False):
+    if control:
+        if rounds % 6:
+            raise ValueError("--control needs a multiple of 6 rounds to balance all orders")
+        orders = list(itertools.permutations(range(3))) * (rounds // 6)
+        return list(itertools.chain.from_iterable(orders))
     return [label for index in range(rounds) for label in ((0, 1) if index % 2 == 0 else (1, 0))]
+
+
+def measure_pair(jobs, order):
+    for field in ("suite", "compatibility", "machine"):
+        if any(job["report"][field] != jobs[0]["report"][field] for job in jobs[1:]):
+            raise ValueError(f"incompatible {field}; refusing paired timing")
+    pair_id = uuid.uuid4().hex
+    for job in jobs:
+        job["report"].update(pair_id=pair_id, round_size=len(jobs))
+    for position, index in enumerate(order):
+        run_once(jobs[index], position=position)
+    for job in jobs:
+        finish_report(job)
 
 
 def finish_report(job):
@@ -243,14 +272,18 @@ def main():
         else:
             sub.add_argument("before", type=Path)
             sub.add_argument("after", type=Path)
+            sub.add_argument("--control", action="store_true",
+                             help="Repeat the baseline in each round (use --repeats 12 or another multiple of 6)")
         sub.add_argument("--output", type=Path, required=True)
-        sub.add_argument("--repeats", type=int, default=7)
+        sub.add_argument("--repeats", type=int, help="Process rounds (default: 7, or 12 with --control)")
         sub.add_argument("--threads", type=int, default=4)
         sub.add_argument("--samples", type=int, default=120, help="Warm overlay frames or complete quality traces per policy; GUI traces have fixed length")
         sub.add_argument("--hz", type=int, default=0)
         sub.add_argument("--cases", default="", help="Comma-separated overlay or optimizer-quality case names")
         sub.add_argument("--timeout", type=int, default=600, help="Seconds per independent process")
     args = parser.parse_args()
+    if args.command in ("pair", "record") and args.repeats is None:
+        args.repeats = 12 if args.command == "pair" and args.control else 7
     try:
         if args.command == "list":
             for name, spec in catalog()["suite"].items():
@@ -262,18 +295,14 @@ def main():
         elif args.command == "record":
             record(args)
         else:
-            snapshots = [read_json(p / "snapshot.json") for p in (args.before, args.after)]
-            config = measured_config(args, snapshots[0]["spec"])
+            config = measured_config(args, read_json(args.before / "snapshot.json")["spec"])
+            order = balanced_order(args.repeats, control=args.control)
+            inputs = [(args.before, "before"), (args.after, "after")]
+            if args.control:
+                inputs.append((args.before, "control"))
             args.output.mkdir(parents=True, exist_ok=False)
-            jobs = [open_report(path, args.output / label, config, args.repeats)
-                    for path, label in ((args.before, "before"), (args.after, "after"))]
-            for field in ("suite", "compatibility"):
-                if jobs[0]["report"][field] != jobs[1]["report"][field]:
-                    raise ValueError(f"incompatible {field}; refusing paired timing")
-            for index in balanced_order(args.repeats):
-                run_once(jobs[index])
-            for job in jobs:
-                finish_report(job)
+            jobs = [open_report(path, args.output / label, config, args.repeats) for path, label in inputs]
+            measure_pair(jobs, order)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         print(f"invalid: {error}", file=sys.stderr)
         return 2

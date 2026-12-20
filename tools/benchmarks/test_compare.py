@@ -24,6 +24,45 @@ def policy():
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_duplicate_control_checks_repeatability_in_both_directions(self):
+        def arm(position, value):
+            measured = report([value] * 12)
+            measured.update(pair_id="trial", round_size=3, provenance={"binary_sha256": "baseline"})
+            for i, run in enumerate(measured["runs"]):
+                run["position"] = 3 * i + position
+            return measured
+
+        old, new = arm(0, 1.), arm(1, 1.3)
+        new["provenance"]["binary_sha256"] = "candidate"
+        with self.assertRaisesRegex(ValueError, "round size"):
+            compare(old, new, policy())
+        with self.assertRaisesRegex(ValueError, "control binary"):
+            compare(old, new, policy(), control=new)
+        with self.assertRaisesRegex(ValueError, "run positions"):
+            compare(old, new, policy(), control=old)
+        for x in (0.84, 1.16):
+            result = compare(old, new, policy(), control=arm(2, x))
+            self.assertEqual(result["verdict"], "inconclusive")
+            self.assertFalse(result["cases"][0]["repeatable"])
+        result = compare(old, new, policy(), control=arm(2, 1.04))
+        self.assertEqual(result["verdict"], "regression")
+        self.assertTrue(result["cases"][0]["repeatable"])
+        self.assertAlmostEqual(result["cases"][0]["before"], 1.02)
+
+    def test_pairing_requires_shared_identity_and_adjacent_runs(self):
+        old, new = report(range(1, 9)), report(range(2, 10))
+        for index, (a, b) in enumerate(zip(old["runs"], new["runs"])):
+            a["position"] = 2 * index + index % 2
+            b["position"] = 2 * index + 1 - index % 2
+        self.assertFalse(compare(old, new, policy())["paired"])
+        old["pair_id"] = new["pair_id"] = "one-experiment"
+        result = compare(old, new, policy())
+        self.assertTrue(result["paired"])
+        self.assertEqual(result["cases"][0]["delta_interval_95"], [1, 1])
+        new["runs"].reverse()
+        with self.assertRaisesRegex(ValueError, "mismatched paired run positions"):
+            compare(old, new, policy())
+
     def test_unchanged_and_faster_pass(self):
         for value in (1., .5, 1.05):
             self.assertEqual(compare(report(), report((value,) * 7), policy())["verdict"], "pass")

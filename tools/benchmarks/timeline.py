@@ -56,6 +56,13 @@ def export(root, dest):
                            "dirty": r["provenance"]["dirty"], "runs": len(r["runs"])})
             if version := r["provenance"].get("version"):
                 points[-1]["version"] = version
+            loads = [run["load_average"][0] for run in r["runs"] if run.get("load_average")]
+            if len(loads) == len(r["runs"]):
+                points[-1]["load1"] = median(loads)
+            switches = [run["involuntary_switches"] / run["cpu_seconds"] for run in r["runs"]
+                        if "involuntary_switches" in run and run.get("cpu_seconds", 0) > 0]
+            if len(switches) == len(r["runs"]):
+                points[-1]["switchesPerCpuSecond"] = median(switches)
             sample_values = defaultdict(dict)
             for case, metric, samples in measurements(r):
                 values[case].setdefault(metric, {})[i] = median(samples)
@@ -65,6 +72,12 @@ def export(root, dest):
                     spreads[case].setdefault(metric, {})[i] = [q1, q3]
                 sample_values[case][metric] = samples
             public = {**points[-1], "suite": suite, "series": key, "metrics": sample_values}
+            if "load1" in public:
+                public["runLoad1"] = loads
+            if "switchesPerCpuSecond" in public:
+                public["runSwitchesPerCpuSecond"] = switches
+            if all("position" in run for run in r["runs"]):
+                public["runPositions"] = [run["position"] for run in r["runs"]]
             (dest / "records" / (r["id"] + ".json")).write_text(json.dumps(public, separators=(",", ":"), allow_nan=False))
         baseline = accepted.get(key, {}).get("record")
         (dest / (key + ".json")).write_text(json.dumps({"points": points, "values": values, "spreads": spreads, "ranges": ranges},
@@ -83,6 +96,7 @@ def export(root, dest):
                       "nativeCompiler": native[0] if native else None,
                       "cpu": machine.get("cpu"), "host": machine.get("host"),
                       "kernel": machine.get("kernel"), "affinity": machine.get("affinity"),
+                      "locale": machine.get("locale"), "governors": machine.get("governors"),
                       "features": compatibility.get("build", {}).get("features", []),
                       "fixture": compatibility.get("fixture_sha256"), "hz": config.get("hz"),
                       "threads": config.get("threads"),

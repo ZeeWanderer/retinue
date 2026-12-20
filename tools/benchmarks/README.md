@@ -7,7 +7,9 @@ also lists experiments and checks that need separate setup.
 
 For comparison with release history, use `make bench-checkpoint`. It runs the
 same selected workloads, thread counts and repetitions as `make bench-release`,
-but needs no tag and writes no history records.
+but needs no tag and writes no history records. Both prepare all executables
+before timing and rotate suite order between rounds. Runs are separate
+processes on one host, not independent samples of different boot sessions.
 
 Native implementations remain with their owners; this directory supplies the
 catalog, process runner and report comparison. Python 3.11+ is required.
@@ -514,10 +516,21 @@ same build environment for both preparations. `bench-prepare` shares compiler an
 sccache settings with normal Make builds; invoking the Python preparer directly
 requires supplying that environment yourself. All-else-equal is still the
 operator's responsibility: stop unrelated builds, keep power mode stable and
-record whether the machine is busy. Load averages are evidence, not a noise filter.
+record whether the machine is busy. The runner samples system load after each run
+and records CPU seconds and involuntary context switches for the entire benchmark
+process. The history page shows the median of the per-run switch rates. These
+can include expired time slices as well as preemption. No runs are filtered out.
 Copied binaries are local snapshots, not portable packages; keep their dynamic
 runtime libraries installed. Native dependency revisions are recorded, not
 assumed equivalent.
+
+For a close call, add `--control` to `pair` and omit `--repeats` for 12 rounds.
+Each round now runs the baseline twice and the candidate once. Every six rounds
+cover all orders. Pass `--control research/bench/paired/control/report.json` to
+`compare.py`. Each candidate is compared with the average of its two controls.
+If the 95% interval for the mean difference between identical controls does not
+fit within the tolerance in both directions, the case is inconclusive. This
+checks repeatability during the experiment, not across kernels or sessions.
 
 Check repeatability before interpreting small differences: use the same snapshot
 for both arguments to `pair`. Inconclusive identical-binary comparisons indicate
@@ -540,8 +553,10 @@ each case. Each rule selects one primary lower-is-better metric. Other phase,
 CPU and resource metrics remain available in the report; use another policy to
 evaluate them. Absolute tolerances use the selected metric's unit, not always ms.
 
-The comparison bootstraps independent per-process summaries, not individual
-correlated frames. It uses a reproducible two-sided 95% interval on the difference
+For reports from the same `pair` invocation, the comparison resamples the
+within-round differences. Other reports, including historical runs without
+pair identities, are resampled independently. The unit is a process run,
+not a frame. This yields a reproducible two-sided 95% interval on the difference
 of means and `max(absolute, baseline * relative)` as practical tolerance:
 
 | Verdict | Meaning | Exit |
