@@ -80,6 +80,8 @@ impl Trial {
         let threads = NonZeroU32::new(4).unwrap();
         #[cfg(feature = "geometry-census")]
         crate::app::benchmark::entry_cost::take();
+        #[cfg(feature = "layout-profiling")]
+        let capture = retinue_ui::profiling::Capture::start();
         let start = Instant::now();
         let damage = input(&mut self.shell);
         let input_end = Instant::now();
@@ -91,6 +93,9 @@ impl Trial {
         let mut waiting = Duration::ZERO;
         while !(self.shell.pages.poll_layout() & self.shell.foundry.poll_layout()) {
             let wait = Instant::now();
+            #[cfg(feature = "layout-profiling")]
+            let _scope =
+                retinue_ui::profiling::Scope::enter(retinue_ui::profiling::Phase::LayoutWait);
             self.layout_ready
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap();
@@ -109,6 +114,8 @@ impl Trial {
             threads,
         );
         let end = Instant::now();
+        #[cfg(feature = "layout-profiling")]
+        let work = capture.finish().layout;
         let report = json!({"input_ns":(input_end-start).as_nanos(), "prepare_ns":(prepared-input_end).as_nanos(),
             "layout_owner_ns":(layout_end-input_end-waiting).as_nanos(), "wake_wait_ns":waiting.as_nanos(),
             "wake_waits":waits, "prepare_paint_ns":(prepared-layout_end).as_nanos(),
@@ -116,6 +123,12 @@ impl Trial {
             "resolve_program_ns":cost.resolve.as_nanos(), "plan_ns":cost.plan.as_nanos(),
             "issue_through_fence_ns":cost.issue.as_nanos(),
             "total_ns":(end-start).as_nanos(),"event_px":event_pixels,"present_px":cost.presented,"repair_px":cost.repaired});
+        #[cfg(feature = "layout-profiling")]
+        let report = {
+            let mut report = report;
+            report["layout_work"] = crate::app::benchmark::layout_work(&work);
+            report
+        };
         #[cfg(feature = "geometry-census")]
         let report = {
             let mut report = report;

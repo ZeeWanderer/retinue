@@ -165,7 +165,7 @@ views {
     title 'Row membership changes'
     desktop.page -> ui.graph 'Patch keyed membership in the active grid'
     ui.graph -> ui.scene 'Reconcile placement and measurement dependencies'
-    ui.scene -> render.executor 'Queue eligible independent layout work'
+    ui.scene -> render.executor 'Queue eligible solves on one participant each. Borrow spare participants for disjoint placement batches and release at their join'
     ui.scene -> render.frame 'Publish ordered placements and changed recipes after solving'
     render.frame -> frameRuntime.ordered 'Bind admitted content; changing placement need not change source identity'
   }

@@ -25,6 +25,8 @@ struct Run {
     time: FrameTime,
     wake: mpsc::Receiver<()>,
     phases: Vec<[u64; 4]>,
+    #[cfg(feature = "layout-profiling")]
+    layout: Vec<retinue_ui::profiling::layout::Sample>,
     work: Vec<[usize; 2]>,
     repaired: Vec<u64>,
     last_index: usize,
@@ -79,6 +81,8 @@ fn setup(scale: f32, scenario: Scenario, queued: bool, threads: u32) -> Run {
         time,
         wake,
         phases: Vec::new(),
+        #[cfg(feature = "layout-profiling")]
+        layout: Vec::new(),
         work: Vec::new(),
         repaired: Vec::new(),
         last_index: 0,
@@ -128,13 +132,20 @@ fn step(run: &mut Run, scenario: Scenario, index: usize) {
         Duration::ZERO
     };
     let time = run.time.at(run.time.instant + elapsed);
+    #[cfg(feature = "layout-profiling")]
+    let capture = retinue_ui::profiling::Capture::start();
     let start = Instant::now();
     let mut damage = run.pages.rail.update_view(time);
     let mut owner = start.elapsed();
     let mut wait = Duration::ZERO;
     while run.pages.rail.layout_pending() {
         let started = Instant::now();
-        run.wake.recv_timeout(Duration::from_secs(10)).unwrap();
+        {
+            #[cfg(feature = "layout-profiling")]
+            let _scope =
+                retinue_ui::profiling::Scope::enter(retinue_ui::profiling::Phase::LayoutWait);
+            run.wake.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
         wait += started.elapsed();
         run.waits += 1;
         let started = Instant::now();
@@ -152,6 +163,8 @@ fn step(run: &mut Run, scenario: Scenario, index: usize) {
     run.phases
         .push([owner, wait, prepare, native].map(|t| t.as_nanos() as u64));
     run.last_index = index;
+    #[cfg(feature = "layout-profiling")]
+    run.layout.push(capture.finish().layout);
 }
 
 fn verify(run: &Run, scenario: Scenario) {
@@ -229,12 +242,20 @@ fn rail_update_benchmark() {
                                     )
                                 })
                                 .collect();
-                        json!({"phases_ns":phases, "layout_waits":run.waits,
+                        let report = json!({"phases_ns":phases, "layout_waits":run.waits,
                             "work_counts": {
                                 "layout_computations":run.work.iter().skip(6).map(|v| v[0]).collect::<Vec<_>>(),
                                 "recordings":run.work.iter().skip(6).map(|v| v[1]).collect::<Vec<_>>(),
                             },
-                            "repair_pixels":run.repaired.iter().skip(6).collect::<Vec<_>>()})
+                            "repair_pixels":run.repaired.iter().skip(6).collect::<Vec<_>>()});
+                        #[cfg(feature = "layout-profiling")]
+                        let report = {
+                            let mut report = report;
+                            report["layout_work"] = json!(run.layout.iter().skip(6)
+                                .map(crate::app::benchmark::layout_work).collect::<Vec<_>>());
+                            report
+                        };
+                        report
                     },
                 ));
             }

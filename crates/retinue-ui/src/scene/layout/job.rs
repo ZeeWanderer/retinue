@@ -1,4 +1,4 @@
-use super::{Input, Kind, State, Tree, solver::Computation};
+use super::{Input, State, Tree, solver::Computation};
 use retinue_render::{
     RenderHost, Wake,
     work::{Executor, Failure, Graph, OwnedOutput, Priority, Submission},
@@ -92,14 +92,16 @@ impl Tree {
         size: Size<f32>,
         execution: &LayoutExecution,
     ) -> Option<Pending> {
-        let mut count = 0;
-        for input in self.inputs.iter().flatten() {
-            if input.kind == Kind::Owner {
-                return None;
-            }
-            count += 1;
-        }
-        if count < MINIMUM_NODES {
+        // The count travels with the solver state through admission and cancellation.
+        debug_assert_eq!(
+            self.state.owner_inputs,
+            self.inputs
+                .iter()
+                .flatten()
+                .filter(|input| input.kind == super::Kind::Owner)
+                .count()
+        );
+        if self.keys.len() < MINIMUM_NODES || self.state.owner_inputs != 0 {
             return None;
         }
         let storage = Arc::new(Mutex::new(Some(Storage {
@@ -114,7 +116,7 @@ impl Tree {
         let mut graph = Graph::default();
         #[cfg(feature = "layout-profiling")]
         let submitted = std::time::Instant::now();
-        let output = graph.add_parallel_owned(&[], execution.participants, move |_, parallel| {
+        let output = graph.add_batched_owned(&[], execution.participants, move |_, parallel| {
             // The slot only hands ownership over. Computation holds no storage lock.
             let mut storage = worker.lock().unwrap().take().unwrap();
             #[cfg(feature = "profiling")]
@@ -144,6 +146,7 @@ impl Tree {
             {
                 let measured = &storage.state.batch_cpu;
                 storage.job = Some(crate::profiling::layout::Job {
+                    granted: parallel.peak().get(),
                     submitted,
                     started,
                     finished: std::time::Instant::now(),

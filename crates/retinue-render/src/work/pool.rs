@@ -89,6 +89,91 @@ struct Shared {
     limits: Limits,
 }
 
+pub(super) struct Admission<'a> {
+    pub width: NonZeroUsize,
+    shared: &'a Arc<Shared>,
+    priority: Priority,
+}
+
+impl Admission<'_> {
+    pub(super) fn batches(self, preferred: NonZeroUsize) -> Batches {
+        debug_assert_eq!(self.width, NonZeroUsize::MIN);
+        Batches {
+            shared: self.shared.clone(),
+            preferred: match self.priority {
+                Priority::Foreground => preferred.min(self.shared.limits.participants),
+                Priority::Background => NonZeroUsize::MIN,
+            },
+            peak: self.width,
+            local: std::marker::PhantomData,
+        }
+    }
+}
+
+/// A serial job with occasional independent work. Batches use idle capacity
+/// without waiting for other jobs or delaying a queued foreground predecessor.
+pub struct Batches {
+    shared: Arc<Shared>,
+    preferred: NonZeroUsize,
+    peak: NonZeroUsize,
+    local: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl Batches {
+    /// Partitioning limit, not a reservation.
+    pub fn preferred(&self) -> NonZeroUsize {
+        self.preferred
+    }
+
+    /// Largest team admitted so far, including this job's caller.
+    pub fn peak(&self) -> NonZeroUsize {
+        self.peak
+    }
+
+    pub fn for_each<T: Send>(&mut self, items: &mut [T], work: impl Fn(&mut T) + Sync) {
+        let wanted = self.preferred.get().min(items.len()).saturating_sub(1);
+        let extra = ExtraLanes::borrow(&self.shared, wanted);
+        let width = NonZeroUsize::new(1 + extra.count).unwrap();
+        self.peak = self.peak.max(width);
+        super::Parallelism::new(width).for_each(items, work);
+    }
+}
+
+struct ExtraLanes<'a> {
+    shared: &'a Arc<Shared>,
+    count: usize,
+}
+
+impl<'a> ExtraLanes<'a> {
+    fn borrow(shared: &'a Arc<Shared>, wanted: usize) -> Self {
+        let mut lease = Self { shared, count: 0 };
+        if wanted != 0 {
+            let mut state = shared.state.lock().unwrap();
+            if !state.stopped && state.ready[0].is_empty() {
+                lease.count =
+                    wanted.min(shared.limits.participants.get() - state.stats.participants);
+                state.stats.participants += lease.count;
+            }
+        }
+        lease
+    }
+}
+
+impl Drop for ExtraLanes<'_> {
+    fn drop(&mut self) {
+        if self.count == 0 {
+            return;
+        }
+        let mut state = self.shared.state.lock().unwrap();
+        state.stats.participants -= self.count;
+        let ready = state.ready.iter().any(|queue| !queue.is_empty());
+        drop(state);
+        if ready {
+            Shared::dispatch(self.shared);
+        }
+    }
+}
+
 /// One bounded pool per host/process, not one pool per frame or surface.
 /// Keep ownership outside its jobs; owner teardown joins the worker threads.
 pub struct Executor {
@@ -339,10 +424,16 @@ impl Shared {
                 .saturating_sub(usize::from(queue == 1));
             loop {
                 let available = capacity.saturating_sub(state.stats.participants);
-                // Running optional work cannot be preempted. An elastic frame
-                // borrows the remaining lanes instead of waiting for it.
+                // Share the free lanes among ready elastic peers. A downstream pass
+                // does not compete until its prerequisites finish. Fixed-width jobs
+                // retain FIFO priority, including when they cannot yet start.
                 let elastic_limit = if queue == 0 {
-                    capacity - state.stats.background_participants
+                    let peers = state.ready[queue]
+                        .iter()
+                        .take(available)
+                        .take_while(|&&(id, index)| state.graphs[&id].graph.nodes[index].elastic)
+                        .count();
+                    available.div_ceil(peers.max(1)).max(1)
                 } else {
                     capacity
                 };
@@ -406,7 +497,15 @@ impl Shared {
             let shared = shared.clone();
             pool.spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (ready.job)(ready.skip, &ready.cancellation, ready.participants)
+                    let admission = match ready.skip {
+                        Some(failure) => Err(failure),
+                        None => Ok(Admission {
+                            width: NonZeroUsize::new(ready.participants).unwrap(),
+                            shared: &shared,
+                            priority: ready.priority,
+                        }),
+                    };
+                    (ready.job)(admission, &ready.cancellation)
                 }))
                 .unwrap_or(Err(Failure::Panicked));
                 let mut state = shared.state.lock().unwrap();

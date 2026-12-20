@@ -126,7 +126,7 @@ impl LayoutContext<'_> {
             .tree
             .parallel
             .as_ref()
-            .map_or(1, |p| p.participants().get());
+            .map_or(1, |p| p.preferred().get());
         if width == 1 || count < 2 || self.tree.minimum_batch_nodes == usize::MAX {
             for child in 0..count {
                 let key = self.child_key(child).unwrap();

@@ -55,6 +55,10 @@ pub struct Sample {
     pub text_ns: [u64; TEXT_PARTS.len()],
     pub text_calls: [u32; TEXT_PARTS.len()],
     pub jobs: u32,
+    /// Sum of each job's peak grant, not concurrent occupancy or the requested cap.
+    pub granted: usize,
+    /// Width granted to jobs that reached at least one sibling batch.
+    pub batched_grants: usize,
     pub groups: u32,
     pub slots: usize,
     pub computed: usize,
@@ -79,6 +83,7 @@ pub(crate) struct BatchCpu {
 }
 
 pub(crate) struct Job {
+    pub granted: usize,
     pub submitted: Instant,
     pub started: Instant,
     pub finished: Instant,
@@ -100,6 +105,10 @@ impl Job {
             let Some(active) = active else { return };
             let trace = &mut active.accounting.layout;
             trace.sample.jobs += 1;
+            trace.sample.granted += self.granted;
+            if self.batches.groups != 0 {
+                trace.sample.batched_grants += self.granted;
+            }
             trace.sample.groups += self.batches.groups;
             trace.sample.slots += self.batches.slots;
             trace.sample.computed += self.computed;

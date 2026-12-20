@@ -109,7 +109,7 @@ fn run_checked(
     state.changed.clear();
     let mut graph = Graph::default();
     let reserved = if minimum == usize::MAX { 1 } else { width };
-    let mut output = graph.add_parallel_owned(
+    let mut output = graph.add_batched_owned(
         &[],
         NonZeroUsize::new(reserved).unwrap(),
         move |_, parallel| {

@@ -280,7 +280,13 @@ distinguishes repeated proposals from actual cache misses, including on workers.
 
 Layout and preparation can run off the platform thread. For queued window
 and overlay draws, Blend2D borrows the admitted Retinue workers, including
-the caller. It does not start another pool. The platform
+the caller. It does not start another pool. The [executor](../../crates/retinue-render/src/work/pool.rs)
+shares available workers between ready elastic tasks. A pass that still needs
+an earlier image does not take workers away from its producer.
+
+Queued layout starts on one worker. Only a batch of independent placements
+that missed the layout cache can borrow idle workers. They return to the pool
+when that batch finishes, even if the solver still has serial work. The platform
 owner continues handling input and publishes completed work. Do not add worker
 time, owner occupancy and completion waits as if they were serial frame phases.
 

@@ -12,7 +12,9 @@ mod pool;
 pub use cpu_stage::CpuStage;
 pub use graph::{Cancellation, Failure, Graph, Output, OwnedOutput, SpareWork, TaskId};
 pub use parallel::Parallelism;
-pub use pool::{Executor, Limits, Pause, Priority, Report, Stats, Submission, SubmitError};
+pub use pool::{
+    Batches, Executor, Limits, Pause, Priority, Report, Stats, Submission, SubmitError,
+};
 
 #[cfg(test)]
 mod tests;

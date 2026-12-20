@@ -126,6 +126,7 @@ pub(super) struct State {
     batch_cpu: crate::profiling::layout::BatchCpu,
     pub nodes: Vec<Option<Geometry>>,
     pub computed: usize,
+    owner_inputs: usize,
     pub changed: Changes,
     pub failure: Option<LayoutFailure>,
     invalidated: Vec<usize>,
@@ -135,6 +136,14 @@ pub(super) struct State {
 }
 
 impl State {
+    fn change_kind(&mut self, old: Option<Kind>, new: Option<Kind>) {
+        match (old == Some(Kind::Owner), new == Some(Kind::Owner)) {
+            (true, false) => self.owner_inputs -= 1,
+            (false, true) => self.owner_inputs += 1,
+            _ => (),
+        }
+    }
+
     fn invalidate_caches(&mut self) {
         self.full_layout = true;
         for node in self.nodes.iter_mut().flatten() {
@@ -225,7 +234,8 @@ impl Tree {
             if seen.contains(key) {
                 true
             } else {
-                self.inputs[*slot] = None;
+                let removed = self.inputs[*slot].take().unwrap();
+                self.state.change_kind(Some(removed.kind), None);
                 self.nodes[*slot] = None;
                 self.state.nodes[*slot] = None;
                 self.free.push(*slot);
@@ -352,6 +362,7 @@ impl Tree {
         }
         for slot in replacement.removed {
             let input = self.inputs[slot].take().unwrap();
+            self.state.change_kind(Some(input.kind), None);
             self.nodes[slot] = None;
             self.state.nodes[slot] = None;
             self.keys.remove(&input.key);
@@ -447,6 +458,7 @@ impl Tree {
             != (style.display == taffy::Display::None);
         self.topology_changed |= visibility_changed;
         let (kind, shared, custom) = algorithm.split();
+        self.state.change_kind(Some(input.kind), Some(kind));
         input.style = NumericStyle::new(style);
         input.kind = kind;
         input.custom = shared;
@@ -514,6 +526,8 @@ impl Tree {
             .as_ref()
             .is_some_and(|paint| paint.uses_layout);
         let (kind, shared, custom) = element.algorithm.split();
+        self.state
+            .change_kind(self.inputs[slot].as_ref().map(|old| old.kind), Some(kind));
         if let Some(input) = &mut self.inputs[slot] {
             if changed {
                 input.style = NumericStyle::new(element.style);

@@ -41,6 +41,24 @@ fn fixture() -> Element {
 }
 
 #[test]
+#[cfg(feature = "layout-profiling")]
+fn a_queued_serial_solve_is_not_a_parallel_batch() {
+    let (execution, wake) = execution(8);
+    let mut tree = Tree::default();
+    let root = tree.reconcile(fixture()).unwrap();
+    let capture = crate::profiling::Capture::start();
+    let mut job = tree.begin_layout(root, SIZE, &execution).unwrap();
+    wake.recv_timeout(WAIT).unwrap();
+    assert_eq!(job.poll(&mut tree), Some(Ok(())));
+    let sample = capture.finish().layout;
+    assert_eq!(
+        (sample.jobs, sample.granted, sample.batched_grants),
+        (1, 1, 0)
+    );
+    assert!(sample.computed > 0);
+}
+
+#[test]
 fn rejected_admission_restores_the_same_allocations_for_inline_layout() {
     let (execution, wake) = execution(0);
     let mut tree = Tree::default();
@@ -122,6 +140,35 @@ fn failed_and_panicking_workers_return_storage_for_the_next_update() {
         let root = tree.reconcile(fixture()).unwrap();
         tree.compute(root, SIZE).unwrap();
     }
+}
+
+#[test]
+fn eligibility_tracks_callback_edits_removal_and_reuse() {
+    let (execution, wake) = execution(8);
+    let mut tree = Tree::default();
+    let root = tree.reconcile(fixture()).unwrap();
+    let owner = || Algorithm::Custom(LayoutAlgorithm::owner(Fault(false)));
+    let first = tree.slot(2.into()).unwrap();
+    let last = tree.slot(41.into()).unwrap();
+    tree.set_layout(first, Default::default(), owner());
+    tree.set_layout(last, Default::default(), owner());
+    tree.set_layout(first, Default::default(), Algorithm::Flex);
+    assert!(tree.begin_layout(root, SIZE, &execution).is_none());
+
+    let mut trimmed = fixture();
+    trimmed.children.pop();
+    tree.reconcile(trimmed).unwrap();
+    let mut job = tree.begin_layout(root, SIZE, &execution).unwrap();
+    wake.recv_timeout(WAIT).unwrap();
+    assert_eq!(job.poll(&mut tree), Some(Ok(())));
+    tree.reconcile(fixture()).unwrap();
+    assert_eq!(tree.slot(41.into()), Some(last));
+    tree.set_layout(last, Default::default(), owner());
+    tree.replace_many(vec![Element::new(41, Default::default()).into()])
+        .unwrap();
+    let mut job = tree.begin_layout(root, SIZE, &execution).unwrap();
+    wake.recv_timeout(WAIT).unwrap();
+    assert_eq!(job.poll(&mut tree), Some(Ok(())));
 }
 
 #[test]

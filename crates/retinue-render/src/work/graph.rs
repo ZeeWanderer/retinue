@@ -1,3 +1,4 @@
+use super::pool::Admission;
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -87,7 +88,7 @@ impl<T> OwnedOutput<T> {
 }
 
 pub(super) type Job =
-    Box<dyn FnOnce(Option<Failure>, &Cancellation, usize) -> Result<(), Failure> + Send>;
+    Box<dyn FnOnce(Result<Admission<'_>, Failure>, &Cancellation) -> Result<(), Failure> + Send>;
 
 pub(super) struct Node {
     pub job: Option<Job>,
@@ -184,8 +185,8 @@ impl Graph {
         OwnedOutput { id, value }
     }
 
-    /// Reserves up to the preferred width. An already active background job
-    /// can narrow a foreground team; its scope reports the actual width.
+    /// Reserves up to the preferred width. Ready foreground peers share the free
+    /// lanes; the scope reports the width actually admitted for this job.
     pub fn add_parallel_owned<T: Send + 'static>(
         &mut self,
         dependencies: &[TaskId],
@@ -198,7 +199,27 @@ impl Graph {
             dependencies,
             participants,
             true,
-            move |c, width| run(c, &mut super::Parallelism::new(width.try_into().unwrap())),
+            move |c, grant| run(c, &mut super::Parallelism::new(grant.width)),
+            move |result| *published.lock().unwrap() = Some(result),
+        );
+        OwnedOutput { id, value }
+    }
+
+    /// Starts on one lane. Only ready, independent batches can use extra lanes.
+    /// Use `add_parallel_owned` instead when width must stay stable across a native call.
+    pub fn add_batched_owned<T: Send + 'static>(
+        &mut self,
+        dependencies: &[TaskId],
+        preferred: std::num::NonZeroUsize,
+        run: impl FnOnce(&Cancellation, &mut super::Batches) -> Result<T, Failure> + Send + 'static,
+    ) -> OwnedOutput<T> {
+        let value = Arc::new(Mutex::new(None));
+        let published = value.clone();
+        let id = self.insert(
+            dependencies,
+            std::num::NonZeroUsize::MIN,
+            true,
+            move |c, grant| run(c, &mut grant.batches(preferred)),
             move |result| *published.lock().unwrap() = Some(result),
         );
         OwnedOutput { id, value }
@@ -209,7 +230,7 @@ impl Graph {
         dependencies: &[TaskId],
         participants: std::num::NonZeroUsize,
         elastic: bool,
-        run: impl FnOnce(&Cancellation, usize) -> Result<T, Failure> + Send + 'static,
+        run: impl FnOnce(&Cancellation, Admission<'_>) -> Result<T, Failure> + Send + 'static,
         publish: impl FnOnce(Result<T, Failure>) + Send + 'static,
     ) -> TaskId {
         let id = TaskId {
@@ -233,12 +254,12 @@ impl Graph {
             self.nodes[dependency.index].successors.push(id.index);
         }
         self.nodes.push(Node {
-            job: Some(Box::new(move |skip, cancellation, width| {
-                let result = match skip {
-                    Some(failure) => Err(failure),
-                    None if cancellation.is_cancelled() => Err(Failure::Cancelled),
-                    None => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        run(cancellation, width)
+            job: Some(Box::new(move |admission, cancellation| {
+                let result = match admission {
+                    Err(failure) => Err(failure),
+                    Ok(_) if cancellation.is_cancelled() => Err(Failure::Cancelled),
+                    Ok(grant) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run(cancellation, grant)
                     }))
                     .unwrap_or(Err(Failure::Panicked)),
                 };
@@ -258,7 +279,7 @@ impl Graph {
     pub(super) fn reject(&mut self) {
         for node in &mut self.nodes {
             if let Some(job) = node.job.take() {
-                job(Some(Failure::Rejected), &self.cancellation, 0).ok();
+                job(Err(Failure::Rejected), &self.cancellation).ok();
             }
         }
     }
@@ -269,7 +290,7 @@ impl Drop for Graph {
         for node in &mut self.nodes {
             if let Some(job) = node.job.take() {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    job(Some(Failure::Cancelled), &self.cancellation, 0)
+                    job(Err(Failure::Cancelled), &self.cancellation)
                 }));
             }
         }

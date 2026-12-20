@@ -124,9 +124,6 @@ pub(crate) struct Schedule<T> {
     tasks: Vec<(Vec<usize>, Pass<T>)>,
 }
 impl<T> Schedule<T> {
-    pub fn len(&self) -> usize {
-        self.tasks.len()
-    }
     /// Dependencies in Graph release only after the producer returns. Moving a
     /// Pass into its task pins each version through that task's native finish.
     pub fn encode(

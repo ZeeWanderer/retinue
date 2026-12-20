@@ -12,7 +12,7 @@ model {
       metadata { source 'crates/retinue-ui/src/ir/graph.rs' removal 'crates/retinue-ui/src/ir/graph/removal.rs' }
     }
     scene = component 'Layout and scene projection' {
-      description 'Owns layout inputs, retained geometry and invalidation. Independent placements can run in disjoint worker batches; negotiated child measurements return synchronously.'
+      description 'Tracks owner-only callbacks with the retained layout state. Eligible trees can schedule disjoint placements; negotiated child measurements return synchronously.'
       metadata { source 'crates/retinue-ui/src/scene/projection.rs' solver 'crates/retinue-ui/src/scene/layout/solver.rs' batches 'crates/retinue-ui/src/scene/layout/solver/batch.rs' }
     }
     text = component 'Declarative text layout' {
@@ -93,7 +93,7 @@ model {
     }
     budget = component 'Host execution budget' { metadata { source 'crates/retinue-render/src/host.rs' } }
     executor = component 'Bounded task graph executor' {
-      description 'Each ready node reserves its declared participants before dispatch. A queued layout tree currently requests the entire host thread budget, so two such tree jobs cannot overlap within one host.'
+      description 'Fixed jobs reserve their declared width. Native elastic jobs share free participants with ready peers, retaining the grant through the fence. Batched jobs start on one participant; foreground batches can borrow free lanes until the join without waiting or passing queued foreground jobs.'
       metadata { source 'crates/retinue-render/src/work/graph.rs' dispatch 'crates/retinue-render/src/work/pool.rs' }
     }
     painter = component 'Native drawing' { metadata { source 'crates/retinue-render/src/painter/blend2d.rs' } }
@@ -107,7 +107,7 @@ model {
   taffy -> ui.scene 'Synchronously request child layout and write results through Retinue tree traits'
   ui.scene -> ui.text 'Measure or place text at the proposed width; reuse matching paragraph placement'
   ui.text -> ui.scene 'Supply intrinsic metrics to layout and placed glyph runs to recording'
-  ui.scene -> render.executor 'Submit an eligible layout tree; owner-only and small trees stay local'
+  ui.scene -> render.executor 'Check active size and owner-only callbacks before queueing a single solver. Only independent placement misses borrow extra lanes'
   render.budget -> render.executor 'Bound participants across submitted jobs'
   ui.scene -> render.frame 'Publish program replacements independently of placements. Unchanged visible ink needs no geometry repair; the frame still damages changed pixels.'
   desktop.page -> ui.input 'Registers controls in painter order'
@@ -258,7 +258,7 @@ views {
     ui.scene -> render.executor 'If eligible, move solver inputs and state into a layout job'
     desktop.page -> desktop.mount 'Frame preparation: supply current size proposal without waiting for root geometry'
     desktop.mount -> ui.scene 'Advance unpublished child layout; without an executor prepare inline at placement'
-    ui.scene -> render.executor 'Eligible child solve uses the same pool and wake as the root'
+    ui.scene -> render.executor 'Eligible child solve shares the root pool and wake. Extra lanes are held only during disjoint placement batches'
     render.executor -> ui.scene 'Completed solves become available to their owners'
     ui.scene -> desktop.page 'Join root and staged children before publication; navigation drops abandoned work'
     desktop.page -> desktop.mount 'Place published child using viewport clip and translation'

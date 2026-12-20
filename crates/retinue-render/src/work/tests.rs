@@ -30,6 +30,75 @@ fn wait(submission: &Submission) -> Report {
 }
 
 #[test]
+fn batches_borrow_only_idle_lanes_and_release_before_the_parent_finishes() {
+    let pool = pool(3, 8);
+    let timeout = Duration::from_secs(5);
+    let (signal, entered) = mpsc::channel();
+    let (resume, start) = mpsc::channel();
+    let (finish_batch, batch) = mpsc::channel();
+    let (finish_parent, parent) = mpsc::channel();
+    let mut graph = Graph::default();
+    let mut output = graph.add_batched_owned(&[], NonZeroUsize::MAX, move |_, batches| {
+        signal.send(()).unwrap();
+        start.recv_timeout(timeout).unwrap();
+        batches.for_each(&mut [Some(batch), None, None], |item| {
+            if let Some(batch) = item {
+                signal.send(()).unwrap();
+                batch.recv_timeout(timeout).unwrap();
+            }
+        });
+        parent.recv_timeout(timeout).unwrap();
+        Ok(batches.peak().get())
+    });
+    let job = pool.submit(graph, Priority::Foreground, || {}).unwrap();
+    entered.recv_timeout(timeout).unwrap();
+    assert_eq!(pool.stats().participants, 1);
+    let (finish_peer, peer) = mpsc::channel();
+    let mut graph = Graph::default();
+    graph.add(&[], NonZeroUsize::MIN, move |_| {
+        peer.recv_timeout(timeout).unwrap();
+        Ok(())
+    });
+    let occupied = pool.submit(graph, Priority::Foreground, || {}).unwrap();
+    resume.send(()).unwrap();
+    entered.recv_timeout(timeout).unwrap();
+    assert_eq!(pool.stats().participants, 3);
+    let mut graph = Graph::default();
+    graph.add(&[], NonZeroUsize::MIN, |_| Ok(()));
+    let queued = pool.submit_frame(graph, || {}).unwrap();
+    assert_eq!(pool.stats().queued, 1);
+    finish_batch.send(()).unwrap();
+    assert_eq!(wait(&queued).completed, 1);
+    assert_eq!(pool.stats().participants, 2);
+    finish_parent.send(()).unwrap();
+    finish_peer.send(()).unwrap();
+    assert_eq!(wait(&job).completed, 1);
+    assert_eq!(output.take(), Some(Ok(2)));
+    assert_eq!(wait(&occupied).completed, 1);
+    assert_eq!(pool.stats().participants, 0);
+}
+
+#[test]
+fn batch_unwind_returns_capacity_and_background_does_not_borrow() {
+    let pool = pool(3, 8);
+    let mut graph = Graph::default();
+    graph.add_batched_owned(&[], NonZeroUsize::MAX, |_, batches| {
+        batches.for_each(&mut [true, false, false], |fail| assert!(!*fail));
+        Ok(())
+    });
+    assert_eq!(wait(&pool.submit_frame(graph, || {}).unwrap()).failed, 1);
+    assert_eq!(pool.stats().participants, 0);
+    let mut graph = Graph::default();
+    let mut result = graph.add_batched_owned(&[], NonZeroUsize::MAX, |_, batches| {
+        batches.for_each(&mut [0; 8], |n| *n += 1);
+        Ok(batches.peak().get())
+    });
+    let submission = pool.submit(graph, Priority::Background, || {}).unwrap();
+    assert_eq!(wait(&submission).completed, 1);
+    assert_eq!(result.take(), Some(Ok(1)));
+}
+
+#[test]
 fn unfinished_spare_does_not_hold_the_frame_fence_or_its_next_native_scope() {
     let pool = pool(2, 8);
     let (entered, active) = mpsc::channel();
@@ -49,6 +118,48 @@ fn unfinished_spare_does_not_hold_the_frame_fence_or_its_next_native_scope() {
     assert_eq!(wait(&pool.submit_frame(next, || {}).unwrap()).completed, 1);
     assert_eq!(result.take(), Some(Ok(NonZeroUsize::MIN)));
     release.send(()).unwrap();
+}
+
+#[test]
+fn elastic_teams_share_only_with_ready_peers_and_rejoin_at_the_fence() {
+    let pool = pool(4, 8);
+    let width = NonZeroUsize::new(4).unwrap();
+    let mut graph = Graph::default();
+    let submit = |_: &Cancellation, team: &mut Parallelism| Ok(team.participants().get());
+    let mut root = graph.add_parallel_owned(&[], width, submit);
+    let mut a = graph.add_parallel_owned(&[root.id()], width, submit);
+    let mut b = graph.add_parallel_owned(&[root.id()], width, submit);
+    let mut sink = graph.add_parallel_owned(&[a.id(), b.id()], width, submit);
+    let frame = pool.submit_frame(graph, || {}).unwrap();
+    assert_eq!(wait(&frame).completed, 4);
+    assert_eq!(root.take(), Some(Ok(4)));
+    assert_eq!(a.take(), Some(Ok(2)));
+    assert_eq!(b.take(), Some(Ok(2)));
+    assert_eq!(sink.take(), Some(Ok(4)));
+}
+
+#[test]
+fn an_elastic_task_can_start_beside_an_occupied_foreground_lane() {
+    let pool = pool(3, 8);
+    let (entered, active) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    let mut first = Graph::default();
+    first.add(&[], NonZeroUsize::MIN, move |_| {
+        entered.send(()).unwrap();
+        blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+        Ok(())
+    });
+    let held = pool.submit(first, Priority::Foreground, || {}).unwrap();
+    active.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut graph = Graph::default();
+    let mut output = graph.add_parallel_owned(&[], NonZeroUsize::new(3).unwrap(), |_, team| {
+        Ok(team.participants().get())
+    });
+    let frame = pool.submit_frame(graph, || {}).unwrap();
+    assert_eq!(wait(&frame).completed, 1);
+    assert_eq!(output.take(), Some(Ok(2)));
+    release.send(()).unwrap();
+    assert_eq!(wait(&held).completed, 1);
 }
 
 #[test]

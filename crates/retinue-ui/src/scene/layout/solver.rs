@@ -20,7 +20,7 @@ pub(super) struct Computation<'a> {
     inputs: &'a [Option<Input>],
     state: &'a mut State,
     owners: Option<&'a mut [Option<Owner>]>,
-    parallel: Option<&'a mut retinue_render::work::Parallelism>,
+    parallel: Option<&'a mut retinue_render::work::Batches>,
     minimum_batch_nodes: usize,
     partition: Option<&'a mut dyn batch::GroupGeometry>,
 }
@@ -43,7 +43,7 @@ impl<'a> Computation<'a> {
 
     pub(super) fn batched(
         mut self,
-        parallel: &'a mut retinue_render::work::Parallelism,
+        parallel: &'a mut retinue_render::work::Batches,
         minimum_nodes: usize,
     ) -> Self {
         self.parallel = Some(parallel);
@@ -124,13 +124,7 @@ impl<'a> Computation<'a> {
     }
 
     pub(super) fn compute(&mut self, root: usize, size: Size<f32>) -> Result<(), &'static str> {
-        if self.owners.is_none()
-            && self
-                .inputs
-                .iter()
-                .flatten()
-                .any(|input| input.kind == Kind::Owner)
-        {
+        if self.owners.is_none() && self.state.owner_inputs != 0 {
             return Err("custom layout requires owner callbacks");
         }
         self.state.computed = 0;

@@ -617,9 +617,6 @@ impl Sections {
                 }
             })
             .expect("fresh isolation images, unique destination");
-        let scratch_lanes =
-            NonZeroUsize::new((lanes.get() / schedule.len().saturating_sub(1).max(1)).max(1))
-                .unwrap();
         let mut finish = Some(finish);
         let mut sink = None;
         let clip = repair.is_some();
@@ -668,7 +665,7 @@ impl Sections {
                     }
                     _ => Default::default(),
                 };
-                g.add_parallel_owned(deps, scratch_lanes, move |_, scope| {
+                g.add_parallel_owned(deps, lanes, move |_, scope| {
                     let samples = samples.finish(Some(scope));
                     let image = Declaration::image(
                         &scene.physical.get().unwrap().sources[id.0],

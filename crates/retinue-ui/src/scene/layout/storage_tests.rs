@@ -505,8 +505,10 @@ fn removal_and_slot_reuse_replace_all_storage_domains() {
     .unwrap();
     let slot = tree.slot(2.into()).unwrap();
     assert!(tree.nodes[slot].as_ref().unwrap().custom_cache.is_some());
+    assert_eq!(tree.state.owner_inputs, 1);
     tree.replace_many(vec![Element::row(1, 0.0, Vec::new()).into()])
         .unwrap();
+    assert_eq!(tree.state.owner_inputs, 0);
     assert!(tree.inputs[slot].is_none());
     assert!(tree.nodes[slot].is_none());
     assert!(tree.state.nodes[slot].is_none());

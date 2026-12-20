@@ -394,6 +394,8 @@ fn shell_execution_benchmark() {
                                 resources["layout_job_ns"] = json!(phases);
                                 resources["work_counts"] = json!({
                                     "layout_jobs": run.detail.iter().skip(11).map(|s| s.layout.jobs).collect::<Vec<_>>(),
+                                    "layout_granted": run.detail.iter().skip(11).map(|s| s.layout.granted).collect::<Vec<_>>(),
+                                    "layout_batched_grants": run.detail.iter().skip(11).map(|s| s.layout.batched_grants).collect::<Vec<_>>(),
                                     "layout_groups": run.detail.iter().skip(11).map(|s| s.layout.groups).collect::<Vec<_>>(),
                                     "layout_slots": run.detail.iter().skip(11).map(|s| s.layout.slots).collect::<Vec<_>>(),
                                     "layout_computations": run.detail.iter().skip(11).map(|s| s.layout.computed).collect::<Vec<_>>(),
