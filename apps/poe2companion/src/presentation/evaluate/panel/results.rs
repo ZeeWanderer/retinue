@@ -55,6 +55,13 @@ impl ListingBar {
 }
 
 impl PanelArtwork {
+    pub(crate) fn listing_action(&self, target: Target) -> Option<&str> {
+        self.listing_actions
+            .iter()
+            .find(|(key, _)| *key == target)
+            .map(|(_, value)| value.as_str())
+    }
+
     pub fn grab_listings(&self, interaction: &mut Interaction, y: f64) {
         interaction.wheel = None;
         interaction.listing_grab = self.listing_bar.map(|bar| bar.grab(y, interaction.scroll));
@@ -458,6 +465,8 @@ impl PanelArtwork {
                     };
                     if *column == Column::AddStats {
                         if !listing.stat_ids.is_empty() && !model.loading && !model.results_stale {
+                            self.listing_actions
+                                .push((Target::ListingStats(index), listing.id.clone()));
                             self.icon_button(
                                 p,
                                 button,
@@ -470,6 +479,9 @@ impl PanelArtwork {
                         continue;
                     }
                     let target = Target::CopyPrice(index);
+                    if let Some(note) = model.price_note(index) {
+                        self.listing_actions.push((target, note));
+                    }
                     self.hits.push(Hit {
                         target,
                         rect: button,

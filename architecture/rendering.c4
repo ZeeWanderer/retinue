@@ -30,6 +30,14 @@ model {
       metadata { source 'crates/retinue-ui/src/desktop.rs' wheel 'crates/retinue-ui/src/desktop/wheel.rs' }
     }
     overlaySurface = component 'Overlay redraw and acceptance' { metadata { source 'crates/retinue-ui/src/surface.rs' } }
+    overlayLayer = component 'Companion layer policy' {
+      description 'Use the utility namespace on Plasma to avoid window and OSD effects; retain application namespaces elsewhere. Reapply layer state on remap.'
+      metadata { source 'crates/retinue-ui/src/layer.rs' }
+    }
+    gameFocus = component 'Active game window' {
+      description 'Reconcile XWayland activation against PID or class. Check the queue again after synchronous replies, bound bursts and reconnect if observation fails. Native Wayland keyboard ownership is a separate input.'
+      metadata { source 'crates/retinue-ui/src/focus.rs' tests 'crates/retinue-ui/tests/window_input.rs' }
+    }
     nativeJob = component 'Leased render job' {
       description 'Holds the target and any sampled images through the native fence. Completion returns the lease and a proposed submission, not an accepted frame.'
       metadata { source 'crates/retinue-ui/src/presentation_buffers/render.rs' }
@@ -124,6 +132,10 @@ model {
   render.ink -> render.painter 'Issue bound leaves at their mounted placement and clip'
   frameRuntime.ordered -> frameRuntime.mapped 'Compare mounted ink against the accepted scene before leasing pixels'
   desktop.shell -> frameRuntime.ordered 'Lower the authored root; keep local chrome ink and independent page and rail reads'
+  ui.overlaySurface -> ui.overlayLayer 'Create and remap the overlay without desktop transitions'
+  wf.surface -> ui.overlayLayer 'Apply the same layer role to Warframe'
+  ui.gameFocus -> wf.surface 'Recheck before interaction, mapped visibility and completed job acceptance'
+  ui.gameFocus -> poe.overlayHost 'Check activation before scoped actions; keep native editor ownership distinct'
   ui.overlaySurface -> ui.surface 'Acquire a writable slot only for demanded pixels'
   ui.overlaySurface -> poe.evaluate 'Prepare candidate ink and input before requesting a slot'
   ui.desktopSurface -> ui.surface 'Lease a target and, when applicable, a source mapping'
@@ -184,12 +196,21 @@ views {
     ui.desktopSurface -> frameRuntime.mapped 'Advance pixel history only on presentation. An unchanged displayed scene can accept a semantic-only receipt without painting'
     ui.desktopSurface -> desktop.settingsPage 'Publish controls from this accepted epoch; a receipt from a previous visit cannot replace them'
   }
+  dynamic view overlayFocusLoss {
+    title 'Game deactivation with a frame in flight'
+    ui.gameFocus -> poe.overlayHost 'Resolve activation before dispatching a batch of scoped presses'
+    poe.overlayHost -> ui.overlaySurface 'Retain an owned editor. Otherwise cancel transient capture, suppress the HUD and detach an empty surface'
+    ui.nativeJob -> ui.overlaySurface 'Return an old lease; detachment invalidates its generation'
+    ui.gameFocus -> wf.surface 'Cancel interaction and revoke the in-flight scene'
+    wf.surface -> ui.surface 'Detach even a contextual layer and clear the backing generation'
+    ui.nativeJob -> wf.surface 'Return the lease without publishing revoked controls or pixels'
+  }
   dynamic view evaluateLeasedFrame {
     title 'Evaluate: native dependency graph and accepted input'
     ui.overlaySurface -> poe.evaluate 'Resolve coalesced model and clock requests. A request alone does not invalidate pixels'
     poe.evaluate -> frameRuntime.physical 'Bind candidate sections and isolate translucent content'
     ui.overlaySurface -> frameRuntime.mapped 'Compare candidate ink with accepted ink before acquisition. Semantic-only publication needs no writable slot'
-    ui.overlaySurface -> ui.surface 'Lease a writable destination only on pixel demand'
+    ui.overlaySurface -> ui.surface 'Lease only on pixel demand. Keep the candidate under backpressure until superseded or writable'
     frameRuntime.mapped -> frameRuntime.physical 'Bind the actual slot and any proven accepted source. Select required image reads against the remaining repair'
     frameRuntime.physical -> render.executor 'Submit required isolation work and destination together, with shared local builds inside their consumers. Admit predictions separately'
     render.executor -> render.painter 'Finish each required image before destination composition'
@@ -198,7 +219,7 @@ views {
     ui.overlaySurface -> ui.inputRegion 'Apply saved surface region if changed; distinct from semantic hits'
     ui.overlaySurface -> ui.surface 'Attach, damage, request frame callback and commit'
     ui.overlaySurface -> frameRuntime.mapped 'Accept the slot version only on native commit; not a physical scanout timestamp'
-    ui.overlaySurface -> poe.evaluate 'Accept candidate semantics; publish changed pointer controls'
+    ui.overlaySurface -> poe.evaluate 'Accept row actions and drag geometry with the hit map, separately from the compositor footprint'
   }
   dynamic view warframeLeasedFrame {
     title 'Warframe: mount local ink; accept interaction with the displayed frame'
@@ -206,11 +227,11 @@ views {
     wf.kiosk -> wf.surface 'Provide tooltip state; keep the authored placement of its price and badges'
     wf.surface -> frameRuntime.physical 'Mount base and transient ink in painter order; no game-selected raster'
     wf.surface -> frameRuntime.mapped 'Resolve the new mounted root against the last accepted root. Identical displayed ink can accept input without a slot'
-    wf.surface -> ui.surface 'Acquire writable backing only for a pixel change or exposure'
+    wf.surface -> ui.surface 'Acquire only for a pixel change or exposure. Keep one prepared program while awaiting release'
     frameRuntime.mapped -> frameRuntime.physical 'Use actual destination history and qualified source reads to determine residual repair'
     frameRuntime.physical -> render.executor 'Initialize uncovered repair. Use inline ink, a compatible ready raster or one shared build for repeated current reads'
     render.executor -> ui.nativeJob 'Fence writes before handing the lease back'
-    ui.nativeJob -> wf.surface 'Restore and check ticket and visibility'
+    ui.nativeJob -> wf.surface 'Restore and check ticket, current scene lifetime and visibility'
     wf.surface -> ui.surface 'Present backing and notify damage'
     wf.surface -> wf.relic 'Publish hit regions only on acceptance, including an input-only change with identical displayed ink'
   }

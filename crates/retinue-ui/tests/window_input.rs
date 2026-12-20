@@ -1,7 +1,7 @@
 #![cfg(feature = "overlay")]
 
 use retinue_ui::{
-    focus::FocusDetector,
+    focus::{FocusDetector, GameFocus},
     window_input::{Binding, ModMask, WindowInput},
 };
 use std::{
@@ -143,6 +143,54 @@ fn shortcuts_are_scoped_to_one_window_and_release_cleanly() {
     .check()
     .unwrap();
     let detector = FocusDetector::connect_display("retinue-test-game", Some(&display)).unwrap();
+    // Window activation does not require a key event, for example on a mouse
+    // click in a different window. No periodic focus check runs in this loop.
+    let active = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    let mut focus_loop =
+        smithay_client_toolkit::reexports::calloop::EventLoop::<()>::try_new().unwrap();
+    let mut observer = GameFocus::new("retinue-test-game");
+    observer.attach_display(&focus_loop.handle(), Some(&display));
+    assert_eq!(observer.sample(None), None);
+    let publish = |property, id| {
+        conn.change_property32(
+            xproto::PropMode::REPLACE,
+            root,
+            property,
+            xproto::AtomEnum::WINDOW,
+            &[id],
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    };
+    publish(xproto::AtomEnum::WM_TRANSIENT_FOR.into(), other);
+    focus_loop
+        .dispatch(Duration::from_secs(2), &mut ())
+        .unwrap();
+    assert_eq!(observer.sample(None), None);
+    for target in [game, other, game, x11rb::NONE, game] {
+        publish(active, target);
+        focus_loop
+            .dispatch(Duration::from_secs(2), &mut ())
+            .unwrap();
+        assert_eq!(observer.sample(None), (target == game).then_some(game));
+    }
+    // A synchronous X11 reply can consume readability without dispatching
+    // the queued activation. Sample must reconcile it even before the timer.
+    publish(active, other);
+    assert!(!observer.probe().unwrap().is_active(None));
+    assert_eq!(observer.sample(None), None);
+    for _ in 0..140 {
+        publish(active, other);
+    }
+    publish(active, game);
+    assert_eq!(observer.sample(None), None, "bounded drain fails closed");
+    assert_eq!(observer.sample(None), Some(game));
     conn.warp_pointer(x11rb::NONE, game, 0, 0, 0, 0, 10, 10)
         .unwrap()
         .check()
@@ -181,13 +229,6 @@ fn shortcuts_are_scoped_to_one_window_and_release_cleanly() {
             modifiers: ModMask::default(),
         },
     ];
-    let mut input = WindowInput::connect_display(Some(&display), &bindings).unwrap();
-    assert!(input.bind(Some(root), &[0]).is_err());
-    assert!(input.bind(Some(game), &[99]).is_err());
-    input.bind(Some(game), &[0, 1]).unwrap();
-    assert!(input.bind(Some(game), &[0, 1, 2]).is_err());
-    input.configure(&bindings[..2]).unwrap();
-    input.bind(Some(game), &[0, 1]).unwrap();
     let first = conn.setup().min_keycode;
     let map = conn
         .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)
@@ -203,6 +244,43 @@ fn shortcuts_are_scoped_to_one_window_and_release_cleanly() {
                 .unwrap() as u8
     };
     let escape = key(0xff1b);
+    let mut input = WindowInput::connect_display(Some(&display), &bindings).unwrap();
+    assert!(input.bind(Some(root), &[0]).is_err());
+    assert!(input.bind(Some(game), &[99]).is_err());
+    input.bind(Some(game), &[0, 1]).unwrap();
+    assert!(input.bind(Some(game), &[0, 1, 2]).is_err());
+    assert_eq!(input.bind_available(Some(game), &[0, 1, 2]).unwrap(), [2]);
+    input.bind(Some(game), &[0]).unwrap();
+    // A conflict on just one lock variant must release the other variants.
+    conn.grab_key(
+        false,
+        game,
+        ModMask::LOCK,
+        escape,
+        xproto::GrabMode::ASYNC,
+        xproto::GrabMode::ASYNC,
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    assert_eq!(input.bind_available(Some(game), &[0, 1]).unwrap(), [1]);
+    conn.grab_key(
+        false,
+        game,
+        ModMask::default(),
+        escape,
+        xproto::GrabMode::ASYNC,
+        xproto::GrabMode::ASYNC,
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    conn.ungrab_key(escape, game, ModMask::ANY)
+        .unwrap()
+        .check()
+        .unwrap();
+    input.configure(&bindings[..2]).unwrap();
+    input.bind(Some(game), &[0, 1]).unwrap();
     let alt = key(0xffe9);
     let e = key(b'e' as u32);
     let focus = |id| {
@@ -272,6 +350,19 @@ fn shortcuts_are_scoped_to_one_window_and_release_cleanly() {
     events.handle().remove(registration);
     assert_eq!(poll(&mut input), [0]);
     assert!(!drain().contains(&(game, e)));
+    inject(alt, true);
+    inject(e, true);
+    inject(e, false);
+    inject(alt, false);
+    conn.sync().unwrap();
+    input.bind(Some(game), &[0]).unwrap();
+    assert!(input.has_pending());
+    assert_eq!(
+        poll(&mut input),
+        [0],
+        "continuous binding survives a scope edit"
+    );
+    input.bind(Some(game), &[0, 1]).unwrap();
     inject(escape, true);
     inject(escape, false);
     assert_eq!(poll(&mut input), [1]);

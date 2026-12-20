@@ -3,6 +3,8 @@ use crate::presentation_buffers::mapped::{MappedIssue, SurfaceInk};
 use crate::schedule::{Deadlines, PingSource};
 use retinue_frame::surface::{Rejection, mapped::Mapped};
 use retinue_render::damage::Damage;
+#[cfg(all(test, feature = "benchmark"))]
+mod backpressure;
 #[cfg(feature = "benchmark")]
 pub mod benchmark;
 mod clipboard;
@@ -111,6 +113,9 @@ pub trait Application {
     fn event_fds(&self) -> std::io::Result<Vec<OwnedFd>> {
         Ok(Vec::new())
     }
+    fn game_focus(&mut self) -> Option<&mut crate::focus::GameFocus> {
+        None
+    }
     fn deadlines(&self, now: Instant) -> Deadlines;
     fn tick(&mut self, drawable: bool) -> SceneRequest;
     fn input(&mut self, event: Input) -> SceneRequest;
@@ -150,6 +155,41 @@ fn surface_rect(rect: Rect, scale: u32) -> Rect {
     }
 }
 
+// Keep the hit map ordered and complete. Wayland needs only its footprint.
+// Panels and popup backgrounds precede their interior controls.
+fn surface_regions(mut rects: Vec<Rect>, scale: u32) -> Vec<Rect> {
+    let mut kept = 0;
+    for i in 0..rects.len() {
+        let r = surface_rect(rects[i], scale);
+        if r.width == 0 || r.height == 0 {
+            continue;
+        }
+        let covers = |a: Rect, b: Rect| {
+            a.x <= b.x
+                && a.y <= b.y
+                && a.x.saturating_add(a.width) >= b.x.saturating_add(b.width)
+                && a.y.saturating_add(a.height) >= b.y.saturating_add(b.height)
+        };
+        if rects[..kept].iter().any(|&prev| covers(prev, r)) {
+            continue;
+        }
+        let mut n = 0;
+        while n < kept {
+            if covers(r, rects[n]) {
+                kept -= 1;
+                rects[n] = rects[kept];
+            } else {
+                n += 1;
+            }
+        }
+        rects[kept] = r;
+        kept += 1;
+    }
+    rects.truncate(kept);
+    rects.sort_unstable_by_key(|r| (r.x, r.y, r.width, r.height));
+    rects
+}
+
 /// A Wayland frame may carry several representations of the same movement.
 pub fn wheel_steps(axis: AxisScroll) -> f64 {
     if axis.value120 != 0 {
@@ -161,9 +201,96 @@ pub fn wheel_steps(axis: AxisScroll) -> f64 {
     }
 }
 
+// A candidate can be ready before a backing is writable. A fresh request
+// may still publish input-only changes without needing a buffer at all.
+fn poll_candidate(
+    preparation: &mut crate::schedule::FramePreparation,
+    awaiting_slot: &mut bool,
+    writable: impl FnOnce() -> bool,
+    prepare: impl FnOnce() -> Result<std::task::Poll<()>, String>,
+) -> Result<std::task::Poll<()>, String> {
+    use std::task::Poll;
+    if preparation.waiting() {
+        return Ok(Poll::Pending);
+    }
+    if *awaiting_slot && !preparation.ready() {
+        if !writable() {
+            return Ok(Poll::Pending);
+        }
+        *awaiting_slot = false;
+        return Ok(Poll::Ready(()));
+    }
+    *awaiting_slot = false;
+    preparation.start();
+    let result = prepare()?;
+    if result.is_pending() {
+        preparation.pending();
+    } else {
+        preparation.finish();
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_submission_only_prepares_again_for_new_input_or_layout_completion() {
+        use std::task::Poll;
+        let mut frame = crate::schedule::FramePreparation::default();
+        let mut held = false;
+        let count = std::cell::Cell::new(0);
+        let prepare = || {
+            count.set(count.get() + 1);
+            Ok(Poll::Ready(()))
+        };
+        let blocked = || false;
+        assert!(
+            poll_candidate(&mut frame, &mut held, blocked, prepare)
+                .unwrap()
+                .is_ready()
+        );
+        // Acquisition failed after resolving damage. Incidental wakes must be free.
+        held = true;
+        for _ in 0..64 {
+            frame.request(SceneRequest::Idle);
+            assert!(
+                poll_candidate(&mut frame, &mut held, blocked, prepare)
+                    .unwrap()
+                    .is_pending()
+            );
+        }
+        assert_eq!(count.get(), 1);
+        assert!(
+            poll_candidate(&mut frame, &mut held, || true, prepare)
+                .unwrap()
+                .is_ready()
+        );
+        assert!(!held);
+        assert_eq!(count.get(), 1);
+
+        held = true;
+        frame.request(SceneRequest::Resolve);
+        assert!(
+            poll_candidate(&mut frame, &mut held, blocked, || Ok(Poll::Pending))
+                .unwrap()
+                .is_pending()
+        );
+        assert!(!held);
+        assert!(
+            poll_candidate(&mut frame, &mut held, || true, prepare)
+                .unwrap()
+                .is_pending()
+        );
+        frame.wake();
+        assert!(
+            poll_candidate(&mut frame, &mut held, blocked, prepare)
+                .unwrap()
+                .is_ready()
+        );
+        assert_eq!(count.get(), 2);
+    }
 
     #[test]
     fn wheel_prefers_high_resolution_then_discrete_then_continuous() {
@@ -178,6 +305,35 @@ mod tests {
         assert_eq!(wheel_steps(event), 1.);
         event.discrete = 0;
         assert_eq!(wheel_steps(event), 0.3);
+    }
+
+    #[test]
+    fn pointer_footprint_keeps_only_panel_and_overhang_in_surface_space() {
+        let panel = Rect {
+            x: 1,
+            y: 0,
+            width: 60,
+            height: 50,
+        };
+        let inside = Rect {
+            x: 0,
+            y: 0,
+            width: 21,
+            height: 10,
+        };
+        let menu = Rect {
+            x: 40,
+            y: 20,
+            width: 40,
+            height: 10,
+        };
+        let expected = vec![surface_rect(panel, 2), surface_rect(menu, 2)];
+        assert_eq!(
+            surface_regions(vec![panel, inside, menu, panel], 2),
+            expected
+        );
+        assert_eq!(surface_regions(vec![menu, inside, panel], 2), expected);
+        assert_eq!(surface_regions(vec![inside, panel], 1).len(), 2);
     }
 
     #[test]
@@ -231,18 +387,42 @@ pub fn run_measured(
     run_inner(name, app, stopping, wake, Some((capture, policy))).map_err(|e| e.to_string())
 }
 
-fn run_inner(
+/// Wake on readiness; the owning application's next tick drains the descriptor.
+pub fn wake_on_readable<T: 'static>(
+    handle: &LoopHandle<'_, T>,
+    fd: OwnedFd,
+) -> Result<smithay_client_toolkit::reexports::calloop::RegistrationToken, Box<dyn std::error::Error>>
+{
+    Ok(handle.insert_source(
+        Generic::new(fd, Interest::READ, Mode::Level),
+        |ready, _, _| {
+            Ok(if ready.error {
+                PostAction::Remove
+            } else {
+                PostAction::Continue
+            })
+        },
+    )?)
+}
+
+struct Session {
+    state: Surface,
+    events: EventLoop<'static, Surface>,
+    qh: QueueHandle<Surface>,
+    event_driven: bool,
+}
+
+fn connect(
     name: &str,
     mut app: Box<dyn Application>,
-    stopping: Arc<AtomicBool>,
     wake: PingSource,
     #[cfg(feature = "benchmark")] measurement: Option<(benchmark::Capture, benchmark::Policy)>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Session, Box<dyn std::error::Error>> {
     let connection = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&connection)?;
     crate::drawing::text::prepare_host_fonts(&app.render_host());
     let qh = queue.handle();
-    let mut events: EventLoop<Surface> = EventLoop::try_new()?;
+    let events: EventLoop<Surface> = EventLoop::try_new()?;
     let (render_wake, render_source) = crate::schedule::make_ping()?;
     events
         .handle()
@@ -264,16 +444,7 @@ fn run_inner(
     if event_driven {
         events.handle().insert_source(wake, |(), _, _| {})?;
         for fd in app.event_fds()? {
-            events.handle().insert_source(
-                Generic::new(fd, Interest::READ, Mode::Level),
-                |ready, _, _| {
-                    Ok(if ready.error {
-                        PostAction::Remove
-                    } else {
-                        PostAction::Continue
-                    })
-                },
-            )?;
+            wake_on_readable(&events.handle(), fd)?;
         }
     }
     let compositor = CompositorState::bind(&globals, &qh)?;
@@ -283,7 +454,7 @@ fn run_inner(
         &qh,
         compositor.create_surface(&qh),
         Layer::Overlay,
-        Some(name),
+        Some(crate::layer::overlay_namespace(name, &globals)),
         None,
     );
     OverlayLayerState::full_output(KeyboardInteractivity::None).apply(&layer);
@@ -291,7 +462,7 @@ fn run_inner(
     layer
         .wl_surface()
         .set_input_region(Some(empty_region.wl_region()));
-    let mut state = Surface {
+    let state = Surface {
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
         outputs: OutputState::new(&globals, &qh),
@@ -311,6 +482,7 @@ fn run_inner(
         pointer_regions: Vec::new(),
         frame_pending: false,
         preparation: Default::default(),
+        awaiting_slot: false,
         rendering: None,
         products: Default::default(),
         render_regions: Vec::new(),
@@ -327,42 +499,46 @@ fn run_inner(
             .map(|(capture, policy)| benchmark::Measurement::bind(&globals, &qh, capture, policy))
             .transpose()?,
     };
+    Ok(Session {
+        state,
+        events,
+        qh,
+        event_driven,
+    })
+}
+
+fn run_inner(
+    name: &str,
+    app: Box<dyn Application>,
+    stopping: Arc<AtomicBool>,
+    wake: PingSource,
+    #[cfg(feature = "benchmark")] measurement: Option<(benchmark::Capture, benchmark::Policy)>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Session {
+        mut state,
+        mut events,
+        qh,
+        event_driven,
+    } = connect(
+        name,
+        app,
+        wake,
+        #[cfg(feature = "benchmark")]
+        measurement,
+    )?;
     #[cfg(feature = "benchmark")]
     state.reset_products();
     while !stopping.load(Ordering::Acquire) && !state.closed {
+        if event_driven && let Some(focus) = state.app.game_focus() {
+            focus.attach(&events.handle());
+        }
         let drawable = (!state.mapped || state.drawable()) && state.preparation.can_sample();
         state.preparation.request(state.app.tick(drawable));
         state.expire_clipboard_writes();
         if !state.app.keyboard_interactive() || state.clipboard.expired() {
             state.cancel_paste();
         }
-        if state.app.visible() != state.mapped {
-            state.mapped = state.app.visible();
-            if cfg!(debug_assertions) {
-                eprintln!("retinue-ui: mapped={}", state.mapped);
-            }
-            state.configured = false;
-            state.frame_pending = false;
-            if state.mapped {
-                state.keyboard_interactive = state.app.keyboard_interactive();
-                OverlayLayerState::full_output(state.keyboard_mode()).apply(&state.layer);
-                state
-                    .layer
-                    .wl_surface()
-                    .set_buffer_scale(state.scale as i32);
-                state.layer.commit();
-            } else {
-                state
-                    .layer
-                    .set_keyboard_interactivity(KeyboardInteractivity::None);
-                state.layer.wl_surface().attach(None, 0, 0);
-                state.layer.commit();
-                state.buffers.clear();
-                state.reset_products();
-                state.repaint.reset();
-            }
-            state.repaint.invalidate(Damage::Full);
-        }
+        state.sync_mapping();
         if state.mapped && state.keyboard_interactive != state.app.keyboard_interactive() {
             state.keyboard_interactive = state.app.keyboard_interactive();
             state
@@ -373,7 +549,7 @@ fn run_inner(
         state.finish_render(&qh)?;
         if state.mapped
             && state.configured
-            && (state.repaint.is_dirty() || state.preparation.ready())
+            && (state.repaint.is_dirty() || state.preparation.ready() || state.awaiting_slot)
             && !state.frame_pending
         {
             state.draw()?;
@@ -429,6 +605,7 @@ struct Surface {
     pointer_regions: Vec<Rect>,
     frame_pending: bool,
     preparation: crate::schedule::FramePreparation,
+    awaiting_slot: bool,
     rendering: Option<crate::presentation_buffers::render::RenderJob>,
     products: retinue_frame::sections::SurfaceProducts,
     render_regions: Vec<Rect>,
@@ -445,6 +622,34 @@ struct Surface {
 }
 
 impl Surface {
+    fn sync_mapping(&mut self) {
+        let visible = self.app.visible();
+        if visible != self.mapped {
+            self.mapped = visible;
+            if cfg!(debug_assertions) {
+                eprintln!("retinue-ui: mapped={}", self.mapped);
+            }
+            self.configured = false;
+            self.frame_pending = false;
+            if self.mapped {
+                self.keyboard_interactive = self.app.keyboard_interactive();
+                OverlayLayerState::full_output(self.keyboard_mode()).apply(&self.layer);
+                self.layer.wl_surface().set_buffer_scale(self.scale as i32);
+                self.layer.commit();
+            } else {
+                self.layer
+                    .set_keyboard_interactivity(KeyboardInteractivity::None);
+                self.layer.wl_surface().attach(None, 0, 0);
+                self.layer.commit();
+                self.buffers.clear();
+                self.awaiting_slot = false;
+                self.reset_products();
+                self.repaint.reset();
+            }
+            self.repaint.invalidate(Damage::Full);
+        }
+    }
+
     fn reset_products(&mut self) {
         #[cfg(feature = "benchmark")]
         if self.measurement.as_ref().is_some_and(|m| m.verify_direct) {
@@ -472,18 +677,22 @@ impl Surface {
     }
 
     fn draw(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if self.rendering.is_some() || self.preparation.waiting() {
+        if self.rendering.is_some() {
             return Ok(());
         }
         let size = crate::presentation_buffers::buffer_size(self.size, self.scale)?;
         #[cfg(feature = "benchmark")]
         let paint_start = Instant::now();
-        self.preparation.start();
-        if self.app.poll_prepare(size, self.scale)?.is_pending() {
-            self.preparation.pending();
+        if poll_candidate(
+            &mut self.preparation,
+            &mut self.awaiting_slot,
+            || self.buffers.drawable(),
+            || self.app.poll_prepare(size, self.scale),
+        )?
+        .is_pending()
+        {
             return Ok(());
         }
-        self.preparation.finish();
         let program = self.app.frame_program()?;
         #[cfg(feature = "benchmark")]
         let transfer = self
@@ -496,13 +705,7 @@ impl Surface {
             self.repaint.invalidate(Damage::Full);
         }
         let ink = SurfaceInk(program, [0; 4]);
-        let regions = || -> Vec<Rect> {
-            self.app
-                .pointer_regions()
-                .into_iter()
-                .map(|r| surface_rect(r, self.scale))
-                .collect()
-        };
+        let regions = || surface_regions(self.app.pointer_regions(), self.scale);
         let Some(bind) = self.repaint.resolve(size, ink, SurfaceInk::changes) else {
             if self.app.has_pending_effects() {
                 let regions = regions();
@@ -532,7 +735,7 @@ impl Surface {
                 .acquire(&self.shm, size, wl_shm::Format::Argb8888, false)?,
         };
         let Some(slot) = slot else {
-            self.preparation.request(SceneRequest::Resolve);
+            self.awaiting_slot = true;
             return Ok(());
         };
         #[cfg(feature = "benchmark")]
@@ -657,6 +860,7 @@ impl CompositorHandler for Surface {
         self.scale = scale.max(1) as u32;
         self.layer.wl_surface().set_buffer_scale(self.scale as i32);
         self.buffers.clear();
+        self.awaiting_slot = false;
         self.repaint.reset();
     }
     fn transform_changed(
@@ -705,6 +909,7 @@ impl LayerShellHandler for Surface {
         if self.size != configure.new_size {
             self.size = configure.new_size;
             self.buffers.clear();
+            self.awaiting_slot = false;
             self.repaint.reset();
         }
         self.configured = true;

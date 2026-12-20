@@ -197,6 +197,7 @@ test-frame-desktop: sccache-setup
 .PHONY: test-frame-overlay
 test-frame-overlay: sccache-setup
 	+$(CARGO) test --release --locked -p retinue-ui --features benchmark --lib presentation_buffers::verify
+	+$(CARGO) test --config 'target."cfg(unix)".runner = ["bash", "$(abspath scripts/test-overlay-window)"]' --release --locked -p retinue-ui --features benchmark --lib surface::backpressure:: -- --ignored --test-threads=1
 	+RETINUE_VERIFY_SHM=1 RETINUE_BENCH_SAMPLES=10 RETINUE_BENCH_THREADS=4 RETINUE_BENCH_SCALES=1,1.2 RETINUE_BENCH_OUTPUT="$(abspath $(BENCH_OUTPUT))" $(CARGO) test --config 'target."cfg(unix)".runner = ["bash", "$(abspath scripts/test-overlay-window)"]' --release --locked -p poe2companion --lib overlay_transfer_benchmark -- --ignored --test-threads=1
 
 test-frame-ownership: sccache-setup

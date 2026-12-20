@@ -6,6 +6,7 @@ use x11rb::{
         xproto::{ConnectionExt as _, GrabMode, Keycode, Window},
     },
     rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
 
 pub use x11rb::protocol::xproto::ModMask;
@@ -20,6 +21,12 @@ pub struct Press {
     pub binding: usize,
     window: Window,
     origin: (i16, i16),
+}
+
+impl Press {
+    pub fn belongs_to(&self, window: Option<Window>) -> bool {
+        window == Some(self.window)
+    }
 }
 
 /// Tracks only the initiating shortcut, without retaining an active keyboard grab.
@@ -40,6 +47,7 @@ pub struct WindowInput {
     keys: Vec<Result<(Keycode, ModMask), String>>,
     window: Option<Window>,
     enabled: Vec<usize>,
+    pending: Vec<Press>,
 }
 
 impl WindowInput {
@@ -58,6 +66,7 @@ impl WindowInput {
             keys: Vec::new(),
             window: None,
             enabled: Vec::new(),
+            pending: Vec::new(),
         };
         input.configure(bindings)?;
         Ok(input)
@@ -84,46 +93,72 @@ impl WindowInput {
                     .ok_or_else(|| format!("keysym {:#x} is unavailable", binding.keysym))
             })
             .collect();
-        self.unbind();
+        self.bind(None, &[])?;
         self.keys = keys;
         Ok(())
     }
 
     pub fn bind(&mut self, window: Option<Window>, enabled: &[usize]) -> Result<(), String> {
-        let enabled = if window.is_some() { enabled } else { &[] };
         if self.window == window && self.enabled == enabled {
             return Ok(());
         }
-        for &index in enabled {
+        for &id in enabled {
             self.keys
-                .get(index)
+                .get(id)
                 .ok_or("invalid window input binding")?
                 .as_ref()
                 .map_err(Clone::clone)?;
         }
-        self.unbind();
-        while self
-            .connection
-            .poll_for_event()
-            .map_err(|e| e.to_string())?
-            .is_some()
-        {}
-        if let Some(window) = window {
-            if self
-                .connection
-                .setup()
-                .roots
-                .iter()
-                .any(|screen| screen.root == window)
-            {
-                return Err("window input cannot bind desktop-wide shortcuts".into());
+        let rejected = self.bind_available(window, enabled)?;
+        if rejected.is_empty() {
+            return Ok(());
+        }
+        self.bind_available(None, &[])?;
+        Err(format!("unavailable window input bindings: {rejected:?}"))
+    }
+
+    /// Update only changed passive grabs. Return conflicts per logical binding;
+    /// a key is usable only if all of its lock combinations succeeded.
+    pub fn bind_available(
+        &mut self,
+        window: Option<Window>,
+        enabled: &[usize],
+    ) -> Result<Vec<usize>, String> {
+        let enabled = if window.is_some() { enabled } else { &[] };
+        if self.window == window && self.enabled == enabled {
+            return Ok(Vec::new());
+        }
+        if window.is_some_and(|id| self.connection.setup().roots.iter().any(|s| s.root == id)) {
+            return Err("window input cannot bind desktop-wide shortcuts".into());
+        }
+        let mut rejected = Vec::new();
+        let mut next = Vec::<usize>::with_capacity(enabled.len());
+        for &id in enabled {
+            let key = self.keys.get(id).ok_or("invalid window input binding")?;
+            if key.is_err() || next.iter().any(|&other| self.keys[other] == *key) {
+                rejected.push(id);
+            } else {
+                next.push(id);
             }
-            self.window = Some(window);
-            for &index in enabled {
-                let &(key, modifiers) = self.keys[index].as_ref().expect("validated key");
-                self.enabled.push(index);
+        }
+        let same_window = self.window == window;
+        if let Some(old) = self.window {
+            for &id in &self.enabled {
+                if same_window && next.iter().any(|&i| self.keys[i] == self.keys[id]) {
+                    continue;
+                }
+                self.release(old, id)?;
+            }
+        }
+        let mut checks = Vec::new();
+        if let Some(window) = window {
+            for &id in &next {
+                if same_window && self.enabled.iter().any(|&i| self.keys[i] == self.keys[id]) {
+                    continue;
+                }
+                let &(key, modifiers) = self.keys[id].as_ref().expect("validated key");
                 for locks in lock_masks() {
-                    let result = self
+                    let cookie = self
                         .connection
                         .grab_key(
                             false,
@@ -133,16 +168,45 @@ impl WindowInput {
                             GrabMode::ASYNC,
                             GrabMode::ASYNC,
                         )
-                        .map_err(|e| e.to_string())
-                        .and_then(|cookie| cookie.check().map_err(|e| e.to_string()));
-                    if let Err(error) = result {
-                        self.unbind();
-                        return Err(error);
-                    }
+                        .map_err(|e| e.to_string())?;
+                    checks.push((id, cookie));
                 }
             }
         }
-        Ok(())
+        // One reply fences all preceding void requests instead of asking the
+        // server to synchronize for every lock variant of every chord.
+        self.connection.sync().map_err(|e| e.to_string())?;
+        let mut rollback = Vec::new();
+        for (id, cookie) in checks {
+            if let Err(error) = cookie.check() {
+                if !matches!(error, x11rb::errors::ReplyError::X11Error(_)) {
+                    return Err(error.to_string());
+                }
+                if !rollback.contains(&id) {
+                    rollback.push(id);
+                }
+            }
+        }
+        if !rollback.is_empty() {
+            for &id in &rollback {
+                self.release(window.expect("grabbed window"), id)?;
+            }
+            self.connection.sync().map_err(|e| e.to_string())?;
+            next.retain(|id| !rollback.contains(id));
+            rejected.extend(rollback);
+        }
+        // The sync can move KeyPress events off the readable fd. Preserve
+        // only uninterrupted bindings; never retarget an old press.
+        let mut queued = self.presses()?;
+        queued.retain(|p| same_window && next.contains(&p.binding));
+        self.pending = queued;
+        self.window = window;
+        self.enabled = next;
+        Ok(rejected)
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     pub fn poll(&mut self) -> Result<Vec<usize>, String> {
@@ -151,7 +215,7 @@ impl WindowInput {
     }
 
     pub fn presses(&mut self) -> Result<Vec<Press>, String> {
-        let mut pressed = Vec::new();
+        let mut pressed = std::mem::take(&mut self.pending);
         while let Some(event) = self
             .connection
             .poll_for_event()
@@ -236,23 +300,27 @@ impl WindowInput {
         }))
     }
 
-    fn unbind(&mut self) {
-        if let Some(window) = self.window.take() {
-            for index in self.enabled.drain(..) {
-                let &(key, modifiers) = self.keys[index].as_ref().expect("bound key");
-                for locks in lock_masks() {
-                    if let Ok(cookie) = self.connection.ungrab_key(key, window, modifiers | locks) {
-                        let _ = cookie.check();
-                    }
-                }
-            }
+    fn release(&self, window: Window, id: usize) -> Result<(), String> {
+        let &(key, modifiers) = self.keys[id].as_ref().expect("bound key");
+        for locks in lock_masks() {
+            self.connection
+                .ungrab_key(key, window, modifiers | locks)
+                .map_err(|e| e.to_string())?
+                .ignore_error();
         }
+        Ok(())
     }
 }
 
 impl Drop for WindowInput {
     fn drop(&mut self) {
-        self.unbind();
+        // The event loop can still own a duplicate of the connection fd.
+        if let Some(window) = self.window {
+            for &id in &self.enabled {
+                let _ = self.release(window, id);
+            }
+            let _ = self.connection.flush();
+        }
     }
 }
 

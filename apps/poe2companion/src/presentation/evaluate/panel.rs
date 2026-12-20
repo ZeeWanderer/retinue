@@ -519,6 +519,7 @@ pub struct PanelArtwork {
     pub item_rows: usize,
     pub visible_listings: usize,
     listing_bar: Option<results::ListingBar>,
+    listing_actions: Vec<(Target, String)>,
     pub visible_options: usize,
     offer_window: Option<(crate::presentation::offers::List, usize, usize)>,
     offer_placement: Option<crate::presentation::offers::window::Placement>,
@@ -684,6 +685,7 @@ impl PanelArtwork {
             item_rows: 0,
             visible_listings: 0,
             listing_bar: None,
+            listing_actions: vec![],
             visible_options: 0,
             offer_window: None,
             offer_placement: None,
@@ -848,6 +850,7 @@ impl PanelArtwork {
         self.offer_placement = None;
         std::mem::swap(&mut self.hits, &mut self.previous_hits);
         self.hits.clear();
+        self.listing_actions.clear();
         self.panel = Rect::default();
         self.bounds = Rect::default();
         self.listing_bar = None;
@@ -5715,6 +5718,51 @@ mod tests {
                 assert!(regions.iter().any(|rect| rect.contains(x, y)));
             }
         }
+    }
+
+    #[test]
+    fn a_replacement_row_cannot_retarget_the_displayed_copy_button() {
+        let data: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/evaluate-exchange.json"
+        )))
+        .unwrap();
+        let mut model = EvaluateModel::new("Standard".into());
+        model.evaluated(
+            0,
+            serde_json::from_value(data["evaluation"].clone()).unwrap(),
+        );
+        model.results = Some(serde_json::from_value(data["results"].clone()).unwrap());
+        let mut art = PanelArtwork::new().unwrap();
+        let mut frames = direct::Live::default();
+        let frame = Frame {
+            size: (1280, 960),
+            scale: 1.,
+            zoom: 1.,
+            phase: 0.,
+        };
+        let input = Interaction::default();
+        let original = model.price_note(0).unwrap();
+        frames
+            .prepare_scene_at(&mut art, frame, &model, &input, None)
+            .unwrap();
+        assert!(art.listing_action(Target::CopyPrice(0)).is_none());
+        frames.presented(&mut art);
+        model.results.as_mut().unwrap().listings[0].amount += 5.;
+        let replacement = model.price_note(0).unwrap();
+        assert_ne!(original, replacement);
+        frames
+            .prepare_scene_at(&mut art, frame, &model, &input, None)
+            .unwrap();
+        assert_eq!(
+            art.listing_action(Target::CopyPrice(0)),
+            Some(original.as_str())
+        );
+        frames.presented(&mut art);
+        assert_eq!(
+            art.listing_action(Target::CopyPrice(0)),
+            Some(replacement.as_str())
+        );
     }
 
     #[test]

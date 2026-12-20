@@ -440,6 +440,22 @@ environment = "compositor"
 command = "make bench-overlay-transfer"
 
 [[manual]]
+id = "overlay-backpressure"
+source = "crates/retinue-ui/src/surface/backpressure.rs"
+test = "release_resize_and_unmap_under_backpressure"
+purpose = "correctness"
+environment = "headless-compositor"
+command = "make test-frame-overlay"
+
+[[manual]]
+id = "poe2-market-browser"
+source = "apps/poe2companion/src/domain/live_search.rs"
+test = "market_browser_round_trip"
+purpose = "correctness"
+environment = "playwright-chromium-and-free-browser-bridge-port"
+command = "make test-poe2companion COMPANION_TEST='--lib market_browser_round_trip -- --ignored'"
+
+[[manual]]
 id = "wf-assets"
 source = "apps/wfcompanion/src/domain/media.rs"
 test = "benchmark_scene_assets"

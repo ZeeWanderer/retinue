@@ -261,10 +261,25 @@ Retain the existing layer-shell role and focus behavior. Dirty regions are not
 separate Wayland surfaces; creating a surface for every control adds lifecycle and
 input complexity.
 
+Both overlays are Wayland surfaces. The games must expose XWayland windows:
+both companions use `_NET_ACTIVE_WINDOW` for activation, and PoE2 also uses
+X11 for game-scoped shortcuts and item copying. A native Wayland game does
+not provide that window. Warframe's Ctrl+Tab uses the desktop shortcut portal.
+
+The shared observer rechecks queued changes after reading window properties:
+a synchronous reply can leave events in the client queue with no readable
+socket. Focus loss and return skip transitions, whether triggered
+by a click or a keyboard shortcut. On Plasma, the shared `utility` namespace
+avoids KWin's normal window zoom and on-screen display fade. Other compositors
+retain the companion namespace.
+
 While PoE2 stays focused, opening and closing game panels fades the XP line and
 corner gear in place. A departing gear retains its drawing but no click target.
 The surface stays mapped through the last fade, then releases its buffers if
 empty. Losing focus cancels the fade; returning displays the current state.
+An overlay editor can own the Wayland keyboard independently of game focus.
+Warframe detaches its layer on focus loss and rejects outstanding scene
+publications. Regaining focus prepares the current scene.
 
 `schedule::Deadlines` combines monotonic control and visual deadlines. Calloop
 waits for the earliest eligible deadline or an event; it sleeps indefinitely when
@@ -279,14 +294,16 @@ preparation already uses the same signal. Keep publication before notification.
 
 Visual deadlines cover loading, caret blink, tooltip appearance, cooldown labels
 and listing ages. Frame callbacks pace drawing; buffer release grants write
-access. Neither substitutes for the other. Suppress visual deadlines while hidden,
+access. A host waiting for a writable slot keeps one prepared candidate.
+New input can supersede it, including an input-only change without repaint.
+Suppress visual deadlines while hidden,
 awaiting configuration/frame permission or lacking a writable buffer. Keep dirty
 regions and sample the current phase when drawing resumes; never replay missed
 animation frames. Refresh time-based labels for the first remapped frame.
 
 Control work continues without compositor callbacks. Scene expiry and clipboard
-timeouts have explicit deadlines. Existing 100 ms XWayland focus probes also bound
-atomic shutdown checks; these have not been converted to property notifications.
+timeouts have explicit deadlines. Active-window notifications wake both hosts.
+A 100 ms recheck covers missed changes and late window metadata.
 PoE2 temporarily checks focus return every 16 ms only while an item-copy request
 is pending, capped at two seconds, preserving input handoff latency. These probes
 do not request paints. Native game observation remains at its own cadence.

@@ -174,7 +174,7 @@ impl Overlay {
             self.shortcuts.last_window = Some(id);
         }
         let wheel = self.interaction.radial.is_some();
-        let (mut ids, len) = shortcut_ids(
+        let (ids, len) = shortcut_ids(
             &self.preferences.presets,
             self.preferences.note_wheel,
             self.shortcuts.failed,
@@ -182,24 +182,15 @@ impl Overlay {
             idle || wheel,
             (idle && self.interaction.hud.offers).then_some(&self.model.offers),
         );
-        let Err(error) = self.window_input.bind(window, &ids[..len]) else {
+        let failed = self.window_input.bind_available(window, &ids[..len])?;
+        if failed.is_empty() {
             return Ok(());
-        };
-        // Identify unavailable bindings once per window or configuration change.
-        let mut accepted = 0;
-        self.window_input.bind(window, &[])?;
-        for i in 0..len {
-            let candidate = ids[i];
-            ids[accepted] = candidate;
-            if self.window_input.bind(window, &ids[..accepted + 1]).is_ok() {
-                accepted += 1;
-            } else {
-                self.shortcuts.failed |= 1 << candidate;
-                self.window_input.bind(window, &ids[..accepted])?;
-            }
+        }
+        for id in failed {
+            self.shortcuts.failed |= 1 << id;
         }
         self.copy_notice("Some shortcuts are unavailable".into());
-        Err(error)
+        Err("Some shortcuts are unavailable".into())
     }
 
     pub(super) fn keymap_action(&mut self, action: keymap::Action) {
@@ -379,13 +370,12 @@ impl Overlay {
         }
     }
 
-    pub(super) fn utility_press(&mut self, press: &Press, pid: Option<u32>) -> bool {
+    pub(super) fn utility_press(&mut self, press: &Press) -> bool {
         if self.model.copying
             || self.panel_visible()
             || self.shortcuts.held.is_some()
             || self.activate_requested.is_some()
             || self.game_window.is_none()
-            || self.focus.as_ref().and_then(|f| f.active_game_window(pid)) != self.game_window
         {
             return false;
         }
@@ -501,9 +491,10 @@ impl Overlay {
             Outcome::Release(action) => {
                 let active = self
                     .focus
-                    .as_ref()
+                    .probe()
                     .and_then(|focus| focus.active_game_window(pid));
                 if let Some(target) = action
+                    && active.is_some()
                     && active == self.game_window
                 {
                     self.interaction.radial = None;

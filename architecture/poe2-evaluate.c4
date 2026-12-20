@@ -287,8 +287,9 @@ views {
     poe.shortcuts -> poe.presets 'Reject collisions with either list of copy keys'
     poe.shortcuts -> ui.windowKeys 'Resolve on the existing connection; restore old bindings on failed save'
     poe.overlayHost -> poe.shortcuts 'Recompute the active slots for the focused game'
-    poe.shortcuts -> ui.windowKeys 'Bind only those slots and isolate unavailable combinations'
-    ui.windowKeys -> poe.overlayHost 'Deliver an action index on a matching press'
+    poe.shortcuts -> ui.windowKeys 'Diff physical grabs, validate the batch and roll back conflicting lock variants'
+    ui.windowKeys -> poe.overlayHost 'Deliver the binding and source window; preserve queued presses for continuous bindings'
+    ui.gameFocus -> poe.overlayHost 'Validate the game window before dispatch, even for base actions'
   }
   dynamic view poePresetCopy {
     title 'How do game shortcuts copy stash searches or commands?'
@@ -493,6 +494,8 @@ views {
   }
   dynamic view poeHudVisibility {
     title 'Who animates the passive HUD and owns its input?'
+    ui.overlaySurface -> ui.overlayLayer 'Select the layer role once, independently of which HUD elements are visible'
+    ui.gameFocus -> poe.overlayHost 'Recheck the current window on desktop focus changes, including mouse activation'
     poe.observer -> poe.overlayHost 'Supply the observed game panel state'
     poe.overlayHost -> poe.progress 'Resolve eligible XP from the acknowledged session'
     poe.overlayHost -> poe.evaluate 'Resolve HUD visibility before mapping. Cancel motion on focus loss and start settled on return'

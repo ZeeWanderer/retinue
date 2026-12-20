@@ -175,6 +175,10 @@ struct CandidateGeometry {
     visible_listings: usize,
     visible_options: usize,
     listing_bar: Option<results::ListingBar>,
+    listing_actions: Vec<(Target, String)>,
+    offer_window: Option<(crate::presentation::offers::List, usize, usize)>,
+    offer_placement: Option<crate::presentation::offers::window::Placement>,
+    note_scroll_max: usize,
     scale: f32,
 }
 impl CandidateGeometry {
@@ -188,6 +192,10 @@ impl CandidateGeometry {
         swap(&mut self.visible_listings, &mut art.visible_listings);
         swap(&mut self.visible_options, &mut art.visible_options);
         swap(&mut self.listing_bar, &mut art.listing_bar);
+        swap(&mut self.listing_actions, &mut art.listing_actions);
+        swap(&mut self.offer_window, &mut art.offer_window);
+        swap(&mut self.offer_placement, &mut art.offer_placement);
+        swap(&mut self.note_scroll_max, &mut art.note_scroll_max);
         swap(&mut self.scale, &mut art.scale);
     }
 }

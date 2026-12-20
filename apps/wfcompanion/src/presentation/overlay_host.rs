@@ -40,14 +40,13 @@ use crate::incident;
 use crate::presentation::geometry::HitTarget;
 use crate::runtime::presentation;
 use retinue_frame::surface::{Rejection, mapped::Mapped};
-use retinue_ui::focus::FocusDetector;
+use retinue_ui::focus::GameFocus;
 use retinue_ui::layer::OverlayLayerState;
 use retinue_ui::presentation_buffers::mapped::{MappedIssue, SurfaceInk};
 use retinue_ui::schedule::Deadlines;
 
 const STATUS_SURFACE_WIDTH: u32 = STATUS_WIDTH + STATUS_INSET;
 const STATUS_SURFACE_HEIGHT: u32 = STATUS_HEIGHT + STATUS_INSET;
-const FOCUS_INTERVAL: Duration = Duration::from_millis(100);
 const DEBUG_HUD: bool = cfg!(debug_assertions);
 
 pub(crate) fn run(
@@ -63,6 +62,7 @@ pub(crate) fn run(
     let queue_handle = event_queue.handle();
     let mut event_loop: EventLoop<Overlay> = EventLoop::try_new()?;
     WaylandSource::new(connection.clone(), event_queue).insert(event_loop.handle())?;
+    let focus = GameFocus::new("steam_app_230410");
 
     let compositor = CompositorState::bind(&globals, &queue_handle)?;
     let layer_shell = LayerShell::bind(&globals, &queue_handle)?;
@@ -72,7 +72,10 @@ pub(crate) fn run(
         &queue_handle,
         surface,
         Layer::Overlay,
-        Some("wfcompanion"),
+        Some(retinue_ui::layer::overlay_namespace(
+            "wfcompanion",
+            &globals,
+        )),
         None,
     );
     apply_layer_state(&layer, false);
@@ -131,6 +134,7 @@ pub(crate) fn run(
         last_loading_frame: Instant::now() - LOADING_FRAME_INTERVAL,
         frame_pending: false,
         rendering: None,
+        awaiting_slot: None,
         displayed: Programs::default(),
         products: Default::default(),
         render_animation: false,
@@ -144,13 +148,13 @@ pub(crate) fn run(
         daemon,
         shortcut,
         stopping,
-        focus: FocusDetector::connect("steam_app_230410").ok(),
-        last_focus_check: Instant::now() - FOCUS_INTERVAL,
+        focus,
         loop_signal,
     };
 
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         while !overlay.stopping.load(Ordering::Relaxed) && !overlay.closed {
+            overlay.focus.attach(&event_loop.handle());
             overlay.tick(&queue_handle, events);
             let timeout = overlay.dispatch_timeout();
             event_loop.dispatch(timeout, &mut overlay)?;
@@ -212,9 +216,10 @@ struct Overlay {
     frame_pending: bool,
     rendering: Option<(
         retinue_ui::presentation_buffers::render::RenderJob,
-        Programs,
+        Option<Programs>,
     )>,
     displayed: Programs,
+    awaiting_slot: Option<Programs>,
     products: retinue_frame::sections::SurfaceProducts,
     render_animation: bool,
     interaction: Option<retinue_client::reload::Interaction>,
@@ -227,8 +232,7 @@ struct Overlay {
     daemon: crate::daemon::OutboundSender,
     shortcut: crate::shortcut::Controller,
     stopping: Arc<AtomicBool>,
-    focus: Option<FocusDetector>,
-    last_focus_check: Instant,
+    focus: GameFocus,
     loop_signal: LoopSignal,
 }
 
@@ -285,7 +289,7 @@ impl Overlay {
 
     fn dispatch_timeout(&mut self) -> Option<Duration> {
         let mut deadlines = Deadlines::default();
-        deadlines.control(Some(self.last_focus_check + FOCUS_INTERVAL));
+        deadlines.control(Some(self.focus.deadline()));
         deadlines.control(
             self.relic_scene
                 .as_ref()
@@ -316,11 +320,21 @@ impl Overlay {
     }
 
     fn request_scene(&mut self) {
+        self.awaiting_slot = None;
         self.scene_requested = true;
     }
 
+    // A newer scene revokes an in-flight publication, not the worker's lease.
+    // Pure animation and asset refresh requests must not starve presentation.
+    fn replace_scene(&mut self) {
+        if let Some((_, candidate)) = &mut self.rendering {
+            *candidate = None;
+        }
+        self.request_scene();
+    }
+
     fn tick(&mut self, queue_handle: &QueueHandle<Self>, events: &presentation::Receiver) {
-        self.apply_events(events);
+        let toggle = self.apply_events(events);
         self.expire_scene();
         if self
             .ducat_scene
@@ -330,7 +344,7 @@ impl Overlay {
             })
         {
             self.ducat_scene = None;
-            self.request_scene();
+            self.replace_scene();
         }
         if let Some(assets) = self.asset_loader.poll() {
             self.report_asset_issues(assets.issues.clone());
@@ -339,11 +353,15 @@ impl Overlay {
         }
         self.update_focus();
         self.sync_shortcut_scope();
+        if toggle {
+            self.set_interaction(self.interaction.is_none());
+        }
         self.animate_loading();
         self.sync_surface(queue_handle);
     }
 
-    fn apply_events(&mut self, events: &presentation::Receiver) {
+    fn apply_events(&mut self, events: &presentation::Receiver) -> bool {
+        let mut toggle = false;
         for event in events.drain(32) {
             match event {
                 UiEvent::Connected(version) => {
@@ -360,6 +378,9 @@ impl Overlay {
                 UiEvent::Player(player) => {
                     if self.hud.observe_phase(player.phase.as_deref()) {
                         incident::info("overlay.hud", "visible=false reason=game_started");
+                    }
+                    if player.pid != self.warframe_pid {
+                        self.replace_scene();
                     }
                     self.warframe_pid = player.pid;
                     self.player = player;
@@ -386,12 +407,12 @@ impl Overlay {
                 UiEvent::OverlayVisible(visible) => {
                     self.overlay_enabled = visible;
                     incident::info("overlay.visibility", format!("enabled={visible}"));
-                    self.request_scene();
+                    self.replace_scene();
                 }
                 UiEvent::HudVisible(visible) => {
                     self.hud.set_visible(visible);
                     incident::info("overlay.hud", format!("visible={visible}"));
-                    self.request_scene();
+                    self.replace_scene();
                 }
                 UiEvent::DucatScene {
                     session,
@@ -403,7 +424,7 @@ impl Overlay {
                     }
                     let scene = scene.filter(|_| Instant::now() < expires);
                     if self.ducat_scene.as_ref().map(|(scene, _, _)| scene) != scene.as_ref() {
-                        self.request_scene();
+                        self.replace_scene();
                     }
                     self.ducat_scene = scene.map(|scene| (scene, expires, session));
                 }
@@ -471,7 +492,7 @@ impl Overlay {
                         self.presentation.reset_suggestions();
                     }
                     self.relic_scene = Some((scene, deadline, started));
-                    self.request_scene();
+                    self.replace_scene();
                 }
                 UiEvent::RelicStart(context) => {
                     if !context.is_current() {
@@ -481,7 +502,7 @@ impl Overlay {
                     self.relic_scene = None;
                     self.asset_loader.request(crate::relic::Scene::Reading);
                     self.suggestion_dismissed = false;
-                    self.request_scene();
+                    self.replace_scene();
                 }
                 UiEvent::RelicDismiss => {
                     if self
@@ -493,14 +514,13 @@ impl Overlay {
                         self.relic_scene = None;
                         self.relic_context = None;
                         self.asset_loader.request(crate::relic::Scene::Reading);
-                        self.request_scene();
+                        self.replace_scene();
                     }
                 }
-                UiEvent::InteractionToggle => {
-                    self.set_interaction(self.interaction.is_none());
-                }
+                UiEvent::InteractionToggle => toggle = !toggle,
             }
         }
+        toggle
     }
 
     fn expire_scene(&mut self) {
@@ -517,7 +537,7 @@ impl Overlay {
             incident::info("overlay.scene_expired", "relic");
             self.relic_scene = None;
             self.asset_loader.request(crate::relic::Scene::Reading);
-            self.request_scene();
+            self.replace_scene();
         }
     }
 
@@ -534,18 +554,11 @@ impl Overlay {
     }
 
     fn update_focus(&mut self) {
-        if self.last_focus_check.elapsed() < FOCUS_INTERVAL {
-            return;
-        }
-        self.last_focus_check = Instant::now();
-        let active = self
-            .focus
-            .as_ref()
-            .is_some_and(|focus| focus.is_active(self.warframe_pid));
+        let active = self.focus.sample(self.warframe_pid).is_some();
         if active != self.warframe_active {
             self.warframe_active = active;
             incident::info("overlay.focus", format!("warframe_active={active}"));
-            self.request_scene();
+            self.replace_scene();
         }
     }
 
@@ -647,11 +660,17 @@ impl Overlay {
             }
             self.relic_scene = None;
             self.set_interaction(false);
-            self.request_scene();
+            self.replace_scene();
         }
     }
 
     fn sync_surface(&mut self, queue_handle: &QueueHandle<Self>) {
+        if !self.warframe_active || !self.overlay_enabled {
+            self.awaiting_slot = None;
+            self.unmap();
+            self.finish_render(queue_handle, false);
+            return;
+        }
         let scene_visible =
             self.overlay_enabled && (self.relic_scene.is_some() || self.ducat_scene.is_some());
         let status_visible = self.overlay_enabled && self.hud.visible();
@@ -664,7 +683,7 @@ impl Overlay {
         if self.sync_geometry(contextual) {
             return;
         }
-        let should_draw = ((status_visible || scene_visible) && self.warframe_active) || contextual;
+        let should_draw = status_visible || scene_visible || contextual;
         self.finish_render(queue_handle, should_draw && self.configured);
         if !self.configured {
             if needs_remap_configure(should_draw, self.configure_pending) {
@@ -676,7 +695,11 @@ impl Overlay {
             return;
         }
         if should_draw {
-            if self.scene_requested || self.repaint.is_dirty() || !self.mapped {
+            if self.scene_requested
+                || self.repaint.is_dirty()
+                || !self.mapped
+                || self.awaiting_slot.is_some()
+            {
                 self.draw();
             }
         } else if self.mapped {
@@ -694,6 +717,7 @@ impl Overlay {
         self.configured = false;
         self.configure_pending = true;
         self.buffers.clear();
+        self.awaiting_slot = None;
         self.repaint.reset();
         true
     }
@@ -706,6 +730,7 @@ impl Overlay {
             self.layer.wl_surface().attach(None, 0, 0);
             self.layer.commit();
             self.buffers.clear();
+            self.awaiting_slot = None;
             self.repaint.reset();
             self.configured = false;
             self.configure_pending = false;
@@ -728,6 +753,21 @@ impl Overlay {
             incident::error("overlay.render_failed", "surface dimensions overflow");
             return;
         };
+        let recorded = if self.awaiting_slot.is_some() {
+            if !self.buffers.drawable() {
+                return;
+            }
+            self.awaiting_slot.take().unwrap()
+        } else {
+            let Some(programs) = self.record_scene(width, height, scale) else {
+                return;
+            };
+            programs
+        };
+        self.issue(recorded, (width, height));
+    }
+
+    fn record_scene(&mut self, width: u32, height: u32, scale: u32) -> Option<Programs> {
         let scene_visible =
             self.overlay_enabled && self.relic_scene.is_some() && self.warframe_active;
         let status_visible = self.overlay_enabled
@@ -764,7 +804,7 @@ impl Overlay {
                 Ok(false) => {}
                 Err(error) => {
                     incident::error("overlay.render_failed", error);
-                    return;
+                    return None;
                 }
             }
         }
@@ -805,10 +845,14 @@ impl Overlay {
             Ok(recorded) => recorded,
             Err(error) => {
                 incident::error("overlay.render_failed", error);
-                return;
+                return None;
             }
         };
-        let size = (width, height);
+        self.render_animation = animation_bounds.is_some();
+        Some(recorded)
+    }
+
+    fn issue(&mut self, recorded: Programs, size: (u32, u32)) {
         let scene = SurfaceInk(recorded.root.clone(), [0; 4]);
         let Some(bind) = self.repaint.resolve(size, scene, SurfaceInk::changes) else {
             self.scene_requested = false;
@@ -823,7 +867,11 @@ impl Overlay {
             .acquire(&self.shm, size, wl_shm::Format::Argb8888, false)
         {
             Ok(Some(index)) => index,
-            Ok(None) => return,
+            Ok(None) => {
+                self.awaiting_slot = Some(recorded);
+                self.scene_requested = false;
+                return;
+            }
             Err(error) => {
                 incident::error("overlay.render_failed", error);
                 return;
@@ -847,8 +895,7 @@ impl Overlay {
             wake,
         ) {
             Ok(job) => {
-                self.rendering = Some((job, recorded));
-                self.render_animation = animation_bounds.is_some();
+                self.rendering = Some((job, Some(recorded)));
             }
             Err(error) => {
                 self.repaint.retry();
@@ -874,10 +921,10 @@ impl Overlay {
             return;
         };
         let plan = rendered.submission;
-        if !visible {
+        let Some(candidate) = candidate.filter(|_| visible) else {
             self.repaint.retry();
             return;
-        }
+        };
         let was_mapped = self.mapped;
         let frame_callback = self.render_animation && !self.frame_pending;
         let surface = self.layer.wl_surface();
@@ -1014,6 +1061,7 @@ impl CompositorHandler for Overlay {
             self.scale = scale.max(1);
             self.layer.wl_surface().set_buffer_scale(self.scale);
             self.buffers.clear();
+            self.awaiting_slot = None;
             self.repaint.reset();
             self.request_scene();
         }
@@ -1098,6 +1146,7 @@ impl LayerShellHandler for Overlay {
             configure.new_size.1
         };
         self.buffers.clear();
+        self.awaiting_slot = None;
         self.repaint.reset();
         self.configured = true;
         self.configure_pending = false;

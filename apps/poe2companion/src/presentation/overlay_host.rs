@@ -22,7 +22,7 @@ use crate::domain::{
 
 use retinue_client::reload::Gate;
 use retinue_ui::{
-    focus::FocusDetector,
+    focus::GameFocus,
     schedule::{Deadlines, Ping, make_ping},
     surface::{Application, Input, SceneRequest},
     window_input::{Binding, ModMask, WindowInput},
@@ -116,7 +116,7 @@ impl Service {
                         tutorial: Tutorial::default(),
                         reset_requested,
                         updates,
-                        focus: FocusDetector::connect("steam_app_2694490").ok(),
+                        focus: GameFocus::new("steam_app_2694490"),
                         window_input,
                         game_window: None,
                         input_error: None,
@@ -130,7 +130,6 @@ impl Service {
                         stopping,
                         local: local.clone(),
                         last_animation: Instant::now(),
-                        last_focus: Instant::now() - Duration::from_secs(1),
                         presentation: Presentation::default(),
                         hover_since: Instant::now(),
                         started: Instant::now(),
@@ -187,7 +186,7 @@ struct Overlay {
     mini_cycle: MiniCycle,
     tutorial: Tutorial,
     reset_requested: Arc<AtomicBool>,
-    focus: Option<FocusDetector>,
+    focus: GameFocus,
     window_input: WindowInput,
     game_window: Option<u32>,
     input_error: Option<String>,
@@ -201,7 +200,6 @@ struct Overlay {
     stopping: Arc<AtomicBool>,
     local: Arc<AtomicBool>,
     last_animation: Instant,
-    last_focus: Instant,
     presentation: Presentation,
     hover_since: Instant,
     started: Instant,
@@ -209,6 +207,13 @@ struct Overlay {
 }
 
 impl Overlay {
+    fn cancel_pointer_session(&mut self) {
+        self.view.cancel_pointer();
+        self.interaction.leave_panel();
+        self.interaction.drag = None;
+        self.interaction.offer_drag = None;
+    }
+
     fn panel_visible(&self) -> bool {
         self.presentation.visible(&self.model)
             || ((self.interaction.has_modal() || self.interaction.settings.is_some())
@@ -1266,6 +1271,18 @@ impl Overlay {
             }
             Target::Search => self.search(),
             Target::ListingStats(index) => {
+                let Some(id) = self.view.listing_action(Target::ListingStats(index)) else {
+                    return;
+                };
+                if self
+                    .model
+                    .results
+                    .as_ref()
+                    .and_then(|r| r.listings.get(index))
+                    .is_none_or(|row| row.id != id)
+                {
+                    return;
+                }
                 if let Some(id) = self.model.add_listing_stats(index) {
                     self.send(Job::Catalog {
                         id,
@@ -1275,7 +1292,12 @@ impl Overlay {
                     self.interaction.scroll = 0;
                 }
             }
-            Target::CopyPrice(index) => self.pointer_copy = self.model.price_note(index),
+            Target::CopyPrice(index) => {
+                self.pointer_copy = self
+                    .view
+                    .listing_action(Target::CopyPrice(index))
+                    .map(str::to_owned);
+            }
             Target::Trade | Target::TradeLink => {
                 if self.model.trade_url().is_some() {
                     self.open_results(Destination::Results);
@@ -1421,6 +1443,9 @@ impl Application for Overlay {
     fn event_fds(&self) -> std::io::Result<Vec<std::os::fd::OwnedFd>> {
         Ok(vec![self.window_input.event_fd()?])
     }
+    fn game_focus(&mut self) -> Option<&mut GameFocus> {
+        Some(&mut self.focus)
+    }
     fn deadlines(&self, now: Instant) -> Deadlines {
         let mut deadlines = Deadlines::default();
         deadlines.visual(self.interaction.hud_deadline());
@@ -1434,7 +1459,10 @@ impl Application for Overlay {
         if let Some(wheel) = self.interaction.radial.as_ref() {
             deadlines.control(Some(wheel.next));
         }
-        deadlines.control(Some(self.last_focus + Duration::from_millis(100)));
+        deadlines.control(Some(self.focus.deadline()));
+        if self.window_input.has_pending() {
+            deadlines.control(Some(now));
+        }
         deadlines.control(
             self.pending_copy
                 .map(|(_, _, started)| started + Duration::from_secs(2)),
@@ -1498,7 +1526,7 @@ impl Application for Overlay {
             dirty = true;
         }
         if std::mem::take(&mut self.return_focus_requested) && self.presentation.keyboard {
-            if let Some(focus) = &self.focus {
+            if let Some(focus) = self.focus.probe() {
                 match focus.request_game_focus_at_pointer(pid) {
                     Ok(requested) if cfg!(debug_assertions) => {
                         eprintln!("poe2companion: evaluate.focus_return: requested={requested}");
@@ -1508,11 +1536,28 @@ impl Application for Overlay {
                 }
             }
         }
-        match self.window_input.presses() {
+        let presses = self.window_input.presses();
+        if presses.as_ref().is_ok_and(|keys| !keys.is_empty()) {
+            self.focus.invalidate();
+        }
+        let window = self.focus.sample(pid);
+        if self.game_window != window {
+            self.game_window = window;
+            self.presentation.game_active = window.is_some();
+            if !self.presentation.game_active && !self.presentation.keyboard {
+                self.cancel_pointer_session();
+                self.cancel_wheel();
+            }
+            dirty = true;
+        }
+        match presses {
             Ok(keys) => {
                 for press in keys {
+                    if !press.belongs_to(window) || self.presentation.keyboard {
+                        continue;
+                    }
                     match press.binding {
-                        shortcuts::NOTE.. => dirty |= self.utility_press(&press, pid),
+                        shortcuts::NOTE.. => dirty |= self.utility_press(&press),
                         0 | 2
                             if self.interaction.notes.is_some()
                                 || self.interaction.presets.is_some()
@@ -1534,22 +1579,6 @@ impl Application for Overlay {
             }
             Err(error) => eprintln!("poe2companion: evaluate.input: {error}"),
         }
-        if self.last_focus.elapsed() >= Duration::from_millis(100) {
-            self.last_focus = Instant::now();
-            let window = self
-                .focus
-                .as_ref()
-                .and_then(|focus| focus.active_game_window(pid));
-            let active = window.is_some();
-            self.game_window = window;
-            if active != self.presentation.game_active && cfg!(debug_assertions) {
-                eprintln!(
-                    "poe2companion: evaluate.focus: active={active} visible={} copying={}",
-                    self.model.visible, self.model.copying
-                );
-            }
-            self.presentation.game_active = active;
-        }
         dirty |= self.update_utilities(pid);
         if let Some(action) = self.activate_requested.take()
             && let Some(generation) = self.model.try_begin_copy(action, &self.gate)
@@ -1569,11 +1598,7 @@ impl Application for Overlay {
                 || started.elapsed() >= Duration::from_secs(2))
         {
             self.next_copy_check = Instant::now() + Duration::from_millis(16);
-            if self
-                .focus
-                .as_ref()
-                .is_some_and(|focus| focus.is_active(pid))
-            {
+            if self.focus.probe().is_some_and(|focus| focus.is_active(pid)) {
                 self.pending_copy = None;
                 self.send(Job::Copy(generation, pid));
             } else if started.elapsed() >= Duration::from_secs(2) {
@@ -1673,10 +1698,7 @@ impl Application for Overlay {
                         );
                     }
                     if id == self.model.generation
-                        && !self
-                            .focus
-                            .as_ref()
-                            .is_some_and(|focus| focus.is_active(pid))
+                        && !self.focus.probe().is_some_and(|focus| focus.is_active(pid))
                     {
                         self.model.dismiss();
                         continue;
@@ -1797,10 +1819,7 @@ impl Application for Overlay {
                     eprintln!("poe2companion: evaluate.error: id={id} {error}");
                     if id == self.model.generation
                         && self.model.copying
-                        && !self
-                            .focus
-                            .as_ref()
-                            .is_some_and(|focus| focus.is_active(pid))
+                        && !self.focus.probe().is_some_and(|focus| focus.is_active(pid))
                     {
                         self.model.dismiss();
                     } else {
@@ -2046,18 +2065,13 @@ impl Application for Overlay {
                 if let Some(editor) = self.interaction.keymap.as_mut() {
                     editor.listening = None;
                 }
-                self.view.cancel_pointer();
+                self.cancel_pointer_session();
                 self.return_focus_requested = false;
                 if cfg!(debug_assertions) {
                     eprintln!("poe2companion: evaluate.focus_lost");
                 }
                 self.presentation.blur();
-                self.last_focus = Instant::now() - Duration::from_secs(1);
-                self.interaction.focus = None;
-                self.interaction.selecting = false;
-                self.interaction.drag = None;
-                self.interaction.offer_drag = None;
-                self.interaction.listing_grab = None;
+                self.focus.invalidate();
                 // A reply editor stays open when the game takes the keyboard
                 // back, just like the standalone command preset editor.
                 if self.interaction.replies.is_none() {
