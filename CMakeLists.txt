@@ -74,6 +74,7 @@ include(cmake/Views.cmake)
 # Keep viewc, the compiler plugin and their common dialect BMI uninstrumented.
 include(cmake/ReleaseProfiles.cmake)
 add_subdirectory(src)
+retinue_render_profile()
 if(BUILD_TESTING)
   add_subdirectory(test)
 endif()

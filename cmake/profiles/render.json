@@ -1,0 +1,25 @@
+{
+  "clang": 23,
+  "arch": "x86_64",
+  "sha256": "845117f50980c851854fd62b7cb9fd925e3cb89175514ca0292ad0b171c6d3a7",
+  "samples": 96,
+  "cases": {
+    "wfgui": [
+      "foundry",
+      "inventory",
+      "hover",
+      "foundry-repaint"
+    ],
+    "wfcompanion": [
+      "suggestion-scroll",
+      "suggestion-repaint",
+      "tooltip-move",
+      "tooltip-price"
+    ],
+    "poe2companion": [
+      "listing-scroll",
+      "listing-hover",
+      "evaluate-repaint"
+    ]
+  }
+}

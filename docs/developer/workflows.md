@@ -68,22 +68,31 @@ on the website use [the documentation workflow](documentation.md).
 
 ## Release profile experiments
 
-Use the ordinary Clang and LLD release for development. Full LTO makes
-relinking substantially slower, and a profile needs retraining after edits.
-For packaging experiments use fresh directories under ignored `research/`,
-not the staged builds. Both options default off. Add `-DRETINUE_FULL_LTO=ON`
-to the evaluation build to test full LTO alone or with Clang IR PGO.
-Both options cover static Blend2D and its embedded
-AsmJit, not the machine code generated at runtime. For PGO, install matching
-compiler-rt and `llvm-profdata` alongside Clang:
+Ordinary Clang + LLD Release builds use the [bundled profile](../../cmake/profiles/render.json)
+when its Clang major version, target architecture and checksum match.
+No download, training build or game session is required. Otherwise the build
+uses plain Release. Debug never consumes a profile. The configure log shows
+the choice under `Render PGO`.
+
+PGO covers the shared UI, paint, compute and session libraries, including
+static Blend2D and AsmJit, not the machine code the JIT emits. Clang reuses
+matching functions across edits. Full LTO remains off because of its relink
+cost. To compare with plain Release use `-DRETINUE_PGO=OFF`. To switch a
+previously configured tree back to the default use `-DRETINUE_PGO=AUTO`.
+
+### Refresh the shared profile
+
+Retrain after substantial changes to the renderer or workloads, a Clang
+major upgrade or repeated stale profile warnings. Install matching compiler-rt
+and `llvm-profdata` alongside Clang. Use separate training and evaluation trees:
 
 ```bash
 p="$PWD/research/profiles"
 cmake --preset release -B "$p/gen" -DRETINUE_PGO=GENERATE
 cmake --build "$p/gen" --target bench-wfgui bench-wfcompanion bench-poe2companion
-python3 scripts/train-pgo.py "$p/gen" "$p/gui.profdata"
-cmake --preset release -B "$p/use" -DRETINUE_PGO=USE -DRETINUE_PROFILE="$p/gui.profdata"
-cmake --build "$p/use" --target wfgui wfcompanion poe2companion
+python3 scripts/train-pgo.py "$p/gen" "$p/pooled.profdata" --update-default
+cmake --preset release -B "$p/use"
+cmake --build "$p/use" --target bench-wfgui bench-wfcompanion bench-poe2companion
 ```
 
 The [trainer](../../scripts/train-pgo.py) gives each offscreen case a private
@@ -94,13 +103,17 @@ the same number of ticks. Within each app, the resulting counts retain their
 relative weight. The shared merge gives each app roughly equal total weight.
 These are UI workloads, not training data for the daemon or CLI.
 
-For a single client, set `RETINUE_PROFILE` to its individual profile (for
-example, `wfgui.profdata` under the printed training directory). Configure
-a separate build directory and build only that client and its benchmark.
-Shared libraries get recompiled for each distinct profile. Reserve desktop
+Extend `CASES` in the trainer with representative workloads. Reserve desktop
 `foundry-reflow` and `drag-over-grid`, Warframe `scene-change` and `tooltip-toggle`,
 and PoE2 `scale-change` and `replacement` for evaluation only.
 
-Keep the adjacent `.identity` file. Rebuild and retrain after source or compiler
-changes; use fresh trees for a toolchain change. Replacing a named profile
-triggers CMake regeneration and a new digest in the compile flags.
+Compare against the same workloads built with PGO off before committing
+`cmake/profiles/render.profdata` and `render.json` together. Keep raw profiles
+and local identities out of Git. A changed profile digest invalidates the
+corresponding object files on the next build.
+
+For an isolated experiment omit `--update-default` and configure with
+`-DRETINUE_PGO=USE -DRETINUE_PROFILE="$p/pooled.profdata"` or an individual
+profile from the printed training directory. This mode requires the adjacent
+`.identity` and identical source and compiler inputs. Use
+`-DRETINUE_FULL_LTO=ON` to test full LTO independently.

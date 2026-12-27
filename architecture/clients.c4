@@ -6,8 +6,8 @@ model {
       description 'Configure per compiler and flavor. Ninja reads module and protoc import dependencies. Invalidate stale module consumers after interruption and recheck the completed graph before staging. Use LLD for first-party tools, modules and executables. Limit simultaneous debug links independently of compilation to avoid competing reads of shared DWARF inputs.'
     }
     profiles = component 'Release profile training' {
-      metadata { source 'scripts/train-pgo.py' configuration 'cmake/ReleaseProfiles.cmake' tests 'scripts/tests/test_train_pgo.py' }
-      description 'Train offscreen clients, static Blend2D and AsmJit with Clang IR counters. Exclude build tools and strip the benchmark entry point. Keep per-application profiles and merge them with equal aggregate weight for shared builds. Validate compiler and source identity before use. Select full LTO independently. Neither training nor evaluation replaces staged programs.'
+      metadata { source 'scripts/train-pgo.py' configuration 'cmake/ReleaseProfiles.cmake' profile 'cmake/profiles/render.json' tests 'scripts/tests/test_train_pgo.py' }
+      description 'Offscreen replays train shared UI, paint, compute, session and static Blend2D including AsmJit. Weight each product equally. Publish only the merged profile with project-relative keys. Release consumes matching counts by Clang major, architecture and checksum without training; otherwise use plain Release. Explicit trials require identical source and compiler inputs. Full LTO is independent.'
     }
     checks = component 'Source formatting and static analysis' {
       metadata { source 'scripts/cxx.py' format '.clang-format' diagnostics '.clang-tidy' tests 'scripts/tests/test_cxx.py' }
@@ -1025,10 +1025,10 @@ views {
     clientBuild.viewUnits -> clientBuild.checks 'Analyze each mapped unit with the preset database, plugin and imports'
   }
   dynamic view clientProfiles {
-    title 'Train shared code without running instrumented product builds'
-    clientBuild.profiles -> clientBuild.compile 'Compile training programs with IR counters'
+    title 'Refresh shared rendering counts offline and reuse them in Release'
+    clientBuild.profiles -> clientBuild.compile 'Instrument runtime sources with portable names and atomic IR counters'
     clientBuild.profiles -> clientBuild.replay 'Collect independent profiles for desktop, Warframe and PoE2'
-    clientBuild.compile -> clientBuild.profiles 'Require matching inputs and select the merged counts by digest'
+    clientBuild.compile -> clientBuild.profiles 'Select compatible merged counts by digest or use plain Release'
     clientBuild.timing -> clientBuild.compile 'Build separate evaluation binaries'
     clientBuild.replay -> clientBuild.timing 'Evaluate held-out cases without updating training data'
   }

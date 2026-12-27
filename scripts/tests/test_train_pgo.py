@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -45,11 +47,101 @@ class ReleaseTraining(unittest.TestCase):
         with patch("subprocess.run"), self.assertRaisesRegex(ValueError, "no profile data"):
             collect(self.root, self.root, "wfgui", ["hover"])
 
+    def test_default_profile_matches_its_manifest(self):
+        directory = tools["DEFAULT"]
+        data = (directory / "render.profdata").read_bytes()
+        manifest = json.loads((directory / "render.json").read_text())
+        self.assertEqual(manifest["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(set(manifest["cases"]), set(tools["CASES"]))
+        self.assertNotIn(b"/home/", data)
+        self.assertNotIn(b"/var/", data)
+
+    def test_local_paths_cannot_replace_default(self):
+        with patch.dict(train.__globals__, DEFAULT=self.root), \
+             patch("subprocess.check_output", return_value=b"/tmp/build/foo.cpp;_ZL3foov\n"):
+            with self.assertRaisesRegex(ValueError, "non-portable"):
+                tools["publish"]("llvm-profdata", self.root / "test.profdata",
+                                 "/clang\nhash\n23.0\nx86_64\n")
+        self.assertFalse((self.root / "render.json").exists())
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("clang++") and shutil.which("ninja"),
+                         "needs the client toolchain")
+    def test_automatic_selection_and_invalidation(self):
+        project = self.root / "nested" / "checkout"
+        directory = project / "cmake" / "profiles"
+        directory.mkdir(parents=True)
+        build = self.root / "out"
+        shutil.copy(tools["ROOT"] / "cmake" / "ReleaseProfiles.cmake", project)
+        (project / "CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 3.30)
+project(Scope LANGUAGES CXX)
+include(ReleaseProfiles.cmake)
+foreach(target blend2d retinue_compute retinue_ui retinue_paint retinue_session consumer)
+  add_library(${target} STATIC ${target}.cpp)
+endforeach()
+set_property(TARGET blend2d PROPERTY CXX_SCAN_FOR_MODULES OFF)
+target_compile_options(blend2d PRIVATE -mllvm --disable-loop-idiom-all)
+target_sources(retinue_ui PUBLIC FILE_SET CXX_MODULES FILES views.cppm)
+target_link_libraries(consumer PRIVATE retinue_ui)
+retinue_render_profile()
+""")
+        for name in ("blend2d", "retinue_compute", "retinue_ui", "retinue_paint", "retinue_session", "consumer"):
+            (project / f"{name}.cpp").touch()
+        (project / "views.cppm").write_text("export module views;\n")
+        (project / "consumer.cpp").write_text("import views;\n")
+
+        def configure(mode="AUTO", flavor="Release"):
+            subprocess.run(["cmake", "-S", project, "-B", build, "-G", "Ninja",
+                            "-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_CXX_STANDARD=23",
+                            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", f"-DRETINUE_PGO={mode}",
+                            f"-DCMAKE_BUILD_TYPE={flavor}"], check=True, stdout=subprocess.DEVNULL)
+
+        def selected():
+            commands = json.loads((build / "compile_commands.json").read_text())
+            for c in commands:
+                if "-fprofile-use=" in c["command"]:
+                    self.assertIn("-mllvm -static-func-strip-dirname-prefix=", c["command"])
+            return sorted(Path(c["file"]).name for c in commands if "-fprofile-use=" in c["command"])
+
+        configure()
+        self.assertEqual(selected(), [])
+        data = directory / "render.profdata"
+        data.write_bytes(b"test input")
+        major = subprocess.check_output(["clang++", "-dumpversion"], text=True).split(".")[0]
+        manifest = directory / "render.json"
+        fields = dict(clang=int(major), arch=os.uname().machine,
+                      sha256=hashlib.sha256(data.read_bytes()).hexdigest())
+        manifest.write_text(json.dumps(fields))
+
+        def rebuild():
+            subprocess.run(["cmake", "--build", build, "--target", "help"],
+                           check=True, stdout=subprocess.DEVNULL)
+
+        rebuild()
+        self.assertEqual(selected(), ["blend2d.cpp", "retinue_compute.cpp", "retinue_paint.cpp",
+                                      "retinue_session.cpp", "retinue_ui.cpp", "views.cppm"])
+        configure("OFF")
+        self.assertEqual(selected(), [])
+        configure(flavor="Debug")
+        self.assertEqual(selected(), [])
+        configure()
+        self.assertTrue(selected())
+        for change in (dict(clang=0), dict(arch="wrong"), dict(sha256="wrong")):
+            manifest.write_text(json.dumps(fields | change))
+            rebuild()
+            self.assertEqual(selected(), [])
+        manifest.write_text(json.dumps(fields))
+        rebuild()
+        self.assertTrue(selected())
+        data.unlink()
+        rebuild()
+        self.assertEqual(selected(), [])
+
     @unittest.skipUnless(shutil.which("llvm-profdata"), "needs llvm-profdata")
     def test_equal_app_weight_with_different_counter_totals(self):
         tool = self.root / "llvm-profdata"
         tool.symlink_to(shutil.which("llvm-profdata"))
-        identity = f"{self.root}/clang\nfingerprint\n"
+        identity = f"{self.root}/clang\nfingerprint\n23.1.0\nx86_64\n"
         (self.root / "pgo-training.txt").write_text(identity)
         output = self.root / "trial.profdata"
 
@@ -59,8 +151,13 @@ class ReleaseTraining(unittest.TestCase):
             data.write_text(f":ir\n{app}_main\n1234\n1\n{count}\nmain\n1445\n1\n12345\n")
             return [data]
 
-        with patch.dict(train.__globals__, RESEARCH=self.root, collect=synthetic):
-            train(self.root, output)
+        with patch.dict(train.__globals__, RESEARCH=self.root, DEFAULT=self.root, collect=synthetic):
+            train(self.root, output, update_default=True)
+        self.assertEqual((self.root / "render.profdata").read_bytes(), output.read_bytes())
+        manifest = json.loads((self.root / "render.json").read_text())
+        self.assertEqual(manifest["clang"], 23)
+        self.assertEqual(manifest["arch"], "x86_64")
+        self.assertNotIn(str(self.root), json.dumps(manifest))
         self.assertEqual(Path(f"{output}.identity").read_text(), identity)
         self.assertEqual(tools["total_count"](tool, output), 30000)
         summary = subprocess.check_output([tool, "show", output], text=True)
