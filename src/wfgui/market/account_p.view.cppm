@@ -68,13 +68,13 @@ namespace retinue::wfgui::views
 				.inset = {.trailing = 6, .bottom = 14, .leading = 8},
 				.track = 5,
 				.thumb = {0x70ffffff}};
-			auto scroll = w->orders.offset.onScrollGeometryChange(
-				[w, cards](ScrollGeometry frame)
+			auto scroll = w->orders.offset.onScrollGeometryChange(&ScrollGeometry::visibleItems,
+				[w, cards](std::optional<GridRange> range)
 				{
-					if (!cards || w->orders.cards() != cards || !frame.visibleItems) return;
+					if (!cards || w->orders.cards() != cards || !range) return;
 					std::vector<std::string> ids;
-					for (auto i = frame.visibleItems->first; i < frame.visibleItems->end; ++i)
-						ids.push_back((*cards)[i].row.id);
+					ids.reserve(range->end - range->first);
+					for (auto i = range->first; i < range->end; ++i) ids.push_back((*cards)[i].row.id);
 					w->desktop.visible_orders(std::move(ids));
 				});
 			return VStack()

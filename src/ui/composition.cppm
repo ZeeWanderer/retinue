@@ -402,6 +402,17 @@ namespace retinue::ui::detail
 
 	using Address = ir::Address;
 
+	// Only the mounted interval owns keys. Keep the declaration weak so a
+	// replaced model or captured callback is never kept alive by reconciliation.
+	struct GridWindow
+	{
+		static inline char key;
+		std::weak_ptr<void const> declaration;
+		ir::Matrix previous{};
+		double scale{};
+		std::unordered_set<std::uint64_t> keys;
+	};
+
 	struct AddressHash
 	{
 		std::size_t operator()(Address const& a) const noexcept
@@ -640,6 +651,66 @@ namespace retinue::ui::detail
 			expand();
 			parents_ = std::move(outer);
 		}
+
+		// A grid has a dedicated owner and exactly one mount per item. Only
+		// immutable, unobserved builders can bypass normal keyed reconciliation.
+		ir::Mount grid(ir::Matrix const& matrix, std::size_t end, auto const& declaration, auto key, auto make)
+		{
+			auto& window = owner_.observer.retain<GridWindow>(&GridWindow::key, [] { return GridWindow{}; });
+			bool stable = window.declaration.lock() == declaration && window.scale == scale &&
+			              window.previous.same_geometry(matrix);
+			auto first = window.previous.first;
+			window.declaration.reset();
+			// New indices in this declaration are new lifetimes. Keep ordinary
+			// match() for reorders, data replacement and changed builder inputs.
+			std::vector<std::unique_ptr<Instance>> prior;
+			if (stable)
+			{
+				prior.swap(old_);
+				auto drop = [&](std::size_t i)
+				{
+					window.keys.erase(prior[i]->address.key);
+				};
+				for (std::size_t i = 0; i < prior.size() && first + i < matrix.first; ++i) drop(i);
+				for (auto i = prior.size(); i && first + i > end; --i) drop(i - 1);
+			}
+			else
+			{
+				window.keys.clear();
+				window.keys.reserve(end - matrix.first);
+			}
+			auto slot = site();
+			for (auto i = matrix.first; i < end; ++i)
+			{
+				if (i >= first && i - first < prior.size())
+				{
+					auto& child = prior[i - first];
+					child->observer.slot = cursor();
+					owner_.children.push_back(std::move(child));
+					continue;
+				}
+				std::uint64_t id = key(i);
+				if (!window.keys.insert(id).second)
+				{
+					reject({Errc::invalid, "duplicate grid key"});
+					break;
+				}
+				make(i).keyed(*this, slot, id);
+			}
+			// Retire outgoing actions, watches and image leases after the new
+			// children update, outside observation tracking, as in match().
+			if (stable) old_.swap(prior);
+			// Evaluation replaces this owner's watches. A directly observed key
+			// or builder must run again to resubscribe. Child watches move with it.
+			if (status_ && !owner_.observer.observing())
+			{
+				window.declaration = declaration;
+				window.scale = scale;
+				window.previous = matrix;
+			}
+			return {0, cursor()};
+		}
+
 		ir::Measured measure(std::size_t index, Proposal proposal)
 		{
 			if (proposal.width) *proposal.width *= scale;
@@ -782,8 +853,15 @@ namespace retinue::ui::detail
 		// Refresh subscriptions and owner-side actions even if the evaluated
 		// program has no visible or interactive change to publish.
 		if (current && draft->body == current->body && draft->children == current->children) return current;
-		draft->has_motion =
-			draft->motion || std::ranges::any_of(draft->children, [](auto const& child) { return child->has_motion; });
+		auto inputs = draft->body->inputs;
+		draft->reads = inputs.local;
+		draft->has_motion = bool(draft->motion);
+		for (auto const& child : draft->children)
+		{
+			draft->has_motion |= child->has_motion;
+			draft->reads.include(
+				{inputs.forwarded.width && child->reads.width, inputs.forwarded.height && child->reads.height});
+		}
 		current = std::move(draft);
 		return current;
 	}

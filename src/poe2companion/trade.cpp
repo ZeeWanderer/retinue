@@ -867,14 +867,17 @@ namespace retinue::poe2::companion
 		if (results) result_error = std::move(reason);
 		else message = std::move(reason);
 	}
-	bool Trade::visible_rows(double end, bool scrolled, bool fits)
+	bool Trade::page_due(std::size_t count, double end, bool scrolled, bool fits)
+	{
+		// The reference prefetches at half visibility of the third-last row.
+		return end >= count - 2.5 && (count < 20 || scrolled || fits);
+	}
+
+	bool Trade::request_page()
 	{
 		if (!expanded || !results || !results->handle || !results->next || results->stale || picker != Picker::none ||
 			fetching() || busy(Interest::listing_stats) || !message.empty() || !result_error.empty())
 			return false;
-		// The reference prefetches at half visibility of the third-last row.
-		auto count = results->listings.size();
-		if (end < count - 2.5 || (count >= 20 && !scrolled && !fits)) return false;
 		page(*results);
 		return true;
 	}

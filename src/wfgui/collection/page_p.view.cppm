@@ -27,17 +27,20 @@ namespace retinue::wfgui::views
 	inline Scroll collection_scroll(Workbench* w, Page page, std::shared_ptr<Catalog const> data)
 	{
 		auto& model = w->collection(page);
-		return model.offset.onScrollGeometryChange(
-			[w, page, data, previous = std::optional<GridRange>{}](ScrollGeometry frame) mutable
+		auto position = model.offset.onScrollGeometryChange(
+			[w, page, data](ScrollGeometry const& frame)
 			{
 				auto& current = w->collection(page);
-				if (current.catalog() != data) return;
-				current.accepted = frame;
-				if (page == Page::foundry || !frame.visibleItems || frame.visibleItems == previous) return;
-				previous = frame.visibleItems;
+				if (current.catalog() == data) current.accepted = frame;
+			});
+		if (page == Page::foundry) return position;
+		return position.onScrollGeometryChange(&ScrollGeometry::visibleItems,
+			[w, page, data](std::optional<GridRange> range)
+			{
+				if (!range || w->collection(page).catalog() != data) return;
 				std::vector<std::string> paths;
-				paths.reserve(previous->end - previous->first);
-				for (auto i = previous->first; i < previous->end; ++i) paths.push_back((*data->rows)[i].id());
+				paths.reserve(range->end - range->first);
+				for (auto i = range->first; i < range->end; ++i) paths.push_back((*data->rows)[i].id());
 				w->desktop.visible_values(std::move(paths));
 			});
 	}

@@ -168,11 +168,15 @@ model {
     }
     projections = component 'Compiled layout dependencies' {
       metadata { source 'src/ui/program.cppm' consumer 'src/ui/layout.cpp' }
-      description 'Project only proposal-changing ancestors and mount sites into a static schedule. Read live operands by index, with the same constraint semantics as measurement. Measured decorations add a real dependency. Offsets update placement of ink and input together, not size.'
+      description 'Project proposal-changing ancestors, including anchors, and mount sites into a static schedule. Read live operands by index. While binding, fold local width and height reads and axes forwarded to mounts. Join with child demand at publication. Measurement and graph construction may reuse an unchanged region before dispatch when no consumed axis changed. Measured decorations depend on primary size.'
     }
     region = component 'Retained local regions' {
       metadata { source 'src/ui/composition.cppm' }
-      description 'Bind typed values and ordered mounts on the event owner. Resolve point lengths under the effective layout scale at operand binding, and before indexing virtual rows. Nested mounts inherit scale, while monitor scaling stays in paint. Only evaluate active alternatives. Publish immutable bindings, not callbacks, to layout workers. The identity of an instance, its current inputs and its placement have separate lifetimes.'
+      description 'Bind typed values and ordered mounts on the event owner. Resolve point lengths under the effective layout scale before indexing virtual rows. Nested mounts inherit scale, while monitor scaling stays in paint. Only evaluate active alternatives. Publish immutable bindings, not callbacks, to layout workers.'
+    }
+    gridWindow = component 'Mounted grid interval' {
+      metadata { source 'src/ui/composition.cppm' authoring 'src/ui/views.cppm' layout 'src/ui/layout.cpp' tests 'test/ui/views.view.cpp' probe 'test/support/pipeline.cpp' }
+      description 'The owner reconciles a bounded range, not every offset. With the same immutable declaration, cell geometry and scale, transfer intersecting mounts, update their observer slots, retire departing keys and invoke builders only for arrivals. Direct reads in the key or builder require renewing subscriptions over the interval. New declarations and geometry use keyed reconciliation. The layout consumer can have skipped intermediate snapshots: its absolute index hint must match instance identity before reuse.'
     }
     layout = component 'Measure, place and virtualize' {
       metadata { source 'src/ui/layout.cpp' interface 'src/ui/layout.cppm' field 'src/ui/field_p.cppm' }
@@ -183,7 +187,7 @@ model {
       description 'Value-scoped animations and observed writes carry timing. Animatable bodies consume it before layout: sample named input members at frame credit, then project the dependent structure once. Independent fields keep their own start times. Ordinary effects interpolate placed geometry and opacity after layout. Each active branch keeps its original clock across unrelated updates. Compare with the previous target to recognize unchanged motion even when ink or bindings change; retarget changed geometry from the accepted presentation. Do not animate sampled outputs again. Clip, thumb and input use the presented box. First mount and updates share reduced motion. Decorative clocks pause at zero elapsed time while expiry and functional clocks continue. Fresh surfaces enter only explicitly marked scopes. Insertion and removal share an effect unless separately authored. Exits retain the outgoing effect, sampled position, opacity and immutable ink, never input. An interrupted exit resumes visually under a new input lifetime.'
     }
     routes = component 'Accepted action map' {
-      metadata { source 'src/ui/routes.cpp' builder 'src/ui/layout.cpp' }
+      metadata { source 'src/ui/routes.cpp' builder 'src/ui/layout.cpp' observers 'src/ui/scroll.cppm' }
       description 'Action identity, order, placement and clip publish together. Secondary input resolves a scoped menu, preferring nested actions without adding a primary or keyboard target. Animated edge clips restrict ink and hits on the same axes. Fixed and virtual viewports share indicator geometry: the thumb owns dragging, and a seekable track can start the same capture. One point lookup resolves enclosing hover observers, a clipped hover anchor or its continuation, frontmost control and scroll area. Passive observers never enlarge the overlay input region or enter keyboard traversal. Focus sections group visible controls and scroll viewports in the accepted route tree; an inactive peer or covered subtree supplies no keyboard destinations.'
     }
     reveal = component 'Keyboard reveal' {
@@ -939,6 +943,7 @@ model {
   session.keyboard -> session.window 'Keep a mapped panel through its native keyboard handoff'
   presentation.input -> presentation.routes 'Resolve physical input on the accepted generation'
   presentation.routes -> presentation.input 'Reconcile current hover, capture and keyboard focus'
+  presentation.routes -> presentation.actions 'Project accepted clipped geometry on the event owner. Publish the first value and distinct changes per observer'
   presentation.input -> presentation.editor 'Route focused edits using accepted field geometry'
   presentation.editor -> presentation.updates 'Invalidate readers of changed text or visual state'
   presentation.editor -> paint.assets 'Share grapheme boundaries with shaping'
@@ -966,6 +971,7 @@ model {
   clientBuild.viewUnits -> clientBuild.viewSema 'Parse changed C++ units with real module imports'
   clientBuild.viewSema -> presentation.recipe 'Check typed view roles and retained callbacks during compilation'
   presentation.schema -> presentation.projections 'Omit paint and input scopes from the constraint program'
+  presentation.projections -> presentation.region 'Join bound proposal reads with mounted child demand'
   presentation.projections -> presentation.layout 'Resolve child proposals using current bindings'
   paint.ink -> paint.evidence 'Publish immutable per-list facts with local ink'
   paint.evidence -> paint.repair 'Prune impossible substitutions before a demand walk'
@@ -987,9 +993,11 @@ model {
   presentation.images -> presentation.schema 'Bind sizing, interpolation and immutable artwork'
   presentation.canvas -> paint.ink 'Record ordinary local commands at the inherited scale'
   presentation.measuredSlots -> presentation.layout 'Share metrics and the proposal solver'
-  presentation.region -> presentation.layout 'Constrain changed regions'
+  presentation.region -> presentation.layout 'Skip unchanged regions before allocating graph producers'
+  presentation.region -> presentation.gridWindow 'Resolve the mounted interval and retain its observable dependencies'
+  presentation.gridWindow -> presentation.layout 'Pass ordered instances and the first absolute index, never owner callbacks'
   presentation.layout -> paint.assets 'Resolve intrinsic content'
-  presentation.layout -> presentation.routes 'Prepare candidate placement and actions'
+  presentation.layout -> presentation.routes 'Bind placement, actions and grid metrics to the same candidate'
   presentation.layout -> paint.ink 'Place local programs'
   presentation.layout -> compute.plan 'Submit independent measurements with known inputs'
   paint.ink -> paint.assets 'Pin bitmap pixels, local symbol geometry and shaped glyphs'
@@ -1176,9 +1184,10 @@ views {
     session.controls -> presentation.input 'Handle a pointer frame'
     presentation.input -> presentation.routes 'Determine scroll owner before applying the delta'
     session.controls -> presentation.actions 'Resolve the mounted scroll binding; no controller dispatch'
-    session.loop -> presentation.updates 'Change offset and visible interval'
-    presentation.updates -> presentation.region 'Visit affected paths'
-    presentation.region -> presentation.layout 'Retain survivors and batch fresh cells with their local layout dependencies'
+    session.loop -> presentation.updates 'Sample the offset'
+    presentation.updates -> presentation.region 'Translate the viewport and compute the item range'
+    presentation.region -> presentation.gridWindow 'Transfer surviving instances and build arriving items when the declaration is stable'
+    presentation.gridWindow -> presentation.layout 'Align the previous layout by first index, verify identity and reconcile other keys'
     presentation.layout -> presentation.routes 'Build local hit data for new rows'
     presentation.layout -> paint.ink 'Keep order and move surviving spans by their parent'
     session.output -> paint.repair 'Lease when available'
@@ -1191,7 +1200,8 @@ views {
     paint.raster -> session.loop 'Signal raster completion'
     session.loop -> session.output 'Check freshness'
     session.output -> session.window 'Submit the buffer with logical damage'
-    session.output -> presentation.routes 'Publish input for this frame'
+    session.output -> presentation.routes 'Accept input and the grid metrics for this frame'
+    presentation.routes -> presentation.actions 'Compute the visible range after ancestor clips and notify changed projections'
   }
   dynamic view clientModelChange {
     title 'Change a component without re-evaluating the enclosing page'

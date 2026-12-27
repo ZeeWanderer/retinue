@@ -255,11 +255,16 @@ namespace retinue::ui::detail
 					auto previous = prior && prior->program->body->code.data() == body.code.data() ?
 					                    (*prior->program->body)[i].op.label() :
 					                    nullptr;
+					auto old = previous ? &prior->metrics->labels[slot] : nullptr;
+					// A natural, unwrapped line has the same glyphs at every width
+					// that still fits. A fitted or truncated run proves no such bound.
 					if (previous && prior->fonts == out.fonts && ir::same_text_metrics(*previous, *label) &&
-						((!style.wrap && style.minimum_scale == 1 && style.truncation == TruncationMode::none) ||
-							prior->metrics->labels[slot].width == p.width))
+						(old->width == p.width ||
+							(!style.wrap && style.minimum_scale == 1 && style.truncation == TruncationMode::none) ||
+							(old->natural && (!p.width || old->text->width <= *p.width))))
 					{
-						result.text = prior->metrics->labels[slot].text;
+						result.text = old->text;
+						result.natural = old->natural;
 					}
 					else
 					{
@@ -269,10 +274,12 @@ namespace retinue::ui::detail
 							(*out.fonts)[style.family], style.size, wrap, alignmentFraction(style.alignment)};
 						auto text = paint::shape(label->text, font);
 						if (!text) return std::unexpected(text.error());
+						result.natural = !style.wrap;
 						if (!style.wrap && style.minimum_scale < 1 && p.width && *p.width > 0 &&
 							(*text)->width > *p.width)
 						{
 							auto scale = std::max(style.minimum_scale, *p.width / (*text)->width);
+							result.natural = false;
 							font.size *= scale;
 							text = paint::shape(label->text, font);
 							if (!text) return std::unexpected(text.error());
@@ -281,6 +288,7 @@ namespace retinue::ui::detail
 							(*text)->width > *p.width && (*text)->lines.size() == 1 && !op.get<ir::Field>())
 						{
 							text = truncate_tail(label->text, *text, font, *p.width);
+							result.natural = false;
 							if (!text) return std::unexpected(text.error());
 						}
 						result.text = std::move(*text);
@@ -474,13 +482,14 @@ namespace retinue::ui::detail
 		if ((proposal.width && !valid(*proposal.width)) || (proposal.height && !valid(*proposal.height)))
 			return fail(Errc::invalid, "layout proposal");
 		if (old && old->program->identity != tree->identity) old.reset();
-		if (old && old->program == tree && old->proposal == proposal && old->fonts == fonts) return old;
+		if (old && old->program == tree && old->fonts == fonts && tree->reads.accepts(old->proposal, proposal))
+			return old;
 		auto node = std::make_shared<ir::Prerequisite>();
 		node->program = tree;
 		node->proposal = proposal;
 		node->fonts = fonts;
 		auto& body = *tree->body;
-		bool same = old && old->proposal == proposal && old->fonts == fonts &&
+		bool same = old && tree->reads.accepts(old->proposal, proposal) && old->fonts == fonts &&
 		            old->children.size() == tree->children.size() &&
 		            !(body.changes(*old->program->body) & (ir::measure | ir::place));
 		if (!tree->children.empty())

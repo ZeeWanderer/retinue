@@ -267,7 +267,12 @@ export namespace retinue::poe2::companion
 		void clear_side();
 		void choose(unsigned row);
 		void search(Time, bool refresh = false, bool automatic = false, std::optional<LiveSearch> live = {});
-		bool visible_rows(double end, bool scrolled, bool fits);
+		static bool page_due(std::size_t count, double end, bool scrolled, bool fits);
+		bool request_page();
+		bool visible_rows(double end, bool scrolled, bool fits)
+		{
+			return results && page_due(results->listings.size(), end, scrolled, fits) && request_page();
+		}
 		void sort(std::string key, Time);
 		void cancel_transfer();
 		void receive(std::string);

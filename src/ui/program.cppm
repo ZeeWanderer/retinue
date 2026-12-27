@@ -49,6 +49,7 @@ export namespace retinue::ui
 		{
 			paint::Text text;
 			std::optional<double> width;
+			bool natural{};
 		};
 		std::vector<Geometry> boxes;
 		std::vector<Point> offsets;
@@ -60,6 +61,33 @@ export namespace retinue::ui
 		std::optional<double> width, height;
 		bool operator==(Proposal const&) const = default;
 	};
+
+	struct GridRange
+	{
+		std::size_t first, end;
+		bool operator==(GridRange const&) const = default;
+	};
+
+	namespace detail
+	{
+		struct GridRows
+		{
+			double top, pitch, gap;
+			std::size_t columns, count;
+			bool operator==(GridRows const&) const = default;
+			GridRange visible(double start, double end) const
+			{
+				auto index = [&](double row)
+				{
+					return std::min(count, std::size_t(std::max(0., row)) * columns);
+				};
+				// The first cell must end after start, not just have a gap there.
+				auto first = index(std::floor((start - top + gap) / pitch));
+				if (end <= start) return {first, first};
+				return {first, std::max(first, index(std::ceil((end - top) / pitch)))};
+			}
+		};
+	} // namespace detail
 
 	enum class Edge : unsigned
 	{
@@ -361,6 +389,7 @@ export namespace retinue::ui
 		double scale = 1;
 		double content_height{};
 		std::uint64_t reveal{};
+		std::optional<detail::GridRows> grid{};
 		Rect grab_bounds() const
 		{
 			return indicator.jumpToClick && !thumb.empty() ? track : thumb;
@@ -582,7 +611,12 @@ export namespace retinue::ui
 			Size cell;
 			Size gap;
 			std::size_t columns;
+			std::size_t first{};
 			bool operator==(Matrix const&) const = default;
+			bool same_geometry(Matrix const& other) const
+			{
+				return cell == other.cell && gap == other.gap && columns == other.columns;
+			}
 		};
 		struct ScrollTarget
 		{
@@ -605,7 +639,7 @@ export namespace retinue::ui
 		};
 
 		inline auto scroll_area(ScrollLayout layout, Action binding, double offset, double content, Point start = {},
-			double scale = 1, std::uint64_t reveal = 0)
+			double scale = 1, std::uint64_t reveal = 0, std::optional<detail::GridRows> grid = {})
 		{
 			auto [w, h] = layout.limit;
 			double track = std::min(layout.track, w);
@@ -616,7 +650,7 @@ export namespace retinue::ui
 			double cursor = maximum > 0 ? (h - extent) * (y / maximum) : 0;
 			return std::make_shared<ScrollArea const>(
 				ScrollArea{{0, 0, w - track, h}, {start.x, start.y - y}, y, maximum, {x, 0, track, h},
-					{x, cursor, track, extent}, binding, layout.thumb, layout.indicator, scale, content, reveal});
+					{x, cursor, track, extent}, binding, layout.thumb, layout.indicator, scale, content, reveal, grid});
 		}
 
 		// A program is shared by every instance of the structural type, independent
@@ -708,6 +742,13 @@ export namespace retinue::ui
 			return ink;
 		}
 
+		inline std::uint8_t changed(Matrix const& a, Matrix const& b)
+		{
+			if (!a.same_geometry(b)) return uses<Matrix>();
+			// The absolute index helps match children, not place them in the local matrix.
+			return a.first == b.first ? 0 : behavior;
+		}
+
 		inline std::uint8_t changed(Viewport const& a, Viewport const& b)
 		{
 			if (a.sizing != b.sizing) return uses<Viewport>();
@@ -715,10 +756,11 @@ export namespace retinue::ui
 			if (!a.area || !b.area) return uses<Viewport>();
 			if (*a.area == *b.area) return 0;
 			if (a.area->viewport != b.area->viewport || a.area->track != b.area->track) return uses<Viewport>();
-			if (a.area->reveal != b.area->reveal)
+			if (a.area->reveal != b.area->reveal || a.area->grid != b.area->grid)
 			{
 				auto previous = *a.area;
 				previous.reveal = b.area->reveal;
+				previous.grid = b.area->grid;
 				if (previous == *b.area) return routes;
 			}
 			return ink | routes;
@@ -777,7 +819,8 @@ export namespace retinue::ui
 		constexpr bool constrains(std::uint8_t op)
 		{
 			return op == kind<Row>() || op == kind<Column>() || op == kind<Lines>() || op == kind<Viewport>() ||
-			       op == kind<Matrix>() || op == kind<Frame>() || op == kind<EdgeInsets>() || op == kind<Ideal>();
+			       op == kind<Matrix>() || op == kind<Frame>() || op == kind<EdgeInsets>() || op == kind<Ideal>() ||
+			       op == kind<Anchored>();
 		}
 
 		template <std::size_t N>
@@ -804,12 +847,44 @@ export namespace retinue::ui
 			std::uint16_t slot;
 		};
 
+		// A proposal axis can be consumed here, forwarded to mounts, or cut
+		// entirely. Join the paths conservatively when siblings share a body.
+		struct Axes
+		{
+			bool width{}, height{};
+			constexpr void include(Axes other)
+			{
+				width |= other.width;
+				height |= other.height;
+			}
+			bool accepts(Proposal const& a, Proposal const& b) const
+			{
+				return (!width || a.width == b.width) && (!height || a.height == b.height);
+			}
+		};
+
+		struct ProposalInputs
+		{
+			Axes local{}, forwarded{};
+			constexpr void include(ProposalInputs other)
+			{
+				local.include(other.local);
+				forwarded.include(other.forwarded);
+			}
+			constexpr void cut(bool width, bool height)
+			{
+				if (width) local.width = forwarded.width = false;
+				if (height) local.height = forwarded.height = false;
+			}
+		};
+
 		struct Body
 		{
 			std::span<Instruction const> code;
 			std::span<Constraint const> constraints;
 			std::span<void const* const> values;
 			std::uint16_t label_count;
+			ProposalInputs inputs;
 
 			[[nodiscard]] std::uint8_t changes(Body const& old) const
 			{
@@ -960,6 +1035,7 @@ export namespace retinue::ui
 		template <class T, class... Children>
 		struct Block
 		{
+			using Operation = T;
 			T data;
 			std::tuple<Children...> children;
 			static constexpr std::size_t count = 1 + (Children::count + ... + 0);
@@ -989,12 +1065,52 @@ export namespace retinue::ui
 				return compare(old, std::index_sequence_for<Children...>{});
 			}
 
-			void bind(void const** values, std::size_t& cursor, double scale)
+			// Fold statically known uses with the dynamic operands while binding.
+			// A fixed frame blocks incoming size, not changes inside the frame.
+			ProposalInputs proposal_inputs(ProposalInputs child) const
+			{
+				if constexpr (std::is_same_v<T, Mount>) return {{}, {true, true}};
+				if constexpr (std::is_same_v<T, Matrix> || std::is_same_v<T, Anchored> ||
+							  std::is_same_v<T, Arrangement>)
+					return {};
+				if constexpr (std::is_same_v<T, Field> || std::is_same_v<T, Fill> || std::is_same_v<T, Vector>)
+					return {{true, true}};
+				if constexpr (std::is_same_v<T, Picture>)
+				{
+					bool flexible = data.sizing != Picture::Sizing::intrinsic;
+					return {{flexible, flexible}};
+				}
+				if constexpr (std::is_same_v<T, Label>)
+					return {{data.style.wrap || data.style.minimum_scale < 1 ||
+								 data.style.truncation != TruncationMode::none,
+						false}};
+				if constexpr (std::is_same_v<T, Frame>)
+					child.cut(data.width.minimum == data.width.maximum, data.height.minimum == data.height.maximum);
+				if constexpr (std::is_same_v<T, Ideal>) child.cut(data.horizontal, data.vertical);
+				if constexpr (std::is_same_v<T, Row> || std::is_same_v<T, Column>)
+				{
+					constexpr bool row = std::is_same_v<T, Row>;
+					constexpr bool flexible = (std::is_same_v<typename Children::Operation, Space> || ...);
+					child.cut(row, !row);
+					if (flexible) child.local.include({row, !row});
+				}
+				if constexpr (std::is_same_v<T, Lines>) return {{data.horizontal, !data.horizontal}};
+				if constexpr (std::is_same_v<T, Viewport>)
+				{
+					using enum Viewport::Sizing;
+					if (data.sizing != precomputed) return {{false, data.sizing == bounded || data.sizing == overflow}};
+				}
+				return child;
+			}
+
+			ProposalInputs bind(void const** values, std::size_t& cursor, double scale)
 			{
 				if constexpr (requires { resolve(data, scale); })
 					if (scale != 1) resolve(data, scale);
 				values[cursor++] = &data;
-				std::apply([&](auto&... child) { (child.bind(values, cursor, scale), ...); }, children);
+				ProposalInputs reads;
+				std::apply([&](auto&... child) { (reads.include(child.bind(values, cursor, scale)), ...); }, children);
+				return proposal_inputs(reads);
 			}
 		};
 
@@ -1077,7 +1193,7 @@ export namespace retinue::ui
 			explicit Bindings(Root root, double scale = 1) : Body(schema), owned_(std::move(root))
 			{
 				std::size_t cursor = 0;
-				owned_.bind(addresses_.data(), cursor, scale);
+				inputs = owned_.bind(addresses_.data(), cursor, scale);
 				code = program_.code;
 				constraints = constraints_;
 				label_count = program_.labels;
@@ -1131,6 +1247,7 @@ export namespace retinue::ui
 			std::shared_ptr<Animation const> motion;
 			bool has_motion{};
 			bool sampled_layout{};
+			Axes reads{};
 		};
 
 		struct Dimensions

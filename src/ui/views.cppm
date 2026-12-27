@@ -1126,38 +1126,41 @@ export namespace retinue::ui
 		[[clang::annotate("retinue", dialect::Role::retained)]] Key key,
 		[[clang::annotate("retinue", dialect::Role::retained)]] Build build)
 	{
+		// Capturing closures are not equality-comparable. Give the immutable
+		// declaration a lifetime distinct from the sampled scroll position.
+		struct Declaration
+		{
+			Collection<T> items;
+			Key identity;
+			Build make;
+		};
+		using Source = std::shared_ptr<Declaration const>;
 		static constexpr auto cells = detail::factory(
-			[](ir::Matrix matrix, Collection<T> const& items, std::size_t first, std::size_t last, Key const& identity,
-				Build const& make)
+			[](ir::Matrix matrix, Source const& source, std::size_t end)
 			{
 				return detail::Expression{[=](detail::Builder& out)
 					{
-						auto start = out.cursor();
-						auto site = out.site();
-						std::unordered_set<std::uint64_t> keys;
-						for (auto i = first; i < last; ++i)
+						auto const& [items, identity, make] = *source;
+						auto key = [&](std::size_t i)
+						{
+							return std::invoke(identity, (*items)[i]);
+						};
+						auto build = [&](std::size_t i)
 						{
 							auto& value = (*items)[i];
-							std::uint64_t k = std::invoke(identity, value);
-							if (!keys.insert(k).second)
-							{
-								out.reject({Errc::invalid, "duplicate grid key"});
-								break;
-							}
 							if constexpr (std::invocable<Build const&, T const&, Size>)
 							{
 								// The matrix is resolved in surface units, child views author in points.
 								Size proposal{matrix.cell.width / out.scale, matrix.cell.height / out.scale};
-								std::invoke(make, value, proposal).keyed(out, site, k);
+								return std::invoke(make, value, proposal);
 							}
-							else std::invoke(make, value).keyed(out, site, k);
-						}
-						return ir::block(matrix, std::tuple{ir::leaf(ir::Mount{start, out.cursor() - start})});
+							else return std::invoke(make, value);
+						};
+						return ir::block(matrix, std::tuple{ir::leaf(out.grid(matrix, end, source, key, build))});
 					}};
 			});
 		static constexpr auto viewport = detail::factory(
-			[](GridLayout grid, Scroll const& position, Collection<T> const& items, Key const& identity,
-				Build const& make)
+			[](GridLayout grid, Scroll const& position, Source const& source)
 			{
 				auto scroll = position();
 				return detail::Expression{[=](detail::Builder& out) mutable
@@ -1177,7 +1180,7 @@ export namespace retinue::ui
 						auto [dx, dy] = grid.gap;
 						auto [top, right, bottom, left] = grid.inset;
 						auto [minimum, height] = grid.minimum_cell;
-						if (!items || !std::isfinite(scroll) ||
+						if (!source->items || !std::isfinite(scroll) ||
 							!std::isfinite(
 								w + h + dx + dy + minimum + height + top + right + bottom + left + grid.track) ||
 							w < 0 || h < 0 || dx < 0 || dy < 0 || minimum < 1 || height < 1 || grid.track < 0 ||
@@ -1191,7 +1194,7 @@ export namespace retinue::ui
 						double available = std::max(0., w - track - left - right);
 						auto columns = std::size_t(std::max(1., std::floor((available + dx) / (minimum + dx))));
 						double width = (available + dx) / columns - dx;
-						auto count = items->size();
+						auto count = source->items->size();
 						auto rows = count / columns + (count % columns != 0);
 						double pitch = height + dy;
 						double content = top + bottom + rows * pitch - (rows ? dy : 0.);
@@ -1199,15 +1202,16 @@ export namespace retinue::ui
 						double y = std::clamp(scroll, 0., maximum);
 						detail::GridRows bands{top, pitch, dy, columns, count};
 						auto range = bands.visible(y, y + h);
-						auto area = ir::scroll_area({grid.viewport, track, grid.thumb, grid.indicator},
-							out.listen(position.forGrid(bands)), y, content,
-							{left, top + (range.first / columns) * pitch}, out.scale);
-						auto body = cells(ir::Matrix{{width, height}, grid.gap, columns}, items, range.first, range.end,
-							identity, make);
+						auto area =
+							ir::scroll_area({grid.viewport, track, grid.thumb, grid.indicator}, out.listen(position), y,
+								content, {left, top + (range.first / columns) * pitch}, out.scale, 0, bands);
+						auto body =
+							cells(ir::Matrix{{width, height}, grid.gap, columns, range.first}, source, range.end);
 						return ir::block(ir::Viewport{std::move(area)}, std::tuple{std::move(body).bind(out)});
 					}};
 			});
-		return viewport(style, std::move(offset), std::move(data), std::move(key), std::move(build));
+		return viewport(style, std::move(offset),
+			std::make_shared<Declaration const>(std::move(data), std::move(key), std::move(build)));
 	}
 
 } // namespace retinue::ui

@@ -26,10 +26,10 @@ namespace
 			std::vector<std::vector<retinue::paint::Face>>{
 				{take(retinue::paint::Face::open("assets/fonts/roboto/Roboto-Regular.ttf"))}});
 
-		Layout solve(ViewTree& root, Layout prior = {})
+		Layout solve(ViewTree& root, Layout prior = {}, Proposal proposal = {200, 100})
 		{
 			Graph g;
-			auto layout = arrange(g, take(root.update()), {200, 100}, fonts, std::move(prior));
+			auto layout = arrange(g, take(root.update()), proposal, fonts, std::move(prior));
 			return take(test::run(pool, std::move(g), layout).second.get());
 		}
 	};
@@ -328,7 +328,15 @@ namespace
 		};
 		Harness h;
 		std::vector<ScrollGeometry> events;
-		auto scroll = Scroll{}.onScrollGeometryChange([&events](ScrollGeometry g) { events.push_back(g); });
+		std::vector<std::optional<bool>> previous;
+		auto scroll = Scroll{}
+		                  .onScrollGeometryChange([&events](ScrollGeometry g) { events.push_back(g); })
+		                  .onScrollGeometryChange([](ScrollGeometry const& g) { return g.visibleEnd >= 45; },
+							  [&previous](std::optional<bool> old, bool now)
+							  {
+								  previous.push_back(old);
+								  CHECK(now == (previous.size() == 2));
+							  });
 		Observable enabled(false);
 		auto tree = Clip{.child = {.enabled = enabled, .position = scroll}}.mount();
 		auto old = h.solve(tree);
@@ -345,6 +353,12 @@ namespace
 		next->publishScroll(tree);
 		REQUIRE(events.size() == 2);
 		CHECK(events.back() == (ScrollGeometry{12, 50, 100, 12, 47}));
+		scroll.set(13);
+		h.solve(tree, next)->publishScroll(tree);
+		CHECK(events.size() == 3);
+		REQUIRE(previous.size() == 2);
+		CHECK_FALSE(previous.front().has_value());
+		CHECK(previous.back() == false);
 	}
 
 	TEST_CASE("a keyed reveal uses the accepted mixed-height row and propagates through nested viewports")
@@ -631,8 +645,11 @@ namespace
 			return layout->metrics->labels.at(0).text;
 		};
 		REQUIRE(text(natural)->lines.front().clusters.size() == 8);
+		width.set(180);
+		auto roomy = h.solve(tree, natural);
+		CHECK(text(roomy) == text(natural));
 		width.set(44);
-		auto shortLabel = h.solve(tree, natural);
+		auto shortLabel = h.solve(tree, roomy);
 		REQUIRE(text(shortLabel)->width <= 44);
 		auto& clusters = text(shortLabel)->lines.front().clusters;
 		REQUIRE(clusters.size() >= 2);
@@ -644,8 +661,12 @@ namespace
 		width.set(1);
 		auto tiny = h.solve(tree, shortLabel);
 		CHECK(text(tiny)->width == 0);
+		width.set(180);
+		auto widened = h.solve(tree, tiny);
+		CHECK(text(widened)->width == text(natural)->width);
+		width.set(1);
 		mode.set(TruncationMode::none);
-		auto unlimited = h.solve(tree, tiny);
+		auto unlimited = h.solve(tree, widened);
 		CHECK(text(unlimited)->width == text(natural)->width);
 		mode.set(TruncationMode::tail);
 		width.set(200);
@@ -1462,6 +1483,347 @@ namespace
 		}
 	};
 
+	TEST_CASE("an anchored child receives the inset area through a mount just like inline content")
+	{
+		Harness h;
+		int runs = 0;
+		auto inlineTree = Rectangle{}.fill({0xff203040}).anchored({}, {80, 48}, 4).layoutScale(1).mount();
+		auto mounted = Cell({0, &runs}).anchored({}, {80, 48}, 4).layoutScale(1).mount();
+		auto direct = h.solve(inlineTree);
+		auto first = h.solve(mounted);
+		REQUIRE(first->children.size() == 1);
+		CHECK(first->children[0]->size == (Size{72, 40}));
+		CHECK(first->ink->bounds() == direct->ink->bounds());
+		CHECK_FALSE(first->hit({77, 6}));
+		auto resized = h.solve(mounted, first, {300, 125});
+		CHECK(resized == first);
+	}
+
+	TEST_CASE("mounts forward only the proposal axes read by the subtree")
+	{
+		struct Bar : View
+		{
+			auto body() const
+			{
+				return Rectangle{}.fill({0xff203040}).width(40);
+			}
+		};
+		struct Parent : View
+		{
+			auto body() const
+			{
+				return Bar{};
+			}
+		};
+		Harness h;
+		auto tree = Parent{}.mount();
+		auto first = h.solve(tree);
+		CHECK(first->size == (Size{40, 100}));
+		auto wider = h.solve(tree, first, {310, 100});
+		CHECK(wider == first);
+		auto taller = h.solve(tree, wider, {310, 125});
+		CHECK(taller->size == (Size{40, 125}));
+		auto flexible = HStack()
+		{
+			Bar{};
+			Spacer();
+		}
+		.layoutScale(1).mount();
+		auto row = h.solve(flexible);
+		CHECK(row->size.width == 200);
+		CHECK(h.solve(flexible, row, {310, 100})->size.width == 310);
+	}
+
+	TEST_CASE("a captured lazy grid builder depends on its interval, not every offset")
+	{
+		Harness h;
+		int runs = 0, keys = 0, builds = 0;
+		auto data = std::make_shared<std::vector<Item>>();
+		for (unsigned i = 0; i < 20; ++i) data->push_back({i, &runs});
+		Scroll scroll;
+		Observable bias(0u);
+		GridLayout style{{208, 95}, {100, 30}};
+		auto tree = LazyVGrid(
+			style, scroll, Collection<Item>(data),
+			[count = &keys](Item entry)
+			{
+				++*count;
+				return entry.id;
+			},
+			[count = &builds, bias](Item entry)
+			{
+				++*count;
+				entry.id += bias();
+				return Cell(entry);
+			}).mount();
+		auto first = h.solve(tree);
+		REQUIRE(builds == 8);
+		for (int y = 1; y <= 20; ++y)
+		{
+			scroll.set(y);
+			auto moved = h.solve(tree, first);
+			CHECK(moved->children.front() == first->children.front());
+		}
+		CHECK(keys == 8);
+		CHECK(builds == 8);
+		CHECK(runs == 8);
+		bias.set(100u);
+		auto changed = h.solve(tree, first);
+		CHECK(changed->hit({5, 1}) == (Action{3, 100}));
+		scroll.set(31.);
+		auto crossed = h.solve(tree, changed);
+		CHECK(crossed->hit({5, 1}) == (Action{3, 102}));
+		CHECK(crossed->children[0]->children[0] == changed->children[0]->children[2]);
+		bias.set(200u);
+		CHECK(h.solve(tree, crossed)->hit({5, 1}) == (Action{3, 202}));
+	}
+
+	TEST_CASE("a sliding grid only builds the interval difference, including reversals and partial rows")
+	{
+		Harness h;
+		int runs = 0, keys = 0, builds = 0;
+		auto data = std::make_shared<std::vector<Item>>();
+		for (unsigned id = 0; id < 19; ++id) data->push_back({id, &runs});
+		Scroll y;
+		auto tree = LazyVGrid(
+			GridLayout{{208, 90}, {100, 30}}, y, Collection<Item>(data),
+			[count = &keys](Item entry)
+			{
+				++*count;
+				return entry.id;
+			},
+			[count = &builds](Item entry, Size)
+			{
+				++*count;
+				return Cell(entry);
+			}).mount();
+		auto first = h.solve(tree);
+		CHECK(builds == 6);
+		y.set(1);
+		auto partial = h.solve(tree, first);
+		CHECK(builds == 8);
+		y.set(30);
+		auto shifted = h.solve(tree, partial);
+		CHECK(builds == 8);
+		CHECK(shifted->children[0]->children[0] == first->children[0]->children[2]);
+		y.set(60);
+		auto skipped = h.solve(tree, shifted);
+		CHECK(builds == 10);
+		y.set(90);
+		auto latest = h.solve(tree, shifted);
+		CHECK(builds == 12);
+		CHECK(latest->children[0]->children[0] == shifted->children[0]->children[4]);
+		CHECK(latest->hit({5, 5}) == (Action{3, 6}));
+		y.set(60);
+		auto reversed = h.solve(tree, latest);
+		CHECK(builds == 14);
+		CHECK(reversed->children[0]->children[2] == latest->children[0]->children[0]);
+		CHECK(reversed->children[0]->children[0] != skipped->children[0]->children[0]);
+		y.set(210);
+		auto bottom = h.solve(tree, reversed);
+		CHECK(builds == 19);
+		CHECK(keys == builds);
+		CHECK(runs == builds);
+		CHECK(bottom->hit({5, 65}) == (Action{3, 18}));
+		CHECK_FALSE(bottom->hit({105, 65}));
+	}
+
+	TEST_CASE("a shifted grid row keeps its observer and action but a departed row releases both")
+	{
+		struct Row : View
+		{
+			Observable<unsigned> number;
+			unsigned* result;
+			auto body() const
+			{
+				auto n = number();
+				return Button([n, result = result] { *result = n; })
+				{
+					Rectangle{}.fill({0xff203040});
+				};
+			}
+		};
+		Harness h;
+		unsigned result = 0, builds = 0;
+		auto values = std::make_shared<std::vector<Observable<unsigned>>>();
+		for (unsigned i = 0; i < 4; ++i) values->emplace_back(i);
+		Collection<unsigned> data = std::make_shared<std::vector<unsigned>>(std::vector{0u, 1u, 2u, 3u});
+		Scroll y;
+		auto tree = LazyVGrid(
+			GridLayout{{108, 60}, {100, 30}}, y, data, [](unsigned i) { return i; },
+			[values, count = &builds, out = &result](unsigned i)
+			{
+				++*count;
+				return Row{.number = (*values)[i], .result = out};
+			}).mount();
+		auto first = h.solve(tree);
+		auto leaving = first->hit({1, 1});
+		auto staying = first->hit({1, 31});
+		REQUIRE(leaving);
+		REQUIRE(staying);
+		y.set(30);
+		auto shifted = h.solve(tree, first);
+		CHECK(builds == 3);
+		CHECK_FALSE(tree.activate(*leaving));
+		CHECK(shifted->hit({1, 1}) == staying);
+		(*values)[0].set(10);
+		CHECK_FALSE(tree.pending());
+		(*values)[1].set(42);
+		REQUIRE(tree.pending());
+		auto updated = h.solve(tree, shifted);
+		CHECK(builds == 3);
+		CHECK(updated->hit({1, 1}) == staying);
+		REQUIRE(tree.activate(*staying));
+		CHECK(result == 42);
+	}
+
+	TEST_CASE("a replacement grid row can take over the last live image lease")
+	{
+		struct Provider final : ImageProvider
+		{
+			mutable std::weak_ptr<Observable<Pixels> const> current;
+			mutable unsigned requests{};
+			Lease resolve(unsigned) const override
+			{
+				if (auto slot = current.lock()) return slot;
+				++requests;
+				auto slot = std::make_shared<Observable<Pixels>>(nullptr);
+				current = slot;
+				return slot;
+			}
+		};
+		struct Tile : View
+		{
+			ImageResource resource;
+			auto body() const
+			{
+				return Image(resource).resizable().frame({.width = 32, .height = 32});
+			}
+		};
+		Harness h;
+		auto shared = std::make_shared<Provider>(), other = std::make_shared<Provider>();
+		Collection<unsigned> data = std::make_shared<std::vector<unsigned>>(std::vector{0u, 1u, 2u});
+		Scroll y;
+		auto tree = LazyVGrid(
+			GridLayout{{40, 32}, {32, 32}}, y, data, [](unsigned i) { return i; },
+			[shared, other](unsigned i)
+			{
+				return Tile{.resource = i < 2 ? shared : other};
+			}).mount();
+		auto first = h.solve(tree);
+		REQUIRE(shared->requests == 1);
+		y.set(32);
+		auto second = h.solve(tree, first);
+		CHECK(shared->requests == 1);
+		CHECK_FALSE(shared->current.expired());
+		y.set(64);
+		h.solve(tree, second);
+		CHECK(shared->current.expired());
+		CHECK(other->requests == 1);
+	}
+
+	TEST_CASE("new grid data moves the matching layout by identity even across a simultaneous scroll")
+	{
+		struct Cards : View
+		{
+			Observable<Collection<Item>> data;
+			Scroll scroll;
+			auto body() const
+			{
+				return LazyVGrid(
+					GridLayout{{108, 90}, {100, 30}}, scroll, data(), &Item::id, [](Item i) { return Cell(i); });
+			}
+		};
+		int runs = 0;
+		auto rows = [&](unsigned a, unsigned b, unsigned c, unsigned d) -> Collection<Item>
+		{
+			auto data = std::make_shared<std::vector<Item>>();
+			for (auto id : {a, b, c, d}) data->push_back({id, &runs});
+			return data;
+		};
+		Harness h;
+		Observable data(rows(0, 1, 2, 3));
+		Scroll y;
+		auto tree = Cards{.data = data, .scroll = y}.mount();
+		auto first = h.solve(tree);
+		y.set(30);
+		data.set(rows(3, 2, 0, 1));
+		auto moved = h.solve(tree, first);
+		CHECK(runs == 3);
+		CHECK(moved->hit({5, 5}) == (Action{3, 2}));
+		CHECK(moved->hit({5, 35}) == (Action{3, 0}));
+		CHECK(moved->hit({5, 65}) == (Action{3, 1}));
+		auto& before = first->children.at(0)->children.at(0)->children;
+		auto& after = moved->children.at(0)->children.at(0)->children;
+		REQUIRE(before.size() == 3);
+		REQUIRE(after.size() == 3);
+		CHECK(after[0] == before[2]);
+		CHECK(after[1] == before[0]);
+		CHECK(after[2] == before[1]);
+	}
+
+	TEST_CASE("sliding checks entering keys against survivors and recovers after a rejected interval")
+	{
+		Harness h;
+		int runs = 0;
+		auto data = std::make_shared<std::vector<Item>>();
+		for (auto i : {0u, 1u, 1u, 2u}) data->push_back({i, &runs});
+		Scroll y;
+		auto tree = LazyVGrid(GridLayout{{108, 60}, {100, 30}}, y, Collection<Item>(data), &Item::id,
+			[](Item i)
+			{
+				return Cell(i);
+			}).mount();
+		auto first = h.solve(tree);
+		y.set(30);
+		CHECK_FALSE(tree.update());
+		y.set(60);
+		auto recovered = h.solve(tree, first);
+		CHECK(recovered->hit({5, 35}) == (Action{3, 2}));
+	}
+
+	TEST_CASE("new grid captures replace the builder but not the metrics of an earlier presentation")
+	{
+		struct Cards : View
+		{
+			Collection<Item> data;
+			Scroll scroll;
+			Observable<unsigned> offset;
+			Observable<double> height;
+			auto body() const
+			{
+				return LazyVGrid({.viewport = {104, 20}, .minimum_cell = {100, height()}, .track = 4}, scroll, data,
+					&Item::id,
+					[base = offset()](Item value)
+					{
+						value.id += base;
+						return Cell(value);
+					});
+			}
+		};
+		Harness h;
+		int runs = 0;
+		auto data = std::make_shared<std::vector<Item>>();
+		for (unsigned i = 0; i < 4; ++i) data->push_back({i, &runs});
+		std::optional<GridRange> accepted;
+		auto scroll = Scroll{}.onScrollGeometryChange(
+			&ScrollGeometry::visibleItems, [&accepted](std::optional<GridRange> range) { accepted = range; });
+		Observable base(0u);
+		Observable height(10.);
+		auto tree = Cards{.data = data, .scroll = scroll, .offset = base, .height = height}.mount();
+		auto first = h.solve(tree);
+		base.set(20);
+		auto rebound = h.solve(tree, first);
+		CHECK(rebound->hit({1, 1}) == (Action{3, 20}));
+		height.set(20.);
+		auto resized = h.solve(tree, rebound);
+		CHECK_FALSE(accepted);
+		rebound->publishScroll(tree);
+		CHECK(accepted == (GridRange{0, 2}));
+		resized->publishScroll(tree);
+		CHECK(accepted == (GridRange{0, 1}));
+	}
+
 	TEST_CASE("a measured sibling determines the lazy interval before mounting even on the first frame")
 	{
 		struct Header : View
@@ -1677,12 +2039,15 @@ namespace
 		auto data = std::make_shared<std::vector<Item>>();
 		for (unsigned i = 0; i < 9; ++i) data->push_back({i, &visits});
 		std::vector<GridRange> seen;
-		auto scroll = Scroll{}.onScrollGeometryChange(
-			[&seen](ScrollGeometry frame)
-			{
-				REQUIRE(frame.visibleItems);
-				seen.push_back(*frame.visibleItems);
-			});
+		unsigned samples = 0;
+		auto scroll = Scroll{}
+		                  .onScrollGeometryChange([&samples](ScrollGeometry const&) { ++samples; })
+		                  .onScrollGeometryChange(&ScrollGeometry::visibleItems,
+							  [&seen](std::optional<GridRange> range)
+							  {
+								  REQUIRE(range);
+								  seen.push_back(*range);
+							  });
 		GridLayout grid{
 			.viewport = {104, 40}, .minimum_cell = {50, 16}, .gap = {0, 4}, .inset = {.top = 4}, .track = 4};
 		auto tree = LazyVGrid(grid, scroll, Collection<Item>(data), &Item::id, [](auto entry) { return Cell(entry); })
@@ -1696,8 +2061,13 @@ namespace
 		first->publishScroll(tree);
 		REQUIRE(seen.size() == 1);
 		CHECK(seen.back() == (GridRange{0, 2}));
+		scroll.set(2);
+		auto within = h.solve(tree, first);
+		within->publishScroll(tree);
+		CHECK(samples == 2);
+		CHECK(seen.size() == 1);
 		scroll.set(30);
-		auto second = h.solve(tree, first);
+		auto second = h.solve(tree, within);
 		second->publishScroll(tree);
 		REQUIRE(seen.size() == 2);
 		CHECK(seen.back() == (GridRange{2, 4}));

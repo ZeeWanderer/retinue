@@ -75,7 +75,7 @@ namespace retinue::ui
 				start = {frame->translation.x, frame->translation.y + frame->offset};
 			}
 			return ir::scroll_area({size, frame->track.width, frame->color, frame->indicator}, frame->action,
-				frame->offset, height, start, frame->scale, frame->reveal);
+				frame->offset, height, start, frame->scale, frame->reveal, frame->grid);
 		}
 
 		// Diagnostics follow the visible placement, including interpolated geometry.
@@ -407,20 +407,56 @@ namespace retinue::ui
 
 			bool current() const
 			{
-				return prior && prior->program == program && prior->proposal == proposal && prior->fonts == fonts;
+				return prior && prior->program == program && prior->fonts == fonts &&
+				       program->reads.accepts(prior->proposal, proposal);
 			}
 
-			using Matches = std::unordered_map<std::uint64_t, Layout>;
-			Layout match(std::size_t i, Matches& reordered) const
+			struct Matches
+			{
+				std::size_t first{}, previous{};
+				bool indexed{};
+				std::unordered_map<std::uint64_t, std::size_t> moved;
+
+				Matches(ir::Matrix const* matrix, Layout const& prior)
+				{
+					if (!matrix || !prior) return;
+					if (auto old = (*prior->program->body)[0].op.get<ir::Matrix>())
+					{
+						first = matrix->first;
+						previous = old->first;
+					}
+				}
+			};
+
+			Layout match(std::size_t i, Matches& matches) const
 			{
 				if (!prior || prior->children.empty()) return {};
 				auto const& old = prior->children;
-				auto id = program->children[i]->identity;
-				if (i < old.size() && old[i]->program->identity == id) return old[i];
-				if (reordered.empty())
-					for (auto& child : old) reordered.emplace(child->program->identity, child);
-				auto it = reordered.find(id);
-				return it == reordered.end() ? nullptr : it->second;
+				auto const& next = program->children;
+				auto id = next[i]->identity;
+				auto index = matches.first + i;
+				if (index >= matches.previous)
+				{
+					auto j = index - matches.previous;
+					if (j < old.size() && old[j]->program->identity == id) return old[j];
+				}
+				// The prior layout may predate several owner updates. Only equal
+				// lifetime IDs prove a match. Index just the unpaired remainder.
+				if (!matches.indexed)
+				{
+					matches.indexed = true;
+					for (std::size_t j = 0; j < old.size(); ++j)
+					{
+						auto at = matches.previous + j;
+						auto key = old[j]->program->identity;
+						if (at >= matches.first && at - matches.first < next.size() &&
+							next[at - matches.first]->identity == key)
+							continue;
+						matches.moved.emplace(key, j);
+					}
+				}
+				auto it = matches.moved.find(id);
+				return it == matches.moved.end() ? nullptr : old[it->second];
 			}
 
 			// Grid peers are independent. Keep a cell's descendants on its lane
@@ -439,7 +475,7 @@ namespace retinue::ui
 				auto slots = extra.empty() ? std::span(local).first(count) : std::span(extra);
 				if (decoration) slots[0] = proposal;
 				else detail::proposals(body, proposal, slots);
-				Matches matches;
+				Matches matches(body[0].op.get<ir::Matrix>(), prior);
 				std::vector<Layout> children(count);
 				for (std::size_t i = 0; i < count; ++i)
 				{
@@ -454,8 +490,8 @@ namespace retinue::ui
 
 			std::uint8_t changes(std::vector<Layout> const& children) const
 			{
-				if (!prior || prior->proposal != proposal || prior->children.size() != children.size() ||
-					(program->body->label_count && prior->fonts != fonts))
+				if (!prior || !program->reads.accepts(prior->proposal, proposal) ||
+					prior->children.size() != children.size() || (program->body->label_count && prior->fonts != fonts))
 					return ir::measure;
 				auto mask = program->body->changes(*prior->program->body) & ~ir::behavior;
 				if (mask & (ir::measure | ir::place)) return ir::measure;
@@ -560,8 +596,8 @@ namespace retinue::ui
 			std::vector<Product> dependencies;
 			std::vector<std::size_t> indices;
 			std::vector<std::pair<std::size_t, Input>> lanes;
-			bool matrix = (*region.body)[0].op.get<ir::Matrix>() != nullptr;
-			Input::Matches matches;
+			auto matrix = (*region.body)[0].op.get<ir::Matrix>();
+			Input::Matches matches(matrix, root.prior);
 			for (std::size_t i = 0; i < count; ++i)
 			{
 				Input child{region.children[i], slots[i], root.fonts, root.match(i, matches), root.prepared(i)};

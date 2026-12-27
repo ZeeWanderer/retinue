@@ -2,12 +2,14 @@ module;
 
 #include <algorithm>
 #include <chrono>
+#include <concepts>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
 export module retinue.ui:scroll;
@@ -17,33 +19,6 @@ import retinue.ui.dialect;
 
 export namespace retinue::ui
 {
-
-	struct GridRange
-	{
-		std::size_t first, end;
-		bool operator==(GridRange const&) const = default;
-	};
-
-	namespace detail
-	{
-		struct GridRows
-		{
-			double top, pitch, gap;
-			std::size_t columns, count;
-			bool operator==(GridRows const&) const = default;
-			GridRange visible(double start, double end) const
-			{
-				auto index = [&](double row)
-				{
-					return std::min(count, std::size_t(std::max(0., row)) * columns);
-				};
-				// The first cell must end after start, not just have a gap there.
-				auto first = index(std::floor((start - top + gap) / pitch));
-				if (end <= start) return {first, first};
-				return {first, std::max(first, index(std::ceil((end - top) / pitch)))};
-			}
-		};
-	} // namespace detail
 
 	struct ScrollGeometry
 	{
@@ -66,32 +41,45 @@ export namespace retinue::ui
 		}
 
 		bool operator==(Scroll const&) const = default;
-		using Changed = std::function<void(ScrollGeometry)>;
+		using Changed = std::function<void(ScrollGeometry const&)>;
 		[[nodiscard]] Scroll onScrollGeometryChange(
 			[[clang::annotate("retinue", dialect::Role::retained)]] Changed changed) const
 		{
 			auto copy = *this;
-			copy.observer_ = std::make_shared<Observer>(std::move(changed));
+			copy.observer_ = std::make_shared<Observer>(std::move(changed), observer_);
 			return copy;
 		}
-		void presented(ScrollGeometry geometry) const
+		// Publish the initial accepted value, then only changes to the projection.
+		// State belongs to this subscription, not to speculative layout attempts.
+		template <class Project, class Change>
+		[[nodiscard]] Scroll onScrollGeometryChange(
+			[[clang::annotate("retinue", dialect::Role::retained)]] Project project,
+			[[clang::annotate("retinue", dialect::Role::retained)]] Change change) const
 		{
-			if (!observer_ || observer_->previous == geometry) return;
-			observer_->previous = geometry;
-			observer_->changed(geometry);
-		}
-		[[nodiscard]] Scroll forGrid(detail::GridRows rows) const
-		{
-			if (!observer_) return *this;
-			// Bind metrics to this proposal. Rejected layouts must not change
-			// the range an accepted viewport will publish.
+			using Value = std::remove_cvref_t<std::invoke_result_t<Project&, ScrollGeometry const&>>;
+			static_assert(std::equality_comparable<Value> && std::copy_constructible<Value>);
 			return onScrollGeometryChange(
-				[source = *this, rows](ScrollGeometry geometry)
+				[select = std::move(project), notify = std::move(change), last = std::optional<Value>{}](
+					ScrollGeometry const& geometry) mutable
 				{
-					geometry.visibleItems = rows.visible(geometry.visibleStart, geometry.visibleEnd);
-					geometry.grid = rows;
-					source.presented(geometry);
+					Value value = std::invoke(select, geometry);
+					if (last && *last == value) return;
+					if constexpr (std::invocable<Change&, std::optional<Value>, Value>)
+					{
+						auto old = std::move(last);
+						last.emplace(value);
+						std::invoke(notify, std::move(old), std::move(value));
+					}
+					else
+					{
+						last.emplace(value);
+						std::invoke(notify, std::move(value));
+					}
 				});
+		}
+		void presented(ScrollGeometry const& geometry) const
+		{
+			if (observer_) observer_->publish(geometry);
 		}
 		double operator()() const
 		{
@@ -272,7 +260,15 @@ export namespace retinue::ui
 		struct Observer
 		{
 			Changed changed;
+			std::shared_ptr<Observer> previousObserver;
 			std::optional<ScrollGeometry> previous{};
+			void publish(ScrollGeometry const& geometry)
+			{
+				if (previous == geometry) return;
+				previous = geometry;
+				if (previousObserver) previousObserver->publish(geometry);
+				changed(geometry);
+			}
 		};
 		std::shared_ptr<Observer> observer_;
 	};

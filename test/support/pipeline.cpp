@@ -71,12 +71,13 @@ namespace
 		auto items = std::make_shared<std::vector<unsigned>>();
 		for (unsigned i = 0; i < 1024; ++i) items->push_back(i);
 		ui::Observable offset(0.);
-		unsigned visits{};
+		unsigned builds{}, visits{};
 		ui::GridLayout style{.viewport = {1032, 512}, .minimum_cell = {128, 32}};
 		auto tree = ui::LazyVGrid(
 			style, offset, ui::Collection<unsigned>(items), [](unsigned id) { return id; },
 			[&](auto item)
 			{
+				++builds;
 				return Cell<Label, Nested>(item, visits);
 			}).mount();
 		ui::Layout prior;
@@ -99,7 +100,7 @@ namespace
 			if (!step(row, 2.) || prior->hit({4, 6}) != ui::Action{1, 8 * row})
 				return state.SkipWithError("incorrect leading grid action");
 		}
-		visits = 0;
+		builds = visits = 0;
 		bool alternate = true;
 		for (auto _ : state)
 		{
@@ -107,6 +108,7 @@ namespace
 				return state.SkipWithError("mounted grid layout");
 			alternate = !alternate;
 		}
+		state.counters["builders/frame"] = benchmark::Counter(builds, benchmark::Counter::kAvgIterations);
 		state.counters["bodies/frame"] = benchmark::Counter(visits, benchmark::Counter::kAvgIterations);
 	}
 

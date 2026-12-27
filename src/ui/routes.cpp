@@ -49,8 +49,14 @@ namespace retinue::ui
 						if (scroll && !visible.empty())
 						{
 							auto y = area.offset + visible.y - viewport.y;
-							scroll->presented(
-								{area.offset, viewport.height, area.maximum + viewport.height, y, y + visible.height});
+							ScrollGeometry geometry{
+								area.offset, viewport.height, area.maximum + viewport.height, y, y + visible.height};
+							if (area.grid)
+							{
+								geometry.grid = area.grid;
+								geometry.visibleItems = area.grid->visible(y, geometry.visibleEnd);
+							}
+							scroll->presented(geometry);
 						}
 						auto row = visit(*layout.children[route->child], pos + area.translation, visible, request);
 						if (!row) continue;

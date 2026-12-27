@@ -150,9 +150,14 @@ namespace retinue::poe2::companion::views
 			if (m.top() == windowState().panel && count && t.results->next && !t.fetching() && !windowState().detail)
 			{
 				position = position.onScrollGeometryChange(
-					[&p, count, batch = t.publication, stamp = m.generation, pane = m.foreground](ScrollGeometry g)
+					[count](ScrollGeometry const& g)
 					{
-						if (g.content <= 0) return;
+						return g.content > 0 && Trade::page_due(count, count * g.visibleEnd / g.content, g.offset > 0,
+													g.viewport >= g.content);
+					},
+					[&p, count, batch = t.publication, stamp = m.generation, pane = m.foreground](bool due)
+					{
+						if (!due) return;
 						p.model.update(
 							[&](Model& state)
 							{
@@ -161,8 +166,7 @@ namespace retinue::poe2::companion::views
 									batch != trade.publication || state.front().detail || !trade.results ||
 									count != trade.results->listings.size())
 									return false;
-								return trade.visible_rows(
-									count * g.visibleEnd / g.content, g.offset > 0, g.viewport >= g.content);
+								return trade.request_page();
 							});
 					});
 			}

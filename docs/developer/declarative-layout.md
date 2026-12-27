@@ -58,6 +58,16 @@ uses `AdaptiveRow` to measure both ends before allocating the middle field.
 When the minimum width will not fit, the field and trailing controls wrap
 together without replacing the editor.
 
+Give each grid item a stable, unique key. Keep the collection immutable;
+publish a new collection for inserts, edits or reordering. Scrolling an
+unchanged grid can reuse overlapping cells without calling their builders.
+Do not rely on a builder running to refresh a label or perform a side effect.
+
+When a value affects just one cell, read it in that cell's view body. For
+example, pass an observable price to `ItemView` and read it there. Reading
+the price in the grid builder instead makes the entire mounted interval
+depend on it.
+
 A layout policy can supply a compile-time `measurementOrder` when one slot
 needs another's measured size. List each prerequisite once. The policy's
 `proposal(slot, sizes)` sees the sizes measured so far; this does not
@@ -77,6 +87,26 @@ Use `ScrollFit::proposal` to fit a short list to its contents while capping
 a long list at the proposed height. Use `ScrollFit::overflow` for a section
 that should receive wheel events only when its content exceeds that height.
 Both respect the explicit limit.
+
+Use `onScrollGeometryChange` on a `Scroll` to observe a presented viewport.
+For example, pass this position to a grid to fetch prices only when its
+visible items change:
+
+```cpp
+auto position = scroll.onScrollGeometryChange(&ScrollGeometry::visibleItems,
+    [prices](std::optional<GridRange> rows)
+    {
+        if (rows) prices->request(rows->first, rows->end);
+    });
+```
+
+The range includes partially visible cells after ancestor clipping and
+excludes the end index. Each subscription receives its first value, then
+only distinct values. A projection can also be a function, for example
+one that tests whether the viewport is near the end. A two-argument handler
+receives the optional previous value and the new value. Chain a separate
+one-argument `onScrollGeometryChange(handler)` for precise scroll geometry
+when preserving the position within a row.
 
 [Measurement](../../src/ui/measure.cpp) | [Placement](../../src/ui/layout.cpp) | [Scroll state](../../src/ui/scroll.cppm) |
 [Animation under a changing proposal](../ui/animation.md)

@@ -114,6 +114,11 @@ namespace retinue::ui::detail
 			watches.push_back({source, readers.size() - 1});
 		}
 
+		bool observing() const
+		{
+			return !watches_.empty();
+		}
+
 		// The property table is cold: stateless bodies allocate nothing for it.
 		template <class T>
 		T& retain(void const* key, auto&& make)
