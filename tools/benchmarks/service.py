@@ -4,6 +4,7 @@ Requires Python protobuf and protoc. The only input file is public ExportRecipes
 Generate the protocol classes in memory so timing excludes protoc and diagnostic rendering.
 """
 import argparse
+import base64
 import contextlib
 import hashlib
 import json
@@ -15,6 +16,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import zlib
 
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
@@ -89,6 +91,28 @@ def two_builds():
     return dict(capacity=60, slots=slots, members=members)
 
 
+def player_fixture(directory):
+    """Several large verified partitions, a much smaller index, no account data."""
+    directory.mkdir()
+    files, stacks = [], []
+    for part in ("Components", "Resources", "Mods", "Relics"):
+        rows = []
+        for i in range(1024):
+            key = f"/Fixture/{part}/{i:04d}"
+            stacks.append(dict(ItemType=key, ItemCount=i+1))
+            rows.append(dict(uniqueName=key, name=f"Label {i:04d} {part}",
+                             levels=[dict(description="x" * 448, rank=j) for j in range(12)]))
+        raw = json.dumps(rows, separators=(",", ":")).encode()
+        path = directory / f"{part}.json"
+        path.write_bytes(raw)
+        digest = base64.b64encode(hashlib.sha256(raw).digest()).decode()
+        files.append(dict(path="/data/json/" + path.name, size=len(raw), integrity="sha256-" + digest))
+    index = dict(package="@wfcd/items", prefix="/data/json/", version="1.0.0", files=files)
+    (directory / "index.json").write_text(json.dumps(index))
+    inventory = json.dumps(dict(raw=dict(MiscItems=stacks)), separators=(",", ":")).encode()
+    return struct.pack("<I", len(inventory)) + zlib.compress(inventory), len(stacks)
+
+
 def run(opts, root, stack):
     Request, Response = schema(opts.protoc)
     catalog = opts.recipes.read_bytes()
@@ -98,7 +122,9 @@ def run(opts, root, stack):
         raise ValueError("empty recipe catalog")
     (root / "warframe").mkdir()
     (root / "warframe/ExportRecipes_en.json").write_bytes(catalog)
-    results = {"workload": 2, "binary": hashlib.sha256(opts.daemon.read_bytes()).hexdigest(),
+    if opts.residency:
+        source, count = player_fixture(root / "warframe/items")
+    results = {"workload": 3 if opts.residency else 2, "binary": hashlib.sha256(opts.daemon.read_bytes()).hexdigest(),
                "catalog": hashlib.sha256(catalog).hexdigest(), "recipes": len(records),
                "materials": len(materials), "ns": {}, "memoryKiB": {}}
     timings = results["ns"]
@@ -234,11 +260,37 @@ def run(opts, root, stack):
             raise ValueError("wrong mixed projection predecessor")
         cursor = update.cursor
     memory_samples["mixed"] = memory(server.pid)
+    if opts.residency:
+        seq = 2 * opts.samples + 2
+        receipt = exchange(producer, request(observe_stock=dict(
+            sequence=seq, baseline=seq, inventory_source=source)), "stock_receipt")
+        if not receipt.published:
+            raise ValueError("missing synthetic player observation")
+        def player(order, field, metric):
+            msg = request(read_dataset=dict(dataset="player", filter="type=player_stack",
+                                            fields=[field], order=order, limit=50))
+            page = exchange(client, msg, "dataset_page", metric)
+            if page.total != count or len(page.rows) != 50:
+                raise ValueError("wrong player population")
+            if field == "name" and page.rows[0].values[0].text != "Label 0000 Components":
+                raise ValueError("catalog names not resolved before ordering")
+
+        player("id", "live", "player_without_names")
+        memory_samples["before_names"] = memory(server.pid)
+        player("name", "name", "cold_names")
+        memory_samples["cold_names"] = memory(server.pid)
+        for _ in range(opts.samples):
+            player("name", "name", "warm_names")
+        memory_samples["warm_names"] = memory(server.pid)
     for peer in [*readers, client, producer]:
         peer.close()
     # This is a direct server, not the socket-activated service that exits on idle.
     time.sleep(1)
     memory_samples["disconnected_1s"] = memory(server.pid)
+    if opts.residency:
+        for delay, elapsed in ((6, 7), (58, 65)):
+            time.sleep(delay)
+            memory_samples[f"disconnected_{elapsed}s"] = memory(server.pid)
     return results
 
 
@@ -248,6 +300,8 @@ if __name__ == "__main__":
     parser.add_argument("recipes", type=Path)
     parser.add_argument("--protoc", default="protoc")
     parser.add_argument("--samples", type=int, default=64)
+    parser.add_argument("--residency", action="store_true",
+                        help="add synthetic player and catalog queries, then observe 65 seconds of idle time")
     args = parser.parse_args()
     if args.samples <= 0:
         parser.error("positive sample count required")

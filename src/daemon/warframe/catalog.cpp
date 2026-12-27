@@ -649,34 +649,21 @@ namespace retinue::service
 		// A personal read must never initiate a catalog download or wait for a missing partition.
 		compute::Product<AssetNamesPin> cached_names(compute::Graph& graph)
 		{
-			auto files = graph.blocking(
-				[root = directory](std::stop_token stop)
+			static constexpr std::string_view extra[]{"Mods", "Arcanes", "Relics"};
+			auto index = graph.blocking([path = directory + "/index.json"](std::stop_token)
+				{ return parse_index(read_regular(path, 1u << 20)); });
+			return project_names(graph, index, std::size(gear_files) + std::size(extra),
+				[root = directory](Index const& release, unsigned i) -> NamePartition
 				{
-					std::vector<std::string> files;
-					auto release = parse_index(read_regular(root + "/index.json", 1u << 20));
-					if (!release) return files;
-					auto load = [&](std::string name)
-					{
-						auto it = release->files.find(name);
-						if (it == release->files.end() || stop.stop_requested()) return;
-						auto bytes = read_regular(root + "/" + name, it->second.size);
-						if (it->second.verified(bytes)) files.push_back(std::move(bytes));
-					};
-					for (auto name : gear_files) load(std::string(name) + ".json");
-					load("Mods.json");
-					load("Arcanes.json");
-					load("Relics.json");
-					return files;
+					if (!release) return {};
+					auto key = i < std::size(gear_files) ? gear_files[i] : extra[i - std::size(gear_files)];
+					auto name = std::string(key) + ".json";
+					auto it = release->files.find(name);
+					if (it == release->files.end()) return {};
+					auto bytes = read_regular(root + "/" + name, it->second.size);
+					if (!it->second.verified(bytes)) return {};
+					return {std::make_shared<std::string const>(std::move(bytes))};
 				});
-			return graph.produce(
-				[](compute::Team& team, std::vector<std::string> const& files) -> AssetNamesPin
-				{
-					auto names = std::make_shared<AssetNames>();
-					for (auto& bytes : files) names->include(team, bytes);
-					names->seal();
-					return names;
-				},
-				files);
 		}
 
 		compute::Product<ItemPin> equipment(compute::Graph& graph, bool rewards_only)

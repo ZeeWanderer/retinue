@@ -4,8 +4,10 @@ module;
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <uv.h>
 
@@ -25,6 +27,54 @@ export namespace retinue::service
 		void seal();
 	};
 	using AssetNamesPin = std::shared_ptr<AssetNames const>;
+
+	struct NamePartition
+	{
+		std::shared_ptr<std::string const> bytes;
+		std::string_view key{};
+	};
+
+	// The graph pins its products until completion. Thread one exclusive scanner
+	// through the chain instead of pinning every input file. Order is significant:
+	// the first usable label for an identity wins.
+	template <class Index, class Read>
+	compute::Product<AssetNamesPin> project_names(
+		compute::Graph& graph, compute::Product<Index> index, unsigned count, Read read)
+	{
+		struct Scan
+		{
+			Read load;
+			NamePartition file;
+			AssetNames names;
+		};
+		using State = std::shared_ptr<Scan>;
+		auto cursor = graph.input(std::make_shared<Scan>(std::move(read)));
+		for (unsigned i = 0; i < count; ++i)
+		{
+			auto loaded = graph.blocking(
+				[i](std::stop_token stop, Index const& release, State const& scan)
+				{
+					if (!stop.stop_requested()) scan->file = scan->load(release, i);
+					return scan;
+				},
+				index, cursor);
+			cursor = graph.produce(
+				[](compute::Team& team, State const& scan)
+				{
+					auto file = std::exchange(scan->file, {});
+					if (file.bytes) scan->names.include(team, *file.bytes, file.key);
+					return scan;
+				},
+				loaded);
+		}
+		return graph.produce(
+			[](compute::Team&, State const& scan) -> AssetNamesPin
+			{
+				scan->names.seal();
+				return std::make_shared<AssetNames const>(std::move(scan->names));
+			},
+			cursor);
+	}
 
 	struct Definition
 	{

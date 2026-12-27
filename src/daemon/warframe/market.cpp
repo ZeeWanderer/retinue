@@ -2,6 +2,7 @@ module;
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <expected>
 #include <functional>
 #include <map>
@@ -89,6 +90,11 @@ namespace retinue::service
 		Report report;
 		std::string market = "https://api.warframe.market/v2";
 		MarketArchive archive;
+		using Save = std::move_only_function<bool(MarketArchive const&)>;
+		static constexpr unsigned archive_capacity = 32;
+		std::deque<Save> saves;
+		bool saving{};
+		std::move_only_function<void()> drained;
 		bool restored{}, catalog_failed{};
 		std::optional<bool> archive_healthy;
 		uv_timer_t timer{};
@@ -194,6 +200,36 @@ namespace retinue::service
 			report(std::move(health));
 		}
 
+		// Public observations are ready on validation, not on disk commit. Keep
+		// catalog replacements and their summaries in order, apart from state.db.
+		void save_next()
+		{
+			if (saving) return;
+			while (!saves.empty())
+			{
+				compute::Graph graph;
+				auto receipt = graph.blocking([store = archive, save = std::move(saves.front())](
+												  std::stop_token) mutable { return save(store); });
+				auto job = jobs.submit(std::move(graph), receipt,
+					[this](Result<bool> result)
+					{
+						saving = false;
+						saves.pop_front();
+						storage(result.value_or(false));
+						save_next();
+						if (!stopped) pump();
+					});
+				if (job)
+				{
+					saving = true;
+					return;
+				}
+				saves.pop_front();
+				storage(false);
+			}
+			if (drained) std::exchange(drained, {})();
+		}
+
 		void provenance(std::uint64_t stale)
 		{
 			if (stale_catalog != stale) ++market_revision;
@@ -204,7 +240,6 @@ namespace retinue::service
 		{
 			MarketObservation observation;
 			Items items;
-			bool saved{};
 		};
 
 		static constexpr std::uint64_t catalog_lifetime = 86400000;
@@ -284,14 +319,7 @@ namespace retinue::service
 					return Release{std::move(value), std::move(*index)};
 				},
 				data);
-			auto output = graph.blocking(
-				[store = archive, key = items ? listing_source : 0](std::stop_token, Release value)
-				{
-					value.saved = store.catalog(value.observation, key == value.observation.source);
-					return value;
-				},
-				decoded);
-			auto job = jobs.submit(std::move(graph), output,
+			auto job = jobs.submit(std::move(graph), decoded,
 				[this](Result<Release> result)
 				{
 					loading.reset();
@@ -299,8 +327,11 @@ namespace retinue::service
 					catalog_failed = !result;
 					if (result)
 					{
-						storage(result->saved);
+						saves.emplace_back(
+							[data = result->observation, prior = items ? listing_source : 0](MarketArchive const& store)
+							{ return store.catalog(data, prior == data.source); });
 						install(std::move(*result));
+						save_next();
 					}
 					else
 					{
@@ -453,7 +484,6 @@ namespace retinue::service
 			{
 				std::shared_ptr<PublicBook const> book;
 				Quote price;
-				bool saved{};
 			};
 			compute::Graph graph;
 			auto response = fetch(
@@ -473,14 +503,7 @@ namespace retinue::service
 					return ObservedBook{std::make_shared<PublicBook const>(std::move(*result)), price};
 				},
 				response);
-			auto output = graph.blocking(
-				[store = archive, key = slug + suffix, source = listing_source](std::stop_token, ObservedBook data)
-				{
-					data.saved = store.price(source, key, data.price);
-					return data;
-				},
-				observed);
-			auto job = jobs.submit(std::move(graph), output,
+			auto job = jobs.submit(std::move(graph), observed,
 				[this, key = slug + suffix](Result<ObservedBook> result)
 				{
 					pricing.reset();
@@ -490,8 +513,10 @@ namespace retinue::service
 					std::erase_if(unavailable, [now](auto& entry) { return entry.second <= now; });
 					if (result)
 					{
-						storage(result->saved);
 						auto& quote = result->price;
+						saves.emplace_back([key, source = listing_source, quote](MarketArchive const& store)
+							{ return store.price(source, key, quote); });
+						save_next();
 						quote.until = now + quote.lifetime();
 						quote.revision = ++book_revision;
 						// The reactor is the sole publisher. Readers pin the old map until their graph finishes.
@@ -606,7 +631,8 @@ namespace retinue::service
 					if (!items) return wake(delay);
 					provenance(catalog_observed);
 				}
-				else return acquire_items();
+				else if (saves.size() < archive_capacity) return acquire_items();
+				else if (!items) return;
 			}
 			auto wants = [&](auto predicate)
 			{
@@ -754,7 +780,9 @@ namespace retinue::service
 						pending->suffix);
 				else if (!projecting) project(id, read, now);
 			}
-			if (candidate.empty() || pricing) return;
+			// Only one catalog or book fetch can be in flight. Backpressure
+			// applies to new fetches, never to readers of a published snapshot.
+			if (candidate.empty() || pricing || saves.size() >= archive_capacity) return;
 			if (auto delay = http.delay(Provider::wf_market)) return wake(delay);
 			quote(std::move(candidate), std::move(suffix));
 		}
@@ -850,7 +878,7 @@ namespace retinue::service
 	{
 		auto& s = *state_;
 		auto now = uv_now(&s.loop);
-		if (!s.indexing && !s.loading && !s.joining && !s.pricing && !s.projecting && s.waiting.empty() &&
+		if (!s.indexing && !s.loading && !s.joining && !s.pricing && !s.projecting && s.waiting.empty() && !s.saving &&
 			now - s.last_read >= (s.player.stock() ? 3600000u : 60000u))
 		{
 			s.identities.reset();
@@ -869,12 +897,14 @@ namespace retinue::service
 			s.unavailable.clear();
 		}
 	}
-	void Market::stop()
+	void Market::stop(std::move_only_function<void()> drained)
 	{
-		if (!state_) return;
+		if (!state_) return drained();
 		state_->stopped = true;
 		state_->waiting.clear();
 		state_->release();
 		uv_close(reinterpret_cast<uv_handle_t*>(&state_->timer), nullptr);
+		state_->drained = std::move(drained);
+		state_->save_next();
 	}
 } // namespace retinue::service

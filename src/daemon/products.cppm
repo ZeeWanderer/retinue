@@ -207,6 +207,7 @@ export namespace retinue::service
 		bool retire(std::uint64_t idle = 60000)
 		{
 			if (uv_now(&loop_) - last_use_ < idle) return false;
+			if (current_) jobs_.product_retired();
 			current_.reset();
 			return !loading_ && refreshes_.empty() && waiters_.empty();
 		}

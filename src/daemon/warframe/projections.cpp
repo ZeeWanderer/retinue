@@ -28,6 +28,33 @@ import retinue.player.archive;
 
 namespace retinue::service
 {
+	Stock::Source::Source(std::string bytes) : bytes_(std::move(bytes)) {}
+
+	std::string Stock::Source::validate() const
+	{
+		// Disk and producer bytes are equally untrusted. The first consumer
+		// validates off the reactor; failure remains invalid for this pin.
+		auto plain = player::archive::unpack(bytes_);
+		auto clean = player::archive::sanitize(plain);
+		if (clean.empty() || plain != clean) bytes_ = player::archive::pack(clean);
+		if (bytes_.empty()) return {};
+		return clean;
+	}
+
+	std::string const& Stock::Source::packed() const
+	{
+		std::call_once(checked_, [this] { validate(); });
+		return bytes_;
+	}
+
+	std::string Stock::Source::unpack() const
+	{
+		std::string first;
+		std::call_once(checked_, [this, &first] { first = validate(); });
+		if (!first.empty()) return first;
+		return player::archive::unpack(bytes_);
+	}
+
 	namespace
 	{
 		std::uint64_t wall_time()
@@ -140,8 +167,8 @@ namespace retinue::service
 				else
 				{
 					pending.cursor = revision;
-					if (!http.empty()) pending.http = std::make_shared<std::string const>(std::move(http));
-					if (!native.empty()) pending.native = std::make_shared<std::string const>(std::move(native));
+					if (!http.empty()) pending.http = std::make_shared<Stock::Source const>(std::move(http));
+					if (!native.empty()) pending.native = std::make_shared<Stock::Source const>(std::move(native));
 					pending.observed_at_ms = offline_at_ms ? offline_at_ms : wall_time();
 					pending.offline = offline_at_ms != 0;
 					published = std::make_shared<Stock const>(std::move(pending));
@@ -249,15 +276,10 @@ namespace retinue::service
 			SavedInventory snapshot{stock.observed_at_ms, {1, 0, false, {}, 1}};
 			if (sources) snapshot.sources = *sources;
 			auto& out = snapshot.stock;
-			// Recheck producer documents here, off the socket loop. Never persist
-			// unverified compressed bytes, even when an older companion sent them.
-			auto save = [](auto const& packed, std::string& target)
+			auto save = [](auto const& source, std::string& target)
 			{
-				if (!packed) return true;
-				auto plain = player::archive::unpack(*packed);
-				auto clean = player::archive::sanitize(plain);
-				if (clean.empty()) return false;
-				target = plain == clean ? *packed : player::archive::pack(clean);
+				if (!source) return true;
+				target = source->packed();
 				return !target.empty();
 			};
 			if (!save(stock.http, out.inventory_source) || !save(stock.native, out.native_source)) return {};

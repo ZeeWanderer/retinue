@@ -141,7 +141,7 @@ export namespace retinue::service
 			return market_.start(loop, jobs, http, reads_, items_, player_, collection_, recipes_, epoch_, publish_,
 				path, [this](ReportHealth health) { report(std::move(health)); });
 		}
-		void stop()
+		void stop(std::move_only_function<void()> drained)
 		{
 			diagnostic_waiters_.clear();
 			diagnostic_pages_.clear();
@@ -151,7 +151,6 @@ export namespace retinue::service
 			if (planner_) planner_->stop();
 			imports_.stop();
 			statistics_.stop();
-			market_.stop();
 			world_.stop();
 			collection_.stop();
 			if (progress_) progress_->stop();
@@ -160,6 +159,7 @@ export namespace retinue::service
 			items_.stop();
 			recipes_.stop();
 			exports_.stop();
+			market_.stop(std::move(drained));
 		}
 		void tick()
 		{

@@ -230,36 +230,29 @@ namespace retinue::service
 				release, raw, files);
 		}
 
-		auto cached(compute::Graph& graph, compute::Product<Index> index, unsigned i)
+		auto local_reader() const
 		{
-			auto key = export_spec(ExportFile(i)).key;
-			return graph.blocking(
-				[i, key, path = directory + "/" + std::string(key), origin = origin, index_path = index_path](
-					std::stop_token, Index const& manifest) -> Result<ExportDocument>
-				{
-					if (!manifest.offline && manifest[i].empty()) return ExportDocument{};
-					ExportDocument doc{key, manifest[i], path, origin, {}};
-					// Only a live index can authorize a download, never a name recovered from disk.
-					if (!restore(doc, i, manifest.offline, index_path) && manifest.offline) return ExportDocument{};
-					return doc;
-				},
-				index);
+			return [root = directory, origin = origin, index_path = index_path](Index const& manifest, unsigned i)
+			{
+				if (!manifest.offline && manifest[i].empty()) return ExportDocument{};
+				auto key = export_spec(ExportFile(i)).key;
+				ExportDocument doc{key, manifest[i], root + "/" + std::string(key), origin, {}};
+				// Only a live index can authorize a download, never a name recovered from disk.
+				if (!restore(doc, i, manifest.offline, index_path) && manifest.offline) return ExportDocument{};
+				return doc;
+			};
 		}
 
 		compute::Product<AssetNamesPin> cached_names(compute::Graph& graph)
 		{
 			auto release = complete(observed) ? graph.input(observed) : history(graph);
-			std::vector<compute::Product<ExportDocument>> parts;
-			for (unsigned i = 1; i < unsigned(ExportFile::manifest); ++i) parts.push_back(cached(graph, release, i));
-			parts.push_back(cached(graph, release, unsigned(ExportFile::upgrades)));
-			return graph.gather<ExportDocument>(parts,
-				[](compute::Team& team, compute::Reads<ExportDocument> files) -> AssetNamesPin
+			// Recipes and the artwork manifest do not provide player labels.
+			return project_names(graph, release, unsigned(ExportFile::manifest),
+				[load = local_reader()](Index const& manifest, unsigned i) -> NamePartition
 				{
-					auto names = std::make_shared<AssetNames>();
-					for (std::size_t i = 0; i < files.size(); ++i)
-						if (files[i].response.bytes) names->include(team, files[i].response.body(), files[i].key);
-					names->seal();
-					return names;
+					auto part = i + 1 == unsigned(ExportFile::manifest) ? unsigned(ExportFile::upgrades) : i + 1;
+					auto file = load(manifest, part);
+					return {std::move(file.response.bytes), file.key};
 				});
 		}
 
@@ -277,9 +270,11 @@ namespace retinue::service
 
 		auto document(compute::Graph& graph, compute::Product<Index> index, unsigned i)
 		{
+			auto cached = graph.blocking([load = local_reader(), i](std::stop_token, Index const& manifest)
+				{ return load(manifest, i); }, index);
 			return jobs.reactor<ExportDocument>(
 				graph, [this, i](auto done, ExportDocument doc) { download(std::move(doc), i, std::move(done)); },
-				cached(graph, index, i));
+				cached);
 		}
 	};
 

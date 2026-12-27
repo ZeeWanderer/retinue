@@ -64,7 +64,7 @@ model {
         description 'Read open and resolved episodes or the most recent request and result in store order. Join collector state, cache metadata and live evidence only for captures. Cached equipment never confers live rotation authority. Resolution findings are current state, not history. Reconcile full player audits by observation and catalog release before filtering. A source failure cannot clear findings or authorize another player to see them. Downloads and each display client own independent outcomes per asset.'
       }
       catalog = component 'Catalog and identity resolution' {
-        metadata { source 'src/daemon/warframe/catalog.cpp' recipes 'src/daemon/warframe/recipes.cpp' exports 'src/daemon/warframe/exports.cpp' shared 'src/daemon/products.cppm' }
+        metadata { source 'src/daemon/warframe/catalog.cpp' recipes 'src/daemon/warframe/recipes.cpp' exports 'src/daemon/warframe/exports.cpp' shared 'src/daemon/products.cppm' names 'src/daemon/warframe/catalog.cppm' tests 'test/daemon/player.py' }
         description 'Coalesce recipe and catalog demand. Validate recipes before trusting freshness. During provider backoff accept a repaired local copy without another request or extending the deadline. Pin a package manifest before selecting files. Check size and SHA-256 of each partition; join only one version. Retain immutable typed arrays and indexes into them, not JSON trees. Relic reads need no equipment payload. Pin recipe output, alternate blueprint and ingredient indexes for Foundry, inventory and trading. Preserve distinct blueprint identities when their outputs match.'
       }
       reference = component 'Static reference projections' {
@@ -76,7 +76,7 @@ model {
         description 'One directory handle per request. Resolve canonical export names or WFCDEnemy.json on blocking lanes. Local Items preserve partition rows, Codex merges by identity and Mods use official upgrades. No HTTP fallback, managed admission or writes.'
       }
       player = component 'Player revision owner' {
-        metadata { source 'src/daemon/warframe/projections.cpp' archive 'src/protocol/warframe/archive.cppm' query 'src/daemon/warframe/player.cpp' tests 'test/daemon/player.py' }
+        metadata { source 'src/daemon/warframe/projections.cpp' pins 'src/daemon/warframe/projections.cppm' archive 'src/protocol/warframe/archive.cppm' query 'src/daemon/warframe/player.cpp' tests 'test/daemon/player.py' }
         description 'Commit complete observations, retaining the sanitized HTTP document, synchronized native fields and typed facts including instances and loadouts. In synchronized stack and pending-recipe collections the update determines membership. Preserve extra fields from exactly one prior match, never restore an omitted update-owned field or a removed row. Unqualified terms can match nested names and scalar values in sanitized records. Collector, account and capture reports revise the source set without invalidating equipment. Persist a private snapshot. Desktop, terminal and authorized tool queries may demand it offline with a fresh revision and the original observation time. Preserve the source envelope and unknown fields independently of typed projection. A new game lease suppresses it before the next sample. Service watches return source and revision without inventory by default. HUD watches ignore inventory-only changes. Full reads opt into the sanitized merge; intermediate revisions may coalesce between credits. Kiosk, rewards and recommendations require live stock.'
       }
       history = component 'Last complete Warframe player observation' {
@@ -152,12 +152,12 @@ model {
         description 'Durable policy and filters. Session alerts require a dedicated desktop lease; persistent mode generates independent demand. Seed already active fissures and deduplicate delivery across refresh and replacement.'
       }
       market = component 'Market reads and quotes' {
-        metadata { source 'src/daemon/warframe/market.cpp' resolver 'src/daemon/warframe/kiosk.cpp' listings 'src/daemon/warframe/listings.cpp' protocol 'src/protocol/warframe/trading.proto' tests 'test/daemon/relics.py' }
+        metadata { source 'src/daemon/warframe/market.cpp' interface 'src/daemon/warframe/market.cppm' resolver 'src/daemon/warframe/kiosk.cpp' listings 'src/daemon/warframe/listings.cpp' protocol 'src/protocol/warframe/trading.proto' tests 'test/daemon/relics.py' }
         description 'One item index and quota lane for desktop books, selection, kiosk and rewards. Retire derived indexes together on a listing change. A book may specify one canonical component path in place of a slug. Resolve the path and blueprint alternatives to exactly one non-set listing before quote admission, without a player observation. Share the slug and variant cache; echo the requested path only in the reply. Only stock-dependent replies require a current player pin. Catalog-validated rank and refinement filters key both the compact estimate and its detailed book. Never substitute the unfiltered quote. Look up public item metadata by exact provider IDs in batches of at most 128 without fetching prices or requiring a player. Omit ambiguous IDs. One item description carries display data, limits, subtypes and lot support for both personal orders and public books. Only a detailed book carries named offers. A manual refresh waits for the next published book for that key. Multiple waiters can consume one provider completion. A refresh never bypasses quota or deletes the still-valid book on failure. Keep detailed rows out of the projection price index. Failure is not a successful empty book. Interactive requests outrank speculative work.'
       }
       marketArchive = component 'Last observed public catalog and prices' {
         metadata { source 'src/daemon/warframe/market_archive.cpp' owner 'src/daemon/warframe/market.cpp' tests 'test/daemon/relics.py' }
-        description 'Disposable, provider-specific storage outside the account database. An atomic generation binds one validated catalog to its summary keys. Update a single base or variant with the observed time, ask, bid and counts, never the actual offers. A recovered observation has no local completion revision. Release memory on idle and recover only on demand.'
+        description 'Disposable per-provider archive outside the account database. Publish validated results before persistence. One bounded FIFO orders atomic catalog replacement and summary updates. Backpressure stops new fetches, not warm reads. Drain accepted saves before the state writer. Persist exact variant, time, ask, bid and counts, never offers. Restored summaries have no local completion revision.'
       }
       account = component 'Market account and orders' {
         metadata { source 'src/daemon/warframe/account/service.cpp' provider 'src/daemon/warframe/account/provider.cpp' edits 'src/daemon/warframe/account/orders.cpp' protocol 'src/protocol/warframe/account.proto' credential 'src/daemon/storage/credential.cppm' }
@@ -281,7 +281,8 @@ model {
   broker.domains -> broker.warframe.rotation 'Bind current evidence to the publisher lease'
   broker.warframe.rotation -> broker.jobs 'Read or replace public equipment pools away from the reactor'
   broker.warframe.rotation -> broker.cache 'Persist the validated executable data without a player seed'
-  broker.warframe.player -> broker.warframe.catalog 'If needed, pin offline PublicExport and verified community names independently of inventory'
+  broker.warframe.player -> broker.warframe.catalog 'Only for label projection, filtering or ordering: pin local PublicExport and verified community name indexes independently of inventory'
+  broker.warframe.catalog -> broker.jobs 'For personal names retain one partition per source, alternate disk and compute, preserve first-match order and seal before publishing'
   broker.warframe.player -> broker.warframe.worldLabels 'Resolve mission labels locally for matching and output; bind label revisions to the cursor'
   broker.warframe.player -> broker.warframe.history 'Offer one coherent observation for offline use'
   broker.warframe.history -> broker.jobs 'Recheck sanitized sources off the reactor. Order restore after queued saves.'
@@ -348,7 +349,8 @@ model {
   broker.warframe.alerts -> linuxServices.notify 'Deliver newly matched events only'
   broker.domains -> broker.warframe.market 'Read listings and prices'
   broker.warframe.market -> broker.demand 'Join scoped price and order reads'
-  broker.warframe.market -> broker.jobs 'Schedule storage off the reactor, validate the content identity and rebuild the item index'
+  broker.warframe.market -> broker.jobs 'Validate the content identity and rebuild the item index. Serialize archive writes off the reply path.'
+  broker.jobs -> broker.warframe.market 'Publish validated observations to interested readers without waiting for archive writes'
   broker.jobs -> broker.warframe.marketArchive 'Read a generation, renew an unchanged catalog, replace it or save one summary'
   broker.warframe.marketArchive -> broker.warframe.market 'Return original times without live offers, or report a failed cache write independently of provider success'
   broker.warframe.market -> broker.diagnostics 'Report storage transitions without turning a successful public read into a failed one'

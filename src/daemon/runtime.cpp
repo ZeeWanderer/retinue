@@ -41,6 +41,7 @@ namespace retinue::service
 		std::set<Ticket> watchers;
 		Ticket next{};
 		unsigned desktops{};
+		unsigned draining{};
 		bool stopping{};
 		uv_loop_t* loop{};
 		Send send;
@@ -368,8 +369,14 @@ namespace retinue::service
 		s.watchers.clear();
 		s.collectors.stop();
 		s.reads.stop();
-		s.warframe.stop();
-		s.poe.stop([&s] { s.writes.drain(); });
+		// Both domains can still publish storage outcomes during shutdown.
+		s.draining = 2;
+		auto drained = [&s]
+		{
+			if (!--s.draining) s.writes.drain();
+		};
+		s.warframe.stop(drained);
+		s.poe.stop(drained);
 		s.assets.stop();
 		s.http.stop();
 	}

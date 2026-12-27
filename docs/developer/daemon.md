@@ -38,6 +38,17 @@ Explicit persistent notifications can keep work active without an open
 desktop. Otherwise demand determines which live feeds and catalog partitions
 are needed. Memory residency and source validity are independent.
 
+The first reader or save validates an inventory source and removes sensitive
+fields. Readers share the checked compressed document, not a parsed JSON tree.
+A native update can reuse its unchanged HTTP baseline. A restored document
+must pass the same checks again.
+
+Player queries use locally available names for filtering, sorting and display.
+The default order is `type,name`, so even a page that omits the name column
+can need those indexes. Each source reads and processes one partition at a
+time. A diagnostics continuation for a different inventory observation
+returns a conflict without running a new audit.
+
 ## Confirmed writes
 
 The writer publishes a durable revision only after commit. Losing a reply
@@ -45,6 +56,12 @@ does not cancel an admitted write. To retry an uncertain notification edit,
 reuse the reported mutation ID with the same operation. A request ID is not
 an idempotency key. For a remote action with an uncertain result, reconcile
 with the provider before submitting a new action.
+
+Public Warframe Market results are not user edits. The daemon serves a
+validated quote immediately and saves the price summary behind any pending
+catalog replacement. A full archive queue delays new provider requests, not
+cached reads. Shutdown drains accepted saves. A failed save affects cache
+health, not the validity of a quote already returned.
 
 ## Build identity
 

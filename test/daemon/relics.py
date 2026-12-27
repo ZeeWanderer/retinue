@@ -1272,6 +1272,36 @@ class MarketQueries(MarketFixture):
         self.assertEqual(run("market", "tag=weapon", "--limit", "0")["total"], 2)
         self.assertEqual(self.feed.requests, ["/v2/items"])
 
+    def test_published_quotes_do_not_wait_for_archive_and_shutdown_drains_in_order(self):
+        import errno
+        import fcntl
+        import signal
+
+        # Recover a catalog without any open writers, then prevent the next
+        # archive writer from opening the file until both replies have arrived.
+        self.market_command("query", "market")
+        self.restart_market()
+        self.market_command("query", "market")
+        self.assertFalse(self.feed.requests)
+        self.feed.release.set()
+        self.feed.responses["/v2/orders/item/main/top"] = (200, dict(data=dict(sell=[dict(platinum=7)])))
+        old = signal.signal(signal.SIGIO, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGIO, old)
+        with self.market_archive().open("rb") as archive:
+            try:
+                fcntl.fcntl(archive, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+            except OSError as exc:
+                if exc.errno in (errno.EINVAL, errno.EPERM, errno.EOPNOTSUPP):
+                    self.skipTest("file leases unavailable on this filesystem")
+                raise
+            self.assertIn("platinum: 18", self.query('read_quote {slug:"blade"}'))
+            self.assertIn("platinum: 7", self.query('read_quote {slug:"main"}'))
+            self.assertIn("platinum: 18", self.query('read_quote {slug:"blade"}'))
+        self.restart_market()
+        self.assertIn("platinum: 18", self.query('read_quote {slug:"blade"}'))
+        self.assertIn("platinum: 7", self.query('read_quote {slug:"main"}'))
+        self.assertFalse(self.feed.requests)
+
 
 if __name__ == "__main__":
     unittest.main(argv=[__file__, *cases])

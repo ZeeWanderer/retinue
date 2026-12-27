@@ -52,6 +52,24 @@ Compare early and late frame times alongside retained bytes and repair area.
 python3 tools/benchmarks/run.py pair research/A research/B --control --repeats 12 --samples 1050 --scales 120 --cases rails --output research/rail-history
 ```
 
+## Daemon residency
+
+With a release build, Python protobuf and a local public recipe export:
+
+```sh
+python3 tools/benchmarks/service.py _build/cxx/release/bin/retinue-daemon \
+  /path/to/ExportRecipes_en.json --samples 32 --residency \
+  --protoc _build/cxx/release/vcpkg_installed/x64-linux/tools/protobuf/protoc
+```
+
+The optional workload adds 4,096 synthetic stacks and four verified partitions.
+It compares an ID sort with first and repeated name sorts, then samples the
+direct server 1, 7 and 65 seconds after disconnect. This separates worker
+retirement from catalog expiry. The socket-activated service can exit sooner.
+Compare matching workload and recipe hashes. Use the generation's RSS for
+its resident footprint and sum both PSS values for shared-page accounting.
+The high-water marks are per process, not simultaneous peaks.
+
 ## Isolate a pipeline cost
 
 From the project root, run the separate [Google Benchmark](https://github.com/google/benchmark)

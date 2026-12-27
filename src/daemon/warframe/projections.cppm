@@ -5,6 +5,7 @@ module;
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -26,6 +27,20 @@ export namespace retinue::service
 {
 	struct Stock
 	{
+		// One pin per source revision, including a baseline shared by many
+		// native updates. Only the checked compressed representation survives.
+		class Source
+		{
+			mutable std::once_flag checked_;
+			mutable std::string bytes_;
+			std::string validate() const;
+
+		public:
+			explicit Source(std::string bytes);
+			std::string const& packed() const;
+			std::string unpack() const;
+		};
+
 		struct Facts
 		{
 			unsigned owned;
@@ -55,7 +70,7 @@ export namespace retinue::service
 		std::shared_ptr<Instances const> instances;
 		std::shared_ptr<Upgrades const> upgrades;
 		std::shared_ptr<PlayerProfile const> profile;
-		std::shared_ptr<std::string const> http, native;
+		std::shared_ptr<Source const> http, native;
 		std::uint64_t observed_at_ms{};
 		bool offline{};
 	};

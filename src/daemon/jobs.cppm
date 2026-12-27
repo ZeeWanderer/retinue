@@ -8,6 +8,9 @@ module;
 #include <utility>
 #include <vector>
 #include <uv.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 export module retinue.daemon.jobs;
 import retinue.compute;
@@ -26,6 +29,7 @@ export namespace retinue::service
 		unsigned pending_{};
 		std::uint64_t last_{};
 		bool closing_{};
+		bool retired_{};
 
 		void post(Publish call)
 		{
@@ -64,11 +68,20 @@ export namespace retinue::service
 		{
 			return pending_;
 		}
+		void product_retired()
+		{
+			retired_ = true;
+		}
 		void expire()
 		{
 			if (!pending_ && uv_now(ready_.loop) - last_ >= 5000)
 			{
 				pool_.reset();
+#if defined(__GLIBC__)
+				// Coalesce product evictions. Neither an active graph nor a
+				// periodic idle tick alone should trigger a process-wide trim.
+				if (std::exchange(retired_, false)) malloc_trim(0);
+#endif
 			}
 		}
 		void stop()

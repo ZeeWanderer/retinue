@@ -1067,7 +1067,7 @@ model {
     personalNames = component 'Resolve names before matching' {
       metadata {
         interaction 'personalNames' surface 'Warframe player' target 'Resolve available labels without discarding asset IDs or explicit names'
-        evidence ['test target test/daemon/player.py#L569-L632@fb1fa400e022c545']
+        evidence ['test target test/daemon/player.py#L569-L632@fb1fa400e022c545', 'test target test/daemon/player.py#L635-L655@50898fb87b230fde']
       }
       -> broker.warframe.player 'Uses'
       -> broker.warframe.worldLabels 'Uses'
@@ -1245,7 +1245,7 @@ model {
     marketRecovery = component 'Restore time-stamped observations, never active offers' {
       metadata {
         interaction 'marketRecovery' surface 'Warframe Market' target 'Last known catalog, basic and variant quotes retain source time without a new order request'
-        evidence ['test target test/daemon/relics.py#L1130-L1182@2c32777bd6aa3358', 'test target test/daemon/relics.py#L1184-L1208@4c09c59fa5ec4dae', 'test target test/daemon/relics.py#L1210-L1236@72ebc2e5f067c9b6']
+        evidence ['test target test/daemon/relics.py#L1130-L1182@2c32777bd6aa3358', 'test target test/daemon/relics.py#L1184-L1208@4c09c59fa5ec4dae', 'test target test/daemon/relics.py#L1210-L1236@72ebc2e5f067c9b6', 'test target test/daemon/relics.py#L1275-L1303@6138d9dc59ca81df']
       }
       -> broker.warframe.marketArchive 'Read a public generation on demand'
     }
@@ -1273,7 +1273,7 @@ model {
     resolutionRecovery = component 'Reconcile evidence independently for the player, provider and each client' {
       metadata {
         interaction 'resolutionRecovery' surface 'Warframe diagnostics' target 'Restore outstanding failures and replace only the scope that was completely audited'
-        evidence ['test target test/daemon/reference.py#L370-L432@23f87bb316423dc0', 'test target test/daemon/artwork.py#L249-L313@15725caca020c244', 'test target test/daemon/notifications.py#L415-L428@5d0c2e597d4c28c0',
+        evidence ['test target test/daemon/reference.py#L370-L432@23f87bb316423dc0', 'test target test/daemon/reference.py#L932-L959@8efae0ce8077670d', 'test target test/daemon/artwork.py#L249-L313@15725caca020c244', 'test target test/daemon/notifications.py#L415-L428@5d0c2e597d4c28c0',
                   'test target test/session/pictures.cpp#L259-L361@25a64d158e35d3b5', 'test target test/daemon/artwork.py#L316-L338@d3f3d0949278ffd5']
       }
       -> broker.warframe.observations 'Pin the full projection before filtering'
@@ -1529,7 +1529,7 @@ model {
     playerDelta = component 'Preserve fields on a synchronized update' {
       metadata {
         interaction 'playerDelta' surface 'Warframe player' target 'Keep extra fields only for a unique surviving row and never resurrect removals'
-        evidence 'test target test/daemon/player.py#L331-L390@4ef51062d145acec'
+        evidence ['test target test/daemon/player.py#L331-L390@4ef51062d145acec', 'test target test/daemon/player.py#L657-L681@4b7a6572bce9dc0a']
       }
       -> broker.warframe.player 'Merge item counts by type and pending recipes by instance ID, including after restart'
     }

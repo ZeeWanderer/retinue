@@ -21,7 +21,6 @@ module;
 export module retinue.daemon.warframe.mastery_p;
 import retinue.compute;
 import retinue.operations;
-import retinue.player.archive;
 import retinue.daemon.files;
 import retinue.daemon.http;
 import retinue.daemon.jobs;
@@ -208,7 +207,7 @@ namespace retinue::service::mastery
 	{
 		MasterySummary out{page.cursor};
 		if (!stock.http) return out;
-		auto doc = parse(player::archive::unpack(*stock.http));
+		auto doc = parse(stock.http->unpack());
 		auto* raw = yyjson_obj_get(yyjson_doc_get_root(doc.get()), "raw");
 		if (!yyjson_is_obj(raw)) return std::unexpected(Fault::invalid);
 		auto star = missions(out, yyjson_obj_get(raw, "Missions"), definition);

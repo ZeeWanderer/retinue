@@ -929,5 +929,35 @@ class Reference(LocalFeed, n.Harness, unittest.TestCase):
         self.assertFalse(self.feed.requests)
 
 
+    def test_stale_diagnostics_continuation_cannot_commit_a_new_observation(self):
+        import sqlite3
+        from contextlib import closing
+        from foundry import attach
+
+        owner = self.connect()
+        attach(owner)
+
+        def publish(seq):
+            self.assertIn("published: true", self.query(f'''observe_stock {{
+                sequence:{seq} baseline:{seq} profile {{name:"Pilot"}}
+                equipment {{item:"/unknown-{seq}" owned:1}}
+            }}''', owner))
+
+        publish(1)
+        first = self.page("diagnostics")
+        stale = ('read_dataset {dataset:"diagnostics" limit:1 offset:1 expected {epoch:%d revision:%d}}'
+                 % (first["epoch"], first["revision"]))
+        with closing(sqlite3.connect(self.db)) as db:
+            def audit():
+                return db.execute("SELECT observation FROM resolution_audit").fetchone()[0]
+
+            previous = audit()
+            publish(2)
+            self.assertIn("CONFLICT", self.query(stale))
+            self.assertEqual(audit(), previous)
+            self.assertNotEqual(self.page("diagnostics")["epoch"], first["epoch"])
+            self.assertNotEqual(audit(), previous)
+
+
 if __name__ == "__main__":
     unittest.main(argv=[__file__])

@@ -42,7 +42,7 @@ export namespace retinue::service
 		void tick();
 		ServiceStatus::Market status() const;
 		void player_changed();
-		void stop();
+		void stop(std::move_only_function<void()> drained);
 	};
 } // namespace retinue::service
 

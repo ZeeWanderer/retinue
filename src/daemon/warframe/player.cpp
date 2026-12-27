@@ -25,7 +25,6 @@ import retinue.daemon.products;
 import retinue.daemon.warframe.catalog;
 import retinue.daemon.documents_p;
 import retinue.document;
-import retinue.player.archive;
 
 namespace retinue::service
 {
@@ -518,9 +517,9 @@ namespace retinue::service
 
 			Inventory merged()
 			{
-				auto source = [&](auto& packed)
+				auto source = [&](auto const& pin)
 				{
-					return packed ? parse(player::archive::sanitize(player::archive::unpack(*packed))) : nullptr;
+					return pin ? parse(pin->unpack()) : nullptr;
 				};
 				auto* http = source(stock.http);
 				auto* native = source(stock.native);

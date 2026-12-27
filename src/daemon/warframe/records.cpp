@@ -262,6 +262,14 @@ namespace retinue::service
 			return result;
 		}
 
+		// Observations delimit diagnostic streams. Within a stream the revision
+		// still depends on the ordered store snapshot and local health flags.
+		std::uint64_t diagnostic_epoch(std::uint64_t service, Stock const* data)
+		{
+			if (!data) return service;
+			return content_revision(std::format("{}:{}:{}", service, data->cursor.epoch, data->cursor.revision));
+		}
+
 		Answer resolution_rows(compute::Team& team, ReadDataset const& op, Cursor cursor, ResolutionRecords const& rows)
 		{
 			auto answer = query::read(team, op, cursor, rows.issues,
@@ -329,7 +337,7 @@ namespace retinue::service
 		diagnostic_pages_.merge(batch);
 		writes_.accept([audit = std::move(result), rows](Store& db) { return db.diagnostics(audit, *rows); },
 			[this, tickets = std::move(tickets), rows, current, failed_audit,
-				observation = data ? data->cursor : Cursor{}](Answer saved) mutable
+				epoch = diagnostic_epoch(epoch_, data.get())](Answer saved) mutable
 			{
 				if (failed_audit)
 					rows->issues.push_back({"player_metadata", "source_health", "wfcd-items", "WFCD item catalog",
@@ -338,9 +346,8 @@ namespace retinue::service
 					rows->issues.push_back({"asset_fetch", "source_health", "acquisition_store", "Artwork observations",
 						"artwork", "Some acquisition observations were not saved this session", "unknown", "storage",
 						"", "", 1});
-				Cursor cursor{
-					epoch_, content_revision(std::format("{}:{}:{}:{}:{}:{}", rows->revision, rows->stale_ms,
-								failed_audit, observation.epoch, observation.revision, writes_.acquisition_fault()))};
+				Cursor cursor{epoch, content_revision(std::format("{}:{}:{}:{}", rows->revision, rows->stale_ms,
+										 failed_audit, writes_.acquisition_fault()))};
 				for (auto id : tickets)
 				{
 					auto request = diagnostic_pages_.extract(id);
@@ -360,9 +367,11 @@ namespace retinue::service
 
 	void Warframe::diagnostics(Ticket id, ReadDataset op)
 	{
+		auto data = player_.inventory();
+		if (op.expected && op.expected->epoch != diagnostic_epoch(epoch_, data.get()))
+			return publish_(id, std::unexpected(Fault::conflict));
 		diagnostic_waiters_.emplace(id, std::move(op));
 		if (auditing_) return;
-		auto data = player_.inventory();
 		if (!data) return resolution_page({}, {}, diagnostic_generation_);
 		bool upgrades = data->upgrades && !data->upgrades->rows.empty();
 		if (data->instances && !upgrades)

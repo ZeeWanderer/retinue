@@ -632,5 +632,54 @@ class PlayerCatalog(LocalFeed, PlayerClient, unittest.TestCase):
         self.assertEqual(self.feed.requests[before:], [])
 
 
+    def test_local_names_keep_partition_order_and_skip_damaged_files(self):
+        self.feed.items["Enemy.json"] = []
+        self.feed.items["Arcanes.json"] = []
+        self.feed.items["Resources.json"] = [dict(uniqueName="/BLADE", name="Second")]
+        self.feed.mod_release.set()
+        self.cli("refresh", "wfcd")
+        source = payload({"raw": {"MiscItems": [{"ItemType": "/blade", "ItemCount": 1}]}})
+        self.assertIn("published: true", self.query(f'''observe_stock {{
+            sequence:1 baseline:1 inventory_source:"{source}"
+        }}''', self.game))
+
+        def label():
+            return self.cli("query", "player", "type=player_stack", "--fields", "name")["rows"]
+
+        self.assertEqual(label(), [{"name": "Blade"}])
+        self.stop()
+        (self.root / "warframe/items/Components.json").write_bytes(b"[]")
+        self.restart()
+        before = len(self.feed.requests)
+        self.assertEqual(label(), [{"name": "Second"}])
+        self.assertEqual(self.feed.requests[before:], [])
+
+    def test_concurrent_readers_share_a_checked_baseline_across_native_updates(self):
+        http = payload({"raw": {"Marker": "kept", "access_token": "never-save"}, "sync": "a"})
+        for sequence in (1, 2):
+            change = f'inventory_source:"{http}"' if sequence == 1 else ""
+            native = payload({"sync": "a", "fields": {"Progress": sequence, "cookie": "never-save"}})
+            self.assertIn("published: true", self.query(f'''observe_stock {{
+                sequence:{sequence} baseline:1 {change} native_source:"{native}"
+            }}''', self.game))
+            readers = [self.connect() for _ in range(4)]
+            for reader in readers:
+                reader.sendall(n.encode("watch_player {view:FULL}"))
+            for reader in readers:
+                response = n.receive(reader)
+                self.assertNotIn("never-save", response)
+                encoded = next(line.strip()[6:] for line in response.splitlines() if line.strip().startswith("json: "))
+                data = json.loads(json.loads(encoded))
+                self.assertEqual(data["inventory"]["raw"], {"Marker": "kept", "Progress": sequence})
+
+        self.stop()
+        documents = archived_sources(self.root / "warframe/inventory.pb")
+        self.assertNotIn("never-save", json.dumps(documents))
+        self.restart()
+        saved = self.cli("player")
+        self.assertNotIn("never-save", json.dumps(saved))
+        self.assertEqual(saved["data"]["inventory"]["raw"], {"Marker": "kept", "Progress": 2})
+
+
 if __name__ == "__main__":
     unittest.main(argv=[__file__])

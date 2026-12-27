@@ -27,6 +27,9 @@
 #include <variant>
 #include <fcntl.h>
 #include <uv.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 import retinue.arguments;
 import retinue.daemon.admission;
@@ -374,6 +377,14 @@ namespace
 
 	int generation(std::string const& directory)
 	{
+#if defined(__GLIBC__)
+		// Large catalog inputs and parser buffers are transient. Otherwise a
+		// single cold scan raises glibc's adaptive threshold for the whole session.
+		auto* tunables = std::getenv("GLIBC_TUNABLES");
+		if (!std::getenv("MALLOC_MMAP_THRESHOLD_") &&
+			!(tunables && std::strstr(tunables, "glibc.malloc.mmap_threshold=")))
+			mallopt(M_MMAP_THRESHOLD, 1 << 20);
+#endif
 		struct stat held{}, target{};
 		ucred peer{};
 		socklen_t size = sizeof(peer);
