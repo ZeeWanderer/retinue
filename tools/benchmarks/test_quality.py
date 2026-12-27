@@ -1,10 +1,8 @@
-import argparse
 import copy
 import unittest
 
 from quality import analyze
 from reports import normalize
-from run import measured_config
 
 
 def raw(selected=110, alternative=100):
@@ -67,14 +65,6 @@ class QualityTests(unittest.TestCase):
         self.assertIn("trace_mean_ms", first["metrics"])
         self.assertNotIn("frame_mean_ms", first["metrics"])
         self.assertEqual(first["frame_samples"], 2)
-
-    def test_case_filter_is_supported_but_cadence_is_not(self):
-        args = argparse.Namespace(threads=2, samples=10, repeats=7, hz=0, cases="example", timeout=600)
-        spec = {"adapter": "quality", "cases": ["example"]}
-        self.assertEqual(measured_config(args, spec)["cases"], "example")
-        args.hz = 60
-        with self.assertRaises(ValueError):
-            measured_config(args, spec)
 
 
 if __name__ == "__main__":

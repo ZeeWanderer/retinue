@@ -1,0 +1,292 @@
+model {
+  commands = application 'C++ command front end' {
+    metadata { source 'src/cli/main.cpp' }
+    description 'Install user units, inspect daemon and game health, dispatch companion controls, query datasets and watch Warframe projections. Help, completion and dataset discovery are local. MCP shares typed invocations, not the command parser or shell access.'
+  }
+  vocabulary = library 'Service and data vocabulary' {
+    metadata { source 'src/protocol/service.proto' shared 'src/protocol/common.proto' warframe 'src/protocol/warframe/inventory.proto' build 'src/protocol/CMakeLists.txt' }
+    description 'A versioned request envelope, typed operations, data shapes, independent request and mutation IDs, stream epoch and sequence, and a structured error domain. Service owns the envelopes. Common owns shared types. Game directories own feature schemas and depend only on common or same-game contracts. No handler code in descriptors.'
+  }
+  messages = library 'Transport-independent C++ contracts' {
+    metadata { source 'src/protocol/operations.cppm' codec 'src/protocol/operations.cpp' types 'src/protocol/types.cppm' domains 'src/protocol/codec_p.cppm' }
+    description 'Small named modules own capability types and borrowed or owned message values. A common envelope owns framing, size, version and exhaustive variant routing. Domain codecs privately translate generated messages. The CLI links installed-file analysis for doctor, not rendering or the service runtime. Preserve optional fields and lossless query types. Borrow only during decode; retained commands own their inputs.'
+  }
+  channel = library 'Local transport' {
+    metadata { source 'src/protocol/connection.cppm' }
+    description 'A nonblocking framed Unix channel owns one outstanding request or applied subscription credit. Use separate channels for independent traffic. Verify peer UID. Reconnect by semantic operation, never by resending an arbitrary byte stream.'
+  }
+  broker = service 'Service generation' {
+    metadata { source 'src/daemon/server.cpp' build 'src/daemon/CMakeLists.txt' }
+    description 'One libuv reactor owns admission, deadlines and ordered publication. Domain components are logical owners within one generation, not threads or processes. Finite CPU work goes to the shared executor, blocking work to bounded I/O lanes. No renderer, UI or client session dependency.'
+    ingress = boundary 'Connections and admission' {
+      metadata { source 'src/daemon/server.cpp' tests 'test/daemon/notifications.py' }
+      description 'Validate peer, frame budget, operation scope and pending work before dispatch. Bound each subscriber independently. Disconnect cancels interests, not accepted durable writes.'
+    }
+    sessions = component 'Subscriptions and leases' {
+      metadata { source 'src/daemon/sessions.cppm' producer 'src/wfcompanion/stock.cppm' tests 'test/daemon/sessions.py' }
+      description 'One listener accepts independent peers. Each game has at most one producer, bound to its connection and a verified process lifetime. An interactive visibility change may reserve one undispatched command per game for up to three seconds. Bind it to the first lease and consume the first available reader. Caller departure, expiry or lease loss retires that reservation. No retry after dispatch. Game exit revokes only that lease. A desktop lease is independent of all game leases. Silence is not a disconnect. Track acknowledged subscriber cursors, not just bytes written. Limit queued bytes, subscriber count and outstanding projections. Replace obsolete state updates with a resnapshot marker, not a queue of pins. No active lease means no mandatory resident catalog.'
+    }
+    requests = component 'Operation lifetimes' {
+      metadata { source 'src/daemon/runtime.cpp' }
+      description 'Assign an internal ticket to each accepted asynchronous operation. Wire IDs belong to a connection only. Hold one bounded reply credit, not a worker, while waiting. Completion, deadline and disconnect compete for one retirement. Drop stale completions before routing to a socket. A durable command loses only its reply, never its place in the writer.'
+    }
+    writes = component 'Ordered local transactions and reads' {
+      metadata { source 'src/daemon/storage/writes.cppm' }
+      description 'One database owner per generation. Admit bounded work before acceptance. Combine consecutive unsent artwork outcomes in one transaction, never across an edit or query. A dropped acquisition is a visible source gap. Publish only committed revisions, never historical replays. Stop admission before drain. No external operation in the write lane.'
+    }
+    domains = component 'Domain owners' {
+      description 'One ordered mutation lane per independent resource. Read jobs use immutable revisions. Persist durable changes and idempotency keys before acknowledgement. Never hold a lane during network access or compute.'
+    }
+    snapshots = component 'Immutable catalog generations' {
+      metadata { source 'src/daemon/warframe/foundry.cpp' contracts 'src/protocol/warframe/inventory.cppm' identity 'src/daemon/products.cppm' }
+      description 'Load only demanded partitions. Store indexed typed arrays and shared strings, not wire objects. Publish a validated generation with one reference swap. Last-reader release can retire storage without advancing the source cursor. A public input revision survives the loss of its decoded arrays and encoded pages. Stock commits have an independent sequence. Bound outstanding reads and refresh overlap.'
+    }
+    demand = component 'Shared read plans' {
+      metadata { source 'src/daemon/warframe/projections.cpp' }
+      description 'Match reads by access scope, arguments, dependencies and revisions. Combine concurrent equivalent refreshes and projections, never effects. Each caller owns its deadline. Only cancel shared work after the final interest expires. A job owns its input pins until completion, independently of subscribers.'
+    }
+    io = component 'Blocking work admission' {
+      metadata { source 'src/daemon/storage/writes.cppm' files 'src/daemon/warframe/recipes.cpp' }
+      description 'Declare file reads and SQLite transactions as blocking graph products. A submitted command retains its order and receipt obligations when a client disconnects. No database or file call occupies the reactor or CPU team.'
+    }
+    jobs = component 'Service compute submissions' {
+      metadata { source 'src/daemon/jobs.cppm' }
+      description 'One generation-wide CPU executor and completion mailbox. Finite graphs return typed immutable products. Compute the protobuf field for bounded query pages and market projections on the worker; keep transport IDs, final revision checks and delivery on the reactor. Bound readers at ingress, writes at the single writer, assets before disk reads and remote transfers at issue. Suspended graphs hold input pins, not executor or producer admission credits. Reactor-affine external starts and publication run only on the event owner. Cancel outstanding interests and drain all graph tokens before closing the mailbox.'
+    }
+    store = component 'Versioned local state' {
+      metadata { source 'src/daemon/storage/store.cpp' }
+      description 'A dedicated serialized storage owner applies SQLite transactions off the reactor. Couple local writes to request identity, intent digest, receipt and revision. Reuse of an ID with different intent is an error. Delimit deduplication lifetime explicitly. Reconstructible caches have no authority over durable data.'
+    }
+  }
+  activation = boundary 'User manager and socket unit' {
+    metadata { source 'src/daemon/activation.cppm' installer 'src/cli/install-service' tests 'test/daemon/systemd.py' }
+    description 'For managed service only. Own the Unix listener across hard restarts and idle retirement, supervise the complete service cgroup, rate limit restarts and wait for readiness or reload completion. Keep pending connections. Idle diagnostics verify loaded ExecStart and Listen against the client endpoint without connecting. The service never unlinks or shuts down this descriptor. The installer pins effective XDG roots, rejects competing legacy writers before trial and final import, and verifies the loaded units before making changes. Enable the socket and login policy check on first install. Preserve an opted-out login on updates. If a new prefix fails to start, restore the managed units and previous activity without reverting data. RETINUE_IDLE_SECONDS selects managed retirement (30 seconds by default, zero for a resident worker across quiet starts and reload). Ordinary work and persistent alerts renew demand. Finish accepted connections before retiring, but short status probes do not renew the idle timer. No launch from the Proton environment.'
+  }
+  switchboard = boundary 'Service lifetime and generation transfer' {
+    metadata { source 'src/daemon/generation.cpp' identity 'src/session/executable.cppm' protocol 'src/daemon/generation.cppm' tests 'test/daemon/replacement.py' }
+    description 'Prefer systemd user supervision with restart limits, readiness and a progress watchdog. Support a direct foreground owner without systemd. Keep one listening endpoint across service replacement. Start from the running executable. Explicit reload resolves the verified package alias. For a managed worker only, sample the installed image stamp every five seconds without creating demand. Compare changed files to the serving worker, not the supervisor. Ignore identical restaging. Pin and probe a replacement before rechecking the alias. Reject a broken revision once; a new publication or explicit reload can retry. Probe a new generation before quiescing the old. Check the manager disposition; a rejected or resumed worker is not a successful replacement. Transfer only at a write barrier with one writer and a rollback point. Carry the managed run override with the final revision to either the candidate or the resumed writer; never persist it. Accepted sockets need their own resume or handoff; a listener alone is insufficient.'
+  }
+
+  activation -> switchboard 'Supply one validated listening socket and a launch deadline'
+  switchboard -> activation 'Report readiness after granting a verified worker, reload start and completion, and stopping'
+  channel -> messages 'Typed operations'
+  messages -> vocabulary 'Compile feature schemas with the same generator and runtime'
+  clientBuild.compile -> vocabulary 'Generate C++ messages from the local service schema'
+  clientBuild.compile -> broker 'Build the daemon and CLI as the service component of each C++ release'
+  observerWF.stock -> channel 'Submit typed observations to the user socket or a selected private service'
+  channel -> session.descriptors 'Share descriptor polling and deadlines, not a GUI thread'
+  broker.sessions -> session.process 'Bind the game process lifetime without reading game data'
+  broker.jobs -> compute.plan 'Build a dependency closure of finite jobs, independent of the UI'
+  broker.jobs -> compute.pool 'Submit against the service process budget'
+  broker.io -> broker.jobs 'Declare blocking products in the same demand graph as CPU work'
+  commands -> arguments 'Declare nested operations, options and help'
+  broker -> arguments 'Parse exclusive startup modes'
+  broker.store -> broker.io 'Never block socket progress on a database commit'
+  channel -> broker.ingress 'Send versioned commands'
+  channel -> activation 'First local connection can activate a stopped service'
+  broker.ingress -> messages 'Same operation descriptor and framing'
+  broker.ingress -> broker.sessions 'Register cancellable requests and bounded subscribers'
+  broker.sessions -> broker.requests 'Issue one credit for the accepted operation'
+  broker.requests -> broker.domains 'Select the operation owner and consistency class'
+  broker.requests -> broker.sessions 'Retire one matching ticket before writing'
+  broker.requests -> broker.demand 'Withdraw an expired read, not another reader of the same product'
+  broker.domains -> broker.writes 'Submit intent and reply ticket independently'
+  broker.writes -> broker.jobs 'Serialize database work off the reactor'
+  broker.writes -> broker.store 'One transaction commits data and the original response'
+  broker.writes -> broker.requests 'Complete even if the caller relinquished its credit'
+  broker.sessions -> broker.domains 'Request a revision or submit a mutation'
+  broker.domains -> broker.demand 'Resolve the requested projection at a revision'
+  broker.demand -> broker.snapshots 'Pin exact partitions once per shared read'
+  broker.jobs -> broker.snapshots 'Borrow through a lifetime-bound input, never a global current pointer'
+  broker.demand -> broker.jobs 'Submit immutable inputs once'
+  broker.jobs -> broker.domains 'Return product with revision'
+  broker.demand -> broker.io 'Acquire a missing disk partition once for all current waiters'
+  broker.domains -> broker.store 'Submit mutation with precondition and stable identity'
+  broker.store -> broker.domains 'Committed receipt, duplicate receipt or explicit failure'
+  broker.domains -> broker.sessions 'Publish authoritative result or invalidation'
+  broker.sessions -> broker.ingress 'Respond, resnapshot or backpressure'
+  switchboard -> broker.ingress 'Control admission by generation'
+  switchboard -> broker.domains 'Quiesce or resume writers'
+  broker.domains -> switchboard 'Checkpoint at a stable revision'
+  switchboard -> broker.store 'Validate candidate recovery without write authority'
+}
+
+views {
+  dynamic view notificationImport {
+    title 'Offline: preserve user builds and notification settings'
+    switchboard -> broker.recovery 'Require exclusive directory ownership; no service generation runs'
+    broker.recovery -> broker.store 'Read user groups from the external term archive and preferences from JSON. Skip embedded caches. Refuse orphaned recovery files'
+    broker.recovery -> broker.store 'In a private staging database commit mode, ordered filters and every versioned group in one transaction'
+    broker.recovery -> broker.store 'Close, reopen through the read-only startup path and compare every field'
+    broker.recovery -> broker.store 'Publish without replacement and sync the directory; leave source intact'
+  }
+  dynamic view notificationPolicy {
+    title 'Warframe notification policy: revision, durable edit and slow reader'
+    commands.requests -> toolOperations 'Read current policy or wait from an acknowledged epoch and revision'
+    toolOperations -> channel 'Submit with one bounded credit'
+    channel -> broker.ingress 'One outstanding read credit per subscription'
+    broker.ingress -> broker.sessions 'Record interest and deadline, not a copy of the policy'
+    commands.requests -> toolOperations 'Edit the mode using a stable mutation identity and optional precondition'
+    toolOperations -> channel 'Submit with one bounded credit'
+    channel -> broker.ingress 'A second connection submits the edit'
+    broker.ingress -> broker.sessions 'Reserve bounded writer capacity'
+    broker.sessions -> broker.domains 'Queue the accepted intent, independent of socket lifetime'
+    broker.domains -> broker.store 'Serialize on a blocking worker, atomically persist receipt and mode'
+    broker.store -> broker.domains 'Only a new committed revision changes the published state'
+    broker.domains -> broker.sessions 'Reply to the writer and resolve waiters from the current value'
+    broker.sessions -> broker.ingress 'At most one snapshot until a new cursor is supplied'
+  }
+  dynamic view dispatch {
+    title 'Request lifetime across roles, worker completion and generation drain'
+    channel -> broker.ingress 'One bounded frame per credit'
+    broker.ingress -> broker.sessions 'Verify the connection and process lifetime independently of request IDs'
+    broker.sessions -> broker.requests 'Allocate a generation-local ticket, record deadline and return address'
+    broker.requests -> broker.domains 'Resolve declared operation owner and role, reject unknown operations'
+    broker.domains -> broker.demand 'For a read, bind scope, dependencies and interested tickets'
+    broker.demand -> broker.jobs 'Issue a graph once per product, not once per subscriber'
+    broker.jobs -> broker.domains 'Publish only against current input generations'
+    broker.domains -> broker.requests 'Retire the matching ticket or discard a late delivery'
+    broker.requests -> broker.sessions 'Return exactly one reply or gap'
+    broker.sessions -> broker.ingress 'Release response bytes only after write completion'
+    switchboard -> broker.domains 'Close admission, cancel reads, detach all delivery addresses'
+    broker.domains -> broker.writes 'Keep accepted intents even when the socket disappears'
+    broker.writes -> broker.jobs 'Finish ordered transactions before releasing compute resources'
+    broker.domains -> switchboard 'Hand off only at the committed revision'
+  }
+  dynamic view serviceCommand {
+    title 'Candidate: a CLI read and its publication barrier'
+    commands.requests -> toolOperations 'Already parsed command'
+    toolOperations -> channel 'Submit with one bounded credit'
+    channel -> messages 'Select advertised typed operation'
+    channel -> broker.ingress 'Request with ID and deadline'
+    broker.ingress -> broker.sessions 'Bind cancellation to connection'
+    broker.sessions -> broker.domains 'Resolve game scope and snapshot'
+    broker.domains -> broker.demand 'Resolve a scoped projection'
+    broker.demand -> broker.snapshots 'Acquire the requested revision'
+    broker.demand -> broker.jobs 'Read against immutable revision'
+    broker.jobs -> broker.domains 'Return projected result'
+    broker.domains -> broker.sessions 'Deliver against the declared consistency policy'
+    broker.sessions -> broker.ingress 'Bounded send to current caller'
+  }
+  dynamic view concurrentGames {
+    title 'Independent producer lifetimes on a shared listener'
+    channel -> broker.ingress 'First connection requests a Warframe lease'
+    broker.ingress -> broker.sessions 'Reserve the Warframe producer slot'
+    broker.sessions -> session.process 'Pin its same-user game process and start ticks'
+    channel -> broker.ingress 'A separate test peer requests a PoE2 lease'
+    broker.ingress -> broker.sessions 'Admit PoE2 independently; reject a second writer for either game'
+    broker.sessions -> session.process 'Pin the second process independently'
+    broker.sessions -> broker.domains 'Only the Warframe producer can publish stock'
+    session.process -> broker.sessions 'PoE2 exit revokes only its connection'
+    broker.sessions -> broker.ingress 'Warframe continues from its previous inventory revision'
+  }
+  dynamic view gameLease {
+    title 'Warframe: observation lifetime independent of subscriber demand'
+    observerWF.stock -> channel 'Retain the latest complete typed stacks; open a dedicated connection'
+    channel -> broker.ingress 'Attach game kind, PID and observed process start time'
+    broker.ingress -> broker.sessions 'Pin the same-user process with a pidfd and grant one writer'
+    broker.sessions -> broker.ingress 'Acknowledge this service epoch'
+    observerWF.stock -> channel 'Send a bounded part only after its predecessor was accepted'
+    channel -> broker.ingress 'Complete or supersede the pending sequence'
+    broker.ingress -> broker.domains 'Only a final part replaces the published stock'
+    broker.domains -> broker.sessions 'Keep idle ownership without heartbeat traffic'
+    broker.sessions -> broker.domains 'Game exit or connection loss withdraws the observation'
+    observerWF.stock -> channel 'After service replacement, attach again and replay the latest complete observation'
+  }
+  dynamic view slowReader {
+    title 'Candidate: slow Foundry subscriber while inventory changes'
+    observerWF.stock -> channel 'Report a new inventory revision'
+    channel -> broker.ingress 'Bounded observation'
+    broker.ingress -> broker.sessions 'Bind to the active game session'
+    broker.sessions -> broker.domains 'Publish validated inventory state'
+    broker.domains -> broker.sessions 'Invalidate subscribed Foundry projections'
+    broker.sessions -> broker.ingress 'One applied cursor grants one reply, no queued future generations'
+    commands.requests -> toolOperations 'Resume the Foundry watch with its last applied cursor'
+    toolOperations -> channel 'Submit with one bounded credit'
+    channel -> broker.ingress 'Advertise capacity'
+    broker.ingress -> broker.sessions 'Cursor no longer replayable'
+    broker.sessions -> broker.domains 'Request current state, not every missed intermediate revision'
+    broker.domains -> broker.demand 'Join an equivalent projection if already running'
+    broker.demand -> broker.snapshots 'Pin current inventory and any warm recipe partition'
+    broker.demand -> broker.jobs 'Submit one graph for the cold read, parse and projection'
+    broker.jobs -> compute.plan 'Demand only missing inputs and current projection'
+    compute.plan -> compute.blocking 'Cold catalog only: read recipe bytes without holding CPU capacity'
+    compute.blocking -> compute.completion 'Return the file bytes or a read error'
+    compute.completion -> compute.pool 'Resume parsing and projection on the original executor'
+    compute.pool -> broker.jobs 'Return a shared baseline and immediate predecessor delta'
+    broker.jobs -> broker.domains 'Return revision-tagged result and release input pins'
+    broker.domains -> broker.sessions 'A delta requires the exact predecessor; gaps require a baseline'
+    broker.sessions -> broker.ingress 'Write a peer-specific ID and shared immutable protobuf payload'
+  }
+  dynamic view writeRecovery {
+    title 'Candidate: local mutation committed but reply lost'
+    commands.requests -> toolOperations 'Assign stable mutation identity before the first send'
+    toolOperations -> channel 'Submit with one bounded credit'
+    channel -> broker.ingress 'First attempt'
+    broker.ingress -> broker.sessions 'Authenticate scope and bind response interest'
+    broker.sessions -> broker.domains 'Validate operation'
+    broker.domains -> broker.store 'Commit mutation, revision and receipt together'
+    switchboard -> broker.ingress 'Restart after loss before sending the acknowledgement'
+    channel -> broker.ingress 'Reconnect and repeat the same identity and intent'
+    broker.ingress -> broker.sessions 'New request ID, same mutation ID'
+    broker.sessions -> broker.domains 'Resolve recovery request'
+    broker.domains -> broker.store 'Check recorded outcome before reapplying preconditions'
+    broker.store -> broker.domains 'Return original receipt without a second change'
+    broker.domains -> broker.sessions 'Return committed revision'
+    broker.sessions -> broker.ingress 'Send result; reconcile stream by cursor'
+  }
+  dynamic view liveSessionLifetime {
+    title 'Change the running worker policy without disturbing an open subscription'
+    commands.terminal -> toolOperations 'Choose resident, a positive idle interval or the configured unit setting'
+    toolOperations -> channel 'Send an explicit change on an unattached connection'
+    channel -> broker.ingress 'Reject lease-bound connections and unmanaged workers'
+    broker.ingress -> broker.policy 'Replace only the run override and reset the idle window'
+    broker.ingress -> broker.evidence 'Read effective policy and unchanged epoch'
+    broker.ingress -> channel 'Confirm policy on the issuing connection'
+    channel -> commands.terminal 'Show the effective interval and its source'
+    broker.sessions -> broker.policy 'Existing subscriptions remain active until their own disconnect'
+    broker.policy -> switchboard 'Permit idle exit after final demand, unless resident'
+  }
+  dynamic view serviceReplacement {
+    title 'Candidate: generation replacement with one write owner'
+    switchboard -> broker.ingress 'Keep the listening socket and directory lease outside both workers'
+    switchboard -> broker.store 'Verify schema and read-only startup in candidate'
+    switchboard -> broker.ingress 'Pause new requests, drain accepted work'
+    switchboard -> broker.domains 'Establish a mutation barrier'
+    broker.domains -> broker.store 'Persist receipts and revision'
+    broker.ingress -> switchboard 'Supply final handoff watermark and managed lifetime override'
+    switchboard -> broker.store 'Check candidate accepts final revision'
+    switchboard -> broker.ingress 'Pass the run override with the revision and wait for readiness before dispatch'
+    switchboard -> broker.domains 'Send the serve grant once; retire failed candidate before resuming old on pre-grant failure'
+    switchboard -> broker.ingress 'Resume admission; subscribers resume by cursor or snapshot'
+  }
+  dynamic view serviceActivation {
+    title 'Managed socket activation and hard restart'
+    commands.requests -> toolOperations 'Connect while the process is stopped'
+    toolOperations -> channel 'Submit with one bounded credit'
+    channel -> activation 'Queue on the socket unit'
+    activation -> switchboard 'Start the foreground owner with one inherited Unix listener'
+    switchboard -> broker.recovery 'Acquire the directory lease; initialize only an absent store without orphaned recovery files'
+    switchboard -> broker.store 'Check the existing schema and recover the committed revision'
+    switchboard -> broker.ingress 'Grant this generation dispatch authority'
+    switchboard -> activation 'Report readiness'
+    broker.ingress -> broker.sessions 'Accept queued peers, not old connections'
+    broker.sessions -> broker.policy 'Retire completed client leases and accepted mutations'
+    broker.policy -> broker.ingress 'Idle grace starts only without client or background demand'
+    broker.ingress -> switchboard 'Stop accepting, release the store and report the final paused revision'
+    switchboard -> activation 'Exit successfully; new connections remain queued on the socket unit'
+  }
+  dynamic view serviceResume {
+    title 'Managed startup without a waiting client'
+    activation -> switchboard 'Start with an inherited listener as on login or restart'
+    switchboard -> broker.recovery 'Claim the directory before inspecting durable demand'
+    switchboard -> activation 'Inspect readiness without accepting; a queued connection requires service'
+    switchboard -> broker.recovery 'When no store exists, import prior user data if present. Without prior data skip quiet bootstrap'
+    switchboard -> broker.store 'For an existing store, validate the schema and read the committed policy'
+    broker.store -> broker.policy 'Derive background demand from persisted intent, not prior connections'
+    broker.policy -> switchboard 'Only persistent mode requires a worker without clients'
+    switchboard -> activation 'If idle: take reload signal ownership, report readiness, await manager acknowledgement and exit'
+    switchboard -> broker.ingress 'If demanded instead: prepare and grant one generation'
+    switchboard -> activation 'Report readiness after the grant'
+  }
+}

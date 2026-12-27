@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+case "${1:-}" in
+    debug|release) preset=$1; shift ;;
+    *) printf 'usage: %s debug|release [--isolated NEW_DIR] TARGET...\n' "$0" >&2; exit 2 ;;
+esac
+: "${VCPKG_ROOT:?set VCPKG_ROOT to a bootstrapped vcpkg checkout}"
+# Minimal system Perl installations can lack the modules OpenSSL's Configure needs.
+if ! perl -MIPC::Cmd -e 1 2>/dev/null; then
+    if command -v brew >/dev/null && prefix=$(brew --prefix perl) && "$prefix/bin/perl" -MIPC::Cmd -e 1; then
+        export PATH="$prefix/bin:$PATH"
+    else
+        echo "OpenSSL requires Perl with IPC::Cmd" >&2
+        exit 1
+    fi
+fi
+dir="_build/cxx/$preset"
+mkdir -p "$dir"
+exec {lock}>_build/cxx/build.lock
+flock "$lock"
+
+# A published measurement must not inherit objects from a local build. Use
+# the same preset and vcpkg lock, but never clean or reuse an existing tree.
+if [[ ${1:-} == --isolated ]]; then
+    dir=${2:?missing isolated build directory}
+    shift 2
+    mkdir -- "$dir"
+    cmake --preset "$preset" -B "$dir"
+    cmake --build "$dir" --target "$@"
+    exit
+fi
+
+# Ninja tracks source dependencies, not an LLVM upgrade behind a stable symlink.
+# BMIs must not cross compilers, including changes to the selected standard library.
+identity() {
+    local exe path
+    for exe in cmake ninja clang clang++ clang-scan-deps ld.lld; do
+        path="$(command -v "$exe")" || { echo "missing $exe" >&2; return 1; }
+        realpath "$path"
+        # A btrfs device number can change at boot. Neither that nor the
+        # caller's timezone changes the tools that produced a module.
+        TZ=UTC stat -Lc '%i:%s:%y' "$path"
+    done
+    clang++ -v -x c++ -fsyntax-only /dev/null 2>&1 | sed -n '1p;/^Selected GCC installation:/p'
+    realpath "$VCPKG_ROOT"
+    # Ask CMake for the selected configure preset with inheritance applied.
+    # Test options and edits to the other flavor must not discard these BMIs.
+    cmake --preset "$preset" -N --log-level=VERBOSE
+    sha256sum "$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" cmake/triplets/*.cmake
+    printf '%s\n' "${CFLAGS-}" "${CXXFLAGS-}" "${LDFLAGS-}"
+}
+
+stamp="$dir/.toolchain"
+key=$(identity | sha256sum)
+# An interrupted --fresh can leave the old manifest without its included rules.
+configured() {
+    [[ -s "$dir/build.ninja" && -s "$dir/CMakeFiles/rules.ninja" && -s "$dir/CMakeCache.txt" ]]
+}
+if ! configured || [[ ! -f "$stamp" || "$(<"$stamp")" != "$key" ]]; then
+    rm -f "$stamp"
+    cmake --fresh --preset "$preset"
+    if [[ -f "$dir/.ninja_log" ]]; then
+        echo "Refreshing $preset toolchain and module files"
+        ninja -C "$dir" -t clean
+    fi
+    printf '%s\n' "$key" > "$stamp"
+fi
+# After an interrupted module build Ninja can relink an old consumer on the
+# pass that regenerates its imported BMI. Resolve the completed graph once
+# more before allowing tests or staging to use those binaries.
+pending="$dir/.build-in-progress"
+recover=false
+if [[ -e "$pending" ]]; then
+    recover=true
+    python3 scripts/recover-modules.py "$dir"
+fi
+touch "$pending"
+cmake --build --preset "$preset" --target "$@"
+if "$recover"; then
+    cmake --build --preset "$preset" --target "$@"
+fi
+rm -f "$pending"

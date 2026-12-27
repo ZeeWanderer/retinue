@@ -1,18 +1,90 @@
-import argparse
-import json
 import os
 from pathlib import Path
-import re
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from reports import ROOT, digest, fixture_digest, write_json
-from run import balanced_order, build_command, catalog, check_selector, clean_environment, executable, measure_pair, measured_config, open_report, record
+from reports import fixture_digest, normalize, read_json
+from run import frame_case
+from run import balanced_order, clean_environment, measure_pair, measured_config, open_report, run_once
+from snapshots import EXECUTABLE, SUITE, catalog, freeze
 
 
 class RunnerTests(unittest.TestCase):
+    def test_desktop_verify_frame_count_boundaries_and_wait_time(self):
+        row = {"width": 1600, "height": 950, "case": "foundry", "scale": 120, "mode": 2, "peak_rss_kib": 500,
+               "first_frame_ms": 3, "repair_source": "accepted-damage-union",
+               "samples": [dict(total_ms=1, input_ms=.1, update_ms=.1, submit_ms=.1,
+                                wait_ms=.6, finish_ms=.1, damage_pixels=16, repair_pixels=25,
+                                presented=True, layer_bytes=120)]}
+        with patch("run.subprocess.check_output"), patch("run.json.loads", return_value=[row]):
+            args = (Path("exe"), "foundry", 120, "1600x950", 2)
+            result = frame_case(*args, 1, {})
+            metrics = next(iter(normalize([result], "gui").values()))["metrics"]
+            self.assertEqual(metrics["wait_ms_p95"], .6)
+            self.assertEqual(metrics["peak_rss_kib"], 500)
+            self.assertEqual(metrics["peak_layer_bytes"], 120)
+            self.assertEqual(metrics["mean_damage_pixels"], 16)
+            self.assertEqual(metrics["mean_repair_pixels"], 25)
+            self.assertEqual(metrics["first_frame_ms"], 3)
+            self.assertEqual(metrics["frame_p95_ms"], metrics["tick_p95_ms"])
+            row["first_frame_ms"] = 0
+            with self.assertRaisesRegex(ValueError, "first frame"):
+                frame_case(*args, 1, {})
+            row["first_frame_ms"] = 3
+            for invalid in (15, 1600 * 950 + 1, True):
+                row["samples"][0]["repair_pixels"] = invalid
+                with self.assertRaisesRegex(ValueError, "repair area"):
+                    frame_case(*args, 1, {})
+            row["samples"][0]["repair_pixels"] = 25
+            row["samples"][0]["damage_pixels"] = 0
+            with self.assertRaisesRegex(ValueError, "no visible change"):
+                frame_case(*args, 1, {})
+            with self.assertRaisesRegex(ValueError, "workload"):
+                frame_case(*args, 2, {})
+            row["samples"][0]["wait_ms"] = .5
+            with self.assertRaisesRegex(ValueError, "partition"):
+                frame_case(*args, 1, {})
+
+    def test_no_frame_ticks_and_forced_repairs(self):
+        quiet = dict(total_ms=.2, input_ms=.1, update_ms=.1, submit_ms=0, wait_ms=0, finish_ms=0,
+                     damage_pixels=0, repair_pixels=0, presented=False, layer_bytes=100)
+        drawn = dict(quiet, total_ms=1, wait_ms=.8, presented=True, damage_pixels=10, repair_pixels=12)
+
+        def check(name, *ticks, buffers=2):
+            row = dict(width=1600, height=950, case=name, scale=200, mode=buffers, samples=list(ticks),
+                       first_frame_ms=3, repair_source="accepted-damage-union", process_cpu_ms_per_tick=.3)
+            with patch("run.subprocess.check_output"), patch("run.json.loads", return_value=[row]):
+                raw = frame_case(Path("exe"), name, 200, "1600x950", buffers, len(ticks), {})
+            return next(iter(normalize([raw], "gui").values()))
+
+        idle = check("idle", quiet)
+        self.assertEqual(idle["frame_samples"], 0)
+        self.assertEqual(idle["metrics"]["tick_p95_ms"], .2)
+        self.assertNotIn("frame_p95_ms", idle["metrics"])
+        self.assertNotIn("wait_ms_p95", idle["metrics"])
+        mixed = check("detent", quiet, drawn, quiet)
+        self.assertEqual((mixed["frame_samples"], mixed["tick_samples"]), (1, 3))
+        self.assertEqual(mixed["metrics"]["frame_p50_ms"], 1)
+        self.assertEqual(mixed["metrics"]["tick_p50_ms"], .2)
+        self.assertEqual(mixed["metrics"]["no_frame_ticks"], 2)
+        self.assertEqual(mixed["metrics"]["process_cpu_ms_per_tick"], .3)
+        self.assertNotEqual(mixed["work"], check("detent", drawn, quiet, quiet)["work"])
+        self.assertNotEqual(mixed["work"], check("detent", quiet, dict(drawn, first=8), quiet)["work"])
+        self.assertEqual(mixed["work"], check("detent", quiet, dict(drawn, repair_pixels=20), quiet)["work"])
+        with self.assertRaisesRegex(ValueError, "idle presented"):
+            check("idle", drawn)
+        with self.assertRaisesRegex(ValueError, "no-frame"):
+            check("foundry", quiet, drawn)
+        with self.assertRaisesRegex(ValueError, "no-frame"):
+            check("detent", dict(quiet, repair_pixels=1), drawn)
+        with self.assertRaisesRegex(ValueError, "forced repaint"):
+            check("foundry-repaint", drawn)
+        with self.assertRaisesRegex(ValueError, "single-buffer"):
+            check("foundry", drawn, buffers=1)
+        check("foundry", dict(drawn, repair_pixels=10), buffers=1)
+        check("foundry-repaint", dict(drawn, damage_pixels=0, repair_pixels=1600 * 950), buffers=1)
+
     def test_pair_preserves_round_and_position_in_each_report(self):
         jobs = [{"report": {"suite": "test", "machine": {}, "compatibility": {}}} for _ in range(2)]
         with patch("run.run_once") as run, patch("run.finish_report"):
@@ -34,56 +106,6 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(orders[:6], orders[6:])
         self.assertTrue(all(set(order) == set(map(id, jobs)) for order in orders))
 
-    def test_record_all_uses_catalog_and_isolates_reports(self):
-        suites = catalog()["suite"]
-        with tempfile.TemporaryDirectory() as temp, patch("run.prepare") as prepare, \
-                patch("run.open_report") as open_job, patch("run.run_once") as run, patch("run.finish_report") as finish:
-            root = Path(temp) / "out"
-            args = argparse.Namespace(output=root, suite="all", cases="", hz=0, features="", threads=4,
-                                      samples=10, timeout=600, repeats=2)
-            record(args)
-            self.assertEqual([c.args[:2] for c in prepare.call_args_list],
-                             [(suite, root / suite / "snapshot") for suite in suites])
-            self.assertEqual([c.args[1] for c in open_job.call_args_list],
-                             [root / suite / "measurements" for suite in suites])
-            self.assertEqual(run.call_count, len(suites) * 2)
-            self.assertEqual(finish.call_count, len(suites))
-            args.output, args.features = Path(temp) / "bad", "profiling"
-            with self.assertRaisesRegex(ValueError, "single BENCH_SUITE"):
-                record(args)
-            self.assertFalse(args.output.exists())
-
-    def test_optional_features_are_explicit_build_inputs(self):
-        spec = {"package": "wfgui", "target": ["--bin", "wfgui"]}
-        default = build_command(spec)
-        self.assertNotIn("--features", default)
-        self.assertEqual(build_command(spec, "profiling"), default + ["--features", "profiling"])
-
-    def test_make_snapshot_preserves_compiler_and_cache_environment(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            runner = root / "tools/benchmarks/run.py"
-            runner.parent.mkdir(parents=True)
-            runner.write_text('import json, os, sys\nprint(json.dumps({"args": sys.argv[1:], "env": dict(os.environ)}))\n')
-            (root / "VERSION").write_text("0.0.0\n")
-            cache = str(root / "sccache")
-            Path(cache).write_text('#!/bin/sh\n[ "$1" = "--dist-status" ]\n')
-            Path(cache).chmod(0o755)
-            env = {k: v for k, v in os.environ.items() if k not in (
-                "RUSTC_WRAPPER", "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER", "MAKEFLAGS", "MFLAGS")}
-            result = subprocess.check_output([
-                "make", "--no-print-directory", "-s", "-f", str(ROOT / "Makefile"), "bench-prepare",
-                "BENCH_SUITE=gui-relics", "BENCH_OUTPUT=out", "LLVM_ROOT=",
-                "CC=/test/clang", "CXX=/test/clang++", f"SCCACHE={cache}",
-                f"SCCACHE_DIR={root / 'cache'}", f"SCCACHE_SERVER_UDS={root / 'cache.sock'}",
-            ], cwd=root, env=env, text=True)
-            data = json.loads(result)
-            self.assertEqual(data["args"], ["prepare", "gui-relics", "--output", "out"])
-            for key in ("RUSTC_WRAPPER", "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER"):
-                self.assertEqual(data["env"][key], cache)
-            self.assertEqual(data["env"]["CC"], "/test/clang")
-            self.assertEqual(data["env"]["CXX"], "/test/clang++")
-
     def test_balanced_order(self):
         self.assertEqual(balanced_order(4), [0, 1, 1, 0, 0, 1, 1, 0])
 
@@ -95,72 +117,81 @@ class RunnerTests(unittest.TestCase):
             self.assertNotIn("GUI_BENCH_LIVE", env)
             self.assertNotIn("RETINUE_BENCH_NO_LAYERS", env)
 
-    def test_cargo_artifact_selection_not_filename_guessing(self):
-        row = {"reason": "compiler-artifact", "profile": {"test": True}, "executable": "/test-bin"}
-        self.assertEqual(executable([row, row]), Path("/test-bin"))
-        for rows in ([], [row, {**row, "executable": "/different"}]):
-            with self.assertRaises(ValueError):
-                executable(rows)
+    def test_invalid_measurement_settings(self):
+        for args in [(0, [100], 2), (1, [], 2), (1, [201], 2), (1, [120, 120], 2),
+                     (1, [100], 4), (1, [100], 1, ["typo"]), (1, [120], 2, ["hover", "hover"])]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                measured_config(*args)
 
-    def test_exact_test_selector_and_no_silent_zero_tests(self):
-        with patch("run.subprocess.check_output", return_value="module::case: test\nmodule::case_extra: test\n"):
-            check_selector(Path("/binary"), "module::case", {})
-            with self.assertRaises(ValueError):
-                check_selector(Path("/binary"), "case", {})
+    def test_optional_desktop_controls_do_not_expand_release(self):
+        self.assertEqual(len(measured_config(180, None, 2)["cases"]), 10)
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.freeze_build(Path(temp))
+            for name in ("idle", "detent"):
+                config = measured_config(180, [200], 2, [name])
+                self.assertEqual(config["cases"], [name])
+                open_report(root, root / name, config, 1)
+                with self.assertRaises(ValueError):
+                    measured_config(180, [100], 2, [name], suite="warframe-frames")
 
-    def test_invalid_configuration_and_unsupported_knobs(self):
-        args = argparse.Namespace(threads=4, samples=120, repeats=7, hz=0, cases="", timeout=600)
-        self.assertEqual(measured_config(args, {"adapter": "gui"})["threads"], 4)
-        for field, value in (("threads", 0), ("samples", 1), ("repeats", 0), ("timeout", 0), ("hz", 60), ("cases", "hover")):
-            bad = argparse.Namespace(**vars(args))
-            setattr(bad, field, value)
-            with self.assertRaises(ValueError):
-                measured_config(bad, {"adapter": "gui"})
+    def freeze_build(self, root):
+        build = root / "build"
+        binary = build / "test" / catalog()["suite"][SUITE]["target"]
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"replay")
+        for name in catalog()["suite"][SUITE]["resources"]:
+            resource = build / "share/retinue" / name
+            resource.mkdir(parents=True)
+            (resource / "fixture").write_bytes(b"assets")
+        frozen = root / "snapshot"
+        with patch("snapshots.output", side_effect=["Linker: LLD 23", "Clang 23"]):
+            freeze(build, frozen, {"dirty": None}, SUITE)
+        return frozen
 
     def test_snapshot_is_verified_and_output_never_overwritten(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "benchmark").write_bytes(b"binary")
-            snapshot = {"schema": 1, "suite": "example", "spec": {"workload": 1, "adapter": "gui", "test": "module::bench"},
-                        "fixture_sha256": "fixture", "build": {},
-                        "provenance": {"binary_sha256": digest(root / "benchmark")}}
-            write_json(root / "snapshot.json", snapshot)
-            with patch("run.machine", return_value={}), patch("run.check_selector"):
-                job = open_report(root, root / "results", {}, 7)
-                self.assertEqual(job["report"]["state"], "recording")
-                self.assertEqual(len(job["report"]["id"]), 32)
-                self.assertTrue(job["report"]["created_at"].endswith("+00:00"))
-                with self.assertRaises(FileExistsError):
-                    open_report(root, root / "results", {}, 7)
-                (root / "benchmark").write_bytes(b"changed")
-                with self.assertRaises(ValueError):
-                    open_report(root, root / "new", {}, 7)
+            root = self.freeze_build(Path(temp))
+            config = measured_config(1, [100], 2, ["hover"])
+            report = open_report(root, root / "results", config, 7)["report"]
+            self.assertEqual(report["state"], "recording")
+            self.assertEqual(len(report["id"]), 32)
+            self.assertTrue(report["created_at"].endswith("+00:00"))
+            with self.assertRaises(FileExistsError):
+                open_report(root, root / "results", config, 7)
+            (root / EXECUTABLE).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "binary changed"):
+                open_report(root, root / "new", config, 7)
 
-    def test_overlay_case_filters_cannot_silently_drop_unknown_cases(self):
-        args = argparse.Namespace(threads=4, samples=120, repeats=7, hz=60, cases="hover", timeout=600)
-        spec = {"adapter": "overlay", "cases": ["hover", "scroll"]}
-        self.assertEqual(measured_config(args, spec)["cases"], "hover")
-        for cases in ("hover,typo", "hover,hover", "unknown"):
-            args.cases = cases
-            with self.assertRaises(ValueError):
-                measured_config(args, spec)
+    def test_asset_change_during_replay_rejects_the_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.freeze_build(Path(temp))
+            job = open_report(root, root / "results", measured_config(1, [100], 2), 1)
+            (root / "share/retinue/fonts/fixture").write_bytes(b"changed")
+            with patch("run.frame_case"), self.assertRaisesRegex(ValueError, "assets changed"):
+                run_once(job)
+            self.assertFalse((root / "results/report.json").exists())
+
+    def test_case_order_and_homes_are_independent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.freeze_build(Path(temp))
+            job = open_report(root, root / "results", measured_config(1, [100, 120], 2, ["hover"]), 2)
+            calls = []
+
+            def replay(binary, case, scale, size, buffers, samples, env):
+                calls.append((scale, env["XDG_CONFIG_HOME"]))
+                return {"case": case, "scale": scale, "mode": buffers, "samples": [{"total_ms": 1}]}
+
+            with patch("run.frame_case", side_effect=replay):
+                run_once(job)
+                run_once(job)
+            self.assertEqual([item[0] for item in calls], [100, 120, 120, 100])
+            self.assertEqual(len({item[1] for item in calls}), 4)
+            report = read_json(root / "results/report.json")
+            self.assertEqual(len(report["runs"]), 2)
+            self.assertIn("involuntary_switches", report["runs"][0])
 
 
 class CatalogTests(unittest.TestCase):
-    def test_every_ignored_native_test_is_classified(self):
-        entries = list(catalog()["suite"].values()) + catalog()["manual"]
-        expected = {(row["source"], row["test"].split("::")[-1]) for row in entries}
-        self.assertEqual(len(entries), len(expected), "duplicate catalog entry")
-        actual = set()
-        for base in ("apps", "crates"):
-            paths = [path for folder in ("src", "tests")
-                     for path in (ROOT / base).glob(f"*/{folder}/**/*.rs")]
-            for path in paths:
-                source = path.read_text()
-                for name in re.findall(r'#\[ignore[^\]]*\]\s*(?:async\s+)?fn\s+(\w+)', source):
-                    actual.add((str(path.relative_to(ROOT)), name))
-        self.assertEqual(expected, actual, "classify new ignored tests; do not silently skip them")
-
     def test_maintained_fixtures_exist_and_are_fingerprinted(self):
         for name, suite in catalog()["suite"].items():
             with self.subTest(suite=name):

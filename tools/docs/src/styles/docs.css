@@ -16,6 +16,7 @@
 .sl-markdown-content .symbol {overflow-wrap:anywhere}
 .sl-markdown-content .symbol .abstract {font-size:1.14rem;line-height:1.55}
 .sl-markdown-content .symbol pre code {padding:0;background:none}
+.sl-markdown-content .symbol :is(.discussion,.abstract) pre code {white-space:pre-wrap;overflow-wrap:anywhere}
 .symbol .discussion pre {max-inline-size:100%;overflow-x:auto;padding:.85rem 1rem;background:var(--sl-color-gray-6);border-radius:.35rem}
 .sl-markdown-content .symbol dd {margin-inline-start:0}
 .symbol-kind {color:var(--sl-color-gray-2);font-size:1rem;font-weight:600;margin-block:1.25rem 0}

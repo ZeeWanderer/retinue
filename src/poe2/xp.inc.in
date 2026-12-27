@@ -1,0 +1,1 @@
+inline constexpr std::array<std::uint32_t,100> experience{@xp_values@};

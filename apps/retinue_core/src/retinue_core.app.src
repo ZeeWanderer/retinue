@@ -1,8 +1,0 @@
-{application, retinue_core, [
-    {description, "Retinue platform contracts"},
-    {vsn, {file, "../../VERSION"}},
-    {registered, []},
-    {applications, [kernel, stdlib, jsone]},
-    {modules, []},
-    {licenses, ["Apache-2.0"]}
-]}.

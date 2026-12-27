@@ -1,0 +1,3 @@
+constexpr std::string_view first_profile = R"json(@profile_d01b@)json";
+constexpr std::string_view second_profile = R"json(@profile_45fa@)json";
+constexpr std::string_view feature_dependencies = R"json(@feature_list@)json";

@@ -1,0 +1,295 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+// State subscriptions exchange one credit (the last applied cursor) for
+// the next authoritative value. Never infer delivery from a socket write.
+message Cursor {
+  fixed64 epoch = 1;
+  uint64 revision = 2;
+}
+
+message AttachDesktop {}
+message DesktopLease { fixed64 epoch = 1; }
+
+enum Game {
+  GAME_UNSPECIFIED = 0;
+  WARFRAME = 1;
+  POE2 = 2;
+  ARC = 3;
+}
+
+// Each game has one independent producer connection and process lifetime.
+message AttachGame {
+  int32 pid = 1;
+  uint64 start_ticks = 2;
+  Game game = 3;
+}
+message GameLease { fixed64 epoch = 1; Game game = 2; uint64 lease = 3; }
+
+message Check {
+  string name = 1;
+  optional bool passed = 2; // Absent is not exercised, not recovery.
+  string detail = 3;
+}
+message CaptureStatus {
+  string job = 1;
+  string state = 2;
+  string directory = 3;
+  string error = 4;
+  uint64 elapsed_ms = 5;
+  uint64 read_bytes = 6;
+  uint64 written_bytes = 7;
+  uint64 expires_ms = 8; // Wall-clock end of the arming window; zero if unknown.
+}
+message ReportHealth {
+  string build = 1;
+  bool overlay = 2;
+  bool hud = 3;
+  repeated Check checks = 4;
+  CaptureStatus capture = 5;
+  bytes player_sources = 6; // Companion-owned namespaces, independent of inventory cadence.
+}
+message CollectorSample {
+  message Timing { uint64 count = 1; uint64 total_us = 2; uint64 max_us = 3; }
+  message Queue {
+    uint64 items = 1;
+    uint64 bytes = 2;
+    uint64 peak_items = 3;
+    uint64 peak_bytes = 4;
+    uint64 dropped_items = 5;
+  }
+  uint64 observed_ms = 1;
+  bool active = 2;
+  uint64 updates = 3;
+  uint64 read_errors = 4;
+  uint64 candidates = 5;
+  uint64 candidate_bytes = 6;
+  Queue queue = 7;
+  Timing interval = 8;
+  Timing work = 9;
+  Timing delay = 10;
+  Timing decode = 11;
+  bool debug_active = 12;
+  uint64 debug_lines = 13;
+  Queue debug_queue = 14;
+}
+message ReadCollectors {
+  enum Action { UNKNOWN = 0; SNAPSHOT = 1; START = 2; NEXT = 3; STOP = 4; }
+  Action action = 1;
+  uint32 seconds = 2;
+  string job = 3;
+}
+message CollectorReport {
+  message Job {
+    enum State { UNKNOWN = 0; RUNNING = 1; COMPLETED = 2; CANCELLED = 3; INTERRUPTED = 4; }
+    string id = 1;
+    State state = 2;
+    uint64 started_ms = 3;
+    uint64 expires_ms = 4;
+    uint32 samples = 5;
+    uint32 skipped = 6;
+  }
+  CollectorSample sample = 1;
+  Job watch = 2;
+  repeated Job jobs = 3;
+}
+message ReadService {}
+// Zero pins this managed run. An absent override restores the unit setting.
+message SetLifetime { optional uint32 idle_seconds = 1; }
+message WorkerLifetime {
+  uint32 unit_seconds = 1;
+  optional uint32 override_seconds = 2;
+}
+message ServiceStatus {
+  fixed64 epoch = 1;
+  string build = 2;
+  uint32 pending_requests = 3;
+  uint32 active_graphs = 4;
+  uint32 desktops = 5;
+  repeated Game games = 6;
+  uint64 uptime_ms = 7;
+  uint32 http_queued = 8;
+  uint32 http_active = 9;
+  message Market {
+    uint32 waiting = 1;
+    uint32 items = 2;
+    uint32 prices = 3;
+    uint32 books = 4;
+    uint32 failed_books = 5;
+    uint64 observed_ms = 6;
+    uint64 age_ms = 7;
+    bool stale = 8;
+    bool catalog_failed = 9;
+    bool cache_write_failed = 10;
+    bool loading = 11;
+    bool pricing = 12;
+  }
+  Market market = 10;
+  WorkerLifetime lifetime = 11;
+}
+message ReadSession { Game game = 1; }
+message Session {
+  Game game = 1;
+  int32 pid = 2;
+  uint64 start_ticks = 3;
+  ReportHealth health = 4;
+}
+message ReadIncidents { Game game = 1; }
+message Incidents {
+  message Issue {
+    string name = 1;
+    string build = 2;
+    string detail = 3;
+    uint64 first = 4;
+    uint64 last = 5;
+    uint64 count = 6;
+  }
+  repeated Issue issues = 1;
+}
+message Command {
+  enum Action {
+    UNKNOWN = 0;
+    HUD_SHOW = 1;
+    HUD_HIDE = 2;
+    OVERLAY_SHOW = 3;
+    OVERLAY_HIDE = 4;
+    CAPTURE_REWARDS = 5;
+    CANCEL_CAPTURE = 6;
+    REFRESH_STATUS = 7;
+    SAMPLE_COLLECTORS = 8; // Internal dispatch only.
+  }
+  Game game = 1;
+  Action action = 2;
+  string directory = 3;
+  uint32 timeout_ms = 4;
+  bool wait_for_reader = 5; // HUD/overlay requests only, before dispatch.
+}
+message WatchCommand { GameLease owner = 1; }
+message Dispatch { uint64 ticket = 1; Command command = 2; }
+message CommandResult {
+  uint64 ticket = 1;
+  bool applied = 2;
+  string detail = 3;
+  CollectorSample sample = 4;
+}
+
+message Receipt {}
+message EffectReceipt {
+  enum State {
+    UNKNOWN = 0; // The remote outcome is unresolved. Do not resend.
+    CONFIRMED = 1;
+    REJECTED = 2;
+    OBSERVED = 3; // Readback matches. The provider did not confirm causality.
+    REVIEWED = 4; // Acknowledged by the user, never treated as a confirmation.
+  }
+  string identity = 1;
+  State state = 2;
+}
+message ArtworkCache {
+  // A reader unaware of scopes must reject, not widen, a scoped deletion.
+  enum Action { UNKNOWN = 0; MEASURE = 1; CLEAR = 2; MEASURE_GAME = 3; CLEAR_GAME = 4; }
+  Action action = 1;
+  // Required for deletion: never repeat it across a service replacement.
+  uint64 epoch = 2;
+  Game game = 3;
+}
+message ArtworkUsage {
+  uint64 epoch = 1;
+  uint64 files = 2;
+  uint64 bytes = 3;
+  optional uint64 cleared_bytes = 4;
+  Game game = 5;
+  string directory = 6;
+  uint64 images = 7;
+}
+
+message ReadImage {
+  enum Source {
+    UNKNOWN = 0;
+    WF_MARKET = 1;
+    WF_CATALOG = 2;
+    WF_LEVEL = 3;
+    POE_CDN = 4;
+  }
+  Source source = 1;
+  string name = 2;
+  bool refresh = 3;
+}
+message ImageObject {
+  string path = 1;
+  string digest = 2;
+  uint64 size = 3;
+  bool stale = 4;
+}
+// Observed outcomes only. Absence of an item is not evidence of success.
+message ReportArtwork {
+  message Result {
+    ReadImage.Source source = 1;
+    string name = 2;
+    optional bool decoded = 3;
+  }
+  repeated Result results = 1;
+}
+
+message ReadDataset {
+  string dataset = 1;
+  string filter = 2;
+  repeated string fields = 3;
+  string order = 4;
+  bool descending = 5;
+  uint32 offset = 6;
+  optional uint32 limit = 7; // Absent: 100. Explicit zero: count only.
+  Cursor expected = 8; // Required to continue beyond the first page.
+  uint64 as_of_ms = 9; // World watches share a tick; continuations echo the first page's clock.
+  string view = 10; // player: auto, typed, raw or both
+  string language = 11; // announcement message LanguageCode, default en
+}
+// A separate operation prevents an older service ignoring an optional path
+// and silently querying a managed provider instead.
+message LocalDataset {
+  ReadDataset query = 1;
+  string directory = 2;
+  repeated string export_files = 3;
+  bool include_excluded = 4;
+}
+message SnapshotDataset {
+  ReadDataset query = 1;
+  string path = 2;
+  uint32 ttl_seconds = 3; // Zero means an explicit, read-only archive.
+}
+message DatasetPage {
+  message Value {
+    // Unset is unknown, not zero, false or the empty string.
+    oneof value {
+      string text = 1;
+      uint64 count = 2;
+      double number = 3;
+      bool flag = 4;
+      sint64 integer = 5;
+      bytes json = 6; // Structured value, distinct from a string containing JSON.
+    }
+  }
+  message Row { repeated Value values = 1; }
+  Cursor cursor = 1;
+  repeated string fields = 2;
+  repeated Row rows = 3;
+  uint32 total = 4;
+  uint64 as_of_ms = 5;
+  // Last good source used after a failed read, not the query evaluation clock.
+  uint64 stale_observed_ms = 6;
+  // Edition of the underlying world feed, before per-dataset enrichment.
+  uint64 world_revision = 7;
+}
+
+enum Failure {
+  UNSPECIFIED = 0;
+  INCOMPATIBLE = 1;
+  INVALID = 2;
+  BUSY = 3;
+  CONFLICT = 4;
+  REUSED_ID = 5;
+  EXPIRED = 6;
+  STORAGE = 7;
+  TIMEOUT = 8;
+  PROVIDER = 9;
+}

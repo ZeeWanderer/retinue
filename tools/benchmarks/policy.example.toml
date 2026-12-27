@@ -3,7 +3,24 @@ schema = 1
 minimum_runs = 7
 
 [[rule]]
-suite = "gui-rails"
+suite = "desktop-frames"
+case = "*"
+# Existing one-frame-per-tick cases are identical; idle has no frame timings.
+metric = "tick_p95_ms"
+relative = 0.05
+absolute = 0.1
+minimum_ticks = 60
+
+[[rule]]
+suite = "warframe-frames"
+case = "*"
+metric = "frame_p95_ms"
+relative = 0.05
+absolute = 0.1
+minimum_frames = 60
+
+[[rule]]
+suite = "poe2-frames"
 case = "*"
 metric = "frame_p95_ms"
 relative = 0.05

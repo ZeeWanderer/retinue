@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { compareArmour } from "./armour.mjs";
 
-export const states = ["ready", "predicting", "estimate", "estimate-error", "searching", "fetching", "results", "listing-preview", "empty", "search-error", "fetch-error", "cooldown", "gem-auto", "exchange"];
+export const states = ["ready", "unique-choices", "unique-picked", "predicting", "estimate", "estimate-error", "searching", "fetching", "results", "listing-preview",
+  "armour", "armour-preview", "armour-exact", "armour-estimate", "weapon", "mixed-results", "empty", "search-error", "fetch-error", "cooldown", "gem-auto", "exchange"];
 
 export async function exerciseState(page, state, sample) {
   const transitions = [];
@@ -30,6 +32,26 @@ export async function exerciseState(page, state, sample) {
     return snapshot;
   };
   const initial = await record("open");
+  if (state === "unique-choices" || state === "unique-picked") {
+    assert.match(initial.text, /Select Item[\s\S]+Andvarius[\s\S]+Perandus Seal[\s\S]+Ventor's Gamble/);
+    assert.doesNotMatch(initial.text, /Item Level|Search|Exact Match/);
+    assert.ok(!initial.requests.includes("webTrade/search"));
+    if (state === "unique-picked") {
+      await page.getByText("Perandus Seal", {exact: true}).click();
+      await page.waitForFunction(() => window.reference.actions.some(a => a.meta?.trigger === "webTrade/search"));
+      const chosen = await record("choose");
+      assert.match(chosen.text, /Perandus Seal\s+Gold Ring/);
+      assert.doesNotMatch(chosen.text, /Andvarius|Select Item/);
+      assert.equal(chosen.requests.filter(key => key === "webTrade/search").length, 1);
+      assert.match(chosen.text, /Unidentified\s+Yes\s+Not Cultivated Vaal Unique\s+Yes/);
+      const filters = await page.evaluate(() => window.reference.actions
+        .find(action => action.meta?.trigger === "webTrade/search").payload[0].request.query.filters);
+      assert.equal(filters.type_filters.filters.ilvl.min, 82);
+      assert.equal(filters.misc_filters.filters.identified.option, "false");
+      assert.equal(filters.misc_filters.filters.mutated.option, "false");
+    }
+    return transitions;
+  }
   if (state === "exchange") {
     const count = sample.evaluation.item.stack_size;
     assert.ok(initial.text.includes(`Stock: ${count}`));
@@ -88,12 +110,35 @@ export async function exerciseState(page, state, sample) {
   if (state === "gem-auto") {
     assert.equal(searchCount(initial), 1, "gem should search on opening");
     assert.equal(initial.searchStatus, "pending");
+    assert.match(initial.text, /Requires Level: 52\s+Requires 92 Dex\s+Level: 13\s+Sockets: 2/);
+    const filters = await page.evaluate(() => window.reference.actions
+      .find(action => action.meta?.trigger === "webTrade/search").payload[0].request.query.filters);
+    assert.equal(filters.misc_filters.filters.gem_level.min, 13);
+    assert.equal(filters.misc_filters.filters.gem_sockets.min, 2);
+    assert.equal(filters.misc_filters.filters.gem_sockets.max, 2);
     return transitions;
   }
   assert.equal(searchCount(initial), 0, "ordinary rare equipment must not search on opening");
   assert.equal(initial.table, false);
   if (state === "ready") return transitions;
-  if (state === "predicting" || state === "estimate" || state === "estimate-error") {
+  if (state === "weapon") {
+    assert.match(initial.text, /Quality: \+10%\s+DPS: 319\.5\s+Physical DPS: 244\.5\s+Elemental DPS: 75/);
+    assert.doesNotMatch(initial.text, /Physical Damage:|Elemental Damage:/);
+    return transitions;
+  }
+  if (state === "armour-exact") {
+    for (const name of ["Show 1 Hidden Mod", "Show Desecrated Mods", "Hide Extra Mods"]) {
+      const button = page.getByRole("button", {name, exact: true});
+      await button.waitFor({state: "visible"});
+      const {text} = await record(name);
+      assert.equal(text.match(/Lightning Resistance/g)?.length, 1);
+      if (name === "Hide Extra Mods") assert.match(text, /Strength\s+\+21% to Lightning Resistance/);
+      await button.click();
+    }
+    await page.getByRole("button", {name: "Show 1 Hidden Mod", exact: true}).waitFor({state: "visible"});
+    return transitions;
+  }
+  if (["predicting", "estimate", "estimate-error", "armour-estimate"].includes(state)) {
     await page.evaluate(() => {
       const {store, require, actions} = window.reference;
       const action = actions.findLast(action => ["prediction/predict-prices", "exile-prediction/predict-prices"].includes(action.meta?.trigger));
@@ -126,12 +171,13 @@ export async function exerciseState(page, state, sample) {
         assert.match(combined.text, /Trade service unavailable/);
       }
     }
-    return transitions;
+    if (state !== "armour-estimate") return transitions;
   }
   if (state === "cooldown") {
     assert.equal(await page.getByRole("button", {name: /Search.*10s/}).isDisabled(), true);
     return transitions;
   }
+  if (state.startsWith("armour")) assert.match(initial.text, /Search/);
   await page.getByRole("button", {name: "Search", exact: true}).click();
   const searching = await record("click Search");
   assert.equal(searchCount(searching), 1);
@@ -166,6 +212,14 @@ export async function exerciseState(page, state, sample) {
   assert.equal(fetchedIds.fetchStatus, "pending");
   assert.match(fetchedIds.text, /Fetching/);
   if (state === "fetching") return transitions;
+  if (["armour", "armour-preview", "armour-estimate"].includes(state)) {
+    await compareArmour(page, sample, state === "armour-preview", record);
+    if (state === "armour-estimate") {
+      const results = await record("estimate with fetched listings");
+      assert.match(results.text, /Estimated Value[\s\S]+Reliability[\s\S]+Results from/);
+    }
+    return transitions;
+  }
   if (state === "fetch-error") {
     await page.evaluate(() => window.reference.store.dispatch({
       type: "webTrade/fetch/rejected", payload: {code: 503, message: "Trade service unavailable"},
@@ -173,6 +227,11 @@ export async function exerciseState(page, state, sample) {
     const failed = await record("fetch rejected");
     assert.match(failed.text, /Unable to fetch data/);
     return transitions;
+  }
+  if (state === "mixed-results") {
+    const rows = sample.results.listings;
+    Object.assign(rows[0], {currency: "divine", amount: 1, type: "secure"});
+    rows[1].type = rows[2].type = "whisper";
   }
   await page.evaluate(sample => {
     const {store, require} = window.reference;
@@ -205,6 +264,18 @@ export async function exerciseState(page, state, sample) {
   const completed = await record("fetch returned listings");
   assert.equal(completed.rows, sample.results.listings.length);
   assert.match(completed.text, /ExampleOne/);
+  if (state === "mixed-results") {
+    const cells = key => page.locator('[role="gridcell"][data-field="' + key + '"]');
+    assert.deepEqual(await cells("account").allInnerTexts(), ["ExampleTwo", "ExampleThree", "ExampleOne"]);
+    const tooltip = page.getByRole("tooltip");
+    for (const [field, index, expected] of [["type", 0, "In Person Trade"], ["type", 2, "Instant Buyout"], ["price", 2, "200"]]) {
+      await cells(field).nth(index).hover();
+      await tooltip.filter({hasText: expected}).waitFor({state: "visible", timeout: 3000});
+    }
+    assert.match(await cells("price").nth(2).innerText(), /^1\s*\u00d7/);
+    await record("hover one divine in an exalted table");
+    return transitions;
+  }
   const quality = page.locator('[role=grid] [role=row]:has([role=gridcell])').nth(1).locator('[data-field="quality"]');
   assert.equal((await quality.innerText()).trim(), "20%");
   if (state === "listing-preview") {

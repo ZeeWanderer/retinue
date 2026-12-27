@@ -26,14 +26,14 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def fixture_digest(patterns):
+def fixture_digest(patterns, root=ROOT):
     files = set()
     for pattern in patterns:
-        matches = {path for path in ROOT.glob(pattern) if path.is_file()}
+        matches = {path for path in root.glob(pattern) if path.is_file()}
         if not matches:
             raise ValueError(f"fixture pattern matches no files: {pattern}")
         files.update(matches)
-    entries = {str(p.relative_to(ROOT)): digest(p) for p in sorted(files)}
+    entries = {str(p.relative_to(root)): digest(p) for p in sorted(files)}
     return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
@@ -85,6 +85,14 @@ def ir_cohorts(detail, exclusive, counts):
     return metrics
 
 
+def timing_metrics(unit, samples):
+    samples = numbers(samples)
+    return {f"{unit}_p50_ms": percentile(samples, .5),
+            f"{unit}_p95_ms": percentile(samples, .95),
+            f"{unit}_max_ms": max(samples),
+            f"{unit}_mean_ms": statistics.mean(samples)}
+
+
 def normalize(raw, adapter):
     rows = raw["cases"] if adapter in ("overlay", "quality") else raw
     if not isinstance(rows, list) or not rows:
@@ -93,6 +101,7 @@ def normalize(raw, adapter):
     for row in rows:
         metrics = {}
         sample_unit = "frame"
+        ticks = None
         if adapter == "overlay":
             samples = numbers([n / 1e6 for n in row["warm"]["frame_ns"]])
             metrics["first_paint_ms"] = row["first_paint_ns"] / 1e6
@@ -138,11 +147,26 @@ def normalize(raw, adapter):
         elif adapter == "foundry":
             samples = row["samples_ms"]
         elif adapter == "gui":
-            samples = [s["total_ms"] for s in row["samples"]]
+            events = row["samples"]
+            rendered = [s for s in events if s.get("presented", True)]
+            samples = [s["total_ms"] for s in rendered]
+            if events and "presented" in events[0]:
+                ticks = len(events)
+                metrics.update(timing_metrics("tick", [s["total_ms"] for s in events]))
+                metrics["no_frame_ticks"] = ticks - len(rendered)
+                metrics["mean_repair_pixels"] = statistics.mean(numbers(s["repair_pixels"] for s in events))
             for field in ("layout_ms", "paint_ms", "input_ms", "submit_ms", "finish_ms",
-                          "process_cpu_ms", "update_ms"):
-                if row["samples"] and all(field in s for s in row["samples"]):
-                    metrics[field + "_p95"] = percentile([s[field] for s in row["samples"]], .95)
+                          "process_cpu_ms", "update_ms", "wait_ms"):
+                phase = events if field in ("input_ms", "update_ms") else rendered
+                if phase and all(field in s for s in phase):
+                    metrics[field + "_p95"] = percentile([s[field] for s in phase], .95)
+            for field in ("first_frame_ms", "rss_kib", "peak_rss_kib", "process_cpu_ms_per_frame",
+                          "process_cpu_ms_per_tick"):
+                if field in row:
+                    metrics[field] = row[field]
+            if all("layer_bytes" in s and "damage_pixels" in s for s in row["samples"]):
+                metrics["peak_layer_bytes"] = max(numbers(s["layer_bytes"] for s in row["samples"]))
+                metrics["mean_damage_pixels"] = statistics.mean(numbers(s["damage_pixels"] for s in row["samples"]))
         elif adapter == "quality":
             sample_unit = "trace"
             samples = [s["total_ns"] / 1e6 for s in row["samples"]]
@@ -151,11 +175,8 @@ def normalize(raw, adapter):
             metrics["surface_bytes"] = max(numbers(s["surface_bytes"] for s in row["samples"]))
         else:
             raise ValueError(f"unknown report adapter: {adapter}")
-        samples = numbers(samples)
-        metrics.update({f"{sample_unit}_p50_ms": percentile(samples, .5),
-                        f"{sample_unit}_p95_ms": percentile(samples, .95),
-                        f"{sample_unit}_max_ms": max(samples),
-                        f"{sample_unit}_mean_ms": statistics.mean(samples)})
+        if samples or ticks is None:
+            metrics.update(timing_metrics(sample_unit, samples))
         numbers(metrics.values())
         key = identity(row)
         if not key or key in cases:
@@ -165,6 +186,12 @@ def normalize(raw, adapter):
                       "actual_threads": row.get("actual_threads", row.get("known_resources", {}).get("render_threads")),
                       "work": {k: row[k] for k in ("items", "total_cards", "visible_cards",
                                "columns", "live") if k in row}}
+        if ticks is not None:
+            cases[key]["tick_samples"] = ticks
+            # Equal frame counts need not mean equal progress through the trace.
+            sequence = [(s["presented"], s.get("first")) for s in row["samples"]]
+            cases[key]["work"]["progress_sha256"] = hashlib.sha256(
+                json.dumps(sequence, separators=(",", ":")).encode()).hexdigest()
     return cases
 
 
@@ -184,8 +211,13 @@ def validate_report(report, *, complete=True):
             if case["metrics"].keys() != expected[key]["metrics"].keys():
                 raise ValueError(f"metrics changed between runs: {key}")
             numbers(case["metrics"].values())
-            if not isinstance(case["frame_samples"], int) or case["frame_samples"] < 1:
+            frames = case["frame_samples"]
+            ticks = case.get("tick_samples", frames)
+            if type(frames) is not int or type(ticks) is not int or ticks < 1 or not 0 <= frames <= ticks:
                 raise ValueError("invalid frame sample count")
+            if "tick_samples" in case and (case["metrics"].get("no_frame_ticks") != ticks - frames
+                                           or ("frame_p95_ms" in case["metrics"]) != bool(frames)):
+                raise ValueError("inconsistent tick and frame counts")
             for field in ("actual_threads", "work"):
                 if case[field] != expected[key][field]:
                     raise ValueError(f"{field} changed between runs: {key}")

@@ -1,42 +1,20 @@
-# Retinue Documentation
+# Retinue
 
-Linux/Proton game companions, desktop tools and shared services.
+Use Retinue on Linux to look up items, compare equipment and see game information without leaving a mission. The desktop app, command line and in-game overlays share a local service.
 
-## Use Retinue
+## Get started
 
-[Install and connect](installation.md), then run `retinue doctor` to check your
-setup. Overlays require KDE Plasma on Wayland.
+[Install Retinue](installation.md), enable the user service and add the companion to your game's Steam launch options. To check a setup, run `retinue warframe doctor` or `retinue poe2 doctor`.
 
-| Game | Tools |
-| --- | --- |
-| Warframe | [In-game companion](companion.md), [desktop app](gui.md), [Forma planning](forma-plan.md) |
-| Path of Exile 2 | [Evaluate items and search trade listings](poe2.md) |
-| ARC Raiders | [Launch scaffolding; no gameplay integration yet](arc.md) |
+## Games
 
-- [Commands and diagnostics](cli.md): check services, companions and game data.
-- [Queries and watches](query.md): select data and follow changes.
-- [MCP](mcp.md): expose Retinue tools to a compatible client.
-- [Game inspection](wfinspect.md): inspect memory, captures and resources.
+- [Warframe overlay](companion.md): choose a relic, compare rewards and check ducat kiosk prices.
+- [Warframe desktop](gui.md): check crafting requirements, search inventory and [plan a build](forma-plan.md), including while the game is closed.
+- [Path of Exile 2](poe2.md): evaluate an item, compare trade listings or track a session.
+- [ARC Raiders](arc.md): launcher only.
 
-## Build Interfaces
+## Data and development
 
-The [UI framework](developer/ui-sdk.md) provides declarative views, observable
-state, layout, drawing and input for desktop windows and in-game overlays.
-Start with [a first view](ui/first-view.md), then explore its focused topics and
-linked API reference.
+[Search a dataset](query.md) from the [command line](cli.md), or connect a [local MCP client](mcp.md). Use the [service guide](daemon.md) for startup or connection problems.
 
-The [render pipeline](developer/render-pipeline.md) lowers those views to Blend2D
-work, with retained resources, repair and relocation. [Profiling](developer/profiling.md)
-and [optimizer quality](developer/optimizer-quality.md) explain how to measure it.
-
-## Develop And Investigate
-
-- [Contributor guide](DEVELOPER.md): build, test and find the owning subsystem.
-- [Architecture](developer/structure.md): shared mechanisms and per-game policy.
-- [Daemon](developer/daemon.md): lifecycle, storage and client contracts.
-- [Research](research/index.md): verified findings, evidence and open questions.
-- [Performance history](https://zeewanderer.github.io/retinue/research/benchmarks/): explore frame time, memory and other metrics by workload.
-
-Generated API, command and protocol reference sits alongside the relevant guides
-in the navigation. Search covers both. See [documentation authoring](developer/documentation.md)
-to build the site locally or add a topic.
+For development, start with the [build](developer/workflows.md#build), [system map](developer/structure.md) or [first view](ui/first-view.md). The [developer guide](DEVELOPER.md) covers the other entry points.

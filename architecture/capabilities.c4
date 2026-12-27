@@ -1,0 +1,1702 @@
+// Keep the user contract independent of the current implementation and its tests.
+// A route records one tested outcome, not parity of an entire screen or service.
+model {
+  productContract = boundary 'User outcomes to preserve' {
+    fieldDefaults = component 'Find partial names and compare typed fields' {
+      metadata { interaction 'fieldDefaults' surface 'Warframe queries' target 'Distinguish partial matches, aliases and exact filters without allowing numeric operators on labels' }
+    }
+    stablePages = component 'Browse a sorted catalog' {
+      metadata { interaction 'stablePages' surface 'Warframe queries' target 'Page by the source default order even if the displayed columns omit the sort key' }
+    }
+    scalarFilters = component 'Query a player document by value' {
+      metadata { interaction 'scalarFilters' surface 'Warframe queries' target 'Match text in projected data while retaining numeric comparisons for typed counters' }
+    }
+    abilitySlot = component 'Keep ability identity and rank' {
+      metadata { interaction 'abilitySlot' surface 'Warframe loadouts' target 'Use the selected replacement slot and explicit ranks for an owned, saved or inline build' }
+    }
+    effectTrace = component 'Explain the bounds of a build' {
+      metadata { interaction 'effectTrace' surface 'Warframe CLI' target 'Trace a combo or critical chance contribution back to its originating equipment' }
+    }
+    automaticBuff = component 'Inspect automatic effects without overriding them' {
+      metadata { interaction 'automaticBuff' surface 'Warframe build statistics' target 'Account for equipment-dependent effects in every state and prevent manual activation' }
+    }
+    revealChoice = component 'Find a row beyond the current clip' {
+      metadata { interaction 'revealChoice' surface 'Shared UI' target 'Bring a mounted row into view without turning decorations into controls or granting focus before acceptance' }
+    }
+    desktopChooser = component 'Confirm or dismiss an open choice' {
+      metadata { interaction 'desktopChooser' surface 'wfgui' target 'Navigate a sort menu or long alert rule without changing the committed selection until confirmation' }
+    }
+    marketSuggestions = component 'Choose a match and keep typing' {
+      metadata { interaction 'marketSuggestions' surface 'PoE2 Market' target 'Navigate suggestions with the keyboard, keep disjoint currencies and preserve unrelated draft errors on cancel' }
+    }
+    cancelPosition = component 'Cancel a window drag' {
+      metadata { interaction 'cancelPosition' surface 'PoE2 windows' target 'Discard provisional movement on cancellation and commit the requested origin only on release' }
+    }
+    exitEffect = component 'Reverse an animated change' {
+      metadata { interaction 'exitEffect' surface 'Shared UI' target 'A removed view immediately stops receiving input but completes its own visual effect' }
+    }
+    fitEvaluate = component 'Reach item and result rows in a short window' {
+      metadata { interaction 'fitEvaluate' surface 'PoE2 Evaluate' target 'Measure the item and result list together, keep scrolling independent and retain controls in a short restored window' }
+    }
+    versionedMembers = component 'Save revisions without overwriting older builds' {
+      metadata { interaction 'versionedMembers' surface 'Warframe planner' target 'Keep changed configurations and imports separately, disambiguate names and preserve a plan on duplicate additions' }
+    }
+    baselinePicker = component 'Choose a configuration from the saved copy' {
+      metadata { interaction 'baselinePicker' surface 'Warframe planner' target 'Find the named instance across pages and report a missing copy without selecting another' }
+    }
+    refreshNotes = component 'Reopen externally edited notes' {
+      metadata { interaction 'refreshNotes' surface 'PoE2' target 'Refresh the notebook without replacing an open reader or draft and reject conflicting writes' }
+    }
+    dismissHint = component 'Dismiss a contextual tip' {
+      metadata { interaction 'dismissHint' surface 'PoE2' target 'Keep a dismissed hint hidden on write failure until a later save or an explicit reset' }
+    }
+    scrollEdges = component 'Read the boundaries of a clipped list' {
+      metadata { interaction 'scrollEdges' surface 'Relic selection' target 'Show which edges conceal more content without moving the cue with the list or changing input' }
+    }
+    controlPolicy = component 'Use a setting during a pending write' {
+      metadata { interaction 'controlPolicy' surface 'Shared UI' target 'Block covered input, cancel stale actions and show only accepted preference values' }
+    }
+    fieldPrompt = component 'Compose text over an empty field' {
+      metadata { interaction 'fieldPrompt' surface 'Shared UI' target 'Hide the prompt during marked input and restore it on cancel without replacing the field or committing text' }
+    }
+    adaptiveControls = component 'Keep editing during toolbar reflow' {
+      metadata { interaction 'adaptiveControls' surface 'wfgui' target 'Preserve the editor, traversal order and visible range as controls wrap and the sidebar moves' }
+    }
+    motionPreference = component 'Respect reduced motion on first presentation' {
+      metadata { interaction 'motionPreference' surface 'Shared UI' target 'Keep decorative effects still without suspending functional deadlines on initial mount, update or remap' }
+    }
+    liveLifetime = component 'Change worker lifetime during a subscription' {
+      metadata { interaction 'liveLifetime' surface 'CLI' target 'Choose resident, idle or the unit default without dropping current clients and retain the choice through worker reload only' }
+    }
+    workerLifetime = component 'Choose steady or on-demand service' {
+      metadata { interaction 'workerLifetime' surface 'Installation' target 'Keep a managed worker resident after a quiet login or choose the idle delay without changing socket ownership' }
+    }
+    prefixRestore = component 'Recover from a failed prefix switch' {
+      metadata { interaction 'prefixRestore' surface 'Installation' target 'Resume prior managed units and activity without undoing writes from a failed replacement' }
+    }
+    loginPolicy = component 'Keep a socket-only install' {
+      metadata { interaction 'loginPolicy' surface 'Installation' target 'Preserve disabled login startup on reinstall with the socket enabled, without changing fresh install defaults' }
+    }
+    idleCommand = component 'Verify the idle service and listener' {
+      metadata { interaction 'idleCommand' surface 'CLI' target 'Verify the registered binary and the client socket before reporting healthy idle without waking a worker' }
+    }
+    idleStatus = component 'Observe without renewing demand' {
+      metadata { interaction 'idleStatus' surface 'CLI' target 'Repeated status checks permit idle retirement and queued work still activates the next generation' }
+    }
+    partHistory = component 'Show crafting history, not just current ownership' {
+      metadata { interaction 'partHistory' surface 'Relic rewards' target 'Recognize a mastered or pending item without counting spare parts as crafted' }
+    }
+    vaultEvidence = component 'Honor explicit equipment vault status' {
+      metadata { interaction 'vaultEvidence' surface 'Relic rewards' target 'Use family drop availability only when the equipment record is silent' }
+    }
+    labelTolerance = component 'Resolve close reward labels without guessing' {
+      metadata { interaction 'labelTolerance' surface 'Relic rewards' target 'Keep exact identity first and refuse ambiguous OCR corrections' }
+    }
+    kioskBadges = component 'Separate collection badges from prices' {
+      metadata { interaction 'kioskBadges' surface 'Ducat kiosk' target 'Show known progress without Market membership and price only a unique matching item' }
+    }
+    partialRefinements = component 'Estimate a partially priced refinement' {
+      metadata { interaction 'partialRefinements' surface 'Relic Planner' target 'Keep unquoted probability in the estimate but compare upgrades only from complete prices' }
+    }
+    partialValue = component 'Use partial prices during enrichment' {
+      metadata { interaction 'partialValue' surface 'Relic selection' target 'Prefer fully priced choices, then rank partial estimates without assigning a seller to unknown drops' }
+    }
+    dismissSelection = component 'Keep a dismissed panel closed' {
+      metadata { interaction 'dismissSelection' surface 'Relic selection' target 'Repeating a selection signal cannot undo dismissal until an actual boundary' }
+    }
+    recoverEra = component 'Reopen the same era after rewards' {
+      metadata { interaction 'recoverEra' surface 'Relic selection' target 'Reuse a successful prior era only during the post-reward recovery window after unsuccessful recognition' }
+    }
+    rescanRewards = component 'Recover a failed reward scan' {
+      metadata { interaction 'rescanRewards' surface 'Relic rewards' target 'Unrecognized labels are not unavailable sellers and failed scans must allow a fresh trigger' }
+    }
+    rewardReplay = component 'Run interactive rewards from a saved image' {
+      metadata { interaction 'rewardReplay' surface 'Relic rewards' target 'Exercise the interactive reward workflow without waiting for a game event' }
+    }
+    gemReplay = component 'Replay saved gem searches' {
+      metadata { interaction 'gemReplay' surface 'PoE2 Market' target 'Apply a legacy gem category without sending a nonexistent rarity option' }
+    }
+    saveIsolation = component 'Save results alongside a pending edit' {
+      metadata { interaction 'saveIsolation' surface 'PoE2 Market' target 'Never commit a different editor draft when saving the current result' }
+    }
+    profileDefaults = component 'Switch item profile' {
+      metadata { interaction 'profileDefaults' surface 'PoE2 Evaluate' target 'Reapply configured defaults and item rarity with a reset sort while preserving explicit saved criteria on replay' }
+    }
+    gearDestination = component 'Use feature preferences' {
+      metadata { interaction 'gearDestination' surface 'PoE2 preferences' target 'Each gear targets its own settings even with another settings page visible and no copied item' }
+    }
+    countOnly = component 'Count matches without exporting records' {
+      metadata { interaction 'countOnly' surface 'Warframe query' target 'Request zero rows through CLI or MCP and receive the filtered total without paginating rows' }
+    }
+    offlineLogs = component 'Read local logs without the service' {
+      metadata { interaction 'offlineLogs' surface 'Warframe CLI' target 'Read a selected local log while the service is unavailable; distinguish absent, empty and unreadable files' }
+    }
+    officialExports = component 'Query export rows by source' {
+      metadata { interaction 'officialExports' surface 'Warframe CLI' target 'Read official rows and recipe fields without Codex deduplication, retaining community mod details when available' }
+    }
+    logDamage = component 'Read events across a corrupt line' {
+      metadata { interaction 'logDamage' surface 'Warframe logs' target 'Redact a malformed structured entry without losing other records or leaking the damaged text' }
+    }
+    logSource = component 'Use the actual companion journal' {
+      metadata { interaction 'logSource' surface 'Warframe logs' target 'Report unavailable sources or include custom companion log events and rotation without unsafe file access' }
+    }
+    playerRevision = component 'Watch revision changes without exporting inventory' {
+      metadata { interaction 'playerRevision' surface 'Inspect' target 'Report initial and changed player revisions and their sources; larger projections only when requested' }
+    }
+    personalNames = component 'Find a mission by display name' {
+      metadata { interaction 'personalNames' surface 'Warframe player' target 'Resolve available labels without discarding asset IDs or explicit names' }
+    }
+    progressDefaults = component 'Filter personal progress by zero' {
+      metadata { interaction 'progressDefaults' surface 'Warframe player' target 'Match typed zero values on incomplete records without synthesizing fields in raw data' }
+    }
+    announcementLanguage = component 'Choose an announcement language' {
+      metadata { interaction 'announcementLanguage' surface 'Warframe query' target 'Use the requested message before filtering or watching; do not continue a page in another language' }
+    }
+    legacyWriter = component 'Upgrade without overlapping writers' {
+      metadata { interaction 'legacyWriter' surface 'Installation' target 'Refuse the first import while a legacy daemon might still write and use the same XDG roots for service and clients' }
+    }
+    unattendedUpdate = component 'Adopt a changed daemon while resident' {
+      metadata { interaction 'unattendedUpdate' surface 'Installation' target 'Replace changed managed workers without waking idle services or disconnecting clients on identical restaging' }
+    }
+    packageReload = component 'Adopt an installed package update' {
+      metadata { interaction 'packageReload' surface 'Installation' target 'Follow the stable executable alias on explicit reload and report failure without losing a healthy worker' }
+    }
+    statusRead = component 'Diagnose a stopped service' {
+      metadata { interaction 'statusRead' surface 'CLI' target 'Report a missing service manager without activating a socket or confusing it with healthy idle' }
+    }
+    controlDelivery = component 'Control visibility during startup' {
+      metadata { interaction 'controlDelivery' surface 'Companion controls' target 'Await the first listener without sending a control to a replacement lease or retrying a sent command' }
+    }
+    arcInstall = component 'Check ARC installation' {
+      metadata { interaction 'arcInstall' surface 'ARC Raiders' target 'Report local installation and launch-only capability without a game session or overlay controls' }
+    }
+    marketRailPost = component 'Verify an order from any page' {
+      metadata { interaction 'marketRailPost' surface 'Warframe desktop' target 'Renew account identity on listing navigation and report rejected or unverifiable posts without repeating a write' }
+    }
+    modCard = component 'Inspect a mod in Build Planner' {
+      metadata { interaction 'modCard' surface 'Warframe desktop' target 'Read rank, effects and compatibility without moving neighboring slots or losing the active hover target' }
+    }
+    plannerFind = component 'Find within Build Planner' {
+      metadata { interaction 'plannerFind' surface 'Warframe desktop' target 'Focus and select the active equipment or title field without redirecting input into the rail or a draft' }
+    }
+    favoriteReplay = component 'Use existing Evaluate favorites' {
+      metadata { interaction 'favoriteReplay' surface 'PoE2 Market' target 'Preserve item conditions, explicit unrestricted rarity and currency stock when restoring a saved search' }
+    }
+    favoriteCommit = component 'Retry or abandon a saved search edit' {
+      metadata { interaction 'favoriteCommit' surface 'PoE2 Market' target 'Confirm only the original filters and retain unsaved edits or import previews on write failure' }
+    }
+    weaponComponents = component 'Use owned weapons as recipe ingredients' {
+      metadata { interaction 'weaponComponents' surface 'Warframe planner' target 'Count equipment alongside stacks, allocating each copy once per recipe in Foundry and Mastery' }
+    }
+    relicSelf = component 'Follow a relic from its own context menu' {
+      metadata { interaction 'relicSelf' surface 'Warframe desktop' target 'Reveal the selected relic family and refinements without treating the relic as its own reward' }
+    }
+    tabOrdering = component 'Restore a temporarily unavailable sort' {
+      metadata { interaction 'tabOrdering' surface 'Inventory' target 'Show the active order on each tab and restore the chosen field and direction when supported' }
+    }
+    vaultEligibility = component 'Filter Prime vault status' {
+      metadata { interaction 'vaultEligibility' surface 'Foundry' target 'Require a Prime item with known vault status for both Yes and No' }
+    }
+    linkedIngredient = component 'Identify each matching ingredient' {
+      metadata { interaction 'linkedIngredient' surface 'Inventory' target 'Show in Foundry marks every linked slot separately from text search' }
+    }
+    sortAuthority = component 'Retain favorites without overriding explicit rank order' {
+      metadata { interaction 'sortAuthority' surface 'Warframe desktop' target 'Keep unknown prices last in both directions and respect the selected Mastery method after favoriting an item' }
+    }
+    exileMcp = component 'Read one private PoE2 session and changes' {
+      metadata { interaction 'exileMcp' surface 'PoE2 MCP' target 'Expose only in player scope and distinguish live observations from saved evidence after exit and restart' }
+    }
+    exileRetry = component 'Survive a failed PoE2 history checkpoint' {
+      metadata { interaction 'exileRetry' surface 'PoE2 history' target 'Retry the latest observation without losing evidence on identical input, double recording or unbounded shutdown' }
+    }
+    exileClass = component 'Recognize a different PoE2 class' {
+      metadata { interaction 'exileClass' surface 'PoE2 session' target 'Track class as well as name without manufacturing a death at a character boundary' }
+    }
+    planResult = component 'Recover the latest applicable Forma plan' {
+      metadata { interaction 'planResult' surface 'Warframe planner' target 'Reopen a calculated plan here and in another window, rejecting changes to the group, owned target or catalog' }
+    }
+    equipmentRefresh = component 'Update selected equipment' {
+      metadata { interaction 'equipmentRefresh' surface 'Warframe planner' target 'Reconcile ownership, copy and configuration selection after inventory or identity changes without discarding edits' }
+    }
+    emptyBaseline = component 'Choose an unconfigured owned copy' {
+      metadata { interaction 'emptyBaseline' surface 'Warframe planner' target 'Retarget to an owned copy without a configuration and preserve the starting capacity and polarities' }
+    }
+    buildNoteLinks = component 'Follow a build note' {
+      metadata { interaction 'buildNoteLinks' surface 'Warframe planner' target 'Open valid Overframe note destinations and refuse unrelated or malformed links' }
+    }
+    searchDefaults = component 'Set distinct search defaults' {
+      metadata { interaction 'searchDefaults' surface 'PoE2 preferences' target 'Apply independent Evaluate and Market defaults to new drafts while respecting saved overrides and the owning window' }
+    }
+    marketRecovery = component 'Consult prices after idle or restart' {
+      metadata { interaction 'marketRecovery' surface 'Warframe Market' target 'Last known catalog, basic and variant quotes retain source time without a new order request' }
+    }
+    marketAvailability = component 'Publish status only while playing' {
+      metadata { interaction 'marketAvailability' surface 'Warframe Market' target 'Save any visibility choice with the game closed; publish only during a Warframe session and withdraw on exit' }
+    }
+    accountRecovery = component 'Recover access without exposing other orders' {
+      metadata { interaction 'accountRecovery' surface 'Warframe Market' target 'Distinguish unverified, expired and unavailable sessions and permit safe local sign-out when offline' }
+    }
+    orderLots = component 'Preserve the terms of an existing order' {
+      metadata { interaction 'orderLots' surface 'Warframe Market' target 'Allow only visibility to change on a partial lot, enforce whole trades and preserve variant fields when metadata is absent' }
+    }
+    imageStorage = component 'Clear one measured Warframe cache' {
+      metadata { interaction 'imageStorage' surface 'Warframe Settings' target 'Cancel without mutation, preserve other games and never repeat a cleanup after losing its receipt' }
+    }
+    thumbnailStorage = component 'Reuse thumbnails across launches' {
+      metadata { interaction 'thumbnailStorage' surface 'Warframe Settings' target 'Verify resized copies before use, retry failed pins on refresh and clean up offline without invalidating mounted pixels' }
+    }
+    presenceUpgrade = component 'Recover a saved visibility preference' {
+      metadata { interaction 'presenceUpgrade' surface 'Warframe Market' target 'Recognize a previously saved mode without publishing it for an unconfirmed account or replacing an existing account preference' }
+    }
+    resolutionRecovery = component 'Recover outstanding resolution findings' {
+      metadata { interaction 'resolutionRecovery' surface 'Warframe diagnostics' target 'Restore outstanding failures and replace only the scope that was completely audited' }
+    }
+    serviceEvidence = component 'Diagnose service load' {
+      metadata { interaction 'serviceEvidence' surface 'Service status' target 'Inspect uptime, outstanding work and cache state from the terminal and MCP' }
+    }
+    worldSchema = component 'Discover public world projections' {
+      metadata { interaction 'worldSchema' surface 'Warframe queries' target 'Identify typed views, available and default fields without disclosing personal datasets' }
+    }
+    worldOffline = component 'Inspect the last world response' {
+      metadata { interaction 'worldOffline' surface 'Warframe queries' target 'Identifiable stale data after refresh failure and daemon restart' }
+    }
+    localSources = component 'Query a selected local snapshot' {
+      metadata { interaction 'localSources' surface 'Warframe query' target 'Use chosen local exports and community data without replacing the managed sources or requiring a provider' }
+    }
+    catalogFields = component 'Query typed catalog properties' {
+      metadata { interaction 'catalogFields' surface 'Warframe query' target 'Compare weapon, Warframe and recipe properties, inspect mod effects by rank and identify the enemy source version' }
+    }
+    nestedMembers = component 'Filter and project repeated document fields' {
+      metadata { interaction 'nestedMembers' surface 'Dataset queries' target 'Select all values through nested arrays or wildcard segments, including in offline player records' }
+    }
+    worldSnapshot = component 'Choose and reuse an independent world or trader file' {
+      metadata { interaction 'worldSnapshot' surface 'Warframe query and maintenance' target 'Save validated world and trader sources outside managed storage and reuse them independently for queries and watches' }
+    }
+    refreshScope = component 'Choose knowledge to refresh' {
+      metadata { interaction 'refreshScope' surface 'Warframe maintenance' target 'Refresh selected inventories, exports and names with per-source outcomes' }
+    }
+    formaSources = component 'Open authored loadout files' {
+      metadata { interaction 'formaSources' surface 'Warframe CLI' target 'Existing independent source configurations, named mods and ranked arcanes' }
+    }
+    namedLoadout = component 'Choose equipment for statistics' {
+      metadata { interaction 'namedLoadout' surface 'Warframe CLI' target 'Select targets by exact name, path or owned instance and choose configurations' }
+    }
+    playerDelta = component 'Preserve fields on a synchronized update' {
+      metadata { interaction 'playerDelta' surface 'Warframe player' target 'Keep extra fields only for a unique surviving row and never resurrect removals' }
+    }
+    sourcePair = component 'Restore late account data' {
+      metadata { interaction 'sourcePair' surface 'Warframe player' target 'Retain sources paired to the last complete inventory across count updates and shutdown' }
+    }
+    playerDiscovery = component 'Find unfamiliar fields' {
+      metadata { interaction 'playerDiscovery' surface 'Warframe queries' target 'Search sanitized nested field names and scalar values from the CLI and authorized MCP' }
+    }
+    railContinuity = component 'Keep public events during a disconnection' {
+      metadata { interaction 'railContinuity' surface 'wfgui' target 'Retire expired missions even during a failed watch and reconnect without reusing a private snapshot' }
+    }
+    sidebarFocus = component 'Use a destination immediately after navigation' {
+      metadata { interaction 'sidebarFocus' surface 'wfgui' target 'Transfer keyboard focus to Foundry search or Settings refresh from a sidebar click or keyboard action' }
+    }
+    archiveFailure = component 'Recover from a failed archive replacement' {
+      metadata { interaction 'archiveFailure' surface 'Warframe player' target 'Report a storage error rather than exposing an older account before a verified replacement' }
+    }
+    tradeScope = component 'Restart the session without deleting offers' {
+      metadata { interaction 'tradeScope' surface 'PoE2 Sessions and Trade offers' target 'Reset the recap only after confirmation, retain older offer outcomes and omit trades lacking current conversions' }
+    }
+    alertOwnership = component 'Stop or replace listing alerts' {
+      metadata { interaction 'alertOwnership' surface 'PoE2 Market and Settings' target 'Retire pending sounds and late registration effects without muting trade offers or delaying a replacement' }
+    }
+    sessionLogHealth = component 'See when an enabled reader cannot follow the game log' {
+      metadata { interaction 'sessionLogHealth' surface 'PoE2 Session and Trade offers' target 'Report a missing or unreadable log, clear stale presence and recover without waiting for a chat message' }
+    }
+    shortcutScope = component 'Use available shortcuts without changing the active draft' {
+      metadata { interaction 'shortcutScope' surface 'PoE2 keyboard shortcuts' target 'Keep working chords active on a conflict and apply multiple edited keys only after a successful save' }
+    }
+    utilityEditor = component 'Keep a notebook or preset edit independent of Settings' {
+      metadata { interaction 'utilityEditor' surface 'PoE2 Notes and presets' target 'Advance fields with Enter, edit multiline text and save into the intended list across peer window changes' }
+    }
+    tradeCountdown = component 'Share the trade countdown' {
+      metadata { interaction 'tradeCountdown' surface 'PoE2 Evaluate and Market' target 'Keep one current countdown and reschedule pending pages across window changes' }
+    }
+    restoreComparison = component 'Restore a previous comparison' {
+      metadata { interaction 'restoreComparison' surface 'PoE2 Evaluate' target 'Restore a matching result without submitting a new trade query on a miss' }
+    }
+    offlinePlan = component 'Plan without a live character' {
+      metadata { interaction 'offlinePlan' surface 'Warframe CLI' target 'Solve a saved snapshot at the requested revision without a provider' }
+    }
+    conditionalBuild = component 'Compare conditional effects' {
+      metadata { interaction 'conditionalBuild' surface 'Warframe planner' target 'Compare selected, inactive and lower and upper equipment outcomes' }
+    }
+    repeatTrade = component 'Repeat a search and fetch listings' {
+      metadata { interaction 'repeatTrade' surface 'PoE2 trade' target 'Reuse a search within its league and respect explicit refresh' }
+    }
+    exchangeRates = component 'Convert session earnings' {
+      metadata { interaction 'exchangeRates' surface 'PoE2 trade' target 'Use the correct league for conversions and omit missing instruments' }
+    }
+    tradeLinks = component 'Open a filter link' {
+      metadata { interaction 'tradeLinks' surface 'PoE2 Market' target 'Keep groups, disabled filters and numeric or string options without running a search' }
+    }
+    tradeShare = component 'Review a shared folder' {
+      metadata { interaction 'tradeShare' surface 'PoE2 Market' target 'Preview hierarchy, order and values before importing or searching' }
+    }
+    rankProgress = component 'Mastery rank and favorite XP' {
+      metadata { interaction 'rankProgress' surface 'Mastery Helper' target 'Current rank progress and projected XP from favorites' }
+    }
+    starProgress = component 'Star Chart progress' {
+      metadata { interaction 'starProgress' surface 'Mastery Helper' target 'Normal and Steel Path nodes and junctions' }
+    }
+    intrinsics = component 'Intrinsics progress' {
+      metadata { interaction 'intrinsics' surface 'Mastery Helper' target 'Railjack and Duviri progression' }
+    }
+    launchSetup = component 'Companion launch setup' {
+      metadata { interaction 'launchSetup' surface 'Warframe installation' target 'Configure Steam launch options and restore the prior command' }
+    }
+    paths = component 'Find managed files' {
+      metadata { interaction 'paths' surface 'Maintenance' target 'Per-application data, settings and cache locations' }
+    }
+    collectorWatch = component 'Diagnose inventory collection' {
+      metadata { interaction 'collectorWatch' surface 'Warframe diagnostics' target 'Observe collector throughput and stop monitoring' }
+    }
+    eraImage = component 'Read selection image' {
+      metadata { interaction 'eraImage' surface 'Warframe tools' target 'Determine relic era from a saved screenshot' }
+    }
+    rewardImage = component 'Read reward image' {
+      metadata { interaction 'rewardImage' surface 'Warframe tools' target 'Ordered reward labels from a saved screenshot' }
+    }
+    playerExport = component 'Player data after shutdown' {
+      metadata { interaction 'playerExport' surface 'Warframe CLI' target 'Saved non-secret player document marked offline' }
+    }
+    playerQuery = component 'Player queries across restart' {
+      metadata { interaction 'playerQuery' surface 'Warframe CLI' target 'Typed records and source fields before and after restart' }
+    }
+    privateTools = component 'Limit private queries to Warframe' {
+      metadata { interaction 'privateTools' surface 'MCP' target 'Read private Warframe data without granting PoE2 access and receive typed results and errors' }
+    }
+    resumeTools = component 'Continue a grouped or single query' {
+      metadata { interaction 'resumeTools' surface 'MCP' target 'Read remaining matches in the same order and reject continuation across a source change' }
+    }
+    archiveTools = component 'Bind world data for a tool session' {
+      metadata { interaction 'archiveTools' surface 'MCP' target 'Read a chosen snapshot with source age but never let tool arguments choose paths or write files' }
+    }
+    playerTools = component 'Player access by consent' {
+      metadata { interaction 'playerTools' surface 'MCP' target 'Opt-in typed queries with filtering and projection' }
+    }
+    alerts = component 'Recover alert policy' {
+      metadata { interaction 'alerts' surface 'Upgrade' target 'Fissure mode and filters without replacing current policy' }
+    }
+    builds = component 'Recover personal builds' {
+      metadata { interaction 'builds' surface 'Upgrade' target 'Build groups with revisions and snapshots without old runtime' }
+    }
+    buildChanges = component 'Observe edits from another window' {
+      metadata { interaction 'buildChanges' surface 'Warframe planner' target 'Update the group list and selected detail after a peer edits or deletes a group' }
+    }
+    desktop = component 'Reopen desktop' {
+      metadata { interaction 'desktop' surface 'wfgui' target 'Restore favorites and preferred zoom, including after a constrained window or an ingredient edit' }
+    }
+    settings = component 'Reopen Settings' {
+      metadata { interaction 'settings' surface 'PoE2' target 'Settings retained without overwriting other keys' }
+    }
+    searches = component 'Reopen saved searches' {
+      metadata { interaction 'searches' surface 'PoE2' target 'Saved item and filter limits retained' }
+    }
+    personalNotes = component 'Reopen notes' {
+      metadata { interaction 'notes' surface 'PoE2' target 'Notes restored independently of Market' }
+    }
+    progress = component 'Inspect live session' {
+      metadata { interaction 'progress' surface 'PoE2 CLI' target 'Connected progress and incremental changes' }
+    }
+    lastSession = component 'Read last observation' {
+      metadata { interaction 'lastSession' surface 'PoE2 CLI' target 'Dated historical observation after game and daemon exit' }
+    }
+    lastEvents = component 'Read recent changes' {
+      metadata { interaction 'lastEvents' surface 'PoE2 CLI' target 'Bounded event history after game and daemon exit' }
+    }
+    publicBuild = component 'Preview a public build' {
+      metadata { interaction 'publicBuild' surface 'Warframe planner' target 'Review provider snapshot before applying it' }
+    }
+    exileReload = component 'Continue PoE2 monitoring through replacement' {
+      metadata { interaction 'exileReload' surface 'PoE2 companion' target 'Keep hidden state and resume private subscriptions and unread whispers only for the same character' }
+    }
+    accountBuild = component 'Open account builds' {
+      metadata { interaction 'accountBuild' surface 'Warframe planner' target 'Signed-in Overframe builds independent of Market' }
+    }
+    unifiedSearch = component 'Search across sources' {
+      metadata { interaction 'unifiedSearch' surface 'Warframe CLI' target 'Combined matches from selected datasets' }
+    }
+    resolution = component 'Inspect resolution issues' {
+      metadata { interaction 'resolution' surface 'Warframe CLI' target 'Queryable unresolved identities' }
+    }
+    incidents = component 'Query incident history' {
+      metadata { interaction 'incidents' surface 'Warframe CLI' target 'Filtered diagnostic records' }
+    }
+    retainedLogs = component 'Investigate an event, not just an outstanding check' {
+      metadata { interaction 'retainedLogs' surface 'Warframe diagnostics' target 'Query retained companion and service events by time, level, message and source, including rotated records and events without timestamps' }
+    }
+    captures = component 'Query captured records' {
+      metadata { interaction 'captures' surface 'Warframe CLI' target 'Filtered capture records' }
+    }
+    captureLifetime = component 'Tell when evidence expires or was last usable' {
+      metadata { interaction 'captureLifetime' surface 'Warframe diagnostics' target 'Inspect request expiry and the age, revision and last read error of cached equipment even when a previous result remains available' }
+    }
+    quotes = component 'Quote a batch' {
+      metadata { interaction 'quotes' surface 'Warframe CLI' target 'Guarded bulk quotes' }
+    }
+    forma = component 'Visualize a Forma plan' {
+      metadata { interaction 'forma' surface 'Warframe CLI' target 'Standalone visualization of builds and slot changes' }
+    }
+    worldWatch = component 'Follow multiple world queries' {
+      metadata { interaction 'worldWatch' surface 'Warframe CLI' target 'Per-query changes without combining different editions of a feed' }
+    }
+    worldViews = component 'Read world activities' {
+      metadata { interaction 'worldViews' surface 'Warframe queries' target 'Announcements, season days, mission details and additional source fields' }
+    }
+    vendorStock = component 'Inspect trader stock' {
+      metadata { interaction 'vendorStock' surface 'Warframe queries' target 'Offer identity, currencies, local rotation and stock availability' }
+    }
+    equipmentChoices = component 'Plan weekly equipment' {
+      metadata { interaction 'equipmentChoices' surface 'Warframe queries' target 'Filter weekly risks and private equipment together or by slot, live and after exit without live authority' }
+    }
+    worldNames = component 'Resolve world labels' {
+      metadata { interaction 'worldNames' surface 'Warframe queries' target 'Localized event, mission, reward and modifier descriptions' }
+    }
+  }
+
+  productRoutes = boundary 'User outcomes with implementation evidence' {
+    fieldDefaults = component 'Apply each field definition in CLI, MCP and daemon' {
+      metadata {
+        interaction 'fieldDefaults' surface 'Warframe queries' target 'Distinguish partial matches, aliases and exact filters without allowing numeric operators on labels'
+        evidence ['test target test/daemon/reference.py#L778-L807@0c77b7c6bdac362a', 'test target test/daemon/reference.py#L885-L914@d19439b23617b083', 'test target test/daemon/reference.py#L916-L929@749d89a38b486785', 'test target test/daemon/tools.py#L944-L963@ac526a0f6b83f68a']
+      }
+      -> broker.query 'Keep text matching separate from JSON key spelling and numeric comparisons'
+      -> toolOperations 'Use the same rules in CLI and tool requests'
+    }
+    stablePages = component 'Compare case-insensitive text with deterministic source ties before applying page bounds' {
+      metadata {
+        interaction 'stablePages' surface 'Warframe queries' target 'Page by the source default order even if the displayed columns omit the sort key'
+        evidence ['test target test/daemon/reference.py#L173-L181@4b80d8d54d9776e5', 'test target test/daemon/reference.py#L809-L833@13db55637d2c689b', 'test target test/daemon/world.py#L1064-L1080@774c6f4935db990d']
+      }
+      -> broker.query 'Order matching keys and copy only selected columns'
+      -> broker.warframe.reference 'Use names for catalog records and item then enemy for drops'
+    }
+    scalarFilters = component 'Keep dynamic scalar spelling distinct from field-specific types and use type then name by default' {
+      metadata {
+        interaction 'scalarFilters' surface 'Warframe queries' target 'Match text in projected data while retaining numeric comparisons for typed counters'
+        evidence ['test target test/daemon/player.py#L209-L235@43c2d0efc115b1e2']
+      }
+      -> broker.query 'Use text for exact and substring expressions on dynamic values; compare inequalities as numbers'
+      -> broker.warframe.player 'Keep typed counters and raw member names independent'
+    }
+    abilitySlot = component 'Retain the replaced native slot, including zero, and resolve ability ranks before equipment defaults' {
+      metadata {
+        interaction 'abilitySlot' surface 'Warframe loadouts' target 'Use the selected replacement slot and explicit ranks for an owned, saved or inline build'
+        evidence ['test target test/wfcompanion/inventory.cpp#L298-L371@1a62be138b7bc2ae', 'test target test/daemon/planner.py#L111-L169@953a9e38e37233f2', 'test target test/daemon/stats.py#L329-L359@38229bfb42abee5a']
+      }
+      -> broker.warframe.player 'Retain the indexed replacement alongside the inventory'
+      -> broker.warframe.statistics 'Do not apply a replaced native ability'
+    }
+    effectTrace = component 'Preserve authored identifiers and resolve sources in dependency order within each state' {
+      metadata {
+        interaction 'effectTrace' surface 'Warframe CLI' target 'Trace a combo or critical chance contribution back to its originating equipment'
+        evidence ['test target test/daemon/stats.py#L361-L400@f64228cfd2857a15']
+      }
+      -> broker.warframe.statistics 'Separate initial combo from remaining hits and derive Outburst from the latter'
+      -> toolOperations 'Expose contributions and dependencies separately from final metrics'
+    }
+    automaticBuff = component 'Explain why an automatic condition applies or is unavailable' {
+      metadata {
+        interaction 'automaticBuff' surface 'Warframe build statistics' target 'Account for equipment-dependent effects in every state and prevent manual activation'
+        evidence ['test target test/daemon/stats.py#L402-L425@2afcb885a101b8a0', 'test target test/wfgui/session.cpp#L219-L321@5bb11c1a7cace838']
+      }
+      -> broker.warframe.statistics 'Bind automatic effects to equipment and reject explicit counts'
+      -> desktopUX.statistics 'Display automatic state; submit only editable conditions'
+    }
+    revealChoice = component 'Consume a matching request and move the enclosing viewports' {
+      metadata {
+        interaction 'revealChoice' surface 'Shared UI' target 'Bring a mounted row into view without turning decorations into controls or granting focus before acceptance'
+        evidence ['test target test/ui/views.view.cpp#L350-L408@e70d531a94b3d668', 'test target test/ui/views.view.cpp#L410-L426@86666e63c977a78b', 'test target test/session/controls.view.cpp#L616-L675@5882e4752f862c07']
+      }
+      -> presentation.reveal 'Move the minimum distance per viewport from measured bounds'
+      -> session.controls 'Retry requested focus after the accepted geometry changes'
+    }
+    desktopChooser = component 'Restore the invoking control and distinguish a rule draft from an immediate sort choice' {
+      metadata {
+        interaction 'desktopChooser' surface 'wfgui' target 'Navigate a sort menu or long alert rule without changing the committed selection until confirmation'
+        evidence ['test target test/wfgui/workbench.cpp#L923-L1102@18617126d30e3c2a', 'test target test/session/controls.view.cpp#L598-L614@da9ec4a3f348a771']
+      }
+      -> desktopUX.filters 'Keep Inventory direction and apply the Relics field default'
+      -> desktopUX.alertChoice 'Reveal the highlighted row before confirmation and keep nested cancellation local'
+      -> presentation.reveal 'Resolve the mounted choice from its own viewport'
+    }
+    marketSuggestions = component 'Route finder commands to the owning editor before generic scrolling' {
+      metadata {
+        interaction 'marketSuggestions' surface 'PoE2 Market' target 'Navigate suggestions with the keyboard, keep disjoint currencies and preserve unrelated draft errors on cancel'
+        evidence ['test target test/poe2companion/panels.cpp#L133-L180@9de81563a898172c', 'test target test/poe2companion/panels.cpp#L956-L1200@cadedd73e4caabfc']
+      }
+      -> poeTradeUX.editor 'Keep Market drafts separate from the highlight and the active item'
+      -> session.controls 'Do not steal modified keyboard commands or active composition'
+      -> presentation.reveal 'Use row keys instead of inferred line heights'
+    }
+    cancelPosition = component 'Separate gesture state from saved panel placement' {
+      metadata {
+        interaction 'cancelPosition' surface 'PoE2 windows' target 'Discard provisional movement on cancellation and commit the requested origin only on release'
+        evidence ['test target test/ui/input.view.cpp#L17-L39@ff176776369b6ad4']
+      }
+      -> poeTradeUX.preferences 'Keep settings independent of the item while dragging'
+      -> presentation.actions 'Preview in captured logical coordinates and persist only the final origin'
+    }
+    exitEffect = component 'Keep the removal effect and last presentation with departing ink' {
+      metadata {
+        interaction 'exitEffect' surface 'Shared UI' target 'A removed view immediately stops receiving input but completes its own visual effect'
+        evidence ['test target test/ui/motion.view.cpp#L55-L93@dc2b60c4b8beac21', 'test target test/ui/motion.view.cpp#L95-L158@231312673cea3529']
+      }
+      -> presentation.motion 'Resume from the displayed position and alpha when a key returns'
+      -> presentation.input 'Retire the old capture immediately'
+    }
+    fitEvaluate = component 'Bound scroll proposals before first mounting the lazy result table' {
+      metadata {
+        interaction 'fitEvaluate' surface 'PoE2 Evaluate' target 'Measure the item and result list together, keep scrolling independent and retain controls in a short restored window'
+        evidence ['test target test/ui/views.view.cpp#L1538-L1584@437ce103a81e5810', 'test target test/poe2companion/panels.cpp#L1737-L1832@39fdf40b9da7339d', 'test target test/poe2companion/panels.cpp#L1834-L1956@f69f5604b8a268fb']
+      }
+      -> presentation.measuredSlots 'Give unused height to the next dependent section'
+      -> poeTradeUX.item 'Keep presets and price details available when they overflow'
+      -> poeTradeUX.results 'Place the lazy grid within the remaining space on each item window'
+    }
+    versionedMembers = component 'Retain immutable member snapshots and replay the actual committed revision' {
+      metadata {
+        interaction 'versionedMembers' surface 'Warframe planner' target 'Keep changed configurations and imports separately, disambiguate names and preserve a plan on duplicate additions'
+        evidence ['test target test/daemon/planner.py#L22-L86@21973a61aa0d2838', 'test target test/daemon/planner.py#L171-L212@e63a39892cde593e', 'test target test/daemon/notifications.py#L453-L489@4b7a21a26e9f4b95', 'test target test/wfgui/session.cpp#L74-L106@6551578dc395952b']
+      }
+      -> broker.warframe.builds 'Reject conflicting keys and preserve the original and plan on a repeat'
+      -> workbench.builds 'Select and confirm removal by ID'
+      -> desktopUX.groups 'Number duplicate labels in the same order as the saved entries'
+    }
+    baselinePicker = component 'Bind the picker to the reviewed instance and inventory edition' {
+      metadata {
+        interaction 'baselinePicker' surface 'Warframe planner' target 'Find the named instance across pages and report a missing copy without selecting another'
+        evidence ['test target test/daemon/planner.py#L567-L603@28c07019d8abbde3', 'test target test/wfgui/session.cpp#L2792-L2841@7088cff4a999ee57', 'test target test/wfgui/session.cpp#L2843-L2958@9d921956ee7ab3c6']
+      }
+      -> desktopUX.equipment 'Disambiguate names with the matching instance suffix'
+      -> workbench.builds 'Preserve the matching page and invalidate the choice on inventory changes'
+    }
+    refreshNotes = component 'Tie the notebook reload to the list lifetime and publish the write precondition with the new rows' {
+      metadata {
+        interaction 'refreshNotes' surface 'PoE2' target 'Refresh the notebook without replacing an open reader or draft and reject conflicting writes'
+        evidence ['test target test/poe2companion/panels.cpp#L5853-L5957@6fe9e246877ff7d2']
+      }
+      -> observerPOE.library 'Read only the notebook outside the frame; serialize with workspace saves'
+      -> poeOverlayUX.notebook 'Keep the active note or edit stable and report a conflict'
+    }
+    dismissHint = component 'Separate in-session dismissal from durable settings' {
+      metadata {
+        interaction 'dismissHint' surface 'PoE2' target 'Keep a dismissed hint hidden on write failure until a later save or an explicit reset'
+        evidence ['test target test/poe2companion/panels.cpp#L5959-L6008@d762affdbba247f5']
+      }
+      -> observerPOE.hud 'Respect dismissal immediately without a retry timer'
+      -> poeOverlayUX.hint 'Explicitly resetting Tips clears the suppression'
+    }
+    scrollEdges = component 'Keep edge shadows inside the viewport, below the indicator' {
+      metadata {
+        interaction 'scrollEdges' surface 'Relic selection' target 'Show which edges conceal more content without moving the cue with the list or changing input'
+        evidence ['test target test/ui/surface.view.cpp#L180-L232@705330f10b12d728']
+      }
+      -> observerWF.overlays 'Request shadows next to the fixed selection bars'
+      -> presentation.layout 'Use the bounded visible interval and accepted content extent'
+      -> paint.ink 'Place a stationary stroke and vertical fade after clipped content'
+    }
+    controlPolicy = component 'Inherit disabled state independently of pass-through hit testing' {
+      metadata {
+        interaction 'controlPolicy' surface 'Shared UI' target 'Block covered input, cancel stale actions and show only accepted preference values'
+        evidence ['test target test/ui/input.view.cpp#L334-L407@0fe721c869b8a3ac', 'test target test/ui/blocks.view.cpp#L316-L369@8554b426675d2eb6', 'test target test/ui/blocks.view.cpp#L371-L413@f907997cbd72505a', 'test target test/ui/blocks.view.cpp#L415-L478@de550c1c9e62cc2f', 'test target test/ui/views.view.cpp#L37-L91@b6f71eb70bb7e02e', 'test target test/session/controls.view.cpp#L524-L596@012699cf04f6c5c1', 'test target test/ui/views.view.cpp#L1974-L2016@05b01f440a2b8688', 'test target test/ui/views.view.cpp#L2018-L2093@241e796fa62ef2aa']
+      }
+      -> presentation.actions 'Retire unavailable actions without moving later listener slots. A disabled control blocks clicks; removing a drag gesture leaves other controls reachable'
+      -> workbench.settings 'Disable storage commands until their owner can accept them'
+    }
+    fieldPrompt = component 'Treat the prompt as decoration of the measured editor' {
+      metadata {
+        interaction 'fieldPrompt' surface 'Shared UI' target 'Hide the prompt during marked input and restore it on cancel without replacing the field or committing text'
+        evidence ['test target test/ui/edit.cpp#L99-L147@5e5c7ba55cb77205', 'test target test/ui/edit.cpp#L149-L202@2f6eda484abf08c8']
+      }
+      -> presentation.actions 'Bind one editor through edits and IME cancellation'
+      -> desktopUX.filters 'Show a search hint only when no value or draft is displayed'
+    }
+    adaptiveControls = component 'Measure controls before mounting the visible grid interval' {
+      metadata {
+        interaction 'adaptiveControls' surface 'wfgui' target 'Preserve the editor, traversal order and visible range as controls wrap and the sidebar moves'
+        evidence ['test target test/ui/views.view.cpp#L1465-L1536@02a70871cad7f8e2', 'test target test/ui/views.view.cpp#L1586-L1640@d1d557d1d98d966c', 'test target test/wfgui/capture.py#L140-L164@6f006fa846750bef', 'test target test/wfgui/capture.py#L166-L185@3e7e2cdf97349fd8', 'test target test/ui/motion.view.cpp#L319-L352@e1a3cccad1f77c48']
+      }
+      -> presentation.measuredSlots 'Preserve editor identity while deriving remaining height and width'
+      -> presentation.motion 'Keep the expanding editor on its original timeline while focus transfers'
+      -> workbench.collection 'Mount the range for the measured toolbar and current width'
+    }
+    motionPreference = component 'Propagate the motion policy to the presentation root and decorative clocks' {
+      metadata {
+        interaction 'motionPreference' surface 'Shared UI' target 'Keep decorative effects still without suspending functional deadlines on initial mount, update or remap'
+        evidence ['test target test/ui/motion.view.cpp#L512-L545@9ecb727cb656255a', 'test target test/ui/motion.view.cpp#L547-L574@12c9d6a00645c123', 'test target test/ui/motion.view.cpp#L576-L618@a6508398eb826e8f', 'test target test/wayland/wayland.cpp#L27-L109@d7a909627de74baf', 'test target test/wfcompanion/overlays.cpp#L22-L99@d462cf664903a2a2', 'test target test/poe2companion/panels.cpp#L1577-L1671@7a555bafd1bb9339']
+      }
+      -> presentation.motion 'Settle decorative motion independently of functional timers'
+      -> session.window 'Use the same policy for initial and subsequent presentations'
+    }
+    planResult = component 'Recover a saved plan across windows and restarts' {
+      metadata {
+        interaction 'planResult' surface 'Warframe planner' target 'Reopen a calculated plan here and in another window, rejecting changes to the group, owned target or catalog'
+        evidence ['test target test/builds_protocol.cpp#L30-L138@68378d7e7aaa800c', 'test target test/daemon/planner.py#L938-L991@1d06b93080ef215d', 'test target test/daemon/planner.py#L993-L1017@32c2a38d68fe9bcc', 'test target test/daemon/planner.py#L1040-L1089@4fcd76a7666ae1d4', 'test target test/daemon/planner.py#L1091-L1127@adc97f661700e239', 'test target test/daemon/planner.py#L1129-L1171@f0c87e4f99e813b1', 'test target test/daemon/planner.py#L1173-L1205@b48ace09d6d202de', 'test target test/daemon/planner.py#L1208-L1250@4ae02b8879609c8f', 'test target test/wfgui/session.cpp#L3270-L3380@b492d3a45fd90fcf', 'test target test/wfgui/session.cpp#L2960-L3026@19553df35a389d14', 'test target test/wfgui/session.cpp#L3136-L3217@577da1f359622a12', 'test target test/wfgui/workbench.cpp#L2049-L2173@f73df5434d8a8177', 'test target test/wfgui/preview.py#L183-L215@a89f8f205afae5da']
+      }
+      -> broker.warframe.planner 'Solve with the current copy or a saved baseline; restore only an exact stamp without solving'
+      -> broker.warframe.builds 'Publish only durable changes or proven loss to the directory'
+      -> workbench.builds 'Keep a pending result separate from the displayed group and ignore superseded responses'
+      -> desktopUX.plan 'Apply matching fitted slots while preserving Current, focus and drafts in other windows'
+    }
+    weaponComponents = component 'Use owned weapons as recipe ingredients' {
+      metadata {
+        interaction 'weaponComponents' surface 'Warframe planner' target 'Count equipment alongside stacks, allocating each copy once per recipe in Foundry and Mastery'
+        evidence ['test target test/daemon/mastery.py#L122-L147@1570efe7e28d523c', 'test target test/wfgui/catalog.cpp#L590-L622@61fb88a7556de651']
+      }
+      -> broker.warframe.projections 'Use the same per-recipe supply for the Arsenal and ingredient balances'
+      -> workbench.collection 'Require a complete allocation, counting each weapon once'
+      -> desktopUX.foundry 'Filter by readiness'
+      -> desktopUX.mastery 'Apply Easy to unowned equipment with complete sets'
+    }
+    relicSelf = component 'Follow a relic from its own context menu' {
+      metadata {
+        interaction 'relicSelf' surface 'Warframe desktop' target 'Reveal the selected relic family and refinements without treating the relic as its own reward'
+        evidence ['test target test/wfgui/catalog.cpp#L467-L521@5a633070581aa8cf']
+      }
+      -> workbench.planner 'Resolve by family or grade as well as by reward'
+      -> desktopUX.relics 'Keep every refinement of the target visible'
+    }
+    tabOrdering = component 'Restore a temporarily unavailable sort' {
+      metadata {
+        interaction 'tabOrdering' surface 'Inventory' target 'Show the active order on each tab and restore the chosen field and direction when supported'
+        evidence ['test target test/wfgui/workbench.cpp#L845-L921@d84d2bd00edc6319']
+      }
+      -> desktopUX.inventory 'Remember the user choice independently of category'
+      -> desktopUX.filters 'Open the sort menu at the field used for display'
+      -> workbench.collection 'Sort the rows by the same effective order'
+    }
+    vaultEligibility = component 'Filter Prime vault status' {
+      metadata {
+        interaction 'vaultEligibility' surface 'Foundry' target 'Require a Prime item with known vault status for both Yes and No'
+        evidence ['test target test/wfgui/catalog.cpp#L174-L201@b55475e6c7374499']
+      }
+      -> desktopUX.filterSheet 'Treat no selection differently from No'
+      -> workbench.collection 'Test eligibility before comparing status'
+    }
+    linkedIngredient = component 'Identify each matching ingredient' {
+      metadata {
+        interaction 'linkedIngredient' surface 'Inventory' target 'Show in Foundry marks every linked slot separately from text search'
+        evidence ['test target test/wfgui/catalog.cpp#L367-L395@defa1067ac75c09a', 'test target test/wfgui/catalog.cpp#L397-L433@1835cb670a132347']
+      }
+      -> desktopUX.item 'Navigate by selected material identity'
+      -> workbench.collection 'Preserve component occurrences through projection'
+      -> desktopUX.foundry 'Mark all linked slots without adding a text predicate'
+    }
+    sortAuthority = component 'Retain favorites without overriding explicit rank order' {
+      metadata {
+        interaction 'sortAuthority' surface 'Warframe desktop' target 'Keep unknown prices last in both directions and respect the selected Mastery method after favoriting an item'
+        evidence ['test target test/wfgui/catalog.cpp#L523-L588@4f9f37acccbf8b56']
+      }
+      -> workbench.collection 'Keep favorite filtering separate from ranking'
+      -> desktopUX.inventory 'Place unpriced items last'
+      -> desktopUX.mastery 'Rank by the selected acquisition method'
+    }
+    exileMcp = component 'Read one private PoE2 session and changes' {
+      metadata {
+        interaction 'exileMcp' surface 'PoE2 MCP' target 'Expose only in player scope and distinguish live observations from saved evidence after exit and restart'
+        evidence ['test target test/daemon/tools.py#L1025-L1072@dcdc8f025076dc73']
+      }
+      -> commands.mcp 'Require player scope and reject arguments'
+      -> toolOperations 'Issue one cancellable initial read including events'
+      -> broker.exile.history 'Report current or dated evidence with no restored lease'
+    }
+    exileRetry = component 'Survive a failed PoE2 history checkpoint' {
+      metadata {
+        interaction 'exileRetry' surface 'PoE2 history' target 'Retry the latest observation without losing evidence on identical input, double recording or unbounded shutdown'
+        evidence ['test target test/daemon/exile.py#L286-L333@6a6f8529267a0ef4']
+      }
+      -> broker.exile.history 'Retain the newest failed save without a retry loop'
+      -> broker.exile.player 'Allow an exact retry without another event'
+    }
+    exileClass = component 'Recognize a different PoE2 class' {
+      metadata {
+        interaction 'exileClass' surface 'PoE2 session' target 'Track class as well as name without manufacturing a death at a character boundary'
+        evidence ['test target test/daemon/exile.py#L270-L284@6ffb59e87f3fcb84']
+      }
+      -> broker.exile.player 'Record a character boundary without inferring deaths from different classes'
+      -> broker.exile.history 'Restore the resulting changes exactly once'
+    }
+    prefixRestore = component 'Recover from a failed prefix switch' {
+      metadata {
+        interaction 'prefixRestore' surface 'Installation' target 'Resume prior managed units and activity without undoing writes from a failed replacement'
+        evidence ['test target test/installation/clients.py#L183-L218@07b6d73213de4cfa']
+      }
+      -> activation 'Switch verified prefixes without resetting the database'
+      -> commands.local 'Surface failed activation even after successful recovery'
+    }
+    loginPolicy = component 'Keep a socket-only install' {
+      metadata {
+        interaction 'loginPolicy' surface 'Installation' target 'Preserve disabled login startup on reinstall with the socket enabled, without changing fresh install defaults'
+        evidence ['test target test/installation/clients.py#L160-L176@26dcb472737a3d2a', 'test target test/installation/clients.py#L204-L211@60825278807dba6b']
+      }
+      -> activation 'Keep explicit socket-only policy through reload and prefix changes'
+    }
+    idleCommand = component 'Verify the idle service and listener' {
+      metadata {
+        interaction 'idleCommand' surface 'CLI' target 'Verify the registered binary and the client socket before reporting healthy idle without waking a worker'
+        evidence ['test target test/installation/status.py#L20-L94@a16b9927f1ad34b5']
+      }
+      -> commands.local 'Compare ExecStart, Listen and the client endpoint without making a connection'
+      -> activation 'Expose loaded units independently of the current CLI prefix'
+    }
+    idleStatus = component 'Observe without renewing demand' {
+      metadata {
+        interaction 'idleStatus' surface 'CLI' target 'Repeated status checks permit idle retirement and queued work still activates the next generation'
+        evidence ['test target test/daemon/systemd.py#L226-L266@a9908dce99eabad5']
+      }
+      -> broker.ingress 'Let accepted work finish but renew idle demand only for normal work'
+      -> activation 'Keep queued clients on the listener across retirement'
+    }
+    liveLifetime = component 'Change worker lifetime during a subscription' {
+      metadata {
+        interaction 'liveLifetime' surface 'CLI' target 'Choose resident, idle or the unit default without dropping current clients and retain the choice through worker reload only'
+        evidence ['test target test/daemon/systemd.py#L70-L156@93c98b9ebbd3342c', 'test target test/daemon/systemd.py#L159-L223@f3a9079a4074d915', 'test target test/daemon/tools.py#L63-L79@aabe494c6578d29a', 'test target test/daemon/replacement.py#L16-L26@3fda6e101f25ff12', 'test target test/lifetime_protocol.cpp#L10-L42@10e446f53ae50e85']
+      }
+      -> commands.terminal 'Set or clear the run override and show the effective policy'
+      -> broker.ingress 'Confirm the change without restarting the subscription or admitting game and desktop writers'
+      -> broker.policy 'Keep all active demand and use the new timeout after disconnect'
+      -> switchboard 'Hand the override to the next generation only within this run'
+    }
+    workerLifetime = component 'Choose steady or on-demand service' {
+      metadata {
+        interaction 'workerLifetime' surface 'Installation' target 'Keep a managed worker resident after a quiet login or choose the idle delay without changing socket ownership'
+        evidence ['test target test/daemon/systemd.py#L159-L223@f3a9079a4074d915']
+      }
+      -> broker.ingress 'Apply the chosen timeout to accepted demand and leave direct launches alone'
+      -> activation 'Carry lifetime policy across managed worker replacement'
+    }
+    equipmentRefresh = component 'Keep the equipment key on inventory changes and recheck Overframe independently' {
+      metadata {
+        interaction 'equipmentRefresh' surface 'Warframe planner' target 'Reconcile ownership, copy and configuration selection after inventory or identity changes without discarding edits'
+        evidence ['test target test/wfgui/session.cpp#L2529-L2655@0882f357fb3e4126', 'test target test/wfgui/session.cpp#L483-L595@4aee571583e7aca3', 'test target test/daemon/planner.py#L754-L783@b3db87ad9b7b011a', 'test target test/wfgui/session.cpp#L3413-L3509@fd192dccd467518a', 'test target test/wfgui/workbench.cpp#L1977-L2010@729e98d874369e55']
+      }
+      -> workbench.builds 'Reconcile selected IDs and protect unsaved drafts'
+      -> broker.warframe.gear 'Resolve a surviving copy at the expected edition'
+      -> broker.warframe.projections 'Publish the instance edition separately from counts'
+      -> broker.warframe.buildBrowser 'Recheck the independent Overframe identity when required'
+    }
+    emptyBaseline = component 'Select a real unconfigured copy without synthesizing a saved member' {
+      metadata {
+        interaction 'emptyBaseline' surface 'Warframe planner' target 'Retarget to an owned copy without a configuration and preserve the starting capacity and polarities'
+        evidence ['test target test/wfgui/session.cpp#L2529-L2655@0882f357fb3e4126', 'test target test/daemon/planner.py#L567-L603@28c07019d8abbde3']
+      }
+      -> workbench.builds 'Select the copy without selecting a configuration'
+      -> broker.warframe.gear 'Project its capacity, features and effective polarities'
+      -> broker.warframe.builds 'Commit the baseline without adding a member'
+    }
+    buildNoteLinks = component 'Open a validated Overframe note link from a preview or saved member' {
+      metadata {
+        interaction 'buildNoteLinks' surface 'Warframe planner' target 'Open valid Overframe note destinations and refuse unrelated or malformed links'
+        evidence ['test target test/wfgui/workbench.cpp#L1889-L1953@a7265a4c4e272a0b']
+      }
+      -> workbench.builds 'Resolve only approved Overframe destinations on explicit activation'
+      -> session.tools 'Hand the link to the system browser'
+    }
+    offlineLogs = component 'Keep file selection local' {
+      metadata {
+        interaction 'offlineLogs' surface 'Warframe CLI' target 'Read a selected local log while the service is unavailable; distinguish absent, empty and unreadable files'
+        evidence ['test target test/installation/locations.py#L88-L109@ab0e59c910d6fb4b', 'test target test/installation/locations.py#L111-L154@2648d1ce7796c4dc']
+      }
+      -> commands.local 'Select active logs or one user-supplied path'
+      -> journalReader 'Select complete records without activating a service'
+    }
+    officialExports = component 'Separate identity lookup from export row visibility' {
+      metadata {
+        interaction 'officialExports' surface 'Warframe CLI' target 'Read official rows and recipe fields without Codex deduplication, retaining community mod details when available'
+        evidence ['test target test/daemon/reference.py#L448-L472@1dbd873a2b6e1910', 'test target test/daemon/reference.py#L474-L514@1135189373eda6e3', 'test target test/daemon/reference.py#L516-L564@211dd42f968b57fd', 'test target test/daemon/reference.py#L566-L605@68fe3551befb2ea7', 'test target test/daemon/reference.py#L607-L650@edb15cf600a7efc3', 'test target test/daemon/reference.py#L835-L843@25f00640587c577c']
+      }
+      -> broker.warframe.reference 'Keep official source rows, joining optional details by identity'
+      -> broker.warframe.catalog 'Validate recipe input before publication'
+    }
+    logSource = component 'Retain new local events across rotation and log overrides; report inaccessible sources' {
+      metadata {
+        interaction 'logSource' surface 'Warframe logs' target 'Report unavailable sources or include custom companion log events and rotation without unsafe file access'
+        evidence ['test target test/wfcompanion/companion.py#L219-L269@58d7478c9432f03c', 'test target test/wfcompanion/companion.py#L271-L281@b19876f2a567a0a9', 'test target test/wfcompanion/companion.py#L283-L292@36e6e49955906b9b', 'test target test/daemon/tools.py#L822-L850@2cc6c7b97eb8b9f7']
+      }
+      -> observerWF.log 'Keep one authoritative journal, mirror an optional second path'
+      -> session.journal 'Rotate and append only to safe, independent files'
+      -> broker.warframe.events 'Read retained sources and report unreadable ones independently'
+    }
+    playerRevision = component 'Subscribe to coalesced revision metadata; opt in to HUD or sanitized full content' {
+      metadata {
+        interaction 'playerRevision' surface 'Inspect' target 'Report initial and changed player revisions and their sources; larger projections only when requested'
+        evidence ['test target test/daemon/player.py#L55-L90@662894d8795df54a', 'test target test/daemon/player.py#L92-L96@e339d9ca11adbbf7', 'test target test/inspect/daemon.py#L41-L64@d429fe123d33bc37', 'test target test/inspect/daemon.py#L66-L91@34a32bab3301ea97', 'test target test/inspect/daemon.py#L93-L119@01427de984bcb5d4']
+      }
+      -> inspector.commands 'Choose revision metadata by default, HUD or full by request'
+      -> toolOperations 'Project the selected reply without implicit inventory export'
+      -> broker.warframe.player 'Publish revision and contributing sources with watch credit'
+    }
+    announcementLanguage = component 'Resolve the announcement projection' {
+      metadata {
+        interaction 'announcementLanguage' surface 'Warframe query' target 'Use the requested message before filtering or watching; do not continue a page in another language'
+        evidence ['test target test/daemon/world.py#L1096-L1127@5cd19e48c28eb9d2', 'test target test/daemon/tools.py#L1007-L1022@abd194711b2f616d']
+      }
+      -> broker.warframe.worldRecords 'Uses'
+      -> commands.worldWatch 'Uses'
+    }
+    legacyWriter = component 'Check service ownership before importing' {
+      metadata {
+        interaction 'legacyWriter' surface 'Installation' target 'Refuse the first import while a legacy daemon might still write and use the same XDG roots for service and clients'
+        evidence ['test target test/installation/clients.py#L138-L165@ae646bf3ac840b24', 'test target test/installation/clients.py#L220-L235@3083c70d9852a891']
+      }
+      -> activation 'Uses'
+      -> commands.local 'Uses'
+    }
+    unattendedUpdate = component 'Compare a changed package to the serving worker' {
+      metadata {
+        interaction 'unattendedUpdate' surface 'Installation' target 'Replace changed managed workers without waking idle services or disconnecting clients on identical restaging'
+        evidence ['test target test/daemon/systemd.py#L70-L156@93c98b9ebbd3342c']
+      }
+      -> switchboard 'Pin the new image, probe, recheck publication and transfer the write grant'
+      -> activation 'Keep the supervisor and listener; no activation on installation alone'
+    }
+    packageReload = component 'Resolve the installed alias at adoption' {
+      metadata {
+        interaction 'packageReload' surface 'Installation' target 'Follow the stable executable alias on explicit reload and report failure without losing a healthy worker'
+        evidence ['test target test/daemon/replacement.py#L54-L91@485f5697fcf2b1d7', 'test target test/installation/clients.py#L166-L182@6bb7ac0fdfb5bfef']
+      }
+      -> switchboard 'Uses'
+      -> activation 'Uses'
+    }
+    statusRead = component 'Inspect managed state independently of the socket' {
+      metadata {
+        interaction 'statusRead' surface 'CLI' target 'Report a missing service manager without activating a socket or confusing it with healthy idle'
+        evidence ['test target test/installation/locations.py#L88-L109@ab0e59c910d6fb4b', 'test target test/daemon/tools.py#L139-L194@a6b2b8d4d0508384']
+      }
+      -> commands.local 'Uses'
+      -> activation 'Uses'
+    }
+    controlDelivery = component 'Hold one cancellable command until a reader arrives' {
+      metadata {
+        interaction 'controlDelivery' surface 'Companion controls' target 'Await the first listener without sending a control to a replacement lease or retrying a sent command'
+        evidence ['test target test/daemon/sessions.py#L202-L224@842ed8d04dd891d4', 'test target test/daemon/sessions.py#L226-L236@6656ab913941c7cc', 'test target test/daemon/sessions.py#L171-L180@5df11782c4e74318', 'test target test/daemon/tools.py#L994-L1005@f438969fd4a5d532']
+      }
+      -> broker.sessions 'Uses'
+      -> broker.requests 'Uses'
+    }
+    arcInstall = component 'Use shared launcher discovery' {
+      metadata {
+        interaction 'arcInstall' surface 'ARC Raiders' target 'Report local installation and launch-only capability without a game session or overlay controls'
+        evidence ['test target test/installation/locations.py#L81-L86@4f3374609d7e8687']
+      }
+      -> arcStatus 'Uses'
+    }
+    marketRailPost = component 'Return the order receipt and verification to the rail' {
+      metadata {
+        interaction 'marketRailPost' surface 'Warframe desktop' target 'Renew account identity on listing navigation and report rejected or unverifiable posts without repeating a write'
+        evidence ['test target test/wfgui/session.cpp#L2411-L2527@b7f630f85427cad9', 'test target test/wfgui/workbench.cpp#L1954-L1976@7c41a6f9debdece8']
+      }
+      -> workbench.rail 'Uses'
+      -> workbench.lease 'Uses'
+    }
+    modCard = component 'Expand the measured illustration in the window layer' {
+      metadata {
+        interaction 'modCard' surface 'Warframe desktop' target 'Read rank, effects and compatibility without moving neighboring slots or losing the active hover target'
+        evidence ['test target test/wfgui/capture.py#L85-L98@f6660982e17fc884', 'test target test/wfgui/workbench.cpp#L1582-L1615@8ca4b2da8e3ec8bc', 'test target test/ui/views.view.cpp#L255-L282@765cce8e6a9e4f3d']
+      }
+      -> workbench.cards 'Resolve the saved rank and retain the slot anchor'
+      -> presentation.canvas 'Measure and draw the card at the inherited scale'
+    }
+    plannerFind = component 'Focus the mounted search field' {
+      metadata {
+        interaction 'plannerFind' surface 'Warframe desktop' target 'Focus and select the active equipment or title field without redirecting input into the rail or a draft'
+        evidence ['test target test/wfgui/workbench.cpp#L2011-L2048@27ca9da31792825d']
+      }
+      -> workbench.builds 'Uses'
+      -> workbench.navigation 'Uses'
+    }
+    favoriteReplay = component 'Validate saved criteria before opening or running' {
+      metadata {
+        interaction 'favoriteReplay' surface 'PoE2 Market' target 'Preserve item conditions, explicit unrestricted rarity and currency stock when restoring a saved search'
+        evidence ['test target test/poe2companion/workspace.cpp#L122-L154@10e15eb0662ffc53', 'test target test/poe2companion/panels.cpp#L3415-L3486@b684f4f12615170b', 'test target test/poe2companion/panels.cpp#L3488-L3526@f6c33797a950bd1c', 'test target test/poe2companion/panels.cpp#L3528-L3555@abbc1113d0ec9f2f']
+      }
+      -> observerPOE.market 'Uses'
+      -> observerPOE.library 'Uses'
+    }
+    favoriteCommit = component 'Bind confirmation to the draft and navigate only on successful commit' {
+      metadata {
+        interaction 'favoriteCommit' surface 'PoE2 Market' target 'Confirm only the original filters and retain unsaved edits or import previews on write failure'
+        evidence ['test target test/poe2companion/panels.cpp#L3875-L3936@edc82b50b46e53f9', 'test target test/poe2companion/panels.cpp#L3985-L4029@e511e7a68082376f', 'test target test/poe2companion/panels.cpp#L4031-L4128@10612345fd69838e']
+      }
+      -> observerPOE.market 'Uses'
+      -> observerPOE.workspace 'Uses'
+    }
+    searchDefaults = component 'Apply persisted preferences only to fresh drafts' {
+      metadata {
+        interaction 'searchDefaults' surface 'PoE2 preferences' target 'Apply independent Evaluate and Market defaults to new drafts while respecting saved overrides and the owning window'
+        evidence ['test target test/poe2companion/panels.cpp#L5540-L5630@934fdd7662a78a05', 'test target test/poe2companion/panels.cpp#L5727-L5851@47da7b2d584923d7']
+      }
+      -> observerPOE.evaluate 'Uses'
+      -> observerPOE.market 'Uses'
+      -> observerPOE.preferences 'Uses'
+    }
+    partHistory = component 'Show crafting history, not just current ownership' {
+      metadata {
+        interaction 'partHistory' surface 'Relic rewards' target 'Recognize a mastered or pending item without counting spare parts as crafted'
+        evidence ['test target test/daemon/relics.py#L894-L906@a032cd11ca6d7818']
+      }
+      -> wfOverlayUX.rewards 'Show the parent history'
+      -> broker.warframe.relics 'Resolve the exact parent and its recipes'
+    }
+    vaultEvidence = component 'Honor explicit equipment vault status' {
+      metadata {
+        interaction 'vaultEvidence' surface 'Relic rewards' target 'Use family drop availability only when the equipment record is silent'
+        evidence ['test target test/daemon/relics.py#L908-L926@3d0f00ccf6905260', 'test target test/daemon/relics.py#L928-L934@75c76dd2da8ac55a']
+      }
+      -> wfOverlayUX.rewards 'Display the vault badge'
+      -> broker.warframe.relics 'Look up missing evidence only on demand'
+    }
+    labelTolerance = component 'Resolve close reward labels without guessing' {
+      metadata {
+        interaction 'labelTolerance' surface 'Relic rewards' target 'Keep exact identity first and refuse ambiguous OCR corrections'
+        evidence ['test target test/daemon/relics.py#L928-L934@75c76dd2da8ac55a', 'test target test/daemon/relics.py#L936-L945@a68db1d16477aca1', 'test target test/wfcompanion/overlays.cpp#L561-L590@d9ba7de1c9d4f599']
+      }
+      -> observerWF.recognition 'Recognize Forma outside Market'
+      -> broker.warframe.relics 'Reject ties before requesting a book'
+    }
+    kioskBadges = component 'Separate collection badges from prices' {
+      metadata {
+        interaction 'kioskBadges' surface 'Ducat kiosk' target 'Show known progress without Market membership and price only a unique matching item'
+        evidence ['test target test/daemon/relics.py#L868-L892@97af780422bb5e9d']
+      }
+      -> wfOverlayUX.tooltip 'Keep badges without price'
+      -> broker.warframe.relics 'Keep blueprints separate from crafted parts'
+    }
+    partialRefinements = component 'Estimate a partially priced refinement' {
+      metadata {
+        interaction 'partialRefinements' surface 'Relic Planner' target 'Keep unquoted probability in the estimate but compare upgrades only from complete prices'
+        evidence ['test target test/daemon/relics.py#L698-L730@3250405fefbf642f']
+      }
+      -> desktopUX.relics 'Show the estimate without a speculative gain'
+      -> broker.warframe.relics 'Value each grade independently'
+    }
+    partialValue = component 'Retain drop probability for the best of four rolls' {
+      metadata {
+        interaction 'partialValue' surface 'Relic selection' target 'Prefer fully priced choices, then rank partial estimates without assigning a seller to unknown drops'
+        evidence ['test target test/daemon/relics.py#L837-L855@ef13fa9afc2b88f7']
+      }
+      -> broker.warframe.market 'Uses'
+      -> observerWF.panels 'Uses'
+    }
+    dismissSelection = component 'Bind dismissal to the opening' {
+      metadata {
+        interaction 'dismissSelection' surface 'Relic selection' target 'Repeating a selection signal cannot undo dismissal until an actual boundary'
+        evidence ['test target test/wfcompanion/overlays.cpp#L499-L530@9a962216cd2513ef']
+      }
+      -> observerWF.screens 'Uses'
+      -> observerWF.overlays 'Uses'
+    }
+    recoverEra = component 'Consume era evidence only within its lifecycle' {
+      metadata {
+        interaction 'recoverEra' surface 'Relic selection' target 'Reuse a successful prior era only during the post-reward recovery window after unsuccessful recognition'
+        evidence ['test target test/wfcompanion/overlays.cpp#L461-L497@02503bd23f0e125e']
+      }
+      -> observerWF.screens 'Uses'
+      -> observerWF.health 'Uses'
+    }
+    rescanRewards = component 'Retire failed recognition without suppressing a retry' {
+      metadata {
+        interaction 'rescanRewards' surface 'Relic rewards' target 'Unrecognized labels are not unavailable sellers and failed scans must allow a fresh trigger'
+        evidence ['test target test/wfcompanion/overlays.cpp#L532-L559@bdc30574f3a2c62d', 'test target test/wfcompanion/overlays.cpp#L592-L645@4e2a79a90284dc19', 'test target test/wfcompanion/overlays.cpp#L647-L658@c80b22c2535499bb', 'test target test/wfcompanion/overlays.cpp#L660-L673@6874cadab42e07e0']
+      }
+      -> observerWF.screens 'Uses'
+      -> observerWF.recognition 'Uses'
+      -> observerWF.panels 'Uses'
+    }
+    rewardReplay = component 'Replay the captured frame with local interaction and no game lease' {
+      metadata {
+        interaction 'rewardReplay' surface 'Relic rewards' target 'Exercise the interactive reward workflow without waiting for a game event'
+        evidence ['test target test/daemon/relics.py#L1014-L1038@68108c1e3ba0688e']
+      }
+      -> observerWF.previews 'Uses'
+      -> session.window 'Uses'
+    }
+    gemReplay = component 'Map saved rarity into the valid request domain' {
+      metadata {
+        interaction 'gemReplay' surface 'PoE2 Market' target 'Apply a legacy gem category without sending a nonexistent rarity option'
+        evidence ['test target test/poe2companion/panels.cpp#L5452-L5538@67004213758a35c6']
+      }
+      -> observerPOE.library 'Uses'
+      -> observerPOE.evaluate 'Uses'
+    }
+    saveIsolation = component 'Separate result saves from editor commits' {
+      metadata {
+        interaction 'saveIsolation' surface 'PoE2 Market' target 'Never commit a different editor draft when saving the current result'
+        evidence ['test target test/poe2companion/panels.cpp#L5337-L5450@62f961eab79a250a']
+      }
+      -> observerPOE.library 'Uses'
+      -> observerPOE.workspace 'Uses'
+    }
+    profileDefaults = component 'Rebuild from profile, item and preference inputs' {
+      metadata {
+        interaction 'profileDefaults' surface 'PoE2 Evaluate' target 'Reapply configured defaults and item rarity with a reset sort while preserving explicit saved criteria on replay'
+        evidence ['test target test/poe2companion/panels.cpp#L5632-L5725@80522f0e34b34027']
+      }
+      -> observerPOE.evaluate 'Uses'
+      -> observerPOE.preferences 'Uses'
+    }
+    gearDestination = component 'Select the settings page for the requesting pane' {
+      metadata {
+        interaction 'gearDestination' surface 'PoE2 preferences' target 'Each gear targets its own settings even with another settings page visible and no copied item'
+        evidence ['test target test/poe2companion/panels.cpp#L5727-L5851@47da7b2d584923d7']
+      }
+      -> observerPOE.workspace 'Uses'
+      -> observerPOE.preferences 'Uses'
+    }
+    countOnly = component 'Distinguish absent limit from explicit zero' {
+      metadata {
+        interaction 'countOnly' surface 'Warframe query' target 'Request zero rows through CLI or MCP and receive the filtered total without paginating rows'
+        evidence ['test target test/daemon/tools.py#L852-L870@4033afe86c3fd739']
+      }
+      -> broker.query 'Uses'
+    }
+    logDamage = component 'Sanitize each complete record independently' {
+      metadata {
+        interaction 'logDamage' surface 'Warframe logs' target 'Redact a malformed structured entry without losing other records or leaking the damaged text'
+        evidence ['test target test/daemon/tools.py#L811-L820@b0b2339221a40508']
+      }
+      -> broker.warframe.events 'Uses'
+    }
+    personalNames = component 'Resolve names before matching' {
+      metadata {
+        interaction 'personalNames' surface 'Warframe player' target 'Resolve available labels without discarding asset IDs or explicit names'
+        evidence ['test target test/daemon/player.py#L569-L632@fb1fa400e022c545']
+      }
+      -> broker.warframe.player 'Uses'
+      -> broker.warframe.worldLabels 'Uses'
+    }
+    progressDefaults = component 'Project game defaults into typed records only' {
+      metadata {
+        interaction 'progressDefaults' surface 'Warframe player' target 'Match typed zero values on incomplete records without synthesizing fields in raw data'
+        evidence ['test target test/daemon/player.py#L237-L270@efa5a710d917219b']
+      }
+      -> broker.warframe.player 'Uses'
+    }
+    namedLoadout = component 'Resolve a buildset against one observed or restored inventory' {
+      metadata {
+        interaction 'namedLoadout' surface 'Warframe CLI' target 'Select targets by exact name, path or owned instance and choose configurations'
+        evidence ['test target test/daemon/stats.py#L251-L302@33545c7fdae2ea71', 'test target test/daemon/stats.py#L304-L327@4ab9ba1093947814']
+      }
+      -> broker.warframe.statistics 'Uses'
+    }
+    worldSchema = component 'Read the public per-view projection from the request field definitions' {
+      metadata {
+        interaction 'worldSchema' surface 'Warframe queries' target 'Identify typed views, available and default fields without disclosing personal datasets'
+        evidence 'test target test/daemon/tools.py#L728-L753@f57adc88063c9a29'
+      }
+      -> toolOperations 'Uses'
+    }
+    formaSources = component 'Solve authored builds independently' {
+      metadata {
+        interaction 'formaSources' surface 'Warframe CLI' target 'Existing independent source configurations, named mods and ranked arcanes'
+        evidence ['test target test/daemon/planner.py#L365-L393@2a5ab776d41291be', 'test target test/daemon/planner.py#L395-L415@490221e9b54f3375', 'test target test/daemon/planner.py#L456-L475@b15374240883adeb', 'test target test/daemon/planner.py#L478-L502@c9a71ee28e44ceb3', 'test target test/daemon/planner.py#L529-L544@b3d806e7733e238b', 'test target test/daemon/planner.py#L417-L454@c2d8ca0aae6d0aa0']
+      }
+      -> commands.forma 'Reads authored builds without giving the daemon access to paths'
+      -> broker.warframe.planner 'Resolves names and ranks, then optimizes all members of one item together'
+    }
+    forma = component 'Reopen independent plans and inspect the source offline' {
+      metadata {
+        interaction 'forma' surface 'Warframe CLI' target 'Standalone visualization of builds and slot changes'
+        evidence ['test target test/daemon/planner.py#L417-L454@c2d8ca0aae6d0aa0', 'test target test/daemon/planner.py#L504-L526@3d854415e58c2604']
+      }
+      -> commands.forma 'Shows before and after without looking up a newer group or catalog'
+    }
+    worldNames = component 'Resolve optional labels while preserving raw identity' {
+      metadata {
+        interaction 'worldNames' surface 'Warframe queries' target 'Localized event, mission, reward and modifier descriptions'
+        evidence ['test target test/daemon/world.py#L691-L734@297702cbd3ccb431', 'test target test/daemon/world.py#L736-L769@f64937b674480796', 'test target test/daemon/world.py#L771-L810@8f7938e176be6c14', 'test target test/daemon/reference.py#L347-L367@d015a6f28714d837', 'test target test/daemon/world.py#L812-L827@c39aef7501669d10']
+      }
+      -> broker.warframe.worldLabels 'Uses'
+    }
+    worldOffline = component 'Return dated observations to one-shot readers' {
+      metadata {
+        interaction 'worldOffline' surface 'Warframe queries' target 'Identifiable stale data after refresh failure and daemon restart'
+        evidence ['test target test/daemon/world.py#L622-L689@a89d6e3e0182f05c', 'test target test/daemon/tools.py#L701-L725@8c340477ecef4a07']
+      }
+      -> broker.warframe.world 'Reads'
+    }
+    offlinePlan = component 'Use the requested saved group only' {
+      metadata {
+        interaction 'offlinePlan' surface 'Warframe CLI' target 'Solve a saved snapshot at the requested revision without a provider'
+        evidence 'test target test/daemon/planner.py#L241-L267@86117241cb1735f1'
+      }
+      -> broker.warframe.planner 'Uses'
+    }
+    conditionalBuild = component 'Compute effect states from the ordered loadout' {
+      metadata {
+        interaction 'conditionalBuild' surface 'Warframe planner' target 'Compare selected, inactive and lower and upper equipment outcomes'
+        evidence 'test target test/daemon/stats.py#L114-L139@375bbeb3e393b9c5'
+      }
+      -> broker.warframe.statistics 'Uses'
+    }
+    repeatTrade = component 'Reuse eligible query results' {
+      metadata {
+        interaction 'repeatTrade' surface 'PoE2 trade' target 'Reuse a search within its league and respect explicit refresh'
+        evidence 'test target test/daemon/trade.py#L768-L781@261b0941737df2c0'
+      }
+      -> broker.exile.trade 'Uses'
+    }
+    exchangeRates = component 'Resolve and scope conversion rates' {
+      metadata {
+        interaction 'exchangeRates' surface 'PoE2 trade' target 'Use the correct league for conversions and omit missing instruments'
+        evidence 'test target test/daemon/trade.py#L922-L935@1e1f54c8319bf888'
+      }
+      -> broker.exile.prices 'Uses'
+    }
+    tradeLinks = component 'Reconstruct draft filters' {
+      metadata {
+        interaction 'tradeLinks' surface 'PoE2 Market' target 'Keep groups, disabled filters and numeric or string options without running a search'
+        evidence 'test target test/daemon/trade.py#L838-L860@9ed9fb90e5d0e206'
+      }
+      -> broker.exile.market 'Uses'
+    }
+    tradeShare = component 'Validate and return a preview' {
+      metadata {
+        interaction 'tradeShare' surface 'PoE2 Market' target 'Preview hierarchy, order and values before importing or searching'
+        evidence ['test target test/daemon/trade.py#L937-L957@e99f40fe29fcd596', 'test target test/daemon/trade.py#L959-L974@d7529f9dbc01e1ed']
+      }
+      -> broker.exile.market 'Uses'
+    }
+    worldWatch = component 'Compare complete filtered snapshots' {
+      metadata {
+        interaction 'worldWatch' surface 'Warframe CLI' target 'Per-query changes without combining different editions of a feed'
+        evidence ['test target test/daemon/world.py#L504-L600@3e96d0e1d01b7d2c', 'test target test/daemon/tools.py#L271-L306@32e40a3c7dbfb48a']
+      }
+      -> commands.worldWatch 'Uses'
+    }
+    worldViews = component 'Project named activities against a pinned source' {
+      metadata {
+        interaction 'worldViews' surface 'Warframe queries' target 'Announcements, season days, mission details and additional source fields'
+        evidence ['test target test/daemon/world.py#L400-L438@ddd38db55dd97907', 'test target test/daemon/world.py#L480-L502@a9a49b14141300ae']
+      }
+      -> broker.warframe.worldRecords 'Reads'
+    }
+    vendorStock = component 'Read inventories independently of visit schedules' {
+      metadata {
+        interaction 'vendorStock' surface 'Warframe queries' target 'Offer identity, currencies, local rotation and stock availability'
+        evidence ['test target test/daemon/world.py#L440-L478@1b090b271eecc704', 'test target test/daemon/reference.py#L246-L254@4f17a28eb262a196']
+      }
+      -> broker.warframe.worldRecords 'Reads'
+    }
+    equipmentChoices = component 'Reconstruct from synchronized, authorized evidence' {
+      metadata {
+        interaction 'equipmentChoices' surface 'Warframe queries' target 'Filter weekly risks and private equipment together or by slot, live and after exit without live authority'
+        evidence ['test target test/daemon/reference.py#L256-L345@9ef90cfb772bd784', 'test target test/daemon/tools.py#L688-L699@e901b8a716f63d35', 'test target test/daemon/world.py#L602-L620@b0d7dda4aca135be']
+      }
+      -> broker.warframe.loadouts 'Reads'
+    }
+    marketAvailability = component 'Publish status only while playing' {
+      metadata {
+        interaction 'marketAvailability' surface 'Warframe Market' target 'Save any visibility choice with the game closed; publish only during a Warframe session and withdraw on exit'
+        evidence ['test target test/daemon/account.py#L414-L437@234b9a1f0e73bc84', 'test target test/daemon/account.py#L439-L463@9a44d5fcf8309610', 'test target test/daemon/account.py#L465-L495@e69647c5feb1c614', 'test target test/daemon/account.py#L516-L532@f1cfa8516e4b7402', 'test target test/daemon/account.py#L534-L544@2a3799e27f062b94', 'test target test/daemon/account.py#L546-L565@85b343bcbcee621c', 'test target test/wfgui/session.cpp#L1696-L1769@8bd19312cb1a2ae7']
+      }
+      -> desktopUX.visibility 'Distinguish the selected mode from current presence'
+      -> broker.warframe.presence 'Require a Warframe lease for manual as well as automatic visibility'
+    }
+    accountRecovery = component 'Recover access without exposing other orders' {
+      metadata {
+        interaction 'accountRecovery' surface 'Warframe Market' target 'Distinguish unverified, expired and unavailable sessions and permit safe local sign-out when offline'
+        evidence ['test target test/daemon/account.py#L368-L381@a25c951d294d1e12', 'test target test/daemon/account.py#L383-L399@44d39e9cc898c1e2', 'test target test/wfgui/session.cpp#L1477-L1556@814d96897397d923', 'test target test/daemon/account.py#L497-L514@a2f72511ce66ab14', 'test target test/wfgui/session.cpp#L1558-L1641@ec5813e8e88c8501', 'test target test/wfgui/session.cpp#L1643-L1694@8fbdfce3efbfab7b']
+      }
+      -> desktopUX.account 'Show Retry and Sign out instead of stale orders'
+      -> broker.warframe.account 'Keep identity checks and sign-out local to the verified cursor'
+      -> workbench.lease 'Retire the previous order desk on ownership conflict'
+    }
+    orderLots = component 'Preserve the terms of an existing order' {
+      metadata {
+        interaction 'orderLots' surface 'Warframe Market' target 'Allow only visibility to change on a partial lot, enforce whole trades and preserve variant fields when metadata is absent'
+        evidence ['test target test/daemon/account.py#L309-L343@f55b37007da9130b', 'test target test/wfgui/workbench.cpp#L411-L462@fb8dc1c57c2dbe86', 'test target test/wfgui/workbench.cpp#L464-L509@143a91d4775def82', 'test target test/wfgui/session.cpp#L2124-L2171@72821ff69276ac0a']
+      }
+      -> desktopUX.edit 'Review the adjusted quantity and preserve variant limits'
+      -> broker.warframe.account 'Send only visibility after comparing prior terms'
+    }
+    imageStorage = component 'Clear one measured Warframe cache' {
+      metadata {
+        interaction 'imageStorage' surface 'Warframe Settings' target 'Cancel without mutation, preserve other games and never repeat a cleanup after losing its receipt'
+        evidence ['test target test/daemon/artwork.py#L82-L123@5a2f805d831bdfb5', 'test target test/daemon/artwork.py#L125-L178@139be00b28482464', 'test target test/daemon/artwork.py#L180-L229@134f02cdcc026085', 'test target test/daemon/artwork.py#L231-L247@634c1544d964c363', 'test target test/wfgui/session.cpp#L1238-L1306@5cea03fa543b16be', 'test target test/wfgui/workbench.cpp#L1530-L1561@6431cd56d0a28cc2']
+      }
+      -> desktopUX.confirm 'Confirm the reviewed cache only'
+      -> workbench.settings 'Measure again on interruption'
+      -> broker.assets 'Keep referenced originals'
+    }
+    thumbnailStorage = component 'Reuse thumbnails across launches' {
+      metadata {
+        interaction 'thumbnailStorage' surface 'Warframe Settings' target 'Verify resized copies before use, retry failed pins on refresh and clean up offline without invalidating mounted pixels'
+        evidence ['test target test/wfgui/capture.py#L62-L69@1300df1f736e390a', 'test target test/installation/locations.py#L33-L52@b89d77cd27bccb8c', 'test target test/session/pictures.cpp#L90-L158@379ea7a58092b820', 'test target test/session/pictures.cpp#L160-L224@5899d46424f5f8ee', 'test target test/session/pictures.cpp#L226-L257@529a5b3d3f8b81fd', 'test target test/wfgui/session.cpp#L1308-L1379@9982151013a9a0c4', 'test target test/wfgui/session.cpp#L1381-L1436@aea42b79176d7c72']
+      }
+      -> desktopUX.storage 'Keep local maintenance independent of the daemon'
+      -> session.pictures 'Use immutable rendition keys and reject late publication after clear'
+    }
+    presenceUpgrade = component 'Review previous Market visibility' {
+      metadata {
+        interaction 'presenceUpgrade' surface 'Warframe Market' target 'Recognize a previously saved mode without publishing it for an unconfirmed account or replacing an existing account preference'
+        evidence ['test target test/daemon/account.py#L574-L592@3e52b3282429bc50', 'test target test/daemon/account.py#L594-L611@4938c602d7a288eb', 'test target test/daemon/account.py#L613-L633@f7fe35face3a770c', 'test target test/daemon/account.py#L635-L648@fab9dbc6a9f075a6', 'test target test/daemon/systemd.py#L44-L61@f5505c1b0bf0a940', 'test target test/wfgui/preview.py#L218-L231@5a745988b3830de4']
+      }
+      -> desktopUX.visibility 'Offer once, never select a setting on behalf of the account'
+      -> broker.warframe.presence 'Persist only an explicit choice'
+    }
+    marketRecovery = component 'Restore time-stamped observations, never active offers' {
+      metadata {
+        interaction 'marketRecovery' surface 'Warframe Market' target 'Last known catalog, basic and variant quotes retain source time without a new order request'
+        evidence ['test target test/daemon/relics.py#L1130-L1182@2c32777bd6aa3358', 'test target test/daemon/relics.py#L1184-L1208@4c09c59fa5ec4dae', 'test target test/daemon/relics.py#L1210-L1236@72ebc2e5f067c9b6']
+      }
+      -> broker.warframe.marketArchive 'Read a public generation on demand'
+    }
+    quotes = component 'Preflight the selection and quote only those slugs' {
+      metadata {
+        interaction 'quotes' surface 'Warframe CLI' target 'Guarded bulk quotes'
+        evidence ['test target test/daemon/relics.py#L1042-L1116@d8297743c5a2ebb2', 'test target test/daemon/relics.py#L1238-L1273@96274d45c5bdc8bf']
+      }
+      -> broker.warframe.market 'Reads'
+    }
+    unifiedSearch = component 'Ordered groups and partial failures' {
+      metadata {
+        interaction 'unifiedSearch' surface 'Warframe CLI' target 'Combined matches from selected datasets'
+        evidence ['test target test/daemon/reference.py#L208-L223@a91907f7b91bf1c7', 'test target test/daemon/tools.py#L629-L685@89a2e47538e5348e']
+      }
+      -> toolOperations 'Select and aggregate'
+    }
+    resolution = component 'Current inventory and catalog audit' {
+      metadata {
+        interaction 'resolution' surface 'Warframe CLI' target 'Queryable unresolved identities'
+        evidence 'test target test/daemon/reference.py#L225-L243@f1475643aa2e2d47'
+      }
+      -> broker.warframe.observations 'Audit'
+    }
+    resolutionRecovery = component 'Reconcile evidence independently for the player, provider and each client' {
+      metadata {
+        interaction 'resolutionRecovery' surface 'Warframe diagnostics' target 'Restore outstanding failures and replace only the scope that was completely audited'
+        evidence ['test target test/daemon/reference.py#L370-L432@23f87bb316423dc0', 'test target test/daemon/artwork.py#L249-L313@15725caca020c244', 'test target test/daemon/notifications.py#L415-L428@5d0c2e597d4c28c0',
+                  'test target test/session/pictures.cpp#L259-L361@25a64d158e35d3b5', 'test target test/daemon/artwork.py#L316-L338@d3f3d0949278ffd5']
+      }
+      -> broker.warframe.observations 'Pin the full projection before filtering'
+      -> broker.writes 'Serialize image results and audit snapshots with edits'
+    }
+    incidents = component 'Filter past and current failures' {
+      metadata {
+        interaction 'incidents' surface 'Warframe CLI' target 'Filtered diagnostic records'
+        evidence ['test target test/daemon/tools.py#L538-L584@81c631dbcf1761f9', 'test target test/inspect/daemon.py#L160-L168@fe125bdd71a99c3c']
+      }
+      -> broker.warframe.observations 'Read'
+    }
+    captures = component 'Separate active jobs and completed reports' {
+      metadata {
+        interaction 'captures' surface 'Warframe CLI' target 'Filtered capture records'
+        evidence ['test target test/daemon/tools.py#L586-L627@3d235982b9198716', 'test target test/wfcompanion/health.cpp#L54-L75@57b64ee6206b7ed9', 'test target test/wfcompanion/health.cpp#L292-L306@12728a24f98323f7']
+      }
+      -> broker.warframe.observations 'Read'
+    }
+    retainedLogs = component 'Search complete warning and transition lines across restart' {
+      metadata {
+        interaction 'retainedLogs' surface 'Warframe diagnostics' target 'Query retained companion and service events by time, level, message and source, including rotated records and events without timestamps'
+        evidence ['test target test/daemon/tools.py#L755-L809@4407e5cf0c323e2a', 'test target test/daemon/relics.py#L745-L776@4a68fa3aa46b7241']
+      }
+      -> broker.warframe.events 'Select a retained event without creating or clearing an incident'
+    }
+    captureLifetime = component 'Separate an expired request, prior result, collector and cache observation' {
+      metadata {
+        interaction 'captureLifetime' surface 'Warframe diagnostics' target 'Inspect request expiry and the age, revision and last read error of cached equipment even when a previous result remains available'
+        evidence ['test target test/daemon/tools.py#L872-L942@d8471bd7a3ed939c', 'test target test/wfcompanion/commands.cpp#L111-L136@9da21844587eb16b', 'test target test/wfcompanion/companion.py#L189-L217@b27b4a4814272253']
+      }
+      -> observerWF.commands 'Arm on a monotonic deadline'
+      -> broker.warframe.observations 'Inspect public cache age and expiry without game authority'
+    }
+    eraImage = component 'Read selection image' {
+      metadata {
+        interaction 'eraImage' surface 'Warframe tools' target 'Determine relic era from a saved screenshot'
+        evidence 'test target test/wfcompanion/recognition.py#L24-L30@a8ae555b48ed187a'
+      }
+      -> observerWF.recognition 'Uses'
+    }
+    rewardImage = component 'Read reward image' {
+      metadata {
+        interaction 'rewardImage' surface 'Warframe tools' target 'Ordered reward labels from a saved screenshot'
+        evidence 'test target test/wfcompanion/recognition.py#L32-L40@e1336bcb9a04ed00'
+      }
+      -> observerWF.recognition 'Uses'
+    }
+    playerExport = component 'Player data after shutdown' {
+      metadata {
+        interaction 'playerExport' surface 'Warframe CLI' target 'Saved non-secret player document marked offline'
+        evidence ['test target test/daemon/player.py#L180-L186@da6485383e974e8f', 'test target test/daemon/player.py#L405-L423@9b79276b27ffdf0d']
+      }
+      -> broker.warframe.player 'Uses'
+    }
+    playerQuery = component 'Player queries across restart' {
+      metadata {
+        interaction 'playerQuery' surface 'Warframe CLI' target 'Typed records and source fields before and after restart'
+        evidence 'test target test/daemon/player.py#L272-L315@b746a365346ef5ff'
+      }
+      -> broker.query 'Uses'
+    }
+    privateTools = component 'Limit private queries to Warframe' {
+      metadata {
+        interaction 'privateTools' surface 'MCP' target 'Read private Warframe data without granting PoE2 access and receive typed results and errors'
+        evidence ['test target test/daemon/tools.py#L393-L421@fce14720ab387677']
+      }
+      -> commands.mcp 'Negotiate JSON results and expose only the authorized tools and resource descriptions'
+      -> toolOperations 'Enforce game access again before opening a channel'
+    }
+    resumeTools = component 'Continue a grouped or single query' {
+      metadata {
+        interaction 'resumeTools' surface 'MCP' target 'Read remaining matches in the same order and reject continuation across a source change'
+        evidence ['test target test/daemon/tools.py#L423-L451@019f7bca89f6ba2e']
+      }
+      -> commands.mcp 'Retain bounded next requests by session without holding data or a socket'
+      -> toolOperations 'Use the bound projection, offset, cursor and clock'
+      -> broker.query 'Check the revision again before accepting the continuation'
+    }
+    archiveTools = component 'Bind world data for a tool session' {
+      metadata {
+        interaction 'archiveTools' surface 'MCP' target 'Read a chosen snapshot with source age but never let tool arguments choose paths or write files'
+        evidence ['test target test/daemon/tools.py#L453-L468@2b384491277ed718', 'test target test/daemon/tools.py#L984-L991@920251735d996910']
+      }
+      -> commands.worldFiles 'Resolve launcher-selected snapshot paths'
+      -> commands.mcp 'Deny file selection or publication by tool argument'
+      -> toolOperations 'Bind snapshots only to supporting datasets'
+    }
+    playerTools = component 'Player access by consent' {
+      metadata {
+        interaction 'playerTools' surface 'MCP' target 'Opt-in typed queries with filtering and projection'
+        evidence ['test target test/daemon/tools.py#L357-L391@7d70bd8cec5b15d5', 'test target test/daemon/tools.py#L1073-L1101@34fa6f73435ff926']
+      }
+      -> broker.query 'Uses'
+    }
+    alerts = component 'Recover alert policy' {
+      metadata {
+        interaction 'alerts' surface 'Upgrade' target 'Fissure mode and filters without replacing current policy'
+        evidence 'test target test/daemon/migration.py#L49-L74@a6ef083049d1fabc'
+      }
+      -> broker.recovery 'Uses'
+    }
+    builds = component 'Recover personal builds' {
+      metadata {
+        interaction 'builds' surface 'Upgrade' target 'Build groups with revisions and snapshots without old runtime'
+        evidence 'test target test/daemon/migration.py#L76-L104@1f314a251a28b9ad'
+      }
+      -> broker.recovery 'Uses'
+    }
+    desktop = component 'Reopen desktop' {
+      metadata {
+        interaction 'desktop' surface 'wfgui' target 'Restore favorites and preferred zoom, including after a constrained window or an ingredient edit'
+        evidence ['test target test/wfgui/preferences.cpp#L39-L59@2bc6b1cd7dee3d5f', 'test target test/wfgui/preferences.cpp#L104-L173@73a8db0984653ca5', 'test target test/wayland/wayland.cpp#L50-L62@9ce5b8ba26a69584']
+      }
+      -> workbench.preferences 'Restore stable IDs and merge only deliberate edits'
+      -> desktopUX.window 'Show the fitted scale but remember the chosen one'
+      -> workbench.collection 'Apply ingredient matches only to Foundry and equipment stars to Mastery'
+    }
+    settings = component 'Reopen Settings' {
+      metadata {
+        interaction 'settings' surface 'PoE2' target 'Settings retained without overwriting other keys'
+        evidence 'test target test/poe2companion/workspace.cpp#L34-L53@06debf5484f0e7fc'
+      }
+      -> observerPOE.library 'Uses'
+    }
+    searches = component 'Reopen saved searches' {
+      metadata {
+        interaction 'searches' surface 'PoE2' target 'Saved item and filter limits retained'
+        evidence 'test target test/poe2companion/workspace.cpp#L93-L119@a730c7f96503c982'
+      }
+      -> observerPOE.library 'Uses'
+    }
+    personalNotes = component 'Reopen notes' {
+      metadata {
+        interaction 'notes' surface 'PoE2' target 'Notes restored independently of Market'
+        evidence 'test target test/poe2companion/workspace.cpp#L82-L90@a885911a80962725'
+      }
+      -> observerPOE.library 'Uses'
+    }
+    progress = component 'Inspect live session' {
+      metadata {
+        interaction 'progress' surface 'PoE2 CLI' target 'Connected progress and incremental changes'
+        evidence 'test target test/daemon/exile.py#L66-L88@0f5c25c25ecc21f3'
+      }
+      -> broker.exile.player 'Uses'
+    }
+    lastSession = component 'Read last observation' {
+      metadata {
+        interaction 'lastSession' surface 'PoE2 CLI' target 'Dated historical observation after game and daemon exit'
+        evidence ['test target test/daemon/exile.py#L334-L366@cb8dd621ffbb1c83', 'test target test/daemon/exile.py#L415-L429@7f33cef45f7663ba']
+      }
+      -> broker.exile.history 'Reads'
+    }
+    lastEvents = component 'Read recent changes' {
+      metadata {
+        interaction 'lastEvents' surface 'PoE2 CLI' target 'Bounded event history after game and daemon exit'
+        evidence ['test target test/daemon/exile.py#L215-L234@a126e16f788a6592', 'test target test/daemon/exile.py#L334-L366@cb8dd621ffbb1c83']
+      }
+      -> broker.exile.history 'Reads'
+    }
+    publicBuild = component 'Preview a public build' {
+      metadata {
+        interaction 'publicBuild' surface 'Warframe planner' target 'Review provider snapshot before applying it'
+        evidence ['test target test/daemon/planner.py#L22-L86@21973a61aa0d2838', 'test target test/daemon/planner.py#L547-L564@61149618cdccc6e7', 'test target test/wfgui/preview.py#L137-L154@5acf7a7b43b10717', 'test target test/wfgui/session.cpp#L370-L481@fed45e1b3337f177']
+      }
+      -> broker.warframe.imports 'Uses'
+    }
+    rankProgress = component 'Rank XP and favorite projection' {
+      metadata {
+        interaction 'rankProgress' surface 'Mastery Helper' target 'Current rank progress and projected XP from favorites'
+        evidence ['test target test/daemon/mastery.py#L85-L97@cd7400d526b1235d', 'test target test/wfgui/catalog.cpp#L435-L465@9ceec3f3d702fea5', 'test target test/wfgui/session.cpp#L2355-L2409@d4349ee298e64be9']
+      }
+      -> broker.warframe.mastery 'Compute XP from the same observed Arsenal'
+      -> workbench.collection 'Project unfinished favorites independently of filters'
+      -> desktopUX.mastery 'Show progress and price work for visible gear'
+    }
+    starProgress = component 'Count completed nodes by difficulty' {
+      metadata {
+        interaction 'starProgress' surface 'Mastery Helper' target 'Normal and Steel Path nodes and junctions'
+        evidence ['test target test/daemon/mastery.py#L39-L69@51febb9862519da5', 'test target test/daemon/mastery.py#L99-L107@48ffa0d23bac8e3f', 'test target test/wfgui/workbench.cpp#L1749-L1769@ced227a0c5ce8d82']
+      }
+      -> broker.warframe.mastery 'Combine runs and validate region weights before replacing totals'
+      -> desktopUX.mastery 'Display normal and Steel Path progress separately'
+    }
+    intrinsics = component 'Railjack and Duviri skills' {
+      metadata {
+        interaction 'intrinsics' surface 'Mastery Helper' target 'Railjack and Duviri progression'
+        evidence ['test target test/daemon/mastery.py#L71-L83@92fbfcee4df4b3e2', 'test target test/wfgui/session.cpp#L2355-L2409@d4349ee298e64be9', 'test target test/wfgui/workbench.cpp#L1749-L1769@ced227a0c5ce8d82']
+      }
+      -> broker.warframe.mastery 'Distinguish each unobserved skill group from rank zero'
+      -> desktopUX.mastery 'Show either group even if its peer is unavailable'
+    }
+    launchSetup = component 'Select a profile and reverse only the companion edit' {
+      metadata {
+        interaction 'launchSetup' surface 'Warframe installation' target 'Configure Steam launch options and restore the prior command'
+        evidence ['test target test/session/steam.cpp#L75-L108@61124d80dd1dfcda', 'test target test/session/steam.cpp#L110-L131@2643ebafa849ff20', 'test target test/session/steam.cpp#L133-L152@86fbb2772e6dfe55', 'test target test/installation/locations.py#L54-L69@6fe327ff666e3624']
+      }
+      -> commands.steamSetup 'Preview, install or restore in an idle profile'
+      -> session.steam 'Validate the selected launch field before changing it'
+    }
+    paths = component 'Discover per-application files offline' {
+      metadata {
+        interaction 'paths' surface 'Maintenance' target 'Per-application data, settings and cache locations'
+        evidence ['test target test/installation/locations.py#L33-L52@b89d77cd27bccb8c', 'test target test/wfcompanion/companion.py#L92-L99@0c00453cdeaabe5f', 'test target test/installation/locations.py#L71-L79@d1dfed449a4ab95f']
+      }
+      -> commands.paths 'Report configured destinations, links and missing files'
+      -> session.runtime 'Use effective locations even when the service is unavailable'
+    }
+    collectorWatch = component 'Observe current collectors independently of inventory publication' {
+      metadata {
+        interaction 'collectorWatch' surface 'Warframe diagnostics' target 'Observe collector throughput and stop monitoring'
+        evidence ['test target test/wfcompanion/health.cpp#L20-L52@351a3860f20bfcc8', 'test target test/daemon/sessions.py#L37-L60@1f1014ca5a35e6f3', 'test target test/daemon/sessions.py#L62-L84@79d111dfe5861ed5', 'test target test/daemon/sessions.py#L86-L120@8c3beaf3431bff70', 'test target test/wfcompanion/companion.py#L295-L310@29d17a488b92e03e']
+      }
+      -> broker.collectorWatches 'Bound job lifetime and keep per-reader credits'
+      -> broker.controls 'Read fresh counters only from the active Warframe lease'
+      -> toolOperations 'Wait for each sample on one connection and validate job identity'
+    }
+    worldSnapshot = component 'Save and query independent public documents' {
+      metadata {
+        interaction 'worldSnapshot' surface 'Warframe query and maintenance' target 'Save validated world and trader sources outside managed storage and reuse them independently for queries and watches'
+        evidence ['test target test/daemon/world.py#L876-L906@dc188eef44201147', 'test target test/daemon/world.py#L908-L956@cc0d2ce3fb811c3c', 'test target test/daemon/world.py#L958-L978@bd38571f2f25bd8f', 'test target test/daemon/world.py#L980-L1004@bdc9c8d6bd4a0f50', 'test target test/daemon/world.py#L1006-L1030@7e0c28448873c408', 'test target test/daemon/world.py#L1082-L1093@f7fb6ac1c1975e13', 'test target test/daemon/tools.py#L984-L991@920251735d996910']
+      }
+      -> commands.worldFiles 'Validate terminal paths and atomically publish successful downloads'
+      -> commands.worldWatch 'Report a gap, not removal, on a stale or invalid document'
+      -> broker.warframe.snapshots 'Bind the selected file, clock and stored references independently of live demand'
+    }
+    nestedMembers = component 'Apply a path to all members of a collection' {
+      metadata {
+        interaction 'nestedMembers' surface 'Dataset queries' target 'Select all values through nested arrays or wildcard segments, including in offline player records'
+        evidence ['test target test/daemon/world.py#L1033-L1061@d27eeebebc1bc2d4', 'test target test/daemon/player.py#L544-L559@7ab452091779ac6b']
+      }
+      -> datasetSchema 'Validate dotted keys, numeric indexes and whole wildcard segments'
+      -> broker.query 'Filter members, order by the first present value and project a typed list'
+    }
+    catalogFields = component 'Expose typed catalog properties through normal query operations' {
+      metadata {
+        interaction 'catalogFields' surface 'Warframe query' target 'Compare weapon, Warframe and recipe properties, inspect mod effects by rank and identify the enemy source version'
+        evidence ['test target test/daemon/reference.py#L885-L914@d19439b23617b083', 'test target test/daemon/reference.py#L916-L929@749d89a38b486785']
+      }
+      -> broker.warframe.reference 'Pin the same row values for ordering, filters and selected fields'
+      -> broker.warframe.catalog 'Borrow the rank data used for mod descriptions'
+      -> toolOperations 'Discover optional fields without expanding default rows'
+    }
+    localSources = component 'Read only the requested catalog files' {
+      metadata {
+        interaction 'localSources' surface 'Warframe query' target 'Use chosen local exports and community data without replacing the managed sources or requiring a provider'
+        evidence ['test target test/daemon/reference.py#L778-L807@0c77b7c6bdac362a', 'test target test/daemon/reference.py#L835-L843@25f00640587c577c', 'test target test/daemon/reference.py#L845-L870@5f26bf09b1fc8e96', 'test target test/daemon/reference.py#L872-L883@ae94674771e8fb80', 'test target test/daemon/tools.py#L965-L980@1e43f5adadf70f27']
+      }
+      -> toolOperations 'Select source per dataset; only the launcher can bind MCP directories'
+      -> broker.warframe.localCatalog 'Reject unsafe files, with no fallback or managed writes'
+      -> broker.warframe.reference 'Use source-bound pagination and independent failure reporting'
+    }
+    playerDelta = component 'Preserve fields on a synchronized update' {
+      metadata {
+        interaction 'playerDelta' surface 'Warframe player' target 'Keep extra fields only for a unique surviving row and never resurrect removals'
+        evidence 'test target test/daemon/player.py#L331-L390@4ef51062d145acec'
+      }
+      -> broker.warframe.player 'Merge item counts by type and pending recipes by instance ID, including after restart'
+    }
+    sourcePair = component 'Restore late account data' {
+      metadata {
+        interaction 'sourcePair' surface 'Warframe player' target 'Retain sources paired to the last complete inventory across count updates and shutdown'
+        evidence 'test target test/daemon/player.py#L431-L478@b03739f17ad6da3b'
+      }
+      -> broker.warframe.player 'Distinguish a complete observation from new counts'
+      -> broker.warframe.history 'Flush the final matching pair without mixing leases'
+    }
+    playerDiscovery = component 'Find unfamiliar fields' {
+      metadata {
+        interaction 'playerDiscovery' surface 'Warframe queries' target 'Search sanitized nested field names and scalar values from the CLI and authorized MCP'
+        evidence ['test target test/daemon/player.py#L188-L207@16cad947aa28b885', 'test target test/daemon/tools.py#L1073-L1101@34fa6f73435ff926']
+      }
+      -> broker.query 'Keep the projected view and the requested collection'
+      -> broker.warframe.player 'Match keys and values without indexing removed credentials'
+    }
+    railContinuity = component 'Keep public events during a disconnection' {
+      metadata {
+        interaction 'railContinuity' surface 'wfgui' target 'Retire expired missions even during a failed watch and reconnect without reusing a private snapshot'
+        evidence ['test target test/wfgui/session.cpp#L995-L1123@9aa5f84a20171058', 'test target test/wfgui/workbench.cpp#L815-L843@601429cbdfcee0ec']
+      }
+      -> desktopUX.activity 'Drop expired rows and their hit targets'
+      -> desktopUX.offline 'Show cached public events while the service is unavailable'
+      -> workbench.lease 'Reopen both watches at an empty cursor'
+    }
+    sidebarFocus = component 'Use a destination immediately after navigation' {
+      metadata {
+        interaction 'sidebarFocus' surface 'wfgui' target 'Transfer keyboard focus to Foundry search or Settings refresh from a sidebar click or keyboard action'
+        evidence 'test target test/wfgui/workbench.cpp#L768-L813@56094c5b5623c375'
+      }
+      -> workbench.navigation 'Focus only the selected destination'
+      -> desktopUX.foundry 'Type a query immediately'
+      -> desktopUX.storage 'Enter activates Refresh'
+    }
+    archiveFailure = component 'Recover from a failed archive replacement' {
+      metadata {
+        interaction 'archiveFailure' surface 'Warframe player' target 'Report a storage error rather than exposing an older account before a verified replacement'
+        evidence 'test target test/daemon/player.py#L480-L542@10fb9dd09417a46c'
+      }
+      -> broker.warframe.history 'Retry one latest pair and reject a marked archive after restart'
+      -> broker.warframe.player 'Resume offline reads only after a successful write and decode'
+    }
+    tradeScope = component 'Keep session metrics separate from the bounded offer list' {
+      metadata {
+        interaction 'tradeScope' surface 'PoE2 Sessions and Trade offers' target 'Reset the recap only after confirmation, retain older offer outcomes and omit trades lacking current conversions'
+        evidence ['test target test/poe2companion/panels.cpp#L3021-L3089@9aa493e8d7d601fc', 'test target test/poe2companion/panels.cpp#L4667-L4711@4e96b03adc492449', 'test target test/poe2companion/panels.cpp#L2420-L2565@5c044c136577bceb']
+      }
+      -> poeOverlayUX.recorded 'Clear past offers only on an explicit history clear'
+      -> observerPOE.ledger 'Count completions separately from fully valued baskets'
+      -> observerPOE.hud 'Show only trades in the current session'
+    }
+    alertOwnership = component 'Distinguish user intent from the registration on the producer connection' {
+      metadata {
+        interaction 'alertOwnership' surface 'PoE2 Market and Settings' target 'Retire pending sounds and late registration effects without muting trade offers or delaying a replacement'
+        evidence ['test target test/poe2companion/panels.cpp#L3812-L3873@b05ea0a6f7cda707', 'test target test/poe2companion/reload.cpp#L203-L289@e8722c0126103300']
+      }
+      -> poeOverlayUX.listings 'Stop all live searches'
+      -> observerPOE.observation 'Reconcile the accepted set without attributing a stale reply to the latest interests'
+      -> observerPOE.listingAlerts 'Keep notices and chimes scoped to the subscribed searches'
+    }
+    sessionLogHealth = component 'Publish reader status independently of log traffic' {
+      metadata {
+        interaction 'sessionLogHealth' surface 'PoE2 Session and Trade offers' target 'Report a missing or unreadable log, clear stale presence and recover without waiting for a chat message'
+        evidence ['test target test/poe2companion/panels.cpp#L6129-L6207@4d8761c81d3524c1']
+      }
+      -> observerPOE.offers 'Keep subscriptions and the last read outcome separate'
+      -> poeOverlayUX.dashboard 'Reflect reader availability for active subscribers only'
+    }
+    shortcutScope = component 'Scope global grabs and publish the accepted binding set' {
+      metadata {
+        interaction 'shortcutScope' surface 'PoE2 keyboard shortcuts' target 'Keep working chords active on a conflict and apply multiple edited keys only after a successful save'
+        evidence ['test target test/poe2companion/panels.cpp#L6209-L6258@946388ddc0e99b2f', 'test target test/poe2companion/panels.cpp#L6260-L6313@639c61c1e2724f4c', 'test target test/session/game_input.cpp#L54-L91@ec59eac07198dda6']
+      }
+      -> poeOverlayUX.capture 'Listen for a chord without changing active settings'
+      -> observerPOE.preferences 'Keep rejected drafts available for correction'
+      -> observerPOE.host 'Check current eligibility before executing a shortcut'
+      -> session.gameInput 'Identify unavailable bindings without losing the other grabs'
+    }
+    utilityEditor = component 'Retain the originating list and distinguish peer focus from editor replacement' {
+      metadata {
+        interaction 'utilityEditor' surface 'PoE2 Notes and presets' target 'Advance fields with Enter, edit multiline text and save into the intended list across peer window changes'
+        evidence ['test target test/poe2companion/panels.cpp#L6315-L6372@ea1a4d6d7709fdc7', 'test target test/poe2companion/panels.cpp#L6374-L6445@5260b5a7454ae846', 'test target test/poe2companion/panels.cpp#L6447-L6556@aaa9fed5440aeaa7', 'test target test/poe2companion/workspace.cpp#L286-L439@beefd988e37281af']
+      }
+      -> poeOverlayUX.presets 'Keep typed fields across F9 and retire them on category changes'
+      -> poeOverlayUX.edit 'Move between note fields before editing the multiline body'
+      -> observerPOE.library 'Validate the whole notebook before replacing it'
+      -> observerPOE.utilities 'Follow the accepted note only while its editor is attached'
+    }
+    tradeCountdown = component 'Show the latest observation to both windows' {
+      metadata {
+        interaction 'tradeCountdown' surface 'PoE2 Evaluate and Market' target 'Keep one current countdown and reschedule pending pages across window changes'
+        evidence ['test target test/poe2companion/trade.cpp#L987-L1034@7642d7e390763b73', 'test target test/poe2companion/panels.cpp#L6010-L6126@64ead53a72309228', 'test target test/daemon/trade.py#L783-L810@4b650c898c6bac93', 'test target test/builds_protocol.cpp#L140-L162@825c0a9490418a58']
+      }
+      -> poeTradeUX.countdown 'Keep showing the remaining time after closing a peer'
+      -> observerPOE.tradeBudget 'Observe in clock order and recheck next-page eligibility before dispatch'
+      -> broker.exile.trade 'Annotate every reply, including hits that require no new provider request'
+    }
+    restoreComparison = component 'Recall the matching completed comparison' {
+      metadata {
+        interaction 'restoreComparison' surface 'PoE2 Evaluate' target 'Restore a matching result without submitting a new trade query on a miss'
+        evidence ['test target test/daemon/trade.py#L987-L1025@f90e631c4af718da', 'test target test/daemon/trade.py#L1027-L1043@c9e6ccb2f4f79c31', 'test target test/poe2companion/trade.cpp#L923-L986@be5e8b72756f8562']
+      }
+      -> poeTradeUX.previous 'A miss keeps the draft editable and does not request a search'
+      -> observerPOE.evaluate 'Settle edits, supersede stale replies and keep explicit search independent'
+      -> broker.exile.trade 'Use only local metadata and a matching current prefix with its provider offset'
+    }
+    refreshScope = component 'Check requested sources and report independent outcomes' {
+      metadata {
+        interaction 'refreshScope' surface 'Warframe maintenance' target 'Refresh selected inventories, exports and names with per-source outcomes'
+        evidence ['test target test/daemon/reference.py#L62-L83@660eb90c73764d54', 'test target test/daemon/reference.py#L656-L685@14ac0818d6a84bca', 'test target test/daemon/reference.py#L687-L707@58eeb6ef682a897c', 'test target test/daemon/reference.py#L710-L739@fbc1cf9b94dc4e70', 'test target test/daemon/reference.py#L742-L755@6599472dac45d585', 'test target test/daemon/world.py#L830-L849@3a37d47771e26c33', 'test target test/daemon/world.py#L851-L872@4391e868d1575ee1', 'test target test/daemon/world.py#L133-L160@ec2a9b75abc635ca', 'test target test/daemon/mastery.py#L110-L119@561f0fe57633bf5d', 'test target test/daemon/tools.py#L496-L519@b3fdf4a41ecd509a']
+      }
+      -> toolOperations 'Validate all selectors before dispatch. Require explicit refresh permission on MCP.'
+      -> broker.warframe.catalog 'Validate the selected release and coalesce only identical checks'
+      -> broker.warframe.reference 'Share verified files with queries across restart and provider loss'
+      -> broker.warframe.mastery 'Recheck the star chart independently'
+      -> broker.warframe.world 'Reproject names or refresh the requested world or trader source'
+    }
+    serviceEvidence = component 'Inspect resident work without waking the data providers' {
+      metadata {
+        interaction 'serviceEvidence' surface 'Service status' target 'Inspect uptime, outstanding work and cache state from the terminal and MCP'
+        evidence ['test target test/daemon/tools.py#L347-L372@3f049870db53b87d', 'test target test/daemon/relics.py#L74-L111@1f6152e924441d4f', 'test target test/daemon/relics.py#L150-L183@a0eb1dd2a13e6c92']
+      }
+      -> broker.evidence 'Inspect uptime, HTTP work and resident Market pressure'
+      -> toolOperations 'Share the same read-only status between terminal and MCP'
+    }
+    buildChanges = component 'Observe committed edits across windows' {
+      metadata {
+        interaction 'buildChanges' surface 'Warframe planner' target 'Update the group list and selected detail after a peer edits or deletes a group'
+        evidence ['test target test/daemon/planner.py#L786-L831@14210198590be0b8', 'test target test/daemon/planner.py#L833-L857@3cadf91154eedd98', 'test target test/wfgui/session.cpp#L2217-L2253@4e879e7471cbb1a1', 'test target test/wfgui/session.cpp#L2255-L2353@2228b642bea395ba']
+      }
+      -> broker.warframe.builds 'Order revisions and reject continuations after a commit'
+      -> workbench.subscriptions 'Follow complete editions without polling'
+      -> desktopUX.buildEdit 'Keep unsaved changes bound to the reviewed revision'
+      -> desktopUX.groups 'Preserve unrelated selection, reload or retire affected detail'
+    }
+    exileReload = component 'Replace without replaying accepted whispers or losing the game' {
+      metadata {
+        interaction 'exileReload' surface 'PoE2 companion' target 'Keep hidden state and resume private subscriptions and unread whispers only for the same character'
+        evidence ['test target test/session/replacement.cpp#L14-L37@6b2e40e299c50ae0', 'test target test/poe2companion/reload.cpp#L70-L88@4b90d935604d85fa', 'test target test/poe2companion/reload.cpp#L90-L202@a8ac0d99b0c73b1c', 'test target test/poe2companion/reload.py#L27-L69@1fcd7cabac44610f']
+      }
+      -> session.lifetime 'Reject an invalid candidate and preserve the original launched child'
+      -> observerPOE.continuity 'Restore visibility independently of process and account confirmation'
+      -> observerPOE.offers 'Resume the previous file without replay and reject rotated or shortened logs'
+    }
+    accountBuild = component 'Discover private builds independently of Market' {
+      metadata {
+        interaction 'accountBuild' surface 'Warframe planner' target 'Signed-in Overframe builds independent of Market'
+        evidence ['test target test/daemon/planner.py#L628-L674@0ebea9d8328f722c', 'test target test/daemon/planner.py#L676-L695@df2deab8eb487787', 'test target test/daemon/planner.py#L698-L751@38cf5114f5b85698', 'test target test/wfgui/session.cpp#L483-L595@4aee571583e7aca3']
+      }
+      -> desktopUX.overframe 'Select My favorites or My builds and revoke the private view'
+      -> desktopUX.discover 'Choose one item or all account equipment; keep preview and import bound to the selected row'
+      -> broker.warframe.buildBrowser 'Bind the page and preview to the same identity'
+    }
+  }
+}
+
+views {
+  view capabilityReview of productContract {
+    title 'User workflows and expected outcomes'
+    include productContract.*
+  }
+
+  view capabilityOwners of productRoutes {
+    title 'Evidence-backed outcomes and their owners'
+    include productRoutes.*, productRoutes.* ->
+  }
+}

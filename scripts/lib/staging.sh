@@ -2,6 +2,23 @@
 
 staging_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
+stage_links() {
+    local mode=$1 suffix='' name link target
+    shift
+    if [[ "$mode" == dev ]]; then suffix=d; fi
+    for name in "$@"; do
+        link="$staging_root/$name$suffix"
+        target="$mode/bin/$name"
+        if [[ -L "$link" ]]; then
+            if [[ "$(readlink -- "$link")" == "$target" ]]; then continue; fi
+            ln -sfT -- "$target" "$link"
+        else
+            # Never replace a regular file or follow a directory at a launch path.
+            ln -sT -- "$target" "$link"
+        fi
+    done
+}
+
 stage_cleanup() {
     [[ -z "${stage_helper:-}" ]] || rm -f -- "$stage_helper"
     [[ -z "${stage:-}" ]] || rm -rf -- "$stage"

@@ -1,62 +1,57 @@
-# Input And Focus
+# Input and focus
 
-Attach interactions to retained content. The shared router uses the resolved
-view geometry, clipping and painter order; do not construct a second page-wide
-hit-test tree from manually rounded rectangles.
+Input uses the geometry of the last accepted display. A pointer can move
+while the next frame is still being computed. A hit test must not mix a
+future clip with an old button position.
 
-A host that already routes its own actions can use
-`InstanceGraph::with_host_routed_input`. It still gets published geometry and
-clipping, but the graph does not install view handlers or build its own target
-index. The host is then the sole owner of dispatch, capture, and focus.
+## Pointer and keyboard
 
-## Route A Gesture
+A point lookup finds the frontmost control, enclosing hover observers and
+a scroll viewport. A passive hover observer doesn't make a new clickable
+region. Pointer capture belongs to the control that began a drag. Moving
+the same control keeps capture; removing it cancels the interaction.
 
-`InputOptions` describes input behavior; `EventHandler` handles events with an
-`EventContext`. Its local position is in the receiving target's coordinates.
-Handling an event and stopping propagation are separate actions.
+Use `.gesture(drag, {.isEnabled = !pinned})` when a drag is optional.
+Pinning cancels the preview without committing a move. Buttons in the
+drag region remain available. In contrast, [disabling the whole control](state.md#disabled-controls)
+blocks its input.
 
-Capture a pointer for a drag, then release it on completion or cancellation.
-Capture belongs to a stable target identity, not whichever item happens to be
-under the next event. Hiding/removing the target or changing pages must cancel
-ownership. Opening a blocking modal cannot silently strand a background press.
+For movable windows, attach `position.dragGesture(...)` to the title
+using the window's [panel position](../../src/ui/composition.cppm).
+The preview follows the pointer after two logical points of movement.
+Cancellation restores the prior position. Persist a new position only
+in the callback that runs on release.
 
-## Scrolling
+A click on an exposed button should activate that button even if a different
+field held keyboard focus. The [focus state](../../src/ui/observation.cppm)
+and route map identify the new destination together. Tab and Shift+Tab
+move among eligible controls, not hidden panels or passive observers.
+Use `FocusState` and `.focused(...)` to couple focus to an action like search.
+A focus request for a mounted button inside a scroll view can move the
+viewport. The button doesn't receive keys until its new position is visible.
 
-Keep one `Scroll` per viewport. On desktop, pass the wheel event, scaled pixels
-per notch and input timestamp to `desktop::scroll_input`. Route the returned
-`ScrollInput` to the viewport under the pointer.
+## Keyboard selection
 
-Wheel turns extend the destination without restarting from rest. Sample
-`Scroll::offset` at redraw and include `Scroll::deadline` in the host clock.
-Touchpad pixels apply directly. Use `ScrollInput::step` for keyboard paging
-and `Scroll::to` without animation for a dragged thumb.
+In a suggestion list, the field keeps focus. The highlighted suggestion
+can change without replacing the typed text or committing a choice.
+[Choice movement](../../src/session/controls.cppm) skips unavailable rows.
+Leave Home and End to the editor by passing `false` for `edges`.
 
-Wayland hosts use fractional wheel steps when available, otherwise discrete
-steps. Do not add the pixel axis to a wheel step from the same event.
+Mark each row with `.scrollTarget(row.id)` inside a `ScrollView`. When
+the highlight moves, call `position.scrollTo(row.id)` on its
+[scroll position](../../src/ui/scroll.cppm). Use a key unique to that
+viewport. The marker does not make a row clickable. The request uses the
+mounted row's measured bounds, including nested scroll areas. A newer
+request or manual scroll supersedes it. This works for mounted rows;
+it doesn't materialize a missing cell in a virtual grid.
 
-## Keyboard Focus
+## Editing
 
-Keyboard navigation establishes visible focus. A mouse press must not leave a
-keyboard-focus outline on every clicked control. Keep traversal inside the
-active modal. Resolve hit tests and visible focus rings against the same
-displayed geometry.
+`TextField` changes a binding when text is committed. A pending composition
+can temporarily replace the displayed selection without publishing that
+draft to a search query. Secure fields display bullets and do not offer
+the original value for clipboard selection. Keep display positions aligned
+with grapheme boundaries.
 
-In the desktop shell, F6 moves between window controls, the current page and
-the visible activity rail. Each area owns its local selection. Route keys and
-text composition to the same area. An unhandled key must not reach a field
-in another area. Pointer capture is independent of keyboard focus.
-
-Text editing uses the shared line editor and host clipboard/IME integration.
-A custom text field is more than drawing a string: it needs caret, selection,
-keyboard commands and focus ownership.
-
-## Popups And Overlay Policy
-
-Put popup content above the owning page, outside a scrolled content subtree.
-Handle outside presses, Escape and dismissal through one owner. Native game focus,
-global shortcuts and click-through policy remain in the companion host, not in
-generic view events. See [hosts](hosts.md).
-
-Test captured drags beyond bounds, removal while pressed, page switches, modal
-opening, scale changes and release after focus loss. Geometry tests alone do not
-prove a live compositor or game interaction works.
+[Route implementation](../../src/ui/routes.cpp) | [Interaction tests](../../test/ui/input.view.cpp) |
+[Editor tests](../../test/ui/edit.cpp)

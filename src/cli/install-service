@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+fail() {
+    printf 'retinue service install: %s\n' "$*" >&2
+    exit 1
+}
+
+daemon="$1/bin/retinue-daemon"
+# Match session::Paths::discover: a relative XDG variable is not a base.
+if [[ ${HOME:-} != /* ]]; then
+    unset HOME
+    HOME=~
+    [[ $HOME == /* ]] || fail 'cannot resolve home directory'
+    export HOME
+fi
+[[ ${XDG_CONFIG_HOME:-} == /* ]] || XDG_CONFIG_HOME="$HOME/.config"
+[[ ${XDG_DATA_HOME:-} == /* ]] || XDG_DATA_HOME="$HOME/.local/share"
+[[ ${XDG_STATE_HOME:-} == /* ]] || XDG_STATE_HOME="$HOME/.local/state"
+[[ ${XDG_CACHE_HOME:-} == /* ]] || XDG_CACHE_HOME="$HOME/.cache"
+export XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+config="$XDG_CONFIG_HOME/systemd/user"
+store="$XDG_DATA_HOME/retinue/daemon"
+unit=retinue-daemon
+ctl=(systemctl --user)
+mkdir -p -- "$config" "$store"
+config="$(realpath -e -- "$config")"
+store="$(realpath -e -- "$store")"
+exec {install_lock}>>"$config/.$unit.install.lock"
+flock -n "$install_lock" || fail 'another installation is in progress'
+work="$(mktemp -d "$config/.$unit.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+
+# Do not interpret a manager error or a pending start as an inactive writer.
+inspect_unit() {
+    local properties key value fragment='' stale=''
+    properties=$("${ctl[@]}" show --property=LoadState,ActiveState,UnitFileState,FragmentPath,NeedDaemonReload "$1") ||
+        fail "cannot inspect $1; check the systemd user manager"
+    load='' active='' enabled=''
+    while IFS='=' read -r key value; do
+        case $key in
+            LoadState) load=$value ;;
+            ActiveState) active=$value ;;
+            UnitFileState) enabled=$value ;;
+            FragmentPath) fragment=$value ;;
+            NeedDaemonReload) stale=$value ;;
+        esac
+    done <<<"$properties"
+    case $load:$active in
+        not-found:inactive|loaded:inactive|loaded:failed|loaded:active) ;;
+        masked:inactive) [[ $1 == "$unit-dev.service" ]] || fail "$1 is masked; check the existing installation" ;;
+        *) fail "cannot safely replace $1 ($load/$active); resolve the unit state and retry" ;;
+    esac
+    if [[ $active == active && $1 != "$unit-dev.service" ]]; then
+        [[ $fragment -ef "$config/$1" && $stale == no ]] ||
+            fail "cannot verify the loaded $1 against $config/$1; check the unit and run systemctl --user daemon-reload"
+    fi
+}
+
+# The former release used one node name even for detached or custom-socket
+# launches. Its writers do not take the new store's lock. Never signal them.
+check_legacy() {
+    inspect_unit "$unit-dev.service"
+    if [[ $load != not-found && ( $active == active || $enabled != @(disabled|masked|masked-runtime) ) ]]; then
+        fail "stop and disable $unit-dev.service before upgrading; it can still write the previous settings and builds"
+    fi
+    local runtime="/tmp/retinue-$UID"
+    if [[ ${XDG_RUNTIME_DIR:-} == /* ]]; then runtime="$XDG_RUNTIME_DIR/retinue"; fi
+    if [[ -S "$runtime/daemon.sock" || -S ${RETINUE_DAEMON_SOCKET:-} ]]; then
+        fail 'legacy daemon socket present; stop the previous Retinue daemon and check for a stale socket before retrying'
+    fi
+    if pgrep -u "$EUID" -f -- '(^|[[:space:]])-s?name[[:space:]]+retinue_daemon@localhost([[:space:]]|$)' >/dev/null; then
+        fail 'legacy Retinue daemon running; stop it with the previous installation before retrying'
+    elif [[ $? != 1 ]]; then
+        fail 'cannot check for a detached Retinue daemon (pgrep required)'
+    fi
+}
+
+# No changes to the previous writer until a complete dry import has succeeded.
+checked=no
+if [[ -e "$store/state.db" ]]; then
+    "$daemon" --check "$store" >/dev/null
+    checked=yes
+else
+    check_legacy
+    "$daemon" --import "$work/probe" >/dev/null
+fi
+
+quote() {
+    local value=$1
+    [[ "$value" == /* && "$value" != *[[:cntrl:]]* ]] || exit 1
+    value=${value//%/%%}
+    value=${value//\\/\\\\}
+    printf '"%s%s"' "${2:-}" "${value//\"/\\\"}"
+}
+exe="$(quote "$daemon")"
+data="$(quote "$store")"
+roots=()
+for key in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME; do
+    roots+=("$(quote "${!key}" "$key=")")
+done
+printf '%s\n' '[Unit]
+Description=Retinue local socket
+
+[Socket]
+ListenStream=%t/retinue/service-v1.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+FlushPending=no
+
+[Install]
+WantedBy=sockets.target' >"$work/$unit.socket"
+# ExecStartPre expands its own positional arguments, not the installer's.
+# shellcheck disable=SC2016
+printf '%s\n' '[Unit]
+Description=Retinue daemon
+Requires=retinue-daemon.socket
+After=retinue-daemon.socket
+StartLimitIntervalSec=30s
+StartLimitBurst=4
+
+[Service]
+Type=notify-reload
+NotifyAccess=main
+Environment='"${roots[*]}"'
+ExecStartPre=:/bin/sh -ec "until [ -x \"$1\" ] && [ -d \"$2\" ]; do /bin/sleep 1; done" retinue-wait-paths '"$exe $data"'
+ExecStart=:'"$exe"' --activated '"$data"'
+Restart=on-failure
+RestartSec=1
+KillMode=mixed
+TimeoutStartSec=90
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target' >"$work/$unit.service"
+systemd-analyze --user verify "$work/$unit.socket" "$work/$unit.service"
+
+check_legacy
+inspect_unit "$unit.service"
+service=$active
+service_enabled=$enabled
+inspect_unit "$unit.socket"
+socket=$active
+socket_enabled=$enabled
+managed=$checked
+if [[ ! -f $config/$unit.service ]] ||
+    ! grep -Eq '^ExecStart=:"/.*/bin/retinue-daemon" --activated "/' "$config/$unit.service"; then
+    [[ $service != active ]] || fail "stop the previous $unit.service before upgrading; refusing to stop an unrecognized writer"
+    managed=no
+fi
+if [[ ! -f $config/$unit.socket ]] ||
+    ! grep -Fxq 'ListenStream=%t/retinue/service-v1.sock' "$config/$unit.socket"; then
+    [[ $socket != active ]] || fail "unrecognized $unit.socket; check the existing installation before upgrading"
+    managed=no
+fi
+
+# A disabled login unit with an enabled socket is an on-demand installation.
+enable_units() {
+    if [[ $socket_enabled == enabled && $service_enabled == disabled ]]; then
+        return 0
+    fi
+    "${ctl[@]}" enable "$unit.socket" "$unit.service"
+}
+
+# Reinstalling the same managed prefix explicitly adopts its new worker.
+# READY also completes a rejected reload, so check the supervisor's result.
+if [[ $service == active && $socket == active && $managed == yes ]] &&
+    cmp -s "$work/$unit.socket" "$config/$unit.socket" &&
+    cmp -s "$work/$unit.service" "$config/$unit.service"; then
+    "${ctl[@]}" reload "$unit.service"
+    result=$("${ctl[@]}" show --property=StatusText --value "$unit.service")
+    [[ $result == replaced ]] || fail "replacement not confirmed ($result); check the running service"
+    enable_units
+    exit 0
+fi
+
+publish_units() {
+    local suffix
+    for suffix in socket service; do
+        mv -fT -- "$1/$unit.$suffix" "$config/$unit.$suffix" || return 1
+    done
+    "${ctl[@]}" daemon-reload
+}
+
+if [[ $managed == yes ]]; then
+    mkdir -- "$work/previous"
+    cp -a -- "$config/$unit.socket" "$config/$unit.service" "$work/previous/"
+fi
+if [[ $socket == active ]]; then "${ctl[@]}" stop "$unit.socket"; fi
+if [[ $service == active ]]; then "${ctl[@]}" stop "$unit.service"; fi
+if [[ ! -e "$store/state.db" ]]; then
+    [[ $checked == no ]] || fail 'database disappeared after precheck; refusing to repeat the import'
+    # A legacy service can start during the trial import or the unit switch.
+    inspect_unit "$unit.service"
+    [[ $active != active ]] || fail "stop $unit.service before importing the previous settings and builds"
+    check_legacy
+    "$daemon" --import "$store"
+fi
+if [[ $managed != yes ]]; then
+    publish_units "$work"
+    "${ctl[@]}" enable --now "$unit.socket" "$unit.service"
+    exit 0
+fi
+
+# Leave enablement links intact until startup succeeds. Only roll back unit
+# definitions: the worker may have committed player changes before failing.
+if ! publish_units "$work" || ! "${ctl[@]}" start "$unit.socket" "$unit.service"; then
+    "${ctl[@]}" stop "$unit.socket" "$unit.service" || fail 'replacement failed; cannot stop the replacement units'
+    publish_units "$work/previous" || fail 'replacement failed; cannot restore the previous units'
+    # A failed candidate may have exhausted the service start limit.
+    "${ctl[@]}" reset-failed "$unit.socket" "$unit.service" || :
+    resume=()
+    if [[ $socket == active ]]; then resume+=("$unit.socket"); fi
+    if [[ $service == active ]]; then resume+=("$unit.service"); fi
+    if ((${#resume[@]})); then
+        "${ctl[@]}" start "${resume[@]}" || fail 'replacement failed; cannot restart the previous units'
+    fi
+    fail 'replacement failed; restored the previous units'
+fi
+enable_units

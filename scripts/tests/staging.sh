@@ -99,95 +99,14 @@ bash "$script" writer "$fixture/linked-prefix" linked
 [[ -L "$fixture/linked-prefix" && -f "$prefix/bin/linked" ]] || fail 'linked prefix was replaced'
 
 repo="$fixture/repo"
-release="$repo/_build/default/rel/retinue_daemon"
-mkdir -p "$repo/scripts/lib" "$repo/tools/staging" "$repo/commands" \
-    "$repo/_build/default/bin" "$release/bin" "$release/erts-test/bin" \
-    "$release/lib" "$repo/source/ebin"
-cp "$root/scripts/"{stage-erlang,stage-gui,retinue-wrapper,retinue-daemon-wrapper} "$repo/scripts/"
+mkdir -p "$repo/scripts/lib"
 cp "$root/scripts/lib/staging.sh" "$repo/scripts/lib/"
-cp "$root/tools/staging/exchange.c" "$repo/tools/staging/"
-cat > "$repo/_build/default/bin/retinue" <<'SH'
-#!/usr/bin/env bash
-[[ "${FAIL_AT:-}" != completion ]] || exit 17
-if [[ "${1:-}" == completion ]]; then
-    printf 'completion\n'
-else
-    printf '%s\n' "$RETINUE_CLI_SCOPE" "$RETINUE_BUILD_FLAVOR" "$RETINUE_INSTALL_ROOT" "$@"
-fi
-SH
-printf '#!/usr/bin/env bash\nexec "$@"\n' > "$release/erts-test/bin/escript"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$RETINUE_BUILD_FLAVOR" "$RETINUE_INSTALL_ROOT" "$@"\n' \
-    > "$release/bin/retinue_daemon"
-cat > "$repo/commands/erl" <<'SH'
-#!/usr/bin/env bash
-set -eu
-[[ "${FAIL_AT:-}" != identity ]] || exit 17
-[[ -d "$RETINUE_PLATFORM_EBIN" && "$RETINUE_PLATFORM_EBIN" == */retinue_core-*/ebin ]]
-[[ -d "$RETINUE_CORE_EBIN" && "$RETINUE_CORE_EBIN" == */wfcore-*/ebin ]]
-[[ -d "$RETINUE_POE2_EBIN" && "$RETINUE_POE2_EBIN" == */poe2core-*/ebin ]]
-[[ -d "$RETINUE_DAEMON_EBIN" && "$RETINUE_DAEMON_EBIN" == */retinue_daemon-*/ebin ]]
-printf '%s' "$FAKE_ID"
-SH
-chmod +x "$repo/_build/default/bin/retinue" "$release/erts-test/bin/escript" \
-    "$release/bin/retinue_daemon" "$repo/commands/erl"
-printf old-beam > "$repo/source/ebin/core.beam"
-cp -a "$repo/source" "$release/lib/wfcore-test"
-cp -a "$repo/source" "$release/lib/poe2core-test"
-cp -a "$repo/source" "$release/lib/retinue_core-test"
-cp -a "$repo/source" "$release/lib/retinue_daemon-test"
-mkdir -p "$repo/dev/bin" "$repo/dev/libexec/wfdaemon" "$repo/dev/libexec/wfcli" \
-    "$repo/dev/share/bash-completion/completions"
-touch "$repo/dev/bin/wfdaemon" "$repo/dev/share/bash-completion/completions/unrelated.bash"
-PATH="$repo/commands:$PATH" FAKE_ID=old bash "$repo/scripts/stage-erlang" dev
-[[ "$(< "$repo/dev/BUILD_ID")" == old ]] || fail 'Erlang identity was not installed'
-[[ ! -e "$repo/dev/bin/wfdaemon" && ! -e "$repo/dev/libexec/wfdaemon" && \
-   ! -e "$repo/dev/libexec/wfcli" ]] || fail 'retired Erlang entry points remain installed'
-[[ -f "$repo/dev/share/bash-completion/completions/unrelated.bash" ]] || fail 'unrelated completion removed'
-for name in retinue retinued wfcli wfclid poe2cli poe2clid arccli arcclid; do
-    [[ "$(< "$repo/dev/share/bash-completion/completions/$name.bash")" == completion ]] || fail "$name completion missing"
-done
-for name in retinue wfcli poe2cli arccli; do
-    case "$name" in retinue) scope=retinue ;; wfcli) scope=warframe ;; poe2cli) scope=poe2 ;; arccli) scope=arc ;; esac
-    expected="$(printf '%s\n' "$scope" dev "$repo/dev" '--json' 'two words')"
-    [[ "$(RETINUE_CLI_SCOPE=invalid "$repo/dev/bin/$name" --json 'two words')" == "$expected" ]] || fail "$name wrapper lost scope or arguments"
-    ln -s "dev/bin/$name" "$repo/${name}d"
-    [[ "$("$repo/${name}d" --json 'two words')" == "$expected" ]] || fail "$name development link lost scope"
-done
-expected="$(printf '%s\n' retinue dev "$repo/dev" paths retinue_daemon)"
-[[ "$("$repo/dev/bin/retinue-daemon" paths)" == "$expected" ]] || fail 'daemon paths uses wrong CLI owner'
-expected="$(printf '%s\n' dev "$repo/dev" foreground '--flag=two words')"
-[[ "$("$repo/dev/bin/retinue-daemon" foreground '--flag=two words')" == "$expected" ]] || fail 'daemon release wrapper lost arguments'
-printf new-beam > "$release/lib/wfcore-test/ebin/core.beam"
-[[ "$(< "$repo/dev/libexec/retinue_daemon/lib/wfcore-test/ebin/core.beam")" == old-beam ]] || fail 'compilation changed installed BEAMs'
-for point in completion identity; do
-    if PATH="$repo/commands:$PATH" FAKE_ID=new FAIL_AT="$point" \
-        bash "$repo/scripts/stage-erlang" dev; then fail "$point failure succeeded"; fi
-    [[ "$(< "$repo/dev/BUILD_ID")" == old && -x "$repo/dev/bin/wfcli" ]] || fail "$point failure replaced installation"
-done
-PATH="$repo/commands:$PATH" FAKE_ID=new bash "$repo/scripts/stage-erlang" dev
-[[ "$(< "$repo/dev/BUILD_ID")" == new && \
-   "$(< "$repo/dev/libexec/retinue_daemon/lib/wfcore-test/ebin/core.beam")" == new-beam ]] || fail 'Erlang activation was incomplete'
-
-mkdir -p "$repo/target/debug" "$repo/apps/wfgui/resources/app" "$repo/assets/fonts/roboto"
-printf '#!/bin/sh\nprintf old-gui\n' > "$repo/dev/bin/wfgui"
-printf '#!/bin/sh\nprintf new-gui\n' > "$repo/target/debug/wfgui"
-chmod +x "$repo/dev/bin/wfgui"
-printf unchanged > "$repo/dev/shared-resource"
-if CARGO_TARGET_DIR="$repo/target" bash "$repo/scripts/stage-gui" dev; then
-    fail 'failed GUI installation succeeded'
-fi
-[[ "$("$repo/dev/bin/wfgui")" == old-gui ]] || fail 'GUI failure replaced live executable'
-[[ "$(< "$repo/dev/shared-resource")" == unchanged ]] || fail 'GUI failure removed live resources'
-touch "$repo/assets/fonts/roboto/Roboto-LICENSE.txt" "$repo/apps/wfgui/resources/Lucide-LICENSE.txt" \
-    "$repo/apps/wfgui/resources/app/"{wfgui.svg,wfgui-256.png}
-CARGO_TARGET_DIR="$repo/target" bash "$repo/scripts/stage-gui" dev
-[[ "$("$repo/dev/bin/wfgui")" == new-gui && -x "$repo/dev/bin/wfcli" ]] || fail 'GUI activation lost Erlang files'
-[[ -f "$repo/dev/share/retinue/games/warframe/icons/wfgui.svg" && \
-   -f "$repo/dev/share/licenses/wfgui/Lucide-LICENSE.txt" ]] || fail 'GUI resources missing'
-[[ "$(< "$repo/dev/shared-resource")" == unchanged ]] || fail 'unrelated resources removed'
+printf 'local\n' > "$repo/local"
+if (source "$repo/scripts/lib/staging.sh"; stage_links prod local); then fail 'accepted a local file as a link'; fi
+[[ "$(< "$repo/local")" == local ]] || fail 'replaced local file'
 
 if [[ -w /dev/shm && "$(stat -c %d /dev/shm)" != "$(stat -c %d "$fixture")" ]]; then
-    foreign="$(mktemp -d /dev/shm/wfcli-staging-test.XXXXXX)"
+    foreign="$(mktemp -d /dev/shm/retinue-staging-test.XXXXXX)"
     printf 'foreign\n' > "$foreign/sentinel"
     if "$root/_build/tools/stage-exchange" "$foreign" "$prefix"; then
         fail 'cross-filesystem activation succeeded'

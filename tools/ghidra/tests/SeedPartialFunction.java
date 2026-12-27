@@ -1,4 +1,4 @@
-//@category wfcli.tests
+//@category retinue.tests
 package tests;
 
 import ghidra.app.script.GhidraScript;

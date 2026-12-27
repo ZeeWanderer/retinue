@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Present Retinue view sources to clangd as their Ninja module, including unsaved edits."""
+import json
+import os
+from pathlib import Path
+import selectors
+import subprocess
+import sys
+from urllib.parse import unquote, urlparse
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build/cxx/release"
+COMPILER = BUILD / "tools/viewc/retinue-viewc"
+
+
+def send(stream, message):
+    payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode()
+    stream.write(f"Content-Length: {len(payload)}\r\n\r\n".encode() + payload)
+    stream.flush()
+
+
+def packets(buffer):
+    while (end := buffer.find(b"\r\n\r\n")) >= 0:
+        headers = dict(line.split(b":", 1) for line in bytes(buffer[:end]).splitlines())
+        size = int(headers[b"Content-Length"])
+        if len(buffer) < end + 4 + size:
+            return
+        yield json.loads(buffer[end+4:end+4+size])
+        del buffer[:end+4+size]
+
+
+def units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def index(lines, point):
+    line = point["line"]
+    column = point["character"]
+    prefix = lines[line].encode("utf-16-le")[:2*column].decode("utf-16-le")
+    return sum(len(s)+1 for s in lines[:line]) + len(prefix)
+
+
+class Document:
+    def __init__(self, uri, source):
+        self.uri = uri
+        self.source = source
+        path = Path(unquote(urlparse(uri).path)).resolve()
+        relative = path.relative_to(ROOT)
+        self.generated = (BUILD / "views" / relative).as_uri()
+        self.mapping = {}
+        self.invalid = False
+
+    def update(self, changes):
+        for change in changes:
+            if "range" not in change:
+                self.source = change["text"]
+                continue
+            lines = self.source.split("\n")
+            start = index(lines, change["range"]["start"])
+            end = index(lines, change["range"]["end"])
+            self.source = self.source[:start] + change["text"] + self.source[end:]
+
+    def lower(self, version):
+        source = self.source.encode()
+        result = subprocess.run([COMPILER, "--edits", "view"], input=source, capture_output=True)
+        self.invalid = bool(result.returncode)
+        self.mapping.clear()
+        if self.invalid:
+            _, row, col, _, reason = result.stderr.decode().split(":", 4)
+            line = int(row)-1
+            prefix = source.split(b"\n")[line][:int(col)-1].decode()
+            point = {"line": line, "character": units(prefix)}
+            send(sys.stdout.buffer, {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                 "params": {"uri": self.uri, "version": version, "diagnostics": [{
+                     "range": {"start": point, "end": point}, "severity": 1,
+                     "source": "retinue-viewc", "message": reason.strip()}]}})
+            return self.source
+        parts = []
+        previous = 0
+        for row in result.stdout.splitlines():
+            start, length, replacement = row.split(b" ", 2)
+            pos, size = int(start), int(length)
+            parts.extend((source[previous:pos], replacement))
+            if len(replacement) != size:
+                line = source.count(b"\n", 0, pos)
+                column = units(source[source.rfind(b"\n", 0, pos)+1:pos].decode())
+                self.mapping.setdefault(line, []).append((column, size, len(replacement)))
+            previous = pos + size
+        parts.append(source[previous:])
+        return b"".join(parts).decode()
+
+    def position(self, point, incoming):
+        # Edits are ASCII punctuation and never span lines. Clamp generated
+        # lambda scaffolding to its original source token.
+        offset = 0
+        column = point["character"]
+        for start, before, after in self.mapping.get(point["line"], ()):
+            if incoming:
+                start -= offset
+                before, after = after, before
+            if column < start:
+                break
+            if column < start + before:
+                column = start + min(column-start, after)
+                break
+            offset += after-before
+        point["character"] = column + offset
+
+    def semantic_tokens(self, data):
+        # LSP encodes tokens relative to the previous start. Coordinates of
+        # generated tokens can collapse onto a single original punctuation.
+        line = column = last_line = last_column = last_end = 0
+        mapped = []
+        for i in range(0, len(data), 5):
+            rows, delta, length, kind, flags = data[i:i+5]
+            line += rows
+            column = delta if rows else column + delta
+            start = {"line":line, "character":column}
+            end = {"line":line, "character":column+length}
+            self.position(start, True)
+            self.position(end, True)
+            x, right = start["character"], end["character"]
+            if right <= x or (last_line == line and x < last_end):
+                continue
+            mapped.extend((line-last_line, x-last_column if line == last_line else x, right-x, kind, flags))
+            last_line, last_column, last_end = line, x, right
+        return mapped
+
+
+def translate(value, doc, incoming, documents):
+    if isinstance(value, list):
+        for child in value:
+            translate(child, doc, incoming, documents)
+    elif isinstance(value, dict):
+        for key in ("uri", "targetUri"):
+            if key in value:
+                doc = documents.get(value[key])
+                if doc:
+                    value[key] = doc.uri if incoming else doc.generated
+        if doc and "line" in value and "character" in value:
+            doc.position(value, incoming)
+        else:
+            for child in value.values():
+                translate(child, doc, incoming, documents)
+
+
+def run():
+    if not COMPILER.is_file() or any(arg.startswith(("--version", "--help", "--check")) for arg in sys.argv[1:]):
+        os.execvp("clangd", ["clangd", *sys.argv[1:]])
+    child = subprocess.Popen(["clangd", *sys.argv[1:], "--offset-encoding=utf-16"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    selector = selectors.DefaultSelector()
+    selector.register(sys.stdin.buffer, selectors.EVENT_READ, bytearray())
+    selector.register(child.stdout, selectors.EVENT_READ, bytearray())
+    documents = {}
+    requests = {}
+    while selector.get_map():
+        for stream, _ in selector.select():
+            data = os.read(stream.fd, 65536)
+            incoming = stream.fileobj is child.stdout
+            if not data:
+                if incoming:
+                    return child.wait()
+                selector.unregister(stream.fd)
+                child.stdin.close()
+                continue
+            stream.data.extend(data)
+            for message in packets(stream.data):
+                method = message.get("method")
+                params = message.get("params")
+                if not isinstance(params, dict):
+                    params = {}
+                text = params.get("textDocument") or {}
+                uri = text.get("uri", params.get("uri", ""))
+                if not incoming and method == "textDocument/didOpen" and uri.endswith((".view.cppm", ".view.cpp")):
+                    path = Path(unquote(urlparse(uri).path)).resolve()
+                    if path.is_relative_to(ROOT / "src") or path.is_relative_to(ROOT / "test"):
+                        doc = Document(uri, text["text"])
+                        documents[uri] = documents[doc.generated] = doc
+                doc = documents.get(uri)
+                if incoming and not method:
+                    doc, request = requests.pop(message["id"], (None, None))
+                    result = message.get("result")
+                    if doc and request in ("textDocument/semanticTokens/full", "textDocument/semanticTokens/range") and result:
+                        result["data"] = doc.semantic_tokens(result["data"])
+                        # Delta indices into the expanded C++ stream are not
+                        # interchangeable with those into the source stream.
+                        result.pop("resultId", None)
+                if not incoming and doc and "id" in message:
+                    if method in ("textDocument/formatting", "textDocument/rangeFormatting",
+                                  "textDocument/onTypeFormatting", "textDocument/codeAction"):
+                        # clangd edits C++ punctuation, not the original grammar.
+                        send(sys.stdout.buffer, {"jsonrpc":"2.0", "id":message["id"], "result":[]})
+                        continue
+                    requests[message["id"]] = doc, method
+                if doc and not incoming:
+                    if method == "textDocument/didOpen":
+                        text["text"] = doc.lower(text["version"])
+                    elif method == "textDocument/didSave":
+                        params.pop("text", None)
+                    elif method == "textDocument/didChange":
+                        doc.update(params["contentChanges"])
+                        params["contentChanges"] = [{"text": doc.lower(text["version"])}]
+                if incoming and doc and doc.invalid and method == "textDocument/publishDiagnostics":
+                    continue
+                if documents and (doc or incoming):
+                    translate(message, doc, incoming, documents)
+                if not incoming and doc and method == "textDocument/didClose":
+                    documents.pop(doc.uri)
+                    documents.pop(doc.generated)
+                send(sys.stdout.buffer if incoming else child.stdin, message)
+
+
+if __name__ == "__main__":
+    sys.exit(run())

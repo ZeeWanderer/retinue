@@ -1,0 +1,30 @@
+SVG Repo License
+
+(As source code, visual or creative work) This is the default license for our website.
+
+Content created by SVG Repo or our users by transforming or remixing public domain and open source vectors and icons automatically falls under this license. Users may also choose to release their work under this default license.
+
+You don't need to give attribution to SVG Repo or any author for this licensed content.
+
+However, we would appreciate it if you added:
+
+Vectors and icons by <a href="https://www.svgrepo.com" target="_blank">SVG Repo</a>
+
+with a link on your webpage or in the About section of your app. This increases the organic reach and authority of SVG Repo and allows us to reach more developers and designers.
+
+You are free:
+
+* to share – to copy, distribute with limitations, and transmit the work
+* to remix – to adapt the work
+
+Under the following terms:
+
+* attribution – the author has waived their rights or is SVG Repo LLC; attribution is not required but is appreciated
+* share alike – If you remix, transform, or build upon the material, you can distribute your work under any license.
+* redistribution - You can't redistribute the material as is in a way similar to the SVG Repo website
+* reselling - You can't resell the material as is, but you can use it as part of a commercial project
+
+Unless an individual icon page indicates otherwise, all icons and vectors distributed on this website are subject to this license.
+
+Source: https://www.svgrepo.com/page/licensing/#SVG%20Repo
+Icon: https://www.svgrepo.com/svg/163608/zoom-in

@@ -1,0 +1,47 @@
+model {
+  documentation = application 'Static documentation' {
+    metadata { source 'tools/docs/build.mjs' workflow '.github/workflows/documentation.yml' }
+    declarations = component 'Source reference' {
+      description 'Index exported C++ module interfaces, exported partitions, public members, static command declarations and the imported protocol graph. No local compiler outputs or live service.'
+      metadata { source 'tools/docs/cpp-symbols.mjs' syntax 'tools/docs/cpp-source.mjs' commands 'tools/docs/commands.mjs' protocol 'tools/docs/protocol.mjs' tests 'tools/docs/test/cpp-symbols.test.mjs' }
+    }
+    guides = component 'Guides and navigation' {
+      description 'Give every page one home in a stable subsystem tree. Organize groups by task and separate nested namespaces such as UIIR from the view authoring API. Use module scope to resolve names locally; require explicit choices for ambiguous names in guides.'
+      metadata { source 'tools/docs/catalog.mjs' topics 'tools/docs/topic-groups.json' links 'tools/docs/guide-links.mjs' navigation 'tools/docs/navigation.mjs' tests 'tools/docs/test/navigator.browser.mjs' }
+    }
+    reference = component 'Read a C++ declaration' {
+      description 'A type with members or a documented symbol has its own page. Keep short free declarations on the module page. Combine overloads, anchor each member and preserve its source link. From the overview or example, follow related symbols or return to a task guide with the same navigator.'
+      metadata { source 'tools/docs/reference.mjs' page 'tools/docs/src/pages/reference/[...api].astro' tests 'tools/docs/test/navigator.browser.mjs' }
+    }
+    history = component 'Performance browser' {
+      description 'Render checked-in observations, not local timings or narrative checkpoints.'
+      metadata { source 'tools/benchmarks/timeline.py' tests 'tools/docs/test/history-series.test.mjs' }
+    }
+    publication = component 'Site validation and publication' {
+      description 'Compile static pages, validate destinations, anchors and navigation under the deployment prefix. Publish the checked artifact on the default branch.'
+      metadata { source 'tools/docs/check.mjs' tests 'tools/docs/test/generation.test.mjs' }
+    }
+  }
+  arguments -> documentation.declarations 'Command identity and option metadata'
+  datasetSchema -> documentation.declarations 'Query arguments'
+  vocabulary -> documentation.declarations 'Message and field identity'
+  documentation.declarations -> documentation.guides 'Canonical symbols, examples and ambiguity'
+  documentation.declarations -> documentation.reference 'Module ownership, declarations and public members'
+  documentation.guides -> documentation.reference 'Topic groups, scope-aware links and examples'
+  documentation.reference -> documentation.publication 'Static symbol pages and deep links'
+  documentation.guides -> documentation.publication 'Guide pages, declaration links and navigation'
+  documentation.history -> documentation.publication 'Public measurements and chart'
+}
+
+views {
+  view documentationBuild of documentation {
+    title 'Source and guide ownership through publication'
+    include documentation.*, arguments, datasetSchema, vocabulary
+  }
+  dynamic view documentationReading {
+    title 'From a worked example to the exact declaration and back'
+    documentation.guides -> documentation.reference 'Follow a symbol from a guide or the shared navigator'
+    documentation.reference -> documentation.reference 'Follow a type, a grouped overload or a member anchor'
+    documentation.reference -> documentation.guides 'Return to a related task through See Also or the breadcrumb'
+  }
+}

@@ -1,0 +1,132 @@
+syntax = "proto3";
+package retinue.local.v1;
+import "common.proto";
+
+message ExileArea { string name = 1; optional bool town = 2; optional uint32 key = 3; }
+message ExileIdentity { string character = 1; string account = 2; string league = 3; }
+message ExileSnapshot {
+  message Character {
+    string name = 1;
+    optional string profession = 2;
+    uint32 level = 3;
+    optional uint32 experience = 4;
+    optional sint32 gold = 5;
+    optional int32 life = 6;
+  }
+  message Member {
+    string character = 1;
+    string account = 2;
+    optional string league = 3;
+    optional uint32 profession = 4;
+    optional uint32 level = 5;
+  }
+  message Social { ExileIdentity local = 1; repeated Member party = 2; }
+  message Monster {
+    uint32 id = 1;
+    uint64 address = 2;
+    string name = 3;
+    optional uint32 life = 4;
+  }
+  message Population {
+    uint64 tree = 1;
+    uint32 area = 2;
+    uint32 count = 3;
+    repeated Monster unique = 4;
+  }
+  message Panel { string name = 1; optional bool visible = 2; }
+  message Issue { string field = 1; string reason = 2; }
+  string scene = 1;
+  repeated string states = 2;
+  Character player = 3;
+  ExileArea area = 4;
+  repeated Panel panels = 5;
+  Social social = 6;
+  Population entities = 7;
+  repeated Issue issues = 8;
+}
+
+message ObserveExile {
+  message Origin {
+    uint32 pid = 1;
+    uint64 started = 2;
+    string executable = 3;
+    uint64 image_base = 4;
+  }
+  uint64 sequence = 1;
+  uint64 observed_ms = 2;
+  oneof reading {
+    ExileSnapshot sample = 3;
+    string error = 4;
+  }
+  Origin process = 5;
+}
+message WatchExile {
+  Cursor applied = 1;
+  bool events = 2;
+  // Only for initial reads. Never replay saved events into a running subscription.
+  bool include_history = 3;
+}
+message RestartExile { Cursor observed = 1; }
+
+// Replace, never append. Empty interest closes the browser listener.
+message SetLiveSearches { repeated string keys = 1; }
+message WatchLiveSearches { Cursor applied = 1; }
+message LiveSearches {
+  message Batch { string key = 1; uint32 count = 2; }
+  Cursor cursor = 1;
+  bool active = 2;
+  bool gap = 3;
+  repeated Batch batches = 4;
+}
+
+message ExileProgress {
+  message Totals {
+    uint64 elapsed_ms = 1;
+    optional sint64 net_xp = 2;
+    optional sint64 net_gold = 3;
+    uint64 deaths = 4;
+  }
+  message Visit { ExileArea area = 1; Totals totals = 2; }
+  Totals session = 1;
+  Visit current = 2;
+  repeated Visit recent = 3;
+  uint64 completed = 4;
+  uint64 town_ms = 5;
+  uint64 field_ms = 6;
+  optional uint64 xp_per_hour = 7;
+  optional uint64 eta_seconds = 8;
+}
+message ExileEvent {
+  enum Kind {
+    UNKNOWN = 0; SCENE = 1; CHARACTER = 2; AREA = 3; PANEL = 4;
+    LEVEL = 5; XP = 6; GOLD = 7; DEATH = 8; UNIQUE_DEATH = 9;
+  }
+  message Value {
+    oneof value {
+      sint64 number = 1;
+      bool flag = 2;
+      string text = 3;
+      ExileArea area = 4;
+    }
+  }
+  uint64 sequence = 1;
+  uint64 observed_ms = 2;
+  Kind kind = 3;
+  string subject = 4;
+  Value before = 5;
+  Value after = 6;
+  uint32 entity = 7;
+  uint64 address = 8;
+  uint64 tree = 9;
+  uint32 area = 10;
+}
+message ExileSession {
+  Cursor cursor = 1;
+  GameLease lease = 2;
+  ObserveExile latest = 3;
+  ExileIdentity identity = 4;
+  ExileProgress progress = 5;
+  repeated ExileEvent events = 6;
+  bool gap = 7;
+  bool historical = 8;
+}

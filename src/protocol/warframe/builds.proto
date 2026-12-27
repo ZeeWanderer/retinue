@@ -1,0 +1,173 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+import "common.proto";
+
+message ReadBuilds {
+  string id = 1; // Named reads include the saved group; list reads do not.
+  string after = 2; // Opaque continuation for one edition of the list.
+  Cursor applied = 3; // On a first page only: wait for a different edition.
+}
+message EditBuild {
+  enum Kind {
+    UNKNOWN = 0;
+    CREATE = 1;
+    RENAME = 2;
+    PUT_MEMBER = 3;
+    REMOVE_MEMBER = 4;
+    OPTIONS = 5;
+    DELETE_GROUP = 6;
+    SET_BASELINE = 7;
+  }
+  string mutation_id = 1;
+  string id = 2;
+  uint64 revision = 3;
+  Kind kind = 4;
+  string name = 5;
+  string definition = 6;
+  string member = 7;
+  bytes document = 8; // One immutable member, baseline or options object.
+  bytes initial_baseline = 9; // CREATE may seed both a member and its owned equipment.
+}
+message Builds {
+  message Group {
+    string id = 1;
+    uint64 revision = 2;
+    string name = 3;
+    string definition = 4;
+    uint32 members = 5;
+    bytes document = 6;
+    uint64 plan_stamp = 7; // Zero when there is no stored candidate.
+  }
+  repeated Group groups = 1;
+  string next = 2;
+  Cursor cursor = 3;
+}
+message BuildReceipt { string id = 1; uint64 revision = 2; }
+message FormaLoadout {
+  message Slot {
+    string id = 1;
+    string role = 2;
+    string polarity = 3;
+    bool swap_locked = 4;
+  }
+  message Mod {
+    string slot = 1;
+    string polarity = 2;
+    optional uint32 drain = 3;
+    bool fixed = 4;
+    repeated string elements = 5;
+    string name = 6;
+    optional uint32 rank = 7;
+  }
+  message Arcane { string name = 1; optional uint32 rank = 2; }
+  message Member {
+    string id = 1;
+    repeated Mod mods = 2;
+    repeated Arcane arcanes = 3;
+    repeated string elemental_order = 4;
+    repeated string ability_override = 5;
+    string title = 6;
+  }
+  uint32 capacity = 1; // Already includes the reactor. Excludes aura and stance.
+  repeated Slot slots = 2;
+  repeated Member members = 3;
+  bool needs_unlock = 4;
+  bool allow_omni = 5;
+  bool allow_umbral = 6;
+  bool prefer_omni = 7;
+  optional uint32 max_cost = 8;
+  string item = 9;
+}
+message OverframeSession {
+  enum Action { STATUS = 0; SIGN_IN = 1; SIGN_OUT = 2; }
+  Action action = 1;
+  uint64 account = 2;
+}
+message OverframeProfile {
+  uint64 account = 1;
+  string name = 2;
+}
+message BrowseBuilds {
+  enum Scope { EVERYONE = 0; FAVORITES = 1; MINE = 2; }
+  enum Order { SCORE = 0; UPDATED = 1; LEAST_FORMA = 2; MOST_FORMA = 3; NEWEST = 4; }
+  string definition = 1;
+  string title = 2;
+  Order order = 3;
+  uint32 offset = 4;
+  optional uint32 limit = 5;
+  Scope scope = 6;
+  uint64 account = 7;
+}
+message PreviewBuild { uint64 id = 1; uint64 account = 2; }
+message SourceBuilds {
+  message Entry {
+    uint64 id = 1;
+    string definition = 2;
+    string title = 3;
+    string author = 4;
+    string updated = 5;
+    sint64 score = 6;
+    uint32 forma = 7;
+    string created = 8;
+  }
+  uint32 total = 1;
+  repeated Entry rows = 2;
+  // Present together only on a single-build preview. Saving uses EditBuild.
+  string fingerprint = 3;
+  string member_id = 4;
+  string member = 5;
+}
+message ReadPlan {
+  BuildReceipt group = 1;
+  uint64 stamp = 2;
+}
+message PlanBuild {
+  oneof input {
+    BuildReceipt saved = 1;
+    FormaLoadout loadout = 2;
+    ReadPlan stored = 3; // Exact read only, never a solve.
+  }
+}
+message FormaPlan {
+  enum Status {
+    UNKNOWN = 0;
+    OPTIMAL = 1;
+    FEASIBLE = 2;
+    IMPOSSIBLE = 3;
+    LIMIT = 4;
+    INCOMPLETE = 5;
+  }
+  enum Basis { AUTHORED = 0; SNAPSHOT = 1; OWNED = 2; }
+  message Change { string slot = 1; string swap_with = 2; string polarity = 3; }
+  message Slot { string id = 1; string before = 2; string after = 3; }
+  message Assignment {
+    string source = 1; // Empty for a named mod with no starting position.
+    string slot = 2;
+    string polarity = 3;
+    uint32 drain = 4;
+    string name = 5;
+    optional uint32 rank = 6;
+  }
+  message Fit {
+    string member = 1;
+    uint32 capacity = 2;
+    uint32 used = 3;
+    repeated Assignment assignments = 4;
+    repeated FormaLoadout.Arcane arcanes = 5;
+    repeated string ability_override = 6;
+    string title = 7;
+  }
+  BuildReceipt saved = 1;
+  Status status = 2;
+  string detail = 3;
+  uint32 cost = 4;
+  repeated Change operations = 5;
+  repeated Fit builds = 6;
+  repeated Slot slots = 7;
+  string item = 8;
+  repeated string warnings = 9;
+  uint64 plan_stamp = 10; // Durable result identity, independent of the edit revision.
+  Basis basis = 11;
+  bytes target = 12; // Resolved baseline JSON for OWNED only.
+}

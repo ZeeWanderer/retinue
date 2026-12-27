@@ -1,32 +1,22 @@
-# Contributing
+# Contributing to Retinue
 
-Start with [build workflows](developer/workflows.md) and [testing](developer/testing.md).
-The [project structure](developer/structure.md) defines ownership: clients handle
-presentation and input; the daemon owns canonical data and domain computation.
+[Build from source](developer/workflows.md#build), then use the smallest
+[test](developer/testing.md) that exercises your change. The desktop app and
+both game overlays can render previews without a running game.
 
-## Choose A Subsystem
+## Find the owner
 
-| Work | Start here |
+| Change | Start here |
 | --- | --- |
-| Desktop or overlay UI | [UI framework](developer/ui-sdk.md), [first view](ui/first-view.md) |
-| Painting, repair and caching | [Render pipeline](developer/render-pipeline.md), [renderer compatibility](developer/render-pipeline.md#renderer-compatibility), [profiling](developer/profiling.md) |
-| Services and client contracts | [Daemon](developer/daemon.md), [health reporting](developer/health.md) |
-| Commands and data queries | [CLI implementation](developer/cli.md), [query engine](developer/query-language.md) |
-| Game observers | [Companion lifecycle](developer/companion.md), [player data](developer/player-data.md) |
-| Warframe catalogs and planning | [Knowledge](developer/knowledge.md), [Forma solver](developer/forma_plan.md) |
-| Research | [Evidence and findings](research/index.md), [inspection tools](wfinspect.md) |
+| Application boundaries | [System map](developer/structure.md) |
+| Command or query | [Terminal](developer/cli.md) and [query engine](developer/query-language.md) |
+| Persistent data, upstream request or service restart | [Daemon](developer/daemon.md) |
+| Client and service contract | [Protocol](developer/shared_utilities.md) |
+| Control, window or animation | [Interface](developer/ui-sdk.md) |
+| CPU execution or frame damage | [Rendering](developer/render-pipeline.md) |
+| Desktop workflow | [Desktop app](developer/native-ui.md) |
+| Overlay lifetime or game detection | [Companions](developer/companion.md) and [diagnostics](developer/health.md) |
 
-Each subsystem's navigation groups its guides and generated reference together.
-Use the API links in a guide for signatures; use the related guides on an API page
-for its intended usage and constraints.
-
-## Make A Change
-
-1. Find the owner using the [GUI](developer/gui-organization.md),
-   [overlay](developer/companion-presentation.md) or [system](developer/structure.md) source map.
-2. Follow the [feature checklist](developer/adding_features.md). Update affected
-   clients, contracts and tests together.
-3. Run the affected correctness tests and Common Test. Use the
-   [benchmark workflow](../tools/benchmarks/README.md) for performance claims.
-4. Update the relevant topic or API comments. Follow
-   [documentation authoring](developer/documentation.md); do not edit generated output.
+[Adding a feature](developer/adding_features.md) walks through a vertical change.
+For documentation-only work, [build the site](developer/documentation.md) without
+compiling Retinue.

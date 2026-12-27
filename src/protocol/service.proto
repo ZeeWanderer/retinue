@@ -1,0 +1,125 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+import "common.proto";
+import "poe2/session.proto";
+import "poe2/trade.proto";
+import "warframe/account.proto";
+import "warframe/builds.proto";
+import "warframe/inventory.proto";
+import "warframe/knowledge.proto";
+import "warframe/stats.proto";
+import "warframe/trading.proto";
+import "warframe/world.proto";
+
+message Request {
+  reserved 15;
+  uint32 version = 1;
+  uint64 id = 2;
+  oneof operation {
+    ReadNotifications read_notifications = 10;
+    WatchNotifications watch_notifications = 11;
+    SetNotifications set_notifications = 12;
+    WatchFoundry watch_foundry = 13;
+    ObserveStock observe_stock = 14;
+    AttachGame attach_game = 18;
+    AttachDesktop attach_desktop = 16;
+    WatchFissures watch_fissures = 17;
+    ReadRelics read_relics = 19;
+    ReadKiosk read_kiosk = 20;
+    ReadQuote read_quote = 21;
+    ReadParts read_parts = 22;
+    ReportHealth report_health = 23;
+    ReadSession read_session = 24;
+    ReadIncidents read_incidents = 25;
+    Command command = 26;
+    WatchCommand watch_command = 27;
+    CommandResult command_result = 28;
+    ReadImage read_image = 29;
+    ReadBuilds read_builds = 30;
+    EditBuild edit_build = 31;
+    ReadDataset read_dataset = 32;
+    WatchArsenal watch_arsenal = 33;
+    PlanBuild plan_build = 34;
+    WatchCalendar watch_calendar = 35;
+    ReadGear read_gear = 36;
+    BrowseBuilds browse_builds = 37;
+    PreviewBuild preview_build = 38;
+    ReadStats read_stats = 39;
+    MarketRequest market = 40;
+    ObserveExile observe_exile = 41;
+    WatchExile watch_exile = 42;
+    TradeRequest trade = 43;
+    SetLiveSearches set_live_searches = 44;
+    WatchLiveSearches watch_live_searches = 45;
+    ReadService read_service = 46;
+    RefreshKnowledge refresh_knowledge = 47;
+    Rotation observe_rotation = 48;
+    ReadRotation read_rotation = 49;
+    RestartExile restart_exile = 50;
+    ReadAppraisals read_appraisals = 51;
+    ReadUpgrades read_upgrades = 52;
+    ReadUpgradeCards read_upgrade_cards = 53;
+    ReadMarketItems read_market_items = 54;
+    ArtworkCache artwork_cache = 55;
+    ReportArtwork report_artwork = 56;
+    OverframeSession overframe_session = 57;
+    ReadMastery read_mastery = 58;
+    ReadCollectors read_collectors = 59;
+    LocalDataset local_dataset = 60;
+    SnapshotDataset snapshot_dataset = 61;
+    RefreshKnowledge export_snapshot = 62;
+    WatchPlayer watch_player = 63;
+    SetLifetime set_lifetime = 64;
+  }
+}
+
+message Response {
+  reserved 13;
+  uint64 id = 1;
+  oneof result {
+    Notifications notifications = 10;
+    Foundry foundry = 11;
+    StockReceipt stock_receipt = 12;
+    GameLease game_lease = 16;
+    DesktopLease desktop_lease = 14;
+    Fissures fissures = 15;
+    RelicSelection relic_selection = 17;
+    KioskInventory kiosk_inventory = 18;
+    Sale sale = 19;
+    Parts parts = 20;
+    Receipt receipt = 21;
+    Session session = 22;
+    Incidents incidents = 23;
+    Dispatch dispatch = 24;
+    CommandResult command_result = 25;
+    ImageObject image = 26;
+    Builds builds = 27;
+    BuildReceipt build_receipt = 28;
+    DatasetPage dataset_page = 29;
+    Arsenal arsenal = 30;
+    FormaPlan forma_plan = 31;
+    Calendar calendar = 32;
+    GearDetail gear = 33;
+    SourceBuilds source_builds = 34;
+    BuildStats build_stats = 35;
+    MarketAccount market = 36;
+    EffectReceipt effect = 37;
+    MarketPresence presence = 38;
+    ExileSession exile = 39;
+    TradeReply trade = 40;
+    LiveSearches live_searches = 41;
+    ServiceStatus service_status = 42;
+    KnowledgeReceipt knowledge_receipt = 43;
+    Rotation rotation = 44;
+    Appraisals appraisals = 45;
+    UpgradeInventory upgrade_inventory = 46;
+    UpgradeCards upgrade_cards = 47;
+    MarketItems market_items = 48;
+    ArtworkUsage artwork_usage = 49;
+    OverframeProfile overframe_profile = 50;
+    MasterySummary mastery_summary = 51;
+    CollectorReport collector_report = 52;
+    Failure error = 2;
+  }
+}

@@ -1,0 +1,45 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+enum KnowledgeSource {
+  KNOWLEDGE_UNSPECIFIED = 0;
+  KNOWLEDGE_EXPORTS = 1;
+  KNOWLEDGE_COMMUNITY = 2;
+  KNOWLEDGE_WORLD = 3;
+  KNOWLEDGE_NODES = 4;
+  KNOWLEDGE_LANGUAGES = 5;
+  KNOWLEDGE_STAR_CHART = 6;
+  KNOWLEDGE_TRADER = 7;
+  KNOWLEDGE_MANIFEST = 8;
+  KNOWLEDGE_RECIPES = 9;
+  KNOWLEDGE_WEAPONS = 10;
+  KNOWLEDGE_WARFRAMES = 11;
+  KNOWLEDGE_RESOURCES = 12;
+  KNOWLEDGE_UPGRADES = 13;
+  KNOWLEDGE_WFCD = 14;
+}
+
+message RefreshKnowledge { KnowledgeSource source = 1; }
+message KnowledgeReceipt {
+  KnowledgeSource source = 1;
+  bytes snapshot = 2; // Only for export_snapshot. Never an HTTP envelope.
+}
+
+message EquipmentPools {
+  message Alias { string source = 1; string canonical = 2; }
+  string build = 1;
+  repeated string suits = 2;
+  repeated string primaries = 3;
+  repeated string secondaries = 4;
+  repeated string melees = 5;
+  repeated string owned_suits = 6;
+  repeated string owned_weapons = 7;
+  repeated Alias suit_aliases = 8;
+  repeated Alias weapon_aliases = 9;
+}
+message ReadRotation { string build = 1; } // Empty selects the current game.
+message Rotation {
+  string build = 1;
+  optional uint32 seed = 2;
+  EquipmentPools pools = 3;
+}

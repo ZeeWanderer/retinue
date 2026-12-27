@@ -1,5 +1,5 @@
 // Export build-keyed reverse-engineering evidence for wfinspect.
-//@category wfcli
+//@category retinue
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;

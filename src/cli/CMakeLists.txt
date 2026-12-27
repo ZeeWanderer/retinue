@@ -1,0 +1,8 @@
+find_package(yaml CONFIG REQUIRED)
+add_executable(retinue main.cpp forma/command.cpp forma/documents.cpp forma/visualization.cpp)
+target_sources(retinue PRIVATE FILE_SET CXX_MODULES FILES doctor.cppm forma/command.cppm gui.cppm locations.cppm logs.cppm market.cppm mcp.cppm snapshots.cppm stats.cppm terminal.cppm watch.cppm)
+target_compile_definitions(retinue PRIVATE RETINUE_VERSION="${PROJECT_VERSION}")
+target_link_libraries(retinue PRIVATE retinue_arc_status retinue_arguments retinue_completion retinue_tools retinue_history retinue_compatibility retinue_launch yaml PkgConfig::DBUS)
+install(TARGETS retinue RUNTIME DESTINATION bin COMPONENT service)
+install_bash_completions(service retinue)
+install(PROGRAMS install-service DESTINATION libexec RENAME retinue-install-service COMPONENT service)

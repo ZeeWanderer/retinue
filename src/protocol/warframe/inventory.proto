@@ -1,0 +1,252 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+import "common.proto";
+
+message WatchFoundry { Cursor applied = 1; }
+
+// One DatasetPage row: source, updated_at and only the requested projection.
+message WatchPlayer {
+  enum View { METADATA = 0; HUD = 1; FULL = 2; }
+  Cursor applied = 1;
+  View view = 2;
+}
+
+message PlayerProfile {
+  string name = 1;
+  optional uint32 level = 2;
+  string region = 3;
+  optional uint64 credits = 4;
+  optional uint64 platinum = 5;
+  optional uint64 personal_platinum = 6;
+  optional uint64 trades = 7;
+  optional uint64 focus = 8;
+  optional uint64 endo = 9;
+  repeated string pending = 10; // Active recipe identifiers.
+}
+message GearInstance {
+  message Polarity { uint32 slot = 1; string value = 2; }
+  message Upgrade { uint32 slot = 1; string item = 2; optional uint32 rank = 3; string instance = 4; }
+  message Configuration {
+    uint32 index = 1;
+    string name = 2;
+    repeated Upgrade upgrades = 3;
+    repeated string abilities = 4;
+    optional uint32 replaced_slot = 5; // Zero-based native slot for a single replacement ability.
+  }
+  string id = 1;
+  string item = 2;
+  string collection = 3;
+  string name = 4;
+  uint64 xp = 5;
+  uint32 forma = 6;
+  uint32 features = 7;
+  repeated Polarity overrides = 8;
+  repeated Configuration configs = 9;
+  repeated string shards = 10;
+  string evolutions = 11;
+}
+message ReadGear {
+  Cursor expected = 1;
+  string instance = 2;
+  optional uint32 snapshot = 3; // Explicitly prepare this config for a group edit.
+}
+message GearDetail {
+  message Slot {
+    string id = 1;
+    uint32 position = 2;
+    string role = 3;
+    string polarity = 4;
+    bool unlocked = 5;
+    bool planner = 6;
+  }
+  Cursor cursor = 1;
+  GearInstance gear = 2;
+  string name = 3;
+  string layout = 4;
+  string image = 5;
+  uint32 capacity = 6;
+  repeated Slot slots = 7;
+  bytes baseline = 8;
+  string member_id = 9;
+  bytes member = 10;
+}
+
+// The connection owns the observation. No part is published until the last
+// part arrives. A replacement must start with part zero.
+message ObserveStock {
+  message Count { string item = 1; uint64 owned = 2; }
+  uint64 sequence = 1;
+  uint32 part = 2;
+  bool more = 3;
+  repeated Count counts = 4;
+  message Equipment {
+    string item = 1;
+    uint32 owned = 2;
+    uint64 xp = 3;
+    bool subsumed = 4;
+    bool incarnon = 5;
+    bool shards = 6;
+  }
+  // Zero: unavailable. An acknowledged revision reuses its evidence.
+  uint64 baseline = 5;
+  repeated Equipment equipment = 6;
+  PlayerProfile profile = 7; // First part only. Pending jobs can change without a gear revision.
+  bool instances_observed = 8; // Explicit even for an empty inventory, first part only.
+  repeated GearInstance instances = 9;
+  message Upgrade {
+    string item = 1;
+    optional uint32 rank = 2;
+    uint64 owned = 3;
+  }
+  bool upgrades_observed = 10;
+  repeated Upgrade upgrades = 11;
+  // Bounded slices of the sanitized HTTP baseline and its current native fields.
+  bytes inventory_source = 12;
+  bytes native_source = 13;
+}
+// Disk only. Sanitized source documents and projections, never a game lease.
+message SavedInventory {
+  uint32 version = 1;
+  uint64 observed_at_ms = 2;
+  ObserveStock stock = 3;
+  bytes sources = 4;
+}
+message StockReceipt { uint64 sequence = 1; uint32 part = 2; bool published = 3; }
+
+message Foundry {
+  message Ingredient { uint32 index = 1; uint32 required = 2; }
+  message Recipe {
+    string id = 1;
+    string result = 2;
+    repeated Ingredient parts = 3;
+  }
+  message Balance { uint32 index = 1; uint64 owned = 2; }
+  Cursor cursor = 1;
+  Cursor base = 2; // Absent for a replacement baseline.
+  bool observed = 3;
+  repeated string materials = 4;
+  repeated Recipe recipes = 5;
+  repeated Balance balances = 6;
+  optional uint32 covered = 7; // Nonempty public ingredient lists satisfied by this observation.
+  uint64 offline_at_ms = 8;
+}
+
+message WatchArsenal { Cursor applied = 1; }
+message ReadMastery { Cursor arsenal = 1; }
+message MasterySummary {
+  Cursor arsenal = 1;
+  message Chart {
+    uint32 normal = 1;
+    uint32 steel = 2;
+    uint32 junctions = 3;
+    uint32 steel_junctions = 4;
+    optional uint32 nodes_total = 5;
+    optional uint32 junctions_total = 6;
+    uint64 version = 7;
+  }
+  message Rank { uint64 current = 1; uint64 required = 2; }
+  Chart chart = 2; // Absent if there is no mission observation.
+  optional uint32 railjack = 3;
+  optional uint32 duviri = 4;
+  Rank rank = 5; // Absent when the XP sources cannot explain the current rank.
+}
+message Arsenal {
+  message Component {
+    string id = 1;
+    string name = 2;
+    string image = 3;
+    string slug = 4;
+    uint32 required = 5;
+    uint64 owned = 6;
+    uint64 blueprints = 7;
+    uint32 allocated = 8; // Reserved for this recipe slot, not the whole inventory stack.
+    repeated string recipes = 9;
+    double relic_probability = 10;
+    bool tradable = 11;
+    bool relic_drop = 12; // Independent of the player's inventory.
+  }
+  message Item {
+    string id = 1;
+    string name = 2;
+    string category = 3;
+    string type = 4;
+    string image = 5;
+    bool prime = 6;
+    optional bool vaulted = 7;
+    uint32 mastery = 8;
+    uint32 rank_limit = 9;
+    uint32 mastery_per_rank = 10;
+    uint32 owned = 11;
+    uint32 rank = 12;
+    bool subsumed = 13;
+    bool pending = 14;
+    bool ingredient = 15;
+    bool incarnon = 16;
+    bool shards = 17;
+    repeated Component components = 18;
+    uint64 complete_sets = 19;
+    double relic_probability = 20; // Estimate for obtaining the missing components.
+  }
+  message Stack {
+    string id = 1;
+    string name = 2;
+    string category = 3;
+    string image = 4;
+    string slug = 5;
+    uint64 owned = 6;
+  }
+  Cursor cursor = 1;
+  string version = 2;
+  bool observed = 3;
+  bool equipment_observed = 4;
+  PlayerProfile profile = 5;
+  repeated Item items = 6;
+  repeated Stack stacks = 7;
+  Cursor upgrades = 8; // Stable across deltas that only change material counts.
+  uint64 offline_at_ms = 9; // Zero for live data or no observation.
+  Cursor instances = 10; // The copy/configuration snapshot, independent of resource counts.
+}
+
+message UpgradeKey {
+  string item = 1;
+  optional uint32 rank = 2;
+  bool arcane = 3;
+}
+message ReadUpgradeCards {
+  repeated UpgradeKey keys = 1;
+}
+message UpgradeCards {
+  message Card {
+    UpgradeKey key = 1;
+    string name = 2;
+    string rarity = 3;
+    string compatibility = 4;
+    string image = 5;
+    string polarity = 6;
+    optional uint32 limit = 7;
+    string effects = 8;
+    string variant = 9;
+  }
+  repeated Card cards = 1;
+}
+message ReadUpgrades {
+  Cursor expected = 1;
+  bool arcanes = 2;
+}
+message UpgradeInventory {
+  message Row {
+    string id = 1;
+    string item = 2;
+    string name = 3;
+    string image = 4;
+    uint64 owned = 5;
+    optional uint32 rank = 6;
+    optional uint32 limit = 7;
+    repeated string equipped_in = 8;
+  }
+  Cursor cursor = 1;
+  bool arcanes = 2;
+  bool loadouts_observed = 3;
+  repeated Row items = 4;
+}

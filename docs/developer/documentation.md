@@ -1,101 +1,66 @@
-# Building and authoring documentation
+# Documentation workflow
 
-The site combines task guides, language-specific reference, and benchmark data.
-Add a guide when the reader needs to accomplish something. Document a function's
-contract in its source, not in a second copy of its signature.
+The static site combines guides, exported C++ declarations, CLI arguments,
+protobuf messages and measured performance history. Build from the repository
+root with Git, Make, Python 3 and Node.js with npm. Use the Node version from
+the [workflow](../../.github/workflows/documentation.yml); no installed
+Retinue service or game is required.
 
-## Build locally
-
-Use the project build dependencies, Python 3, Node.js 22.23.4 or newer, and a
-docs-only Rust toolchain. The application still builds with stable Rust.
-
-```sh
-make docs-toolchain
+```bash
+make test-docs
 make docs
 make docs-serve
 ```
 
-Open <http://127.0.0.1:4321/retinue/>. `make test-docs` runs the generator tests;
-`make docs-check` validates the built artifact. After changing only a guide or
-template, `make docs-site` reuses the extracted metadata.
-The performance history build verifies commit links. A shallow clone may need
-`git fetch --unshallow` to include the measured revisions.
+Open [the local site](http://127.0.0.1:4321/retinue/). `make docs-check`
+validates the existing output. Set `RETINUE_TEST_CLI` to an absolute path
+to a built release executable to compare the command tree with its real
+help output during `make test-docs`.
 
-With the preview running, `npm --prefix tools/docs run test:layout` checks
-navigator links and the performance explorer at desktop and phone widths. It uses Playwright Chromium
-(`cd tools/docs && npx playwright-core install chromium`).
+## Guides and declarations
 
-## Guides and topic groups
-
-Write guides under `docs/`. Register the intended navigation in
-[the catalog](../../tools/docs/catalog.mjs). One topic can connect guides and
-symbols from multiple modules. Use [topic groups](../../tools/docs/topic-groups.json)
-to group free functions, macros or types under a task without changing their Rust
-modules. Entries link to existing declarations; unknown entries fail the build.
-For example, “Arranging content” groups stack constructors under the UI framework.
-Featured symbols need a source doc comment. Put runnable usage examples in Rust
-doc comments so the reference shows the same example that Cargo tests.
-
-In the navigator, headings label topics; they aren't folders. Each expandable
-collection links to its overview. Put guides beside the declarations they
-explain, under the owning framework or application. The rail and breadcrumbs
-share that hierarchy. Curated symbols have one home there; recommendations
-across frameworks remain links in the article.
-
-In guide prose, put real file names and code identifiers in backticks, for example
-`runtime/inbox.rs`, `wfcompanion::runtime::Core`, or `retinue_daemon_app:start/2`.
-The site links unambiguous names to their API page; a source file without an API page
-links to its repository revision. Command paths, protocol types and qualified
-members link to their generated reference. Keep examples and literal values as code.
-
-For a reference whose meaning depends on the sentence, write a normal Markdown
-link at that mention. The [Erlang request's `game` key](https://zeewanderer.github.io/retinue/reference/erlang/retinue_cli/retinue_client/#one_shot/2)
-and the [JSON handshake's `game` key](https://zeewanderer.github.io/retinue/reference/erlang/retinue_daemon/retinue_local_protocol/#negotiate/1)
-have different owners. Do not give them one page-wide or global target.
-Use a guide-local import only when every mention denotes the same declaration.
-To document a domain term once, register its section
-in the owning guide. A term can also point to a declaration or upstream
-specification. For wire data, name the message and field: unrelated messages
-often use the same field name.
+Write a Markdown guide with one title and relative links in `docs/`. Add
+its route to `tools/docs/catalog.mjs`. Place a guide and its related module
+in the same subsystem. Use an ordinary Markdown link for a specific external
+source. A unique inline code name can resolve to a module, declaration, source
+file, command or schema field. Use a local definition for ambiguity:
 
 ```markdown
-[api:Canvas]: retinue_ui::drawing::PixelCanvas
-[api:next_offset]: retinue.poe2.v1.TradeResults.next_offset
-[api:retinue_daemon]: app:retinue_daemon
-[term:InventoryChanges]: #inventory-snapshots-and-deltas
+[api:Text]: retinue::ui::Text
 ```
 
-Use a kind such as `fn@` before a fully qualified Rust name to distinguish a
-constructor from its type. An ambiguous symbol, a wrong import or an unresolved qualified project
-reference fails the build. The local
-`_build/documentation/unlinked-code.json` lists remaining inline literals by
-guide for review; it isn't a list of required links.
+A guide can name an anchor for use elsewhere with a definition such as
+`[term:Display list]: #display-lists`. The generator removes these definitions
+from prose and checks the actual page fragments. Code fences and explicit
+links are not rewritten.
 
-For Erlang, use `-moduledoc` for a module's purpose, `-doc` for an exported member's
-contract and `-spec` for its types. CLI help describes the command, not its handler.
+## Reference source
 
-Link to public repository files or published documentation. Explain how to obtain
-inputs that are not distributed; do not cite a private capture, a local checkout,
-or a conversation as evidence. Commands may create files in a working directory.
-A reader must not need its previous contents to follow a guide.
-Local previews include nonignored drafts. The publishing workflow uses
-`DOCS_TRACKED_ONLY=1` to reject references to files that have not been added to Git.
+The generator reads module interfaces, not binary debug data. It follows
+exported partitions, groups overloads and skips internal modules. Types with
+public members get a page automatically. A leading triple-slash comment
+gives a standalone declaration a summary and a page. Short undocumented
+declarations remain addressable on their module page.
 
-## Reference sources
+Group related declarations by task in `tools/docs/topic-groups.json`.
+Use `topics` for fully qualified declarations and `members` for groups of
+member names within a type. The first paragraph introduces the symbol on
+both pages. Put discussion and examples after a blank line. Symbols in one
+curated group link to one another under **See Also**. Add guide relationships
+in `tools/docs/catalog.mjs` so readers can follow the same path in reverse.
+Use `namespaces` to separate a lower-level API from the authoring surface
+within a module, as with the compiled view program in `retinue.ui`.
 
-| Reference | Source |
-| --- | --- |
-| Rust | Pinned Rustdoc JSON: identity, documentation, implementations and re-exports. Source spans and a Rust syntax tree provide declarations without function bodies. |
-| Erlang | OTP documentation entries and BEAM abstract forms: functions by arity, types, specs, callbacks and behaviours. |
-| CLI | The command tree and its help text; generation does not execute commands. |
-| Wire protocol | Protobuf reflection over the maintained schemas. |
-| Performance | [Clean measurement records](../../tools/benchmarks/history/records/). Record [release sessions](workflows.md#release-version) after tagging. The [history explorer](https://zeewanderer.github.io/retinue/research/benchmarks/) marks configuration changes on the timeline. |
+This is a source index, not compiler instantiation or a promise of ABI stability.
 
-Guides and symbols share navigation and search. Directories under the build
-output are generated. Source links use the revision being built.
+CLI pages follow the argument declarations. Protocol pages follow imports
+from `src/protocol/service.proto`. The [benchmark browser](../../tools/benchmarks/README.md)
+uses checked-in records. Neither the published site nor its links require
+a local build tree.
 
 ## Publication
 
-Pull requests build and validate the static site without publishing. Pushes to
-`master` publish after validation; the Documentation workflow can also be run
-manually on the default branch. A local build does not deploy.
+Local builds include non-ignored new files. `DOCS_TRACKED_ONLY=1 make docs`
+restricts the inputs to versioned paths. The workflow checks pull requests
+and publishes successful default-branch builds to GitHub Pages. Generated
+content and the output in `_build/docs/` are disposable.

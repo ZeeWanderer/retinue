@@ -1,0 +1,8 @@
+{
+  "name": "unoodle",
+  "version": "0.5.7",
+  "description": "Standalone Oodle resource decoder from oozextract",
+  "homepage": "https://github.com/lvlvllvlvllvlvl/oozextract",
+  "license": "MIT",
+  "supports": "linux & x64"
+}

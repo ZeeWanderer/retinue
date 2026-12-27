@@ -1,30 +1,34 @@
-# Shared Utilities
+# Wire protocol
 
-`retinue_core` and `wfcore` are process-free OTP libraries. Every BEAM module has one application
-owner; compiling the same source into CLI and daemon applications creates module clashes in xref
-and ambiguous debugger paths.
+`src/protocol/service.proto` declares the envelopes. Common types belong in
+`src/protocol/common.proto`. Game message files own their individual features.
+A client names an operation, not a process, endpoint URL or provider.
 
-`retinue_core` owns platform helpers:
+[api:id]: retinue.local.v1.Request.id
 
-- `retinue_paths`: XDG roots, game namespaces, private runtime directory validation.
-- `retinue_protocol`: handshake and interface contracts.
-- `retinue_build`: staged artifact flavor, install root, and update paths.
-- `retinue_text`, `retinue_time`, `retinue_data_extract`, `retinue_incidents`: value and read-only data helpers.
+## Request lifetime
 
-`wfcore` depends on it and owns `wf_protocol` dataset/request contracts, `wf_paths`,
-column schemas, polarity and worldstate diff helpers.
+A request has a wire version, an `id` and one operation. The Unix channel
+checks the peer identity and bounds frame size. The worker applies
+[admission rules](../../src/daemon/admission.cppm) using the connection's
+role. Game observations belong to that game's connection. Account edits
+belong to a desktop lease. A lease does not grant a different Unix identity.
 
-Do not add fetching, persistence, processes, CLI parsing, or rendering to `wfcore`. Two callers
-inside one application do not justify moving code here; a stable contract needed by both
-applications does.
+A channel owns one outstanding request or subscription credit. Use a
+different channel for independent traffic. Retain owned values beyond the
+decode call. Preserve absence in optional fields: unknown data is not
+the same as zero or false.
 
-Keep behavior inside its owning application. Prefer a focused module when behavior has one owner
-and independent tests; do not split files only to reduce line count. Avoid compatibility wrappers
-after a move unless an external contract requires one.
+## Change a contract
 
-CLI-only examples: `retinue_tty`, `retinue_table`, `retinue_cli_args`.
+1. Add the message to its feature schema. Give the request or response a
+   fresh field number. Reserve numbers when removing fields.
+2. Update the public C++ operation and its codec in `src/protocol`.
+   Keep protobuf-generated types out of domain and view state.
+3. Update the dispatch and admission paths and every producer and consumer.
+4. Test round trips, missing fields, invalid versions and real client requests.
+   Check a change to an imported schema with [build tests](testing.md).
 
-Daemon-only examples: `retinue_data_cache`, `wf_query_parse`, `wf_entity_*`.
-
-Exported inter-module functions require `-spec` and terse `-doc` text where purpose or ownership is
-not obvious. Shared behavior changes require focused EUnit or Common Test coverage.
+A reconnect starts from semantic intent, not a saved byte stream. See
+[daemon lifecycle](daemon.md) for retries and [queries](query-language.md)
+for revisions.

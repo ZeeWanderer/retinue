@@ -1,0 +1,47 @@
+{
+  "name": "retinue",
+  "version-string": "experimental",
+  "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e",
+  "dependencies": [
+    "args",
+    "blake3",
+    { "name": "curl", "default-features": false, "features": ["c-ares", "http2", "openssl", "websockets"] },
+    { "name": "dbus", "default-features": false },
+    { "name": "fontconfig", "default-features": false },
+    "foonathan-lexy",
+    { "name": "harfbuzz", "default-features": false },
+    "liblzf",
+    "liblzma",
+    "libunibreak",
+    "libuv",
+    { "name": "libwebp", "default-features": false, "features": ["simd"] },
+    "libwebsockets",
+    "libxcb",
+    "libxkbcommon",
+    "libyaml",
+    "md4c",
+    "nanosvg",
+    "openssl",
+    "picosha2",
+    "pixman",
+    "protobuf",
+    "re2",
+    "sheenbidi",
+    { "name": "sqlite3", "default-features": false, "features": ["json1"] },
+    "taskflow",
+    "unoodle",
+    "utf8-range",
+    { "name": "wayland", "features": ["force-build"] },
+    "wayland-protocols",
+    "wlr-protocols",
+    "yyjson",
+    "zlib",
+    "zydis"
+  ],
+  "features": {
+    "tests": {
+      "description": "C++ correctness tests and focused benchmarks",
+      "dependencies": ["benchmark", "doctest", "plasma-wayland-protocols"]
+    }
+  }
+}

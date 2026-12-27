@@ -3,7 +3,6 @@ import json
 import sys
 from pathlib import Path
 
-from lib.warframe_cache import cache_file
 
 
 def load_json(path):
@@ -32,8 +31,6 @@ def main():
     export_file = sys.argv[1]
     keys = sys.argv[2:] or ["uniqueName", "name", "locName"]
     path = Path(export_file)
-    if path.parent == Path(".") and not path.exists():
-        path = cache_file(export_file)
 
     if not path.is_file():
         print(f"error: not found: {path}", file=sys.stderr)

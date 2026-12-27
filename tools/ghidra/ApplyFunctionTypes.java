@@ -1,5 +1,5 @@
 // Apply reviewed function types to a matching analysis project.
-//@category wfcli
+//@category retinue
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

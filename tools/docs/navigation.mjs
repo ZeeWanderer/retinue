@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {sidebar} from './catalog.mjs';
+import {sidebar, category} from './catalog.mjs';
 import {basePath, work, url} from './paths.mjs';
 
 export function outline(topics, symbols, catalog = sidebar) {
@@ -23,9 +23,7 @@ export function outline(topics, symbols, catalog = sidebar) {
     const folder = path.posix.dirname(route);
     const owner = route.endsWith('/index.html')
       ? path.posix.dirname(folder) + '/index.html'
-      : route.startsWith('reference/erlang/')
-        ? folder + '/api-reference.html'
-        : folder + '/index.html';
+      : folder + '/index.html';
     const parent = api.get(owner);
     if (!parent || parent === node) roots.set(node.link, node);
     else {
@@ -46,22 +44,33 @@ export function outline(topics, symbols, catalog = sidebar) {
         let ancestor = parent;
         while (ancestor && ancestor !== owner) ancestor = parents.get(ancestor.link);
         if (!ancestor) continue;
-        const index = parent?.items.findIndex(n => n.link === href) ?? -1;
+        const index = parent?.items.findIndex((n) => n.link === href) ?? -1;
         if (index >= 0) placed.push(...parent.items.splice(index, 1));
       }
-      if (placed.length) rows.push({marker:title}, ...placed);
+      if (placed.length) rows.push({marker: title}, ...placed);
     }
     curated.set(owner, rows);
   }
-  const sections = {module: 'Modules', Module: 'Modules', trait: 'Traits', struct: 'Structures',
-    enum: 'Enumerations', 'type alias': 'Type aliases', function: 'Functions', constant: 'Constants',
-    static: 'Statics', macro: 'Macros', 'proc attribute': 'Attributes', 'proc derive': 'Derives'};
+  const sections = {
+    module: 'Modules',
+    class: 'Classes',
+    struct: 'Structures',
+    concept: 'Concepts',
+    enum: 'Enumerations',
+    alias: 'Type aliases',
+    function: 'Functions',
+    value: 'Values',
+  };
   for (const node of api.values()) {
     if (!node.items) continue;
-    const rows = node.items.sort((a,b) => a.label.localeCompare(b.label) || a.link.localeCompare(b.link));
-    const groups = Map.groupBy(rows, row => sections[row.kind] ?? 'Declarations');
-    node.items = [...(curated.get(node) ?? []), ...[...new Set([...Object.values(sections), 'Declarations'])].flatMap(label =>
-      groups.has(label) ? [{marker: label}, ...groups.get(label)] : [])];
+    const rows = node.items.sort((a, b) => a.label.localeCompare(b.label) || a.link.localeCompare(b.link));
+    const groups = Map.groupBy(rows, (row) => sections[row.kind] ?? 'Declarations');
+    node.items = [
+      ...(curated.get(node) ?? []),
+      ...[...new Set([...Object.values(sections), 'Declarations'])].flatMap((label) =>
+        groups.has(label) ? [{marker: label}, ...groups.get(label)] : [],
+      ),
+    ];
   }
   function automatic(dir) {
     const rows = new Map(
@@ -85,12 +94,25 @@ export function outline(topics, symbols, catalog = sidebar) {
   }
   function visit(item) {
     if (item.marker) return [item];
+    if (item.category)
+      return [...roots.values()]
+        .filter((node) => category(node.label) === item.category)
+        .sort((a, b) => a.label.localeCompare(b.label));
     if (item.autogenerate) return automatic(item.autogenerate.directory);
     const root = roots.get(item.link);
     if (!item.items) return [root ?? item];
-    return [{...root, ...item, curated: true, items: [
-      ...(root && !item.items[0]?.marker ? [{marker:'Topics'}] : []), ...item.items.flatMap(visit), ...(root?.items ?? []),
-    ]}];
+    return [
+      {
+        ...root,
+        ...item,
+        curated: true,
+        items: [
+          ...(root && !item.items[0]?.marker ? [{marker: 'Topics'}] : []),
+          ...item.items.flatMap(visit),
+          ...(root?.items ?? []),
+        ],
+      },
+    ];
   }
   return catalog.flatMap(visit);
 }
@@ -126,10 +148,7 @@ export function navigator(tree) {
         .map((n) => {
           if (n.marker) return '<li class="outline-marker">' + escape(n.marker) + '</li>';
           const name = escape(n.label);
-          const type =
-            n.kind && !['module', 'Application', 'Module'].includes(n.kind)
-              ? ' <small>' + escape(n.kind) + '</small>'
-              : '';
+          const type = n.kind && n.kind !== 'module' ? ' <small>' + escape(n.kind) + '</small>' : '';
           const label = n.link
             ? '<a href="' +
               escape(n.link) +
@@ -145,13 +164,7 @@ export function navigator(tree) {
           const body =
             show || mode === 'all' || (mode === 'guides' && (!n.kind || n.curated))
               ? render(n.items, current, open, mode)
-              : '<a class="outline-fallback" href="' +
-                contents +
-                '#' +
-                n.id +
-                '">Browse ' +
-                name +
-                '</a>';
+              : '<a class="outline-fallback" href="' + contents + '#' + n.id + '">Browse ' + name + '</a>';
           return (
             '<li><details id="b-' +
             n.id +
@@ -173,7 +186,8 @@ export function navigator(tree) {
   return {
     branches,
     trails,
-    breadcrumbs: href => (trails.get(href) ?? []).map(id => branches.get(id)).filter(n => n.link !== href),
+    breadcrumbs: (href) =>
+      (trails.get(href) ?? []).map((id) => branches.get(id)).filter((n) => n.link !== href),
     render,
     forPage: (href) =>
       render(tree, href, new Set(trails.get(href)), href === basePath ? 'guides' : 'compact'),
@@ -196,8 +210,7 @@ export async function publishNavigator(topics, symbols, directory) {
   }
   collect(tree);
   await fs.writeFile(path.join(dir, 'filter.json'), JSON.stringify(entries));
-  for (const [id, n] of nav.branches)
-    await fs.writeFile(path.join(dir, id + '.frag'), nav.render(n.items));
+  for (const [id, n] of nav.branches) await fs.writeFile(path.join(dir, id + '.frag'), nav.render(n.items));
   await fs.writeFile(
     path.join(directory, 'portal/contents.html'),
     '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Documentation contents | Retinue</title><body data-pagefind-ignore><h1>Documentation contents</h1><nav>' +
@@ -209,8 +222,5 @@ export async function publishNavigator(topics, symbols, directory) {
 
 let cached;
 export function siteNavigator() {
-  return (cached ??= fs
-    .readFile(path.join(work, 'outline.json'), 'utf8')
-    .then(JSON.parse)
-    .then(navigator));
+  return (cached ??= fs.readFile(path.join(work, 'outline.json'), 'utf8').then(JSON.parse).then(navigator));
 }

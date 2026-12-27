@@ -1,101 +1,82 @@
-# Data Sources and Updates
+# Warframe data sources
 
-## Sources
+One service supplies the overlays, desktop and terminal. Reading a table
+can trigger a download. Merely installing the service is not a request to
+download every available catalog.
 
-| Data | Source | Managed by |
+| Data | Provider | Example |
 | --- | --- | --- |
-| Missions, cycles, alerts, fissures, and other live state | Official Warframe worldstate | Worldstate cache and watch service |
-| Mods, items, recipes, names, and Codex records | Official PublicExport files | Managed export catalog |
-| Enemies, drops, relic rewards, components, and image identities | WFCD `warframe-items` | Managed WFCD catalog |
-| Star Chart mastery values | `warframe-public-export-plus` regions | Managed mastery catalog |
-| Public listings and top orders | Warframe Market | Market cache and request queue |
-| Inventory, mastery, and local game state | `wfcompanion` observation | Owner-only player store |
+| World events, cycles, fissures, weekly rewards | Official world state and WFCD node names | `retinue warframe circuit` |
+| Definitions, names and recipes | Warframe PublicExport | `retinue warframe query recipes --limit 5` |
+| Community item details, enemies and drop information | WFCD items and drop tables | `retinue warframe query enemies --limit 5` |
+| Item slugs, listings and quotes | Warframe Market | `retinue warframe datasets market` |
+| Build discovery | Overframe | Build Planner |
+| Inventory, mastery and loadouts | Local companion observations | `retinue warframe player --limit 5` |
 
-Parsers attach typed fields and resolved names without replacing source records. Unified queries
-can use normalized fields or `data.<path>` values; see [Query language and watches](query.md).
+## Automatic refresh
 
-## Manual Updates
+Catalogs load in parts. A successful index lookup does not mean every partition
+has downloaded. Listings, quotes, image files and live events have different
+lifetimes. A displayed cached value is not necessarily a live result.
 
-```bash
-wfcli update
-wfcli update --default
-wfcli update --all
-```
+## Manual updates
 
-No flags and `--default` refresh Sol nodes, languages, PublicExport files, WFCD data, and Star
-Chart mastery values. `--all` selects every managed source.
-
-Targeted metadata options:
-
-- `--nodes`, `--languages`, `--manifest`, `--exports`
-- `--recipes`, `--upgrades`, `--weapons`, `--warframes`, `--resources`
-- `--wfcd`
-
-Live-cache options are `--worldstate` and `--trader`. Run `wfcli update --help` for path
-overrides and the complete option list.
-
-## Automatic Refresh
-
-`retinue-daemon` checks managed metadata on demand and hourly while a Warframe source client is
-connected. By default it refreshes sources older than 24 hours. Missing or
-invalid managed files are fetched when first needed. Refreshes share a serialized source queue and
-publish completed files by atomic rename, so active readers retain a complete old version until a
-new version is ready.
-
-Worldstate, Market manifests and quotes, relic tables, and image assets use request-specific cache
-policies. Failed refreshes retain the last valid cached value where available.
-
-Explicit `--knowledge-dir` and `--exports-dir` paths are caller-owned: the daemon validates them but
-does not modify them.
-
-## Storage
-
-Run `retinue paths` to inspect managed directories. Platform roots use `retinue`; game-owned
-files use `retinue/games/<game>` beneath the appropriate XDG root.
-
-```text
-~/.config/retinue/games/warframe
-~/.local/share/retinue/games/warframe
-~/.cache/retinue/games/warframe
-~/.local/state/retinue/games/warframe
-$XDG_RUNTIME_DIR/retinue/daemon.sock
-```
-
-Managed WFCD files record source URL, fetch time, and content SHA-256. Downloaded assets are
-content-addressed so identical images share one cached object.
-
-Saved build groups are durable data in `builds.term` beneath the Warframe data root.
-Refetchable catalogs, original asset objects, observations, and plan results stay in cache.
-GUI derivatives use the Warframe cache's `gui/derivatives/native-v1`
-directory. Daemon incidents and
-crash dumps belong to the platform state root; companion incidents remain game-owned.
-PoE2 has separate [native session diagnostics](poe2.md#status-and-events).
-
-## Migrate wfcli Storage
-
-Before upgrading, stop a legacy Homebrew service with `brew services stop wfcli`.
-For a source installation, disable its old unit with
-`systemctl --user disable --now wfdaemon.service`.
-
-Stop both daemons, the GUI, and companions before copying. With Homebrew, review the
-migration plan, then apply it:
+Name one or more sources. The command validates the whole list before starting,
+skips duplicates and continues after individual failures. With multiple sources,
+`--json` reports a result for each. Any failure sets a nonzero exit status.
 
 ```bash
-"$(brew --prefix retinue)/share/retinue/migrate-wfcli-storage" --dry-run
-"$(brew --prefix retinue)/share/retinue/migrate-wfcli-storage" --apply
+retinue warframe refresh recipes
+retinue --json warframe refresh nodes languages star-chart
+retinue warframe refresh trader
+retinue warframe query trader-items --fields name,credits,ducats
 ```
 
-From a source checkout:
+| Source | Effect |
+| --- | --- |
+| `recipes` | Check the official index and update Foundry recipes. |
+| `manifest`, `weapons`, `warframes`, `resources`, `upgrades` | Check a particular official file. The manifest lists images, not their pixels. |
+| `exports` | Check all 16 official files against one index, including recipes. |
+| `community` | Check the WFCD item manifest. Files load on demand. |
+| `wfcd` | Verify and cache the community partitions used for items, mods, relics and enemies. |
+| `nodes`, `languages`, `star-chart` | Update node names, translated labels or Star Chart mastery values. |
+| `world` | Refresh live world state, including scheduled visits. |
+| `trader` | Refresh the independent inventory used by `trader-items`. |
+
+With no source or file, or with `all`, the command requests `nodes languages exports wfcd
+star-chart`. This may download substantial data. Add `world` or `trader` separately
+for time-sensitive feeds. The `baro-items` table shows only stock embedded in the
+visit. A missing manifest there does not imply an empty trader inventory.
+
+A failed provider check does not count as a successful refresh. On a later read
+the daemon may still have a saved result. A recovered trader response carries
+`stale_observed_ms` in the [JSON query output](query.md).
+
+## World and trader files
+
+Use separate files to compare observations without changing the live feed or
+sending alerts. Each flag selects its source, so this command downloads only
+world state and trader stock:
 
 ```bash
-./scripts/migrate-wfcli-storage --dry-run
-./scripts/migrate-wfcli-storage --apply
+retinue warframe refresh --world-file ./world.json --trader-file ./stock.json
+retinue warframe query fissures --world-file ./world.json
+retinue warframe query trader-items --trader-file ./stock.json --fields item,credits,ducats
 ```
 
-The default is `--dry-run`. The script uses your current XDG roots to copy legacy `wfcli`
-stores into Retinue, placing build groups in durable data, renaming GUI config/cache paths,
-and placing daemon logs in platform state. It retains the originals and aborts before copying
-if any destination exists or two sources target the same destination. Resolve reported
-conflicts before retrying; existing Retinue data is never merged or overwritten.
-After migration, run `wfcli gui install` to refresh the desktop launcher. Re-enable login
-autostart with `retinue daemon autostart enable` if needed.
+Choose distinct regular files. A successful refresh replaces the corresponding
+file with validated JSON. If one source fails, its file stays intact and the
+other can still update. Only the terminal can write these files.
+An [MCP host](mcp.md#access) can bind them for reading at startup.
+
+Queries and [watches](query.md#watches) read the file without updating it unless
+you add `--file-ttl` (seconds, minimum 60). The interval starts at the file's
+modification time. With this option a missing or expired file triggers a refresh.
+If the provider is down, a direct query can still return the old file with
+`stale_observed_ms`. Without a usable file, the query fails. It never
+substitutes the daemon's managed observation.
+
+Refreshing public catalogs cannot update the player's inventory. For that,
+start Warframe with the [companion](companion.md) and enter the Orbiter.
+See [saved data](daemon.md#first-start-and-upgrades) and
+[queries](query.md) for details.

@@ -1,88 +1,46 @@
-# Health Evidence
+# Health reporting
 
-`retinue doctor` is a read-only consumer. Game reporters own the meaning of each
-check; `retinue_checks` owns shared deduplication, recovery and bounded persistence.
-It is independent of player datasets and game service supervision. Raw rotating
-logs remain supporting event history, not a source from which to guess recovery.
-Doctor combines file checks, live observations and unresolved ledger entries; session resets
-must not hide a previous failure. Historical failures are labelled as recorded
-evidence, not proof that the current build reproduced them. Store errors must not
-produce a clean report. Filter unresolved history by `last_result: open`, not the
-version-dependent view state; an upgrade does not reopen resolved incidents.
+Use `retinue warframe doctor` or `retinue poe2 doctor`. There is no separate
+offline switch. Installed files, service availability, observations from the
+current game and unresolved incidents answer different questions.
 
-## File Evidence
+| Evidence | What it can establish |
+| --- | --- |
+| Installed files | The known compatibility checks for that installation passed or failed |
+| Service | The socket is waiting, the worker replied, or activation failed |
+| Session | A specific game instance replied or supplied a report |
+| Feature check | The last exercised path succeeded or failed |
+| Incident | A recorded failure has not yet been cleared by a successful observation |
 
-The CLI invokes [retinue-inspect](../wfinspect.md) locally before sampling
-live health. Warframe and PoE2 companions record the identified executable
-in the game's state directory (`last-executable`), independently of adapter
-success. Older Warframe metadata can supply a path, never a result. If no
-recorded file exists, the inspector accepts a unique Steam installation.
+An untested check hasn't run or is waiting for the game to be ready.
+An unknown result lacks sufficient evidence.
+An idle daemon does not make the installed game incompatible. An old incident
+can still matter when a newer session has not exercised the affected path.
+The incident time is the last recorded failure, in local time with the UTC
+offset. It is not the time of the current check.
 
-The inspector hashes the bytes it checks. A per-game cache can reuse successful
-executable checks only for the same image and inspector binary. Warframe's UI
-resources are inspected separately on each invocation. Their named controls
-can corroborate a reader's prerequisites, not the contents of a live scene.
-Missing resources or unsupported decoding leave a check unverified. An
-unresolved executable binding fails the check and blocks dependent checks.
-File results never write to the incident ledger or replace session evidence.
+Warframe can sit at the login screen without an active account or any game
+menus. The companion still checks both. It expects an account profile once
+inventory arrives, and expects the game UI after login, a panel opening or a
+previous successful UI read. A missing profile or an empty movie registry
+must persist for three seconds and be confirmed by another live read before
+it counts as a failure. Invalid movie entries are not an empty registry.
 
-## Reporters
+Warframe can deliver the inventory before the player profile appears, or
+remove the profile just before exit. During that gap the native inventory
+check reports `waiting for inventory profile`. If the profile is still absent
+on a live sample after three seconds, the check fails. Unreadable or invalid
+data still fails immediately. Only a native sample matching the active
+inventory can clear the incident, not a saved profile or a different update.
 
-Rust clients use `retinue-client::health::Health`, one instance per game session.
-Record the final result of existing work under a fixed check ID. Successful
-fallbacks do not verify a failed adapter. Do not create checks per item, address
-or error message. Session replacement resets live evidence.
+## Reporting a failure
 
-Recording updates a bounded in-memory map (64 IDs); it performs no I/O. Publish
-only first evidence and result transitions, using the atomic revision to avoid
-serializing unchanged snapshots. The snapshot preserves the last failure even
-when recovery replaces a pending publication. On-demand diagnostics expose fresh
-attempt times without continuous health traffic. Do not add polling or expensive
-identity discovery for reporting.
+Keep a failed read distinct from an empty dataset. Name the specific operation
+and report a concise reason. A fallback supplying useful output does not
+turn the failed reader into a verified success. For example, a successful
+price lookup does not verify the currently hovered item. Use the same check
+identity on recovery so a successful rerun can resolve the incident.
 
-The Warframe companion negotiates `checks: 1` in the
-[initial handshake](companion.md#local-contract). It sends a
-`retinue.warframe.native.v1.WarframeRequest` with `op` set to `publish`,
-dataset `checks` and source `adapters`. Only the request's
-`retinue.wire.v1.Document.json` field contains the JSON snapshot:
-
-```json
-{
-  "context": {"session":"process:start:generation","game_build":"sha256"},
-  "checks": {
-    "native_inventory": {
-      "state": "fail",
-      "checked_at": 1790000000000,
-      "error": "anchor not found"
-    }
-  }
-}
-```
-
-Success uses `state: "pass"` and `error: null`. Optional `last_failure` contains
-`checked_at` and `error`, preserving failure followed by recovery in one snapshot.
-The daemon takes component and Retinue version from the handshake, not payload
-claims. Game build and session describe the observation, not a guessed current
-build. Erlang services use `retinue_checks:observe/3`; PoE2 feeds this from existing
-session observations, without a second sampler or publication stream.
-
-## Storage
-
-Healthy-only evidence remains in memory. A failure arms durable history for its
-component/check key. Explicit success resolves it. Repeated success in the same
-context causes no write; changed durable evidence is batched with a five-second
-write interval. Repeated failures count received observations, not every local
-attempt. Replays and older timestamps are ignored. Retinue upgrades without new
-evidence yield `unverified`, not automatic recovery.
-
-The private JSON store uses atomic replacement, a bounded read, 512 records and
-30-day resolved retention. Capacity pressure evicts resolved entries first;
-`evicted_since_start` exposes overflow. Shutdown flushes pending changes. Storage
-errors remain visible. The ledger is the last root supervisor child so its
-failure cannot restart game workers.
-
-Keep occurrence time separate from receipt time and preserve source version,
-following the [OpenTelemetry log data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/).
-No telemetry backend or exporter is required. Tests must cover untested state,
-recovery, replay, session changes, healthy-path write suppression and malformed
-storage. A daemon restart does not turn cached evidence into live health.
+Compare `retinue warframe status` with `retinue warframe incidents`.
+See [terminal reporting](../../src/cli/doctor.cppm) and
+[session tests](../../test/daemon/tools.py).

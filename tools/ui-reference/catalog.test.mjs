@@ -65,15 +65,15 @@ case "$*" in
 esac
 `, { mode: 0o755 });
     await writeFile(path.join(directory, "dev/bin/poe2companion"), `#!/usr/bin/env bash
-if [[ "$*" == *'evaluate-exchange.json'* ]]; then
-    [[ "$*" == *'--state results'* ]]
-else
-    [[ "$*" != *'--state results'* ]]
+if [[ "$*" == 'preview list' ]]; then
+    printf '%s\\n' evaluate estimate-loading results gem-auto exchange reading
+    exit 0
 fi
+[[ "$1" == preview && "$2" == image && "$4" == */"$3".png ]]
 `, { mode: 0o755 });
     await writeFile(path.join(directory, "node"), `#!/usr/bin/env bash
-if [[ "$1" == */currencies.mjs ]]; then
-    printf '%s\\n' /tmp/currency-manifest.json
+if [[ "$4" == --list-states ]]; then
+    printf '%s\\n' ${evaluateStates.join(" ")}
     exit 0
 fi
 if [[ "$1" == */compare.mjs ]]; then
@@ -90,6 +90,7 @@ fi
       const result = spawnSync("bash", [script, "all"], {
         encoding: "utf8",
         env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, PREVIEW_TEST_LOG: log,
+          PREVIEW_BIN_DIR: path.join(directory, "dev/bin"),
           PREVIEW_SETS: sets, PREVIEW_MEDIA: "image", PREVIEW_SCENES: "all",
           PREVIEW_RESOLUTIONS: "1920x1080 2560x1440", PREVIEW_LAYOUT: "comparison" },
       });
@@ -103,9 +104,7 @@ fi
         "warframe/2560x1440/side-by-side/relic-rewards",
         "warframe/2560x1440/side-by-side/relic-suggestions",
         ...["1920x1080", "2560x1440"].flatMap(resolution =>
-          ["evaluate", "evaluate-predicting", "evaluate-estimate", "evaluate-estimate-error",
-            "evaluate-searching", "evaluate-fetching", "evaluate-listing-preview", "evaluate-empty",
-            "evaluate-search-error", "evaluate-fetch-error", "evaluate-cooldown", "evaluate-exchange"].map(scene =>
+          ["evaluate", "estimate-loading", "results", "gem-auto", "exchange"].map(scene =>
             `poe2/${resolution}/side-by-side/${scene}`)),
       ];
       assert.deepEqual(comparisons, expectedPairs.map(pair => `comparison:${directory}/previews/${pair}`));
@@ -135,7 +134,7 @@ test("preview driver rejects invalid selections before rendering", () => {
     ["warframe", { PREVIEW_SCENES: "missing" }, /unknown Warframe preview scene/],
     ["poe2", { PREVIEW_SCENES: "relic-rewards" }, /unknown PoE2 preview scene/],
     ["poe2", { PREVIEW_SCENES: "price-check" }, /unknown PoE2 preview scene/],
-    ["poe2", { PREVIEW_SETS: "companion", PREVIEW_SCENES: "evaluate-gem-auto" }, /requires PREVIEW_SETS=reference/],
+    ["poe2", { PREVIEW_SCENES: "reading" }, /unknown PoE2 preview scene for requested providers/],
     ["poe2", { PREVIEW_RESOLUTIONS: "bad" }, /invalid preview resolution/],
     ["warframe", { PREVIEW_RESOLUTIONS: "../../" }, /invalid preview resolution/],
     ["poe2", { PREVIEW_LAYOUT: "missing" }, /unknown preview layout/],

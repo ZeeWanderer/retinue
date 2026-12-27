@@ -1,0 +1,225 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+import "common.proto";
+
+enum AppraisalScope {
+  APPRAISAL_UNSPECIFIED = 0;
+  STACKS = 1;
+  SETS = 2;
+  MASTERY = 3;
+  UPGRADES = 4;
+}
+message ReadAppraisals {
+  Cursor arsenal = 1;
+  AppraisalScope scope = 2;
+  string focus = 3; // Empty: inventory-wide cache lookup, never fetch orders.
+}
+message Appraisals {
+  message Component {
+    string item = 1;
+    string slug = 2;
+    string name = 3;
+    string image = 4;
+    uint32 required = 5;
+    uint64 owned = 6;
+  }
+  message Row {
+    string item = 1;
+    string slug = 2;
+    string name = 3;
+    uint32 ducats = 4;
+    optional uint64 platinum = 5;
+    uint32 valid_for_ms = 6;
+    optional bool mastered = 7;
+    optional bool vaulted = 8;
+    optional uint64 sets = 9;
+    string subtype = 10;
+    string image = 11;
+    optional uint32 bid = 12;
+    repeated Component components = 13;
+  }
+  Cursor arsenal = 1;
+  AppraisalScope scope = 2;
+  repeated Row items = 3;
+}
+
+message ReadKiosk {}
+message ReadParts {
+  repeated string labels = 1;
+  bool fetch_prices = 2;
+}
+message Parts {
+  message Component {
+    string slug = 1;
+    string name = 2;
+    string image = 3;
+    uint32 required = 4;
+    uint64 owned = 5;
+  }
+  message Match {
+    string label = 1;
+    string slug = 2; // Empty for unknown or ambiguous labels.
+    string name = 3;
+    uint32 ducats = 4;
+    optional bool crafted = 5;
+    repeated Component components = 6;
+    Sale part = 7;
+    Sale set_price = 8;
+    string set_slug = 9;
+    bool vaulted = 10;
+  }
+  repeated Match items = 1;
+  bool needs_prices = 2;
+  optional uint64 platinum = 3;
+  optional uint64 ducats = 4;
+  optional uint64 forma_blueprints = 5;
+}
+message MarketVariant {
+  optional uint32 rank = 1;
+  optional uint32 charges = 2;
+  optional uint32 amber_stars = 3;
+  optional uint32 cyan_stars = 4;
+  string subtype = 5;
+}
+message ReadMarketItems {
+  repeated string item_ids = 1;
+}
+message ListingInfo {
+  string item_id = 1;
+  string name = 2;
+  string image = 3;
+  MarketVariant limits = 4;
+  repeated string subtypes = 5;
+  bool bulk_tradable = 6;
+}
+message MarketItems {
+  message Entry {
+    string slug = 1;
+    ListingInfo item = 2;
+    enum Category {
+      MISC = 0;
+      PARTS = 1;
+      SETS = 2;
+      MODS = 3;
+      ARCANES = 4;
+      RELICS = 5;
+    }
+    Category category = 3;
+    optional uint64 owned = 4;
+    repeated uint64 by_rank = 5;
+  }
+  Cursor cursor = 1;
+  repeated Entry entries = 2;
+}
+message PublicBook {
+  message Offer {
+    string user = 1;
+    string status = 2;
+    uint32 platinum = 3;
+    uint32 quantity = 4;
+    uint32 per_trade = 5;
+    MarketVariant variant = 6;
+  }
+  reserved 1, 2, 3, 6, 7, 8;
+  repeated Offer sell = 4;
+  repeated Offer buy = 5;
+  ListingInfo item = 9;
+}
+message ReadQuote {
+  string slug = 1;
+  bool prefetch = 2;
+  // Present even when empty to request both sides, absent for a price only.
+  MarketVariant book = 3;
+  string component = 4; // Book only. Resolve a game path instead of a slug.
+  bool refresh = 5; // Book or summary. Join a fresh provider read, subject to the normal quota.
+  optional uint32 summary_ttl = 6; // Explicit summary, maximum acceptable age in seconds.
+}
+message QuoteSummary {
+  uint64 quoted_at = 1;
+  optional uint32 bid = 2;
+  uint32 sellers = 3;
+  uint32 buyers = 4;
+  bool cached = 5;
+}
+message Sale {
+  string slug = 1;
+  optional uint32 platinum = 2; // Absent only for a validated empty book.
+  uint32 valid_for_ms = 3;
+  PublicBook book = 4;
+  string component = 5; // The requested path, never the cache key.
+  QuoteSummary summary = 6;
+}
+message KioskInventory {
+  message Badges {
+    bool owned = 1;
+    bool mastered = 2;
+    bool subsumed = 3;
+  }
+  message Row {
+    string name = 1;
+    uint32 ducats = 2;
+    string slug = 3; // Empty for built components.
+    Badges parent = 4;
+    Sale quote = 5;
+  }
+  repeated Row items = 1;
+}
+message ReadRelics {
+  string era = 1;
+  bool fetch_prices = 2;
+  bool planner = 3;
+  bool include_unowned = 4;
+  optional uint32 squad_size = 5;
+  // Planner quote interest: the canonical inventory path from the baseline row.
+  string focus = 6;
+}
+message RelicSelection {
+  message Reward {
+    string name = 1;
+    string slug = 2;
+    string item = 3;
+    string image = 4;
+    string rarity = 5;
+    double chance = 6;
+    uint64 owned = 7;
+    uint32 ducats = 8;
+    optional uint32 platinum = 9;
+    bool forma = 10;
+    string equipment = 11;
+    optional bool equipment_complete = 12;
+    optional uint32 required = 13;
+  }
+  message Refinement {
+    string item = 1;
+    string grade = 2;
+    uint64 owned = 3;
+    optional uint32 platinum = 4;
+    optional uint32 ducats = 5;
+    // Difference in unrounded expected values per trace to Radiant.
+    optional double platinum_gain = 6;
+    optional double ducat_gain = 7;
+  }
+  message Row {
+    string name = 1;
+    uint64 owned = 2;
+    bool vaulted = 3;
+    optional uint32 platinum = 4;
+    optional uint32 ducats = 5;
+    string item = 6;
+    string family = 7;
+    string image = 8;
+    repeated Reward rewards = 9;
+    repeated Refinement refinements = 10;
+    // Absent for families without market dependencies. Zero means due.
+    optional uint32 valid_for_ms = 11;
+    optional bool all_parts = 12;
+    optional bool all_equipment = 13;
+    optional uint32 missing_for_mastery = 14;
+  }
+  uint64 traces = 1;
+  repeated Row items = 2;
+  bool needs_prices = 3;
+  bool planner = 4;
+  bool observed = 5;
+}

@@ -1,4 +1,4 @@
-// Invoked by the opt-in Rust round-trip test. Never use an existing browser profile.
+// Invoked by the opt-in service-live round trip. Never use an existing browser profile.
 import { chromium } from '../ui-reference/node_modules/playwright-core/index.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -9,7 +9,7 @@ await mkdir(new URL('../../research/', import.meta.url), {recursive:true});
 const temp = await mkdtemp(fileURLToPath(new URL('../../research/poe2-browser-', import.meta.url)));
 let context;
 try {
-  const dir = fileURLToPath(new URL('./extension', import.meta.url));
+  const dir = process.env.RETINUE_TEST_EXTENSION ?? fileURLToPath(new URL('./extension', import.meta.url));
   const manifest = JSON.parse(await readFile(dir + '/manifest.json', 'utf8'));
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting']);
   assert.equal(manifest.host_permissions, undefined);
@@ -75,7 +75,7 @@ try {
   assert.equal(await worker.evaluate(async id => (await chrome.tabs.get(id)).active, tradeTab), false);
   await append(['a'], ['b'], ['old'], ['a'], ['removed','gone'], ['currency','exchange']);
   // Background timers are throttled. Keep the tab inactive until it reports
-  // additions. The Rust side independently verifies actual socket delivery.
+  // additions. The service test independently verifies actual socket delivery.
   await expectEventually(() => worker.evaluate(() => globalThis.observedListings), 2);
   await worker.evaluate(id => chrome.tabs.remove(id), other);
   await page.bringToFront();

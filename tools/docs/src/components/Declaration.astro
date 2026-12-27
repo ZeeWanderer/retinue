@@ -2,6 +2,18 @@
 const {item}=Astro.props;
 ---
 <pre class="declaration"><code>{item.tokens ? item.tokens.map(t=>t.href?<a href={t.href}>{t.text}</a>:t.text) : item.signature}</code></pre>
+{item.members?.length>0 && <details>
+  <summary>{item.members.length} {item.role==='enum'?'cases':'public members'}</summary>
+  {item.members.map(member=><section id={member.anchor}>
+    <a href={member.source}>{member.name}</a>
+    {member.html && <div set:html={member.html}/>}
+    <Astro.self item={member}/>
+  </section>)}
+</details>}
 <style>
+  details {margin:.5rem 0 1rem}
+  section {scroll-margin-top:6rem}
+  section a {overflow-wrap:anywhere}
   pre {padding:1rem;overflow-x:auto;background:var(--sl-color-gray-6);border-radius:.4rem}
+  pre.declaration,pre.declaration code {white-space:pre-wrap;overflow-wrap:anywhere}
 </style>

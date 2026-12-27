@@ -24,6 +24,19 @@ def policy():
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_idle_compares_ticks_not_frames(self):
+        rule = policy()
+        rule["rule"][0].update(metric="tick_p95_ms", minimum_ticks=60)
+        for count, verdict in ((60, "pass"), (59, "inconclusive")):
+            r = report()
+            for run in r["runs"]:
+                run["cases"]["scroll"].update(frame_samples=0, tick_samples=count,
+                                              metrics={"no_frame_ticks": count, "tick_p95_ms": .01})
+            self.assertEqual(compare(r, r, rule)["verdict"], verdict)
+            r["runs"][0]["cases"]["scroll"]["frame_samples"] = 1
+            with self.assertRaisesRegex(ValueError, "inconsistent"):
+                compare(r, r, rule)
+
     def test_duplicate_control_checks_repeatability_in_both_directions(self):
         def arm(position, value):
             measured = report([value] * 12)

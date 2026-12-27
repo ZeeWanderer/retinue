@@ -1,5 +1,7 @@
 # Overwolf And AlecaFrame Overlay Research
 
+This is a historical comparison of the observed packages and the original integration. For the current service and presentation boundary see [companion lifecycle](companion.md).
+
 Research snapshot: AlecaFrame 2.6.90, Overwolf GEP 308.0.14 and documentation, KDE Plasma 6.7,
 and XDG desktop portal documentation inspected in July 2026.
 
@@ -90,13 +92,13 @@ metadata needs a separate player-data source; OCR only sees the current screen.
 
 ## Responsibility Model
 
-Current ownership:
+Responsibilities:
 
 - `wfcompanion` owns process discovery, Proton paths, DBWIN observation,
   capture/OCR orchestration, daemon connection, overlay visibility, layout, and animation.
 - `retinue-daemon` owns canonical worldstate, catalogs, player snapshots, market cache, request
   batching, persistence, and query projection. It never renders GUI or terminal output.
-- `wfcli` owns terminal commands and formatting. Companion commands manage process lifecycle and
+- `retinue warframe` owns terminal commands and formatting. Companion commands manage process lifecycle and
   diagnostics; they do not orchestrate visual scenes.
 
 Overlay-local state includes manual hide/show, placement, active animation, and display cache.
@@ -106,7 +108,7 @@ contracts without moving their navigation or window state into the daemon.
 
 ## Wayland Overlay Decision
 
-Use a native Wayland layer-shell client on KDE. Current implementation uses Rust
+Use a native Wayland layer-shell client on KDE. The prototype used Rust
 `smithay-client-toolkit` and `zwlr_layer_shell_v1` directly; Qt/QML is not required. Do not
 use an X11/XWayland top-level window as production overlay.
 

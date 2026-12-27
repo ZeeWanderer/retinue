@@ -1,63 +1,100 @@
-# Forma Planner
+# Forma planner
 
-`forma-plan` finds a shared slot-polarity layout that satisfies several builds with
-minimum Forma cost. `visualize` renders a saved plan or input configuration.
+Find a set of slot polarities that fits all configurations of one item.
+From Build Planner, open a saved group and compare its configurations.
+The planner computes a proposal; it does not apply Forma in the game.
 
-## Run
+## Plan a saved group
+
+Use `retinue warframe builds` to list groups and supply an ID to show its
+current revision. Request that revision explicitly so a concurrent edit can't
+silently change the input.
 
 ```bash
-wfcli forma-plan --config docs/forma_plan.example.yml
-wfcli forma-plan --config wisp.yml --visualize
-wfcli visualize --plan wisp.plan.yml
+retinue warframe builds
+retinue warframe builds "$group"
+retinue warframe forma-plan --group "$group" --revision "$revision"
 ```
 
-Important options:
+A calculation for a saved group uses the selected copy's current capacity,
+unlocks and polarities when the inventory identifies that copy. Otherwise
+it uses the saved baseline. Neither operation edits the group.
 
-- `--config FILE`: load YAML build definitions; repeatable.
-- `--allow-omni`: permit Omni Forma.
-- `--allow-umbral-forma`: permit Umbral Forma.
-- `--prefer-omni`: prefer flexible Omni assignments where possible.
-- `--max-forma N`: cap total Forma expenditure.
-- `--output FILE`: write plan YAML.
-- `--visualize`: render after planning.
-- `--viz html|image`: choose the renderer.
-- `--viz-output FILE`: choose visualization output.
-- `--viz-config`: also render the input layout.
+The group list shows a separate plan number when it has a stored result.
+Use that number to read the calculation without contacting a catalog or
+running the solver again:
 
-When output paths are omitted, generated files are placed beside the first config.
+```bash
+retinue warframe forma-plan --group "$group" --revision "$revision" --stored "$stamp"
+```
 
-## Config
+A different group revision, a changed target or a change to required catalog
+data can make the result unavailable. List the group again before deciding
+whether to recalculate. Omit `--stored` for a new calculation.
 
-Use [forma_plan.example.yml](forma_plan.example.yml) as the complete starting example.
+## Plan from a configuration
 
-Configs describe:
+For an item you haven't saved in Build Planner, create a YAML file such as
+`frame.yml`. List the starting polarities from left to right. A null slot
+has no polarity. Give a mod a one-based slot number to keep it there,
+or omit the slot to let the solver place it.
 
-- item type, capacity, Reactor/Catalyst state, and existing slot polarities;
-- aura, stance, and Exilus slots;
-- named builds containing mods and optional arcanes;
-- optional fixed mod-to-slot assignments;
-- Omni, Umbral, preference, and total-Forma constraints.
+```yaml
+item:
+  name: Two Slot Frame
+  type: warframe
+  capacity: 30
+  slots: [null, null]
+builds:
+  - name: Primary
+    mods:
+      - {name: First, polarity: V, cost: 16, slot: 1}
+      - {name: Second, polarity: V, cost: 16}
+    arcanes: [{name: Arcane Guardian, rank: 5}]
+constraints: {max_forma: 1}
+```
 
-Mod polarity and cost may be omitted when cached `ExportUpgrades_en.json` metadata can
-resolve them. Polarity symbols are `V`, `D`, `-`, `=`, `Y`, `U`, `O`, and `P`; `null`
-means an unpolarized slot.
+```bash
+retinue warframe forma-plan --config frame.yml --visualize
+retinue warframe visualize frame.yml
+retinue warframe visualize frame.plan.yml --svg
+```
 
-Capacity rules:
+The first command writes `frame.plan.yml` and `frame.plan.html`. The other two
+render the starting layout and the saved result without a running daemon.
+Use `--open` to launch the viewer. Old plan files without a starting board
+show **Unknown**, not an empty polarity.
 
-- Warframes use base 30 and Reactor-doubled 60.
-- Weapons, companions, and melee use base 30 and Catalyst-doubled 60.
-- Necramech capacity is supplied by the config.
-- Matching aura/stance polarity doubles contribution; mismatch halves it, rounded.
+Put builds that must fit the same board together under `builds`. Repeat
+`--config` for independent items. Use `--output FILE` to choose the plan
+file, including for a saved group. The file contains one YAML document
+per solved item. A partial batch returns a failure status but keeps the
+successful results.
 
-## Output
+With `reactor: true` the planner doubles the base capacity. Use `aura_slot`
+and `exilus_slot` for special polarities and `slot: aura` or `slot: exilus`
+on their mods. Omit cost or polarity to use the mod catalog. Without an
+explicit rank the catalog supplies the maximum-rank cost. Explicit costs
+and polarities take precedence; a warning indicates a mismatch.
 
-The plan records target slot polarities, Omni assignments, total Forma, each build's
-slot-to-mod assignment, and configured arcanes. Unsatisfied constraints are returned as
-validation errors.
+## Try a loadout
 
-Each config describes one item and its target builds. Repeated `--config` inputs are
-independent jobs, saved as separate YAML documents that `visualize` can read together.
-Any failed job makes the command exit nonzero. A mixed batch saves successful plans;
-if all jobs fail, existing output is left untouched.
+The file argument accepts JSON, or a single dash for standard input:
 
-HTML output opens through the platform file opener. Image output is SVG.
+```bash
+retinue --json warframe forma-plan - <<'JSON'
+{
+  "capacity": 5,
+  "slots": [{"id":"a","role":"mod"}],
+  "members": [
+    {"id":"first","mods":[{"slot":"a","drain":9,"polarity":"madurai"}]}
+  ]
+}
+JSON
+```
+
+One unpolarized slot cannot fit a drain of nine into five capacity. Matching
+the polarity brings the cost down to five. The result has status `optimal`,
+one change and a used capacity of five. Distinguish an infeasible plan from
+a rejected input such as an unknown slot. See [solver details](developer/forma_plan.md)
+or [calculate equipment metrics](build-stats.md).

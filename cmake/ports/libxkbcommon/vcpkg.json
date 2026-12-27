@@ -1,0 +1,10 @@
+{
+  "name": "libxkbcommon",
+  "version": "1.13.3",
+  "description": "Core keyboard state and Compose handling without X11 clients or utilities",
+  "homepage": "https://xkbcommon.org",
+  "license": null,
+  "dependencies": [
+    { "name": "vcpkg-tool-meson", "host": true }
+  ]
+}

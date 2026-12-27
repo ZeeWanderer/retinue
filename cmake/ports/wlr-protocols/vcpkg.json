@@ -1,0 +1,7 @@
+{
+  "name": "wlr-protocols",
+  "version-string": "b010a036",
+  "description": "Layer shell protocol for Wayland overlay surfaces",
+  "homepage": "https://github.com/swaywm/wlr-protocols",
+  "license": null
+}

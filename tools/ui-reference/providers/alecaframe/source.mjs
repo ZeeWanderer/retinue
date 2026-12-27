@@ -38,7 +38,7 @@ export async function prepareAlecaSource(repositoryRoot, explicitSource) {
 
   let downloadDirectory;
   if (selected.kind === "remote") {
-    downloadDirectory = await mkdtemp(path.join(os.tmpdir(), "wfcli-aleca-download-"));
+    downloadDirectory = await mkdtemp(path.join(os.tmpdir(), "retinue-aleca-download-"));
     const downloaded = path.join(downloadDirectory, "app.opk");
     await download(selected.url, downloaded);
     const inspected = inspectOpk(downloaded);

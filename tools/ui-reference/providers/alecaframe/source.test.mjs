@@ -19,7 +19,7 @@ async function packageAt(root, version) {
 }
 
 test("resolves newest compatible research package", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "wfcli-aleca-"));
+  const root = await mkdtemp(path.join(os.tmpdir(), "retinue-aleca-"));
   try {
     await packageAt(path.join(root, "research/alecaframe"), "2.6.9");
     const latest = await packageAt(path.join(root, "research/alecaframe"), "2.10.0");
@@ -31,7 +31,7 @@ test("resolves newest compatible research package", async () => {
 });
 
 test("imports an extracted package by manifest version", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "wfcli-aleca-"));
+  const root = await mkdtemp(path.join(os.tmpdir(), "retinue-aleca-"));
   const source = await mkdtemp(path.join(os.tmpdir(), "aleca-package-"));
   try {
     await mkdir(path.join(source, "web"), { recursive: true });

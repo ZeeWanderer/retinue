@@ -8,6 +8,7 @@ _checkouts
 _vendor
 .eunit
 *.o
+*.pcm
 *.beam
 *.plt
 *.swp
@@ -51,6 +52,30 @@ __pycache__/
 # Disposable upstream source used for implementation research
 /research/
 
-# Direct Cargo output if project-level target configuration is bypassed
-apps/wfcompanion/target/
-vcpkg_installed/
+/vcpkg_installed/
+
+# Local launch links
+/arccli
+/arcclid
+/arccompanion
+/arccompaniond
+/poe2cli
+/poe2clid
+/poe2companion
+/poe2companiond
+/retinue
+/retinued
+/retinue-daemon
+/retinue-daemond
+/retinue-inspect
+/retinue-inspectd
+/wf-luau-decompiler
+/wf-luau-decompilerd
+/wfcli
+/wfclid
+/wfcompanion
+/wfcompaniond
+/wfgui
+/wfguid
+/wfinspect
+/wfinspectd

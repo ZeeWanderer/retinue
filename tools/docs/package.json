@@ -15,7 +15,7 @@
     "playwright-core": "1.57.0"
   },
   "dependencies": {
-    "@ast-grep/lang-rust": "0.0.7",
+    "@ast-grep/lang-cpp": "0.0.7",
     "@ast-grep/napi": "0.51.3",
     "@astrojs/markdown-remark": "7.3.0",
     "@astrojs/starlight": "0.42.8",

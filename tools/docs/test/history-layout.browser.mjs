@@ -3,7 +3,7 @@ import test from 'node:test';
 import {chromium} from 'playwright-core';
 
 test('measurement summaries fit the pane and session details survive resizing', async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({executablePath:process.env.RETINUE_TEST_CHROMIUM});
   try {
     const page = await browser.newPage({viewport: {width: 1920, height: 900}});
     await page.goto(new URL('research/benchmarks/', process.env.DOCS_URL ?? 'http://127.0.0.1:4321/retinue/').href);

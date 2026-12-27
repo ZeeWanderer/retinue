@@ -1,44 +1,47 @@
-# Forma-Plan Pipeline
+# Shared polarity solver
 
-## Entry points
+The solver chooses one board for all members, then assigns mods subject to
+the individual constraints. A board that fits the currently selected member
+can still be invalid for the group. A saved request names a group and revision;
+resolve the entire [snapshot](../../src/daemon/warframe/planner/snapshot.cpp)
+before solving.
 
-- CLI: `apps/retinue_cli/src/games/warframe/forma/wf_forma_plan.erl`
-- Daemon queue: `apps/retinue_daemon/src/games/warframe/forma/wf_forma_service.erl`
-- Public solver API: `apps/retinue_daemon/src/games/warframe/forma/wf_forma_planner.erl`
-- Search: `apps/retinue_daemon/src/games/warframe/forma/wf_forma_search.erl`
-- Cost and validity rules: `apps/retinue_daemon/src/games/warframe/forma/wf_forma_rules.erl`
-- Mod assignment: `apps/retinue_daemon/src/games/warframe/forma/wf_forma_assignment.erl`
-- Item model: `apps/retinue_daemon/src/games/warframe/forma/wf_forma_model.erl`
-- Mod lookup: `apps/retinue_daemon/src/games/warframe/forma/wf_forma_mod_db.erl`
-- YAML loader: `apps/retinue_daemon/src/games/warframe/forma/wf_forma_config.erl`
-- Visualization: `apps/retinue_cli/src/games/warframe/forma/wf_forma_visualizer.erl`
+## Saved results
 
-## Where to edit what
+The [planner](../../src/daemon/warframe/planner/service.cpp) distinguishes
+an explicit solve from a read by group, revision and result stamp. A solve
+can use a restored inventory. Its input is the selected equipment copy if
+available, otherwise the saved baseline. Authored configurations remain
+independent of the player's inventory.
 
-- CLI flags/usage/errors: `apps/retinue_cli/src/games/warframe/forma/wf_forma_plan.erl`
-- Queueing and replies: `wf_forma_service`
-- Candidate generation and search: `wf_forma_search`
-- Capacity, cost, and tiebreak inputs: `wf_forma_rules`
-- Mod-to-slot matching: `wf_forma_assignment`
-- Item/build normalization: `wf_forma_model`
-- YAML parsing and errors: `wf_forma_config`
-- Mod lookup source: `wf_forma_mod_db`
-- YAML, HTML, and SVG output: the CLI modules above.
+The [result owner](../../src/daemon/warframe/planner/results.cpp) checks the
+copy's topology inputs and the digests of the catalog partitions actually
+consumed. Inventory counts, XP and cache eviction do not revoke a result.
+A confirmed change retires it. Missing catalog partitions or unobserved
+inventory suspend reads without erasing the result. While inventory is missing,
+a new solve cannot replace a verified owned result with a saved baseline.
+The [ordered store](../../src/daemon/storage/store.cpp) checks the
+revision again at commit. Directory subscribers receive new result stamps
+and invalidations without treating them as edits. Duplicate calculations
+don't advance the directory.
 
-## Concurrency and search
+## Search
 
-The daemon serializes plan requests because one solver run can use every online scheduler.
-The solver first finds a serial incumbent, splits the remaining frontier into bounded weighted
-tasks, runs at most one worker per scheduler, and merges results deterministically. Search
-budgets are split by estimated task weight.
+The [solver](../../src/daemon/warframe/planner/solver.cpp) validates the
+slot and polarity vocabulary and explores candidate boards with a lower
+bound on remaining cost. Ordinary changes cost one, Omni changes four and
+Umbral changes six. These are search weights, not platinum prices. Matching
+a normal mod rounds half its drain upward. Bonus slots use a different rule.
 
-Budget exhaustion is not itself failure when an incumbent exists. The solver attempts a
-second bounded search below the incumbent cost; absence of a cheaper plan certifies the result.
-Without certification it still returns the best valid plan and logs a warning. It returns
-`search_budget_exhausted` only when no valid incumbent exists.
+For each candidate, reserve fixed mods and apply aura or stance bonuses first.
+If the remaining positions cannot change elemental combinations, solve a
+minimum-cost matching between mods and available slots. Otherwise search in
+slot order, preserving the requested element pairs. Unspecified positions
+are flexible: their temporary solver indices never appear as source slots.
 
-## Tests and fixtures
+Compare cost first, then changes and preference constraints. A search limit
+is not proof of impossibility. Return an optimal result only when the search
+establishes it. Keep input validation failures distinct from valid problems
+that have no solution.
 
-- Forma plan tests live in `apps/retinue_cli/test` (see `wf_forma_plan_SUITE.erl`).
-- Test configs include the real `wisp.yml` regression and an independent three-build case.
-- Sample config lives under `docs/forma_plan.example.yml`.
+[Worked example](../forma-plan.md) | [Planner tests](../../test/daemon/planner.py)

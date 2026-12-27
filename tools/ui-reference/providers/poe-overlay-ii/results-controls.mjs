@@ -21,7 +21,7 @@ export default async function exercise(page) {
   assert.equal(result.calls.length, 1);
   assert.match(result.calls[0].args[0], /^https:\/\/www.pathofexile.com\/trade2\/search\/poe2\//);
   assert.equal(result.link.decoration, "underline");
-  const asset = await readFile(path.join(repositoryRoot, "apps/poe2companion/assets/frames/refresh.svg"), "utf8");
+  const asset = await readFile(path.join(repositoryRoot, "assets/poe2/overlay/frames/refresh.svg"), "utf8");
   assert.deepEqual(result.icon.paths, [...asset.matchAll(/\bd="([^"]+)"/g)].map(match => match[1]));
   assert.equal(result.icon.bounds.width, 16);
   const methods = page.locator('[role=grid] [role=row]:has([role=gridcell]) [data-field="type"] svg');

@@ -10,11 +10,11 @@ Keep a separate project per executable build. Import without whole-program
 analysis, then prepare known function entries as needed:
 
 ```bash
-mkdir -p research/native/projects
-tools/ghidra/run research/native/projects BUILD \
+mkdir -p "$PWD/analysis-projects"
+tools/ghidra/run "$PWD/analysis-projects" BUILD \
   -import /path/to/executable -noanalysis
 
-tools/ghidra/run research/native/projects BUILD \
+tools/ghidra/run "$PWD/analysis-projects" BUILD \
   -process PROGRAM -noanalysis \
   -postScript PrepareFunctions.java 0x140001000 0x140002000
 ```
@@ -57,9 +57,9 @@ tools/ghidra/run PROJECT_DIR PROJECT_NAME \
   function=0x140001000 graph=0x140001000:2:64 \
   xrefs=0x140002000 'string=SyncInventoryFromDB'
 
-wfinspect game report verify REPORT.json
-wfinspect game report list REPORT.json
-wfinspect game report get REPORT.json 0
+retinue-inspect warframe report verify REPORT.json
+retinue-inspect warframe report list REPORT.json
+retinue-inspect warframe report get REPORT.json 0
 ```
 
 Queries:

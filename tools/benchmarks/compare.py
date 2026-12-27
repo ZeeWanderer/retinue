@@ -91,11 +91,12 @@ def compare(before, after, policy, *, control=None):
         a = [r["cases"][key]["metrics"][metric] for r in before["runs"]]
         b = [r["cases"][key]["metrics"][metric] for r in after["runs"]]
         enough = min(len(a), len(b)) >= minimum_runs
-        if metric.startswith("frame_"):
-            required = rule.get("minimum_frames", 60)
+        if metric.startswith(("frame_", "tick_")):
+            unit = metric.split("_", 1)[0]
+            required = rule.get(f"minimum_{unit}s", 60)
             if not isinstance(required, int) or required < 30:
-                raise ValueError("minimum_frames must be at least 30")
-            enough &= all(r["cases"][key]["frame_samples"] >= required
+                raise ValueError(f"minimum_{unit}s must be at least 30")
+            enough &= all(r["cases"][key][f"{unit}_samples"] >= required
                           for report in reports for r in report["runs"])
         control_interval = None
         if control is not None:

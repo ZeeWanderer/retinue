@@ -9,13 +9,16 @@ Reference snapshot:
   `2026.07.11.15.28/7fwjVVacxcBzO-xahK2RZg`
 
 The WFCD parser is a reference for this comparison, not a build or runtime dependency.
+The findings below describe the dated snapshot. For today's fields and projections,
+see [World state](worldstate.md) and `retinue warframe datasets`.
 
 ## Open Parsing Mismatches
 
 ### Events and news
 
-Official [`Events`](https://zeewanderer.github.io/retinue/reference/cli/warframe/events/) contains news and community posts; timed world events are in `Goals`. The
-current commands expose these sections as `events` and `goals`, so their names do not match game
+In the official feed, [`Events` contains news and community posts, and `Goals` contains
+timed events](worldstate.md#news-and-events). The
+historical commands exposed these sections as `events` and `goals`, so their names did not match game
 semantics. WFCD maps them to `news` and `events`.
 
 A correction needs a `news` command, `events` backed by `Goals`, and a deliberate compatibility
@@ -34,7 +37,7 @@ Archimedea entries with missions, factions, deviations, risks, personal modifier
 query fields.
 
 Circuit choices use `EndlessXpSchedule[].CategoryChoices` under `EXC_NORMAL` and `EXC_HARD`.
-The [`circuit` command](../cli.md) selects the active `[Activation, Expiry)` window at query time,
+The [`retinue warframe circuit` command](../cli.md) selects the active `[Activation, Expiry)` window at query time,
 including when the indexed snapshot is cached. Boundary tests cover weekly rollover.
 
 ## Unexposed Data
@@ -49,9 +52,9 @@ projection only for a concrete command or query field with fixtures.
 
 ## Deliberate Differences
 
-WFCD is a semantic reference, not complete ground truth. `wfcli` indexes official fields absent
+WFCD is a semantic reference, not complete ground truth. The original CLI indexed official fields absent
 from the reviewed WFCD parser, including `Descents`, `ExperimentRecommended`, and
-`FeaturedGuilds`; these remain available. Combining `ActiveMissions` and `VoidStorms` for fissure
+`FeaturedGuilds`. Combining `ActiveMissions` and `VoidStorms` for fissure
 presentation is also a local choice rather than a parser-correctness requirement.
 
 ## Priority

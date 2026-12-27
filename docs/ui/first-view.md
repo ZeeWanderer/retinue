@@ -1,71 +1,68 @@
-# Build A View
+# Build a view
 
-A [View](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui/authoring/trait.View/)
-describes content from its inputs. Its `body` returns other views,
-structural layouts or drawing primitives. Start with the SDK prelude:
+[api:Text]: retinue::ui::Text
+[api:Button]: retinue::ui::Button
 
-```rust
-use retinue_ui::prelude::*;
+A view is a C++ value with a body. In a view source, import `retinue.ui`,
+bring the UI namespace into scope and compose a hierarchy. Here the parent
+owns a counter. The button captures a handle to that same counter.
 
-#[derive(PartialEq)]
-struct RankSummary {
-    name: String,
-    rank: State<u32>,
-}
+```cpp
+struct Counter : View
+{
+    Observable<int> count;
 
-#[view]
-impl View for RankSummary {
-    fn body(&self, _: &mut ViewContext<'_>) -> impl Body {
-        ui! {
-            VStack(8.0) {
-                Text(self.name.clone()).font_size(20.0)
-                HStack(6.0) {
-                    Text("Rank")
-                    Text(self.rank.get().to_string())
-                }
-            }.alignment(HorizontalAlignment::Leading)
-                .padding(12.0)
-                .background(Rectangle(Color::rgb(0x252b30)).corner_radius(6.0))
+    auto body() const
+    {
+        return VStack({.spacing = 8})
+        {
+            Text(std::to_string(count()));
+            Button("Add", [value = count] { value.set(value() + 1); });
         }
+        .padding(8);
     }
-}
-
-let rank = State::new(0);
-let view = RankSummary { name: "Karak".into(), rank: rank.clone() };
-let mut graph = retinue_ui::ir::InstanceGraph::with_root_view(view, Environment::default()).unwrap();
-graph.update_inline((320, 100), 1.0).unwrap();
-rank.set(1);
-graph.update_inline((320, 100), 1.0).unwrap();
+};
 ```
 
-`ui!` abbreviates constructors and child lists; it does not introduce a separate
-runtime. `VStack::new(8.0, children)` is equally valid. Ordinary expressions and
-struct literals work inside a child block. A named view is useful for reusable
-content and dependency boundaries, not required for every rectangle.
+`VStack` places `Text` above `Button`. The spacing separates the two children.
+The final padding surrounds the whole group. Reading `count()` subscribes this
+body to the count. A click sets the source instead of asking the window to repaint.
 
-## What Updates
+## Local values
 
-Reading `rank` while evaluating `body` establishes a dependency. Changing it marks
-that consumer dirty and schedules host work. Comparable child descriptions let
-unchanged bodies remain retained. Model handles compare identity, so changing a
-field does not require copying the whole model.
+A block can declare a value where later children need it. Declarations
+don't occupy a layout slot or add spacing. In this example the button
+always follows the count, and the message appears only at the limit.
 
-`PartialEq` must cover the view inputs that affect its body. Do not fetch data,
-start tasks or mutate models in `body`; event handlers and owning services perform
-those operations. Workers publish results through the host's event path.
+```cpp
+return VStack({.spacing = 8})
+{
+    Text(std::to_string(count()));
+    bool full = count() >= 10;
+    Button("Add", [value = count] { value.set(value() + 1); }).disabled(full);
+    if (full) { Text("Limit reached"); }
+};
+```
 
-## What Owns The Window
+The same rule applies in a helper marked `[[retinue::ViewBuilder]]`.
+Declarations are local to their block. Only the selected branch runs.
+An action runs later, so capture the handle it needs by value rather than
+borrowing a block local.
 
-The example describes content; it does not open a native window. A
-[InstanceGraph](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui/ir/struct.InstanceGraph/)
-owns mounted identities and updates; the host supplies size, scale, clock, input
-and redraw scheduling. Use the desktop or overlay host rather than adding a
-window lifetime to the view.
+## Compilation
 
-Run `make view-demo`. Its [root view](../../crates/retinue-ui/examples/views/model/root.rs)
-shows a working hierarchy, and its [host](../../crates/retinue-ui/examples/views/main.rs)
-shows the platform boundary. The example above is also compiled by the SDK's
-documentation tests.
+Use a component partition with a `.view.cppm` suffix and register it alongside
+the owner's other views. See the [desktop target](../../src/wfgui/CMakeLists.txt)
+and [search field](../../src/wfgui/shell/search_p.view.cppm) for a complete example.
+Use the standard C++ headers for the types you use, including `<string>` for
+the conversion above.
 
-Continue with [views and identity](views.md), [state](state.md), or
-[window and overlay hosts](hosts.md).
+The trailing block is a Retinue language extension, not standard C++.
+`tools/viewc` lowers it before the CMake module scan. A Clang pass checks
+semantic constraints such as unsafe reference captures. The build separates
+the component's declaration and implementation to keep body-only changes local.
+The [editor adapter](../../scripts/clangd-views) understands the same syntax.
+See [block examples and tests](../../test/ui/blocks.view.cpp).
+
+Next: [identity and conditionals](views.md), [state](state.md) and
+[layout](../developer/declarative-layout.md).

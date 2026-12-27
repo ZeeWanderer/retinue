@@ -1,0 +1,772 @@
+model {
+  extend broker {
+    capabilities = component 'Operation and scope admission' {
+      metadata { source 'src/daemon/admission.cppm' ingress 'src/daemon/server.cpp' tests 'test/daemon/account.py' }
+      description 'Check the local Unix UID before frame admission. A game lease restricts its connection to observations and control replies; a desktop lease permits private account operations. Lease selection is a workflow boundary within one UID, not a second identity. The decoder rejects a mismatched request version before dispatch.'
+    }
+    policy = component 'Demand and retirement' {
+      metadata { source 'src/daemon/server.cpp' tests 'test/daemon/systemd.py' }
+      description 'The managed service keeps the listener alive. When demand ends, use the run override or the unit timeout (default 30 seconds). Zero is resident. Only an unattached connection may change a managed worker policy. Changing it resets the idle window without dropping existing demand. Persistent alerts retain demand without a client. A foreground service remains running.'
+    }
+    diagnostics = component 'Health and incident history' {
+      metadata { source 'src/daemon/sessions.cppm' durable 'src/daemon/storage/store.cpp' poe2 'src/daemon/poe2/service.cppm' }
+      description 'Resolve checks per build, observed process and adapter. Missing evidence is unverified. Preserve a failed primary even if a fallback succeeds. Archive the failure in the same transaction that clears it from doctor. Keep the latest 1024 resolved episodes per game, never prune open ones. Persist capture request and completion separately even on a report without check transitions.'
+    }
+    collectorWatches = component 'Credit-driven Warframe collector diagnostics' {
+      metadata { source 'src/daemon/collectors_p.cppm' producer 'src/wfcompanion/client.cppm' tests 'test/daemon/sessions.py' }
+      description 'Snapshot or sample once per second for credited consumers. Keep four watches and sixteen terminal outcomes. Count missed periods instead of queuing snapshots. Bind next to the original peer and commands to the active producer. A separate caller can cancel by job id. Losing a lease ends its watches.'
+    }
+    evidence = component 'Resident service evidence' {
+      metadata { source 'src/daemon/runtime.cpp' publicOutput 'src/tools/output.cppm' tests 'test/daemon/tools.py' }
+      description 'Answer read-only terminal and MCP status from the reactor clock, queues and resident cache summaries. Never fetch, open stores or publish private requests.'
+    }
+    controls = component 'Companion requests and ordered events' {
+      metadata { source 'src/daemon/sessions.cppm' }
+      description 'Route control, status and bounded diagnostic jobs to the current game owner. Fence by request and connection. Loss interrupts a live capture; it never authorizes replay. Ordered streams require an explicit loss marker.'
+    }
+    network = component 'Provider admission and asynchronous transport' {
+      metadata { source 'src/daemon/http.cpp' transport 'libcurl multi socket' reactor 'libuv' tests 'test/daemon/world.py' priority 'test/daemon/trade.py' }
+      description 'One reactor owns provider admission and the multi handle. Private account transfers use fresh non-reusable connections and no redirects, sharing quota but not credentials with public pricing. Require asynchronous DNS. Drive socket readiness and timeouts from libuv. Bound concurrent transfers and decoded body bytes before handing immutable data to CPU jobs. Background transfers share the budget but cannot consume its last slot or the bytes for one maximum-size foreground response.'
+    }
+    quota = component 'Provider quota clock' {
+      metadata { source 'src/daemon/http.cpp' scopes 'src/daemon/http.cppm' }
+      description 'Reactor clock shared by every public read. Reserve decoded byte capacity and provider credit only when a transfer starts. Do not head-of-line block other providers on Retry-After. An interest owner can inspect the next deadline and reselect a candidate before issue. Trade requests also consult the observed provider limits.'
+    }
+    effects = component 'External mutation reconciliation' {
+      metadata { source 'src/daemon/storage/effects.cpp' schema 'src/daemon/storage/store.cpp' tests 'test/daemon/account.py' }
+      description 'Order journal in the single write lane. Reserve a scoped identity, intent and desired state digest durably before any dispatch. An existing receipt never authorizes another send. Unknown outcomes block new edits in that scope until matching authoritative readback or explicit review. A matching state is not provider confirmation.'
+    }
+    cache = component 'Rebuildable resource store' {
+      metadata { source 'src/daemon/files.cppm' }
+      description 'Atomic publication of verified resource generations with source identity, freshness, validators and negative results. Retain prior valid bytes on failure. Separate disk eviction from references to live data. Never store credential material or accepted effects in the cache.'
+    }
+    assets = component 'Shared artwork resolution' {
+      metadata { source 'src/daemon/assets.cpp' tests 'test/daemon/artwork.py' }
+      description 'Bound simultaneous source, network and decoded metadata before disk read. Deduplicate fetches, return immutable content descriptors. One maintenance job at a time drains admitted acquisitions, holds new ones and visits only owned regular files under sources and objects. Scoped requests name a game, never a path. Preserve shared objects and unknown legacy ownership. Reclaim replaced objects only after outstanding installs finish. Do not follow links. The host owns visible pins and size variants.'
+    }
+    recovery = component 'State compatibility and import' {
+      metadata { source 'src/daemon/storage/migration.cpp' builds 'src/daemon/storage/builds.cpp' tests 'test/daemon/migration.py' }
+      description 'Only user intent migrates: saved group definitions including historical snapshots and ordered notification settings. Native readers need no old executable. Never migrate reconstructible caches or live observations. Verify a fresh store by reopening it read-only before exclusive publication. Existing stores take precedence; refuse orphaned recovery files. A candidate only probes, never upgrades.'
+    }
+    query = component 'Bounded dataset and query engine' {
+      metadata { source 'src/daemon/query.cpp' traversal 'src/daemon/documents_p.cppm' execution 'src/daemon/reads.cppm' wire 'src/protocol/datasets.cpp' tests 'test/daemon/foundry.py' offline 'test/daemon/player.py' }
+      description 'Bind a named immutable source and compile field IDs, alternatives, typed comparisons and boolean clauses. Bound expression depth, scan work, active scans, projected size and page length. A continuation must match the source revision. For document paths, apply keys across arrays, expand wildcards or select one index. Match any present member, negate once for exclusions, sort by the first member and preserve typed lists on output. Resolve field-specific substring and alias rules before scanning. Player and reference defaults order rows before pagination. Use simple Unicode lowercase for text, not for document paths. Borrow cell values, retain only ordering keys for matches, order ties by stable source position and copy only the requested page. Validate order even for count-only requests but omit sorting and row projection. Superseded player evidence cannot publish.'
+    }
+    warframe = component 'Warframe data and policy' {
+      metadata { source 'src/daemon/warframe/service.cppm' }
+      description 'The generation routes typed requests to this game owner. Losing a game lease retires live observations, not the last completed player dataset, desktop interests or durable edits.'
+      events = component 'Retained runtime events' {
+        metadata { source 'src/daemon/warframe/logs.cpp' tests 'test/daemon/tools.py' }
+        description 'Keep daemon warnings and companion transitions independent of active health. A private logs page joins the configured tails only, never a query-supplied path. Skip incomplete writes, redact unreadable structured records individually, reject unsafe files and retry rotation before publishing a content-bound page. Do not feed logs back into doctor.'
+      }
+      observations = component 'Warframe evidence queries' {
+        metadata { source 'src/daemon/warframe/records.cpp' snapshot 'src/daemon/storage/records.cpp' resolution 'src/daemon/storage/resolution.cpp' tests 'test/daemon/tools.py' audit 'test/daemon/reference.py' artwork 'test/daemon/artwork.py' }
+        description 'Read open and resolved episodes or the most recent request and result in store order. Join collector state, cache metadata and live evidence only for captures. Cached equipment never confers live rotation authority. Resolution findings are current state, not history. Reconcile full player audits by observation and catalog release before filtering. A source failure cannot clear findings or authorize another player to see them. Downloads and each display client own independent outcomes per asset.'
+      }
+      catalog = component 'Catalog and identity resolution' {
+        metadata { source 'src/daemon/warframe/catalog.cpp' recipes 'src/daemon/warframe/recipes.cpp' exports 'src/daemon/warframe/exports.cpp' shared 'src/daemon/products.cppm' }
+        description 'Coalesce recipe and catalog demand. Validate recipes before trusting freshness. During provider backoff accept a repaired local copy without another request or extending the deadline. Pin a package manifest before selecting files. Check size and SHA-256 of each partition; join only one version. Retain immutable typed arrays and indexes into them, not JSON trees. Relic reads need no equipment payload. Pin recipe output, alternate blueprint and ingredient indexes for Foundry, inventory and trading. Preserve distinct blueprint identities when their outputs match.'
+      }
+      reference = component 'Static reference projections' {
+        metadata { source 'src/daemon/warframe/reference/service.cpp' exports 'src/daemon/warframe/reference/codex.cpp' enemy 'src/daemon/warframe/reference/enemies.cpp' tests 'test/daemon/reference.py' }
+        description 'Items preserves rows across eight default official partitions or an ordered manifest selection. Codex combines missing fields and all contributing files by ID across eleven partitions. Each reader chooses whether to include excluded entries. Validate recipe bytes for Foundry before caching them. Mods retain source order for ties. Prefer official upgrades, including verified same-origin offline files. Fill gaps by exact ID from community data, falling back to the community list only without official upgrades. Both inputs contribute to the page revision. Enemies and reverse drops share one verified partition. Local projections never trigger managed demand.'
+      }
+      localCatalog = component 'Request-scoped reference inputs' {
+        metadata { source 'src/daemon/warframe/reference/local.cpp' files 'src/daemon/files.cppm' wire 'src/protocol/datasets.cpp' tests 'test/daemon/reference.py' }
+        description 'One directory handle per request. Resolve canonical export names or WFCDEnemy.json on blocking lanes. Local Items preserve partition rows, Codex merges by identity and Mods use official upgrades. No HTTP fallback, managed admission or writes.'
+      }
+      player = component 'Player revision owner' {
+        metadata { source 'src/daemon/warframe/projections.cpp' archive 'src/protocol/warframe/archive.cppm' query 'src/daemon/warframe/player.cpp' tests 'test/daemon/player.py' }
+        description 'Commit complete observations, retaining the sanitized HTTP document, synchronized native fields and typed facts including instances and loadouts. In synchronized stack and pending-recipe collections the update determines membership. Preserve extra fields from exactly one prior match, never restore an omitted update-owned field or a removed row. Unqualified terms can match nested names and scalar values in sanitized records. Collector, account and capture reports revise the source set without invalidating equipment. Persist a private snapshot. Desktop, terminal and authorized tool queries may demand it offline with a fresh revision and the original observation time. Preserve the source envelope and unknown fields independently of typed projection. A new game lease suppresses it before the next sample. Service watches return source and revision without inventory by default. HUD watches ignore inventory-only changes. Full reads opt into the sanitized merge; intermediate revisions may coalesce between credits. Kiosk, rewards and recommendations require live stock.'
+      }
+      history = component 'Last complete Warframe player observation' {
+        metadata { source 'src/daemon/warframe/projections.cpp' archive 'src/protocol/warframe/archive.cppm' tests 'test/daemon/player.py' }
+        description 'Pair the complete stock with its sanitized sources at publication. Coalesce source changes only while the matching stock remains current. A count-only report neither replaces the complete pair nor authorizes attaching later account data to it. Restore on demand with the original observation time, never in place of an active lease. On write failure block offline reads of older data. Retain one replacement candidate for up to two automatic retries. A data-free failure marker extends the block across restarts when the directory is writable. Clear it only after atomic replacement.'
+      }
+      rotation = component 'Equipment rotation' {
+        metadata { source 'src/daemon/warframe/service.cppm' codec 'src/protocol/warframe/rotation.cpp' tests 'test/daemon/sessions.py' }
+        description 'The game lease owns the current executable identity and optional private rotation seed. Recheck its generation on asynchronous reads. Digest-qualified lookups return only matching public pools. A cache miss is not an empty set or a failed inventory.'
+      }
+      gear = component 'Owned instances and configuration snapshots' {
+        metadata { source 'src/daemon/warframe/gear.cpp' protocol 'src/protocol/warframe/gear.cpp' tests 'test/daemon/planner.py' }
+        description 'An equipment baseline owns a distinct revision. Keep counts by definition separate from actual copies, configurations, mod positions, polarity overrides and unlocks. Publish the instance revision separately from stack changes. The planner lists every configuration and one baseline-only option for copies without a configuration. Copy detail yields its own capacity and polarities. Only an explicit configuration materializes a build snapshot. Never bind a previous instance to a new lease.'
+      }
+      projections = component 'Player projections' {
+        metadata { source 'src/daemon/warframe/foundry.cpp' collection 'src/daemon/warframe/collection.cpp' tests 'test/daemon/foundry.py' }
+        description 'Upgrade card lookups pin only requested catalog partitions, not player state. Return rank text only for an explicit exact level, never by title, neighboring rank or last available rank. Advance the inventory revision on complete publication, independently of projection eviction. Identify a projection by stock and pinned releases. Join one player pin and typed catalog for both desktop and queries. Combine stacks with equipment counts for ingredients only; instance details do not add another copy. Allocate stock per recipe slot, retain the total separately and match component drops against owned refinements without pulling the market. Distinguish a known relic source from the probability in currently owned relics. Include matching blueprint drops without double counting a refinement. Ingredient coverage is not craftability. Missing evidence stays optional. Reject stale private outputs. Emit deltas only against the exact predecessor.'
+      }
+      mastery = component 'Mastery observations and rank progress' {
+        metadata { source 'src/daemon/warframe/mastery_p.cppm' contract 'src/protocol/warframe/inventory.proto' }
+        description 'Only on demand for a pinned Arsenal. Verify the same revision before publishing. A shared region metadata product owns a last-known validated disk copy. Distinguish unavailable facts from observed zero; without metadata expose observed counts, not invented totals or XP. Count each mission once per difficulty. Never block the initial inventory on this calculation.'
+      }
+      appraisals = component 'Inventory and mastery valuations' {
+        metadata { source 'src/daemon/warframe/appraisals.cpp' tests 'test/daemon/relics.py' }
+        description 'Pin the requested Arsenal revision, never rebind a late request to new stock. Project the lowest ask and highest bid from one exact book. Sets require stock in at least one listed component. Return each tradable path and its required and owned counts alongside complete copies and ducats per set. Crafted components only contribute to crafting and mastery, not sales. Compute remaining acquisition cost once per ingredient after pooling crafted and blueprint counts. Missing offers are not zero. Passive baselines read cached evidence; only a focused row may admit new price work.'
+      }
+      relics = component 'Relics, rewards and kiosk quotes' {
+        metadata { source 'src/daemon/warframe/market.cpp' kiosk 'src/daemon/warframe/kiosk.cpp' ranking 'src/daemon/warframe/recommendations.cpp' feed 'src/daemon/warframe/feed.cpp' protocol 'src/protocol/warframe/trading.proto' tests 'test/daemon/relics.py' }
+        description 'Keep fissure tier separate from planner family and all inventory paths distinct, even for duplicate titles. Repair missing rewards only on unique tier, code and grade. The planner works without a player. On observed baseline reads join kiosk recipe identities for required counts and unique equipment parents. An unavailable recipe or equipment observation is not evidence of a missing parent. Exclude Forma from collection progress. Incomplete quotes can support a refinement estimate but never a signed gain. Compute gains per trace against an unambiguous Radiant outcome before rounding displayed values. Price refreshes never replace player facts. Crafted components cannot inherit blueprint prices.'
+      }
+      imports = component 'External build snapshots' {
+        metadata { source 'src/daemon/warframe/overframe/service.cpp' catalog 'src/daemon/warframe/overframe/catalog.cpp' tests 'test/daemon/planner.py' }
+        description 'A manifest identifies equipment and mod catalogs together. Search and list need only equipment. A preview binds external IDs to canonical definitions and equipment slot identities before producing an immutable member. Provider metadata is not revision identity. Only a separate explicit edit saves a preview.'
+      }
+      buildBrowser = component 'Overframe sign-in window and private reads' {
+        metadata { source 'src/daemon/warframe/overframe/browser.cpp' adapter 'src/daemon/warframe/overframe/window.py' protocol 'src/protocol/warframe/builds.proto' }
+        description 'Only desktop leases may connect a dedicated browser profile or request account data. The browser owns its session, not the Market service. One cancellable child at a time. Check the identity around every private read; neither an expired session nor a provider failure can substitute public results. A change invalidates pending products. No browser dependency for public searches or saved groups.'
+      }
+      builds = component 'Build groups' {
+        metadata { source 'src/daemon/storage/store.cpp' publication 'src/daemon/warframe/builds.cpp' tests 'test/daemon/planner.py' }
+        description 'Edit the displayed group revision; never reuse identities after deletion. Creation can seed a member and baseline in one transaction. Each configuration or public source has one immutable member per loadout fingerprint. A repeat keeps the existing snapshot, group revision and plan. Reject a conflicting identity instead of replacing a member. Retain the actual result revision for retry across restart. Advance the directory edition only after a new commit, even if the writer left. A read with the current cursor waits. A continuation names the service epoch, edition and last key; check it again in completion order. Unrelated changes advance the list without invalidating a group revision.'
+      }
+      statistics = component 'Build statistics' {
+        metadata { source 'src/daemon/warframe/stats/service.cpp' rules 'src/daemon/warframe/stats/effects.cpp' math 'src/daemon/warframe/stats/estimate.cpp' protocol 'src/protocol/warframe/stats.cpp' tests 'test/daemon/stats.py' }
+        description 'Bind a named, inline, revisioned or catalog buildset. Resolve owned copies against one player snapshot. Default only to a single distinct active configuration; retain explicit index zero. Reuse the same official definitions for lookup and calculation. Carry equipment position and authored slot identity separately. Resolve native ability slots from the official catalog, then apply replacement and explicit ability rank before rank defaults. Evaluate each state from the same inputs. Attribute contributions to stable sources; initial combo feeds combo, then Outburst, not the reverse. Return bindings, player-controlled and automatic effects, assumptions and exclusions. Unsupported attacks are not measured zeros. No writes.'
+      }
+      planner = component 'Build and Forma plans' {
+        metadata { source 'src/daemon/warframe/planner/service.cpp' persistence 'src/daemon/warframe/planner/results.cpp' solver 'src/daemon/warframe/planner/solver.cpp' input 'src/daemon/warframe/planner/snapshot.cpp' test 'test/daemon/planner.py' }
+        description 'Resolve saved snapshots by canonical identity. For authored builds, resolve only absent values by unambiguous name; retain supplied values with mismatch warnings. A missing source position is free, not a move. A saved solve pins a revision and rechecks it on the ordered store lane after computation. One active search divides bounded candidate work among Taskflow lanes. Keep an incumbent distinct from proof, and unresolved input distinct from infeasibility. Publish both complete boards and the named assignments, including rank and arcanes. Persist derived results separately from authored groups. Prove only consumed sources: group revision, observed copy inputs, ordered equipment digests and optional mods digest. Missing proof suspends use, contradictory proof retires the stamp. A miss cannot discard a future save. Missing inventory cannot demote a verified result. No speculative solve or download on reopening.'
+      }
+      world = component 'World state and cycles' {
+        metadata { source 'src/daemon/warframe/world.cpp' decode 'src/daemon/warframe/fissures.cpp' tests 'test/daemon/world.py' }
+        description 'Share one feed among activity, queries, fissures and alerts. Missions, calendar and source bytes have independent revisions. Provider freshness gates HTTP; observed game deadlines drive local changes. A failed provider can supply only a dated, validated last-known document to dataset readers, including after restart. Switching provenance invalidates continuations. Never seed alerts, report a refresh or publish a live feed from an archive. Do not synthesize the Cetus or Cambion phase without an anchor.'
+      }
+      snapshots = component 'Independent public documents' {
+        metadata { source 'src/daemon/warframe/world.cpp' wire 'src/protocol/datasets.cpp' receipts 'src/protocol/operations.cpp' tests 'test/daemon/world.py' }
+        description 'Export only a fresh validated world or trader body. A selected input is a bounded regular file, not the managed archive. Bind pagination to the file identity, bytes, modification time, age class, label revisions and the first query clock. Do not update subscriptions, caches, freshness or notification state.'
+      }
+      worldRecords = component 'Activities, trader inventories and weekly rotations' {
+        metadata { source 'src/daemon/warframe/activities.cpp' raw 'src/daemon/warframe/fissures.cpp' fields 'src/protocol/schema.cpp' tests 'test/daemon/world.py' }
+        description 'Pin immutable source bytes and label revisions. Choose announcement text by language before filtering; fall back to the first nonempty message. Include the language in managed and selected-file page revisions. Parse on demand. Preserve scheduled windows, announcements without dates and season days as distinct results. Trader stock may be unknown even for a known visit. The independent trader-items feed is not evidence of a scheduled visit. Compute Teshin locally without joining HTTP. Pin one clock across phases, relative filters and weekly rollover.'
+      }
+      worldLabels = component 'World reference names' {
+        metadata { source 'src/daemon/warframe/labels.cpp' scheduling 'src/daemon/warframe/world.cpp' sharing 'src/daemon/products.cppm' tests 'test/daemon/world.py' }
+        description 'Only named dataset requests and explicit reference updates select term dictionaries. Reuse by provider and vocabulary. A label is not an identity: compare mission risks by key, disambiguate duplicate personal names and retain the source fields. Missing dictionaries allow an ID fallback. Their revisions participate in pagination, never live HUD or notification freshness.'
+      }
+      loadouts = component 'Personal Archimedea choices' {
+        metadata { source 'src/daemon/warframe/archimedea.cpp' inventory 'src/daemon/warframe/player.cpp' report 'src/wfcompanion/health.cpp' tests 'test/daemon/reference.py' }
+        description 'A private query joins the public week to one player observation, in source order. The current rotation and historical account records have different lifetimes. Use an archived seed only with offline stock, mark unverified equipment data and never grant live authority. Missing inputs yield a reason, not synthetic equipment. A changed player or rotation invalidates publication.'
+      }
+      alerts = component 'Notification policy and delivery' {
+        metadata { source 'src/daemon/storage/store.cpp' delivery 'src/daemon/warframe/alerts.cppm' tests 'test/daemon/world.py' }
+        description 'Durable policy and filters. Session alerts require a dedicated desktop lease; persistent mode generates independent demand. Seed already active fissures and deduplicate delivery across refresh and replacement.'
+      }
+      market = component 'Market reads and quotes' {
+        metadata { source 'src/daemon/warframe/market.cpp' resolver 'src/daemon/warframe/kiosk.cpp' listings 'src/daemon/warframe/listings.cpp' protocol 'src/protocol/warframe/trading.proto' tests 'test/daemon/relics.py' }
+        description 'One item index and quota lane for desktop books, selection, kiosk and rewards. Retire derived indexes together on a listing change. A book may specify one canonical component path in place of a slug. Resolve the path and blueprint alternatives to exactly one non-set listing before quote admission, without a player observation. Share the slug and variant cache; echo the requested path only in the reply. Only stock-dependent replies require a current player pin. Catalog-validated rank and refinement filters key both the compact estimate and its detailed book. Never substitute the unfiltered quote. Look up public item metadata by exact provider IDs in batches of at most 128 without fetching prices or requiring a player. Omit ambiguous IDs. One item description carries display data, limits, subtypes and lot support for both personal orders and public books. Only a detailed book carries named offers. A manual refresh waits for the next published book for that key. Multiple waiters can consume one provider completion. A refresh never bypasses quota or deletes the still-valid book on failure. Keep detailed rows out of the projection price index. Failure is not a successful empty book. Interactive requests outrank speculative work.'
+      }
+      marketArchive = component 'Last observed public catalog and prices' {
+        metadata { source 'src/daemon/warframe/market_archive.cpp' owner 'src/daemon/warframe/market.cpp' tests 'test/daemon/relics.py' }
+        description 'Disposable, provider-specific storage outside the account database. An atomic generation binds one validated catalog to its summary keys. Update a single base or variant with the observed time, ask, bid and counts, never the actual offers. A recovered observation has no local completion revision. Release memory on idle and recover only on demand.'
+      }
+      account = component 'Market account and orders' {
+        metadata { source 'src/daemon/warframe/account/service.cpp' provider 'src/daemon/warframe/account/provider.cpp' edits 'src/daemon/warframe/account/orders.cpp' protocol 'src/protocol/warframe/account.proto' credential 'src/daemon/storage/credential.cppm' }
+        description 'Serialize private profile, rotation and orders per account. Require matching verified identity. Distinguish unverified, expired and unreachable; the last permits local sign-out without exposing orders. Revalidate the full owned order set and cursor before sending. A partial lot permits a visibility-only patch only after comparing all other terms. A dropped client cannot release the mutation slot. Bind the session token to the verified account in private storage outside the resource cache.'
+      }
+      presence = component 'Account presence and status interest' {
+        metadata { source 'src/daemon/warframe/account/presence.cpp' tests 'test/daemon/account.py' }
+        description 'A desktop lease can load or edit a preference. Only Warframe demand permits a visible status, including manual modes. Start invisible. Automatic selects in-game. A stored identity alone cannot authorize a socket. On game exit drain any pending visible acknowledgement and withdraw, even if another desktop attaches before completion. A denied socket waits for changed authorization or explicit action. Separate the provider status, desired mode and optional previous suggestion. Read the old unscoped setting only without an account preference. Explicit choice under the same account and cursor assigns it once before saving the requested mode. Never use a suggestion to connect.'
+      }
+    }
+    exile = component 'Path of Exile 2 data and policy' {
+      player = component 'Session and progress' {
+        metadata { source 'src/daemon/poe2/player.cpp' progress 'src/daemon/poe2/progress.cpp' owner 'src/daemon/poe2/service.cppm' codec 'src/protocol/poe2/session.cpp' tests 'test/daemon/exile.py' }
+        description 'Per-lease ordered observations. An exact retry cannot advance the cursor or repeat an event, but can rearm a failed checkpoint. Confirm the same character name and class before deriving deaths. Distinguish missing balances, partial adapter failures, empty state and withdrawal. Incremental readers request events since a cursor. Progress has a separate lower revision bound at lease, identity, discontinuity and explicit restart boundaries. Restart from the last valid in-game sample without replaying observations or dropping watches, identity, events or live searches.'
+      }
+      history = component 'Last PoE2 observation and changes' {
+        metadata { source 'src/daemon/poe2/history.cpp' codec 'src/protocol/poe2/session.cpp' client 'src/tools/operations.cpp' tests 'test/daemon/exile.py' inspect 'test/inspect/daemon.py' }
+        description 'Coalesce private checkpoints and flush on withdrawal or shutdown. Retain the latest failed pin until replaced or confirmed. A pending failure blocks stale offline reads and does not trigger an unbounded retry. Restore the dated reading and up to 128 events for initial tool reads only. An old observation cannot grant a lease, select a league, restore an XP rate, or supply an incremental event. Ignore a late disk reply after reattachment.'
+      }
+      inspection = component 'Item and modifier identities' {
+        metadata { source 'src/daemon/poe2/trade/inspect.cpp' properties 'src/daemon/poe2/trade/properties.cpp' matching 'src/daemon/poe2/trade/match.cpp' profiles 'src/daemon/poe2/trade/profiles.cpp' derived 'src/daemon/poe2/trade/derived.cpp' enrichment 'src/daemon/poe2/trade/enrichment.cpp' index 'src/daemon/poe2/trade/catalog.cpp' tests 'test/daemon/trade.py' }
+        description 'Canonicalize copied and listed items against versioned base, trade, stat and modifier data. Only Evaluate projects modifiable defenses and physical damage to the quality limit. Inspect, seller comparison and prediction use actual values. Preserve ambiguous and unsupported facts. Return names for ambiguous unidentified uniques, not alternatives for a known name. Recognize cultivation from copied unique modifier markers and listed properties. Separate map properties from modifiers and retain affix groups for warning rules. Submit ranking as background demand; only an explicit detail request or a dependent calculation joins it. Derive profile category, extra Exact Match eligibility and pseudo-stat candidates independently of panel geometry. Rank distinct visible filter identities after affix merging. Return both the item-specific Quick Price selection and the full Broad order so a player edit never requires a ranking round trip. Offer an ordinary alternative for an exact affix only when both catalog signatures agree and no other row owns it. Validate the chosen identity again when compiling a search.'
+      }
+      trade = component 'Trade search and listing fetch' {
+        metadata { source 'src/daemon/poe2/trade/service.cpp' admission 'src/daemon/poe2/trade/admission_p.cppm' json 'src/daemon/poe2/trade/json_p.cppm' query 'src/daemon/poe2/trade/query.cpp' listings 'src/daemon/poe2/trade/listings.cpp' wire 'src/protocol/poe2/trade.proto' tests 'test/daemon/trade.py' }
+        description 'Rank normalized base and unique names before paging. Match all lookup terms across name, group and supported IDs. Preserve exact metadata lookups independently of text search. Construct searches and restore links. Evaluate restoration is a distinct local request. Compile against resident identities only, resolve the same normalized provider key, and return completed consecutive pages within the result freshness window and reply limit. A miss never joins a pending provider request or reports a filter diagnosis. Map item level to the type filters and unique cultivation and identification to independent miscellaneous filters. Keep the opaque, URL-bounded search ID separate from short listing IDs. Share equivalent reads by league, realm, provider sort, normalized filters and authorization scope. Exchange requests omit sort: preserve seller groups and all eligible lots in provider order. A local display order does not change request identity. An in-flight search owns the provider request and worker decode through publication of one immutable result handle. A reader leaving does not withdraw the search. Tag results with the initiating revision. Return a fresh budget observation on every reply, including hits and errors. Order observations independently across connections by a strictly increasing local monotonic timestamp. Measure the cooldown and active window lifetimes from that stamp.'
+      }
+      prices = component 'Estimates, currency and exchange' {
+        metadata { source 'src/daemon/poe2/trade/prices.cpp' exchange 'src/daemon/poe2/trade/listings.cpp' tests 'test/daemon/trade.py' }
+        description 'Publish eligibility on the inspected item using the same gate as the estimate builder. A provider can still decline. Keep item estimate identity separate from chosen search filters. Project display lines and model features separately: an unresolved marked affix may have text but no ID, while one combined display stat can refer to several distinct affix contributions. Resolve exchange instruments, history and conversions with explicit price freshness. Delegate image identity to the shared asset owner.'
+      }
+      market = component 'Market links and sharing' {
+        metadata { links 'src/daemon/poe2/trade/links.cpp' validation 'src/daemon/poe2/trade/sharing.cpp' tests 'test/daemon/trade.py' }
+        description 'Validate shared trees with the same catalogs as trade. Import returns a preview, never a write or a search. Local library identities do not cross the wire.'
+      }
+      live = component 'Live search subscriptions' {
+        metadata { source 'src/daemon/poe2/live.cpp' wire 'src/protocol/poe2/session.proto' tests 'test/daemon/live.py' }
+        description 'Only a PoE2 producer can replace the active set. Bind on loopback only under demand. The libuv reactor matches an extension batch to the accepted registration generation and reports stream gaps independently of player sampling.'
+      }
+    }
+  }
+
+  wfSources = boundary 'Warframe providers' {
+    exports = boundary 'Public data, drops and versioned metadata'
+    world = boundary 'World and fissure feeds'
+    market = boundary 'Warframe Market'
+    builds = boundary 'Overframe and other import sources'
+    images = boundary 'Artwork providers'
+  }
+  linuxServices = boundary 'Local user session' {
+    notify = boundary 'Desktop notification bus'
+    secrets = boundary 'Private Market session file' {
+      metadata { source 'src/daemon/storage/credential.cppm' tests 'test/daemon/account.py' }
+      description 'Read and replace only inside the private owner directory. The session is separate from saved player observations, CLI query results and public catalog storage.'
+    }
+  }
+
+  broker.ingress -> broker.capabilities 'Check operation, schema version and current role'
+  broker.capabilities -> broker.sessions 'Grant scoped interest or deny before dispatch'
+  broker.sessions -> broker.policy 'Join or release a game, GUI, watch or request lifetime'
+  broker.domains -> broker.policy 'Retain accepted mutations until terminal outcome'
+  broker.policy -> broker.demand 'Subscribe, schedule or release the final interest'
+  broker.policy -> switchboard 'Request managed idle retirement only after all leases end'
+  broker.ingress -> broker.policy 'Apply live lifetime changes on the reactor after role admission'
+  broker.ingress -> broker.evidence 'Include the effective lifetime in a status snapshot without admitting asynchronous work'
+  broker.evidence -> broker.network 'Read queued and in-flight counts'
+  broker.evidence -> broker.warframe.market 'Inspect public catalog age, pressure and failed fetches'
+  broker.domains -> broker.collectorWatches 'Snapshot, start, credit or stop'
+  broker.collectorWatches -> broker.controls 'Join ready readers on one counter-only request, independent of player publication'
+  broker.domains -> broker.controls 'Target a connected companion, never a stale PID'
+  broker.diagnostics -> broker.writes 'Persist attempted checks from a live producer or a service-owned source'
+  broker.controls -> broker.sessions 'Route control and ordered credits by connection generation'
+  broker.controls -> broker.diagnostics 'Record a scoped outcome or explicit interruption'
+  broker.domains -> broker.diagnostics 'Read health or submit transition evidence'
+  broker.diagnostics -> broker.store 'Record changed evidence and bounded history'
+  broker.demand -> broker.cache 'Acquire verified disk generation if present'
+  broker.cache -> broker.io 'Read, validate and publish files outside socket dispatch'
+  broker.demand -> broker.network 'Schedule a stale or missing resource once under the provider budget'
+  broker.network -> broker.quota 'Reserve actual request capacity after cache lookup and joining'
+  broker.jobs -> broker.network 'Post network issue to the owning reactor'
+  broker.network -> compute.completion 'Complete the response input for graph validation or abandon on withdrawal'
+  broker.network -> broker.diagnostics 'Attribute rate, freshness and provider faults'
+  broker.domains -> broker.cache 'Only the publication owner can accept a validated generation for cache writeback'
+  broker.domains -> broker.assets 'Resolve a scoped image descriptor'
+  broker.assets -> broker.demand 'Join one content revision, not one request per rendered instance'
+  broker.assets -> broker.io 'Serialize measurement and deletion with artwork publication'
+  broker.assets -> broker.sessions 'Signal descriptor replacement while there is interest'
+  broker.assets -> broker.warframe.observations 'One outcome per completed Warframe acquisition, not per receiving slot'
+  broker.domains -> broker.warframe.observations 'For client image reports derive scope from the lease, validate each provider key and result'
+  broker.effects -> broker.writes 'Serialize reservation, lookup and settlement alongside other durable writes'
+  broker.effects -> broker.warframe.account 'Only a freshly inserted intent authorizes one dispatch'
+  broker.recovery -> broker.store 'Store owns one writer transaction across schema changes, validation and any initial policy and groups'
+  switchboard -> broker.recovery 'Verify compatibility before admission or upgrade'
+  broker.domains -> broker.query 'Plan a bounded CLI or MCP query'
+  broker.query -> broker.warframe.player 'Borrow complete inventory or equipment; recheck before delivery'
+  broker.query -> broker.warframe.catalog 'Join the same recipe product as Foundry'
+  broker.query -> broker.warframe.market 'Pin catalog and unfiltered cached summaries or requested relic partitions. No order-book traffic. New base quotes invalidate market continuations, not metadata or relic cursors.'
+  broker.query -> broker.warframe.world 'Use the shared refresh, with no independent timer or alert policy'
+  broker.warframe.world -> broker.warframe.worldRecords 'Bind source revision and rotation time'
+  broker.warframe.world -> broker.warframe.snapshots 'Dispatch explicit file operations before joining managed demand'
+  broker.warframe.snapshots -> broker.jobs 'Export by provider or read a regular file on a blocking lane'
+  broker.warframe.snapshots -> broker.warframe.worldLabels 'Use only stored dictionaries matching this provider'
+  broker.warframe.snapshots -> broker.warframe.worldRecords 'Project the selected document, not the managed observation'
+  broker.warframe.snapshots -> broker.warframe.loadouts 'Join the chosen week with the authorized player in the same graph'
+  broker.warframe.world -> broker.warframe.worldLabels 'Join only dictionaries required for this query'
+  broker.warframe.worldLabels -> broker.cache 'Recover provider-scoped, checked term files'
+  broker.warframe.worldLabels -> broker.network 'Request expired or absent dictionaries independently'
+  broker.warframe.worldLabels -> broker.warframe.worldRecords 'Contribute immutable names, descriptions and content versions'
+  broker.warframe.worldRecords -> broker.warframe.catalog 'Merchant stock uses item and mod names. Reward-only queries share the verified Misc and Resources producers with the arsenal, keyed by release and integrity.'
+  broker.warframe.world -> broker.warframe.loadouts 'Hand off public week for authorized personal requests only'
+  broker.warframe.loadouts -> broker.warframe.player 'Borrow the synchronized inventory; the saved account belongs only to its observation'
+  broker.warframe.loadouts -> broker.warframe.rotation 'Read build-specific pools and current lease context'
+  broker.warframe.loadouts -> broker.warframe.catalog 'Resolve display names independently of selection'
+  broker.warframe.loadouts -> broker.query 'Expose selection or missing prerequisites, scoped to the observation'
+  broker.warframe.loadouts -> broker.warframe.worldRecords 'Join authorized choices to their original Conquests entries before filtering, sorting or paging'
+  broker.warframe.worldRecords -> broker.query 'Filter and order before materializing nested result columns'
+  broker.query -> broker.snapshots 'Bind the selected dataset at its revision'
+  broker.query -> broker.jobs 'Evaluate and stream bounded pages'
+
+  broker.domains -> broker.warframe.player 'Publish a validated complete observation'
+  broker.domains -> broker.warframe.rotation 'Bind current evidence to the publisher lease'
+  broker.warframe.rotation -> broker.jobs 'Read or replace public equipment pools away from the reactor'
+  broker.warframe.rotation -> broker.cache 'Persist the validated executable data without a player seed'
+  broker.warframe.player -> broker.warframe.catalog 'If needed, pin offline PublicExport and verified community names independently of inventory'
+  broker.warframe.player -> broker.warframe.worldLabels 'Resolve mission labels locally for matching and output; bind label revisions to the cursor'
+  broker.warframe.player -> broker.warframe.history 'Offer one coherent observation for offline use'
+  broker.warframe.history -> broker.jobs 'Recheck sanitized sources off the reactor. Order restore after queued saves.'
+  broker.warframe.history -> broker.cache 'Atomically replace the private archive without storing authentication data'
+  broker.warframe.player -> broker.sessions 'Invalidate only affected consumers'
+  broker.warframe.catalog -> broker.demand 'Acquire required partitions, never all games on connect'
+  broker.warframe.relics -> broker.diagnostics 'Reserve separate service checks for primary and attempted fallback coverage'
+  broker.warframe.relics -> broker.cache 'Read prior drops on gaps and replace only on complete repair'
+  broker.warframe.relics -> broker.requests 'Publish usable results or report no rewards'
+  broker.domains -> broker.warframe.projections 'Request a typed player view'
+  broker.warframe.projections -> broker.warframe.player 'Pin current account and inventory revision'
+  broker.warframe.projections -> broker.warframe.catalog 'Pin recipes, mastery or relic facts'
+  broker.warframe.mastery -> broker.warframe.projections 'Borrow equipment, player level, missions and skills from one observation'
+  broker.warframe.mastery -> broker.network 'Update versioned Star Chart metadata independently of inventory and prices'
+  broker.warframe.appraisals -> broker.warframe.projections 'Borrow one observed Arsenal revision; never make publication depend on market availability'
+  broker.warframe.appraisals -> broker.warframe.market 'Share canonical identities, recipe links, and quota. Focused row reads yield to interactive requests'
+  broker.domains -> broker.warframe.appraisals 'Appraise stacks, sets or missing components'
+  broker.warframe.projections -> broker.demand 'Join computation at these input revisions'
+  broker.domains -> broker.warframe.relics 'Quote rewards, selected-era candidates or one hovered part'
+  broker.warframe.relics -> broker.warframe.projections 'Resolve ownership independently of market data'
+  broker.warframe.relics -> broker.warframe.catalog 'Use the Foundry recipes to distinguish built parts and blueprints. Join equipment for kiosk membership and reward mastery. Resolve unknown Prime vault state from available relic families only on demand. Focused planner prices do not require equipment.'
+  broker.warframe.relics -> broker.warframe.market 'Price only the requested planner family or the companion shortlist. Deduplicate reward slugs across grades. Interactive books outrank visible estimates.'
+  broker.warframe.relics -> broker.jobs 'Index catalogs and rank owned variants against a complete observation'
+  broker.domains -> broker.warframe.builds 'Read or edit a group; import a build'
+  broker.warframe.builds -> broker.writes 'Submit one group revision or one member edit under its immutable intent'
+  broker.warframe.builds -> broker.store 'Commit versioned group edits before acknowledgement'
+  broker.query -> broker.warframe.imports 'Find source-supported equipment'
+  broker.domains -> broker.warframe.imports 'Browse builds or preview a single member'
+  broker.warframe.imports -> broker.demand 'Resolve the public manifest and requested partitions'
+  broker.warframe.imports -> broker.warframe.buildBrowser 'Status, interactive sign-in, sign-out or source read scoped to a verified identity'
+  broker.warframe.buildBrowser -> wfSources.builds 'Provider page owns sign-in. Read account-specific builds or one detail through this profile.'
+  broker.warframe.buildBrowser -> broker.warframe.imports 'Return identity or bounded provider data. Check author on My builds. Normalize through the shared catalog.'
+  broker.warframe.imports -> broker.warframe.gear 'Persist the same slot topology in public and player snapshots; only observed equipment can assert unlocks'
+  broker.warframe.imports -> broker.requests 'Return a detached preview without authorizing a write'
+  broker.warframe.builds -> broker.warframe.planner 'Propose polarities at a specific revision'
+  broker.domains -> broker.warframe.statistics 'Estimate an explicit target and supplied supporting loadouts'
+  broker.warframe.statistics -> broker.warframe.player 'Resolve instances and active loadout references in one observed or restored inventory'
+  broker.warframe.statistics -> broker.writes 'Pin all selected member revisions together, then validate after computing'
+  broker.warframe.statistics -> broker.warframe.catalog 'Resolve names and reviewed profiles from the shared official manifest'
+  broker.warframe.statistics -> broker.jobs 'Evaluate rank, effects and critical outcomes off the reactor'
+  broker.warframe.statistics -> broker.requests 'Recheck the instance revision; publish provenance and exclusions'
+  broker.domains -> broker.warframe.gear 'Request one instance, optionally preparing a configuration for saving'
+  broker.query -> broker.warframe.gear 'List copies or configurations at the equipment revision'
+  broker.warframe.gear -> broker.warframe.player 'Pin a complete set of instances by baseline, independent of stack churn'
+  broker.warframe.gear -> broker.warframe.catalog 'Resolve class, topology defaults and equipped mods at the same catalog version'
+  broker.warframe.gear -> broker.jobs 'Build the selected topology and optional immutable snapshot off the reactor'
+  broker.warframe.gear -> broker.requests 'Recheck the equipment pin before delivery'
+  broker.warframe.builds -> broker.warframe.gear 'Accept explicitly selected equipment and configuration snapshots'
+  broker.warframe.planner -> broker.warframe.catalog 'Acquire equipment for an owned target and only missing mod facts; observe accepted manifest changes, not eviction'
+  broker.warframe.planner -> broker.warframe.gear 'Use the current owned copy when available after inventory restoration; compare the copy contribution to its topology, not stack counts or XP'
+  broker.warframe.planner -> broker.warframe.builds 'Advance the directory on a new result or proven loss, never on an identical retry'
+  broker.warframe.planner -> broker.jobs 'Submit independent bounded candidates'
+  broker.warframe.planner -> broker.writes 'Order validation, exact stored reads, retirement and conditional result commits relative to group edits'
+  broker.warframe.planner -> broker.requests 'Publish an attributed answer to the current ticket'
+  broker.domains -> broker.warframe.world 'Request current cycles, events or fissures'
+  broker.warframe.world -> broker.demand 'Share a world refresh with alerts and other subscribers'
+  broker.warframe.world -> broker.cache 'Keep the last validated public document and node labels per provider. File work runs outside the reactor.'
+  broker.domains -> broker.warframe.alerts 'Read or change notification policy'
+  broker.warframe.alerts -> broker.store 'Commit policy, receipt and revision atomically'
+  broker.warframe.alerts -> broker.policy 'Hold persistent demand even without connected clients'
+  broker.store -> broker.policy 'Restore durable demand independently from the connection roster'
+  broker.policy -> broker.warframe.alerts 'Signal GUI lease changes for session alerts'
+  broker.warframe.alerts -> broker.warframe.world 'Subscribe once while enabled'
+  broker.warframe.alerts -> linuxServices.notify 'Deliver newly matched events only'
+  broker.domains -> broker.warframe.market 'Read listings and prices'
+  broker.warframe.market -> broker.demand 'Join scoped price and order reads'
+  broker.warframe.market -> broker.jobs 'Schedule storage off the reactor, validate the content identity and rebuild the item index'
+  broker.jobs -> broker.warframe.marketArchive 'Read a generation, renew an unchanged catalog, replace it or save one summary'
+  broker.warframe.marketArchive -> broker.warframe.market 'Return original times without live offers, or report a failed cache write independently of provider success'
+  broker.warframe.market -> broker.diagnostics 'Report storage transitions without turning a successful public read into a failed one'
+  broker.warframe.market -> broker.warframe.projections 'Pin optional stock for exact order item paths and rank quantities'
+  broker.warframe.market -> broker.warframe.catalog 'Read blueprint aliases for a component request; direct slugs need no join'
+  broker.warframe.catalog -> broker.warframe.market 'Pin the recipe index alongside the listings for a component lookup'
+  broker.warframe.market -> broker.domains 'Deliver the observed lookup identity or a failure for the request'
+  broker.domains -> broker.warframe.account 'Manage orders or inspect login state'
+  broker.warframe.account -> linuxServices.secrets 'Resolve private account material'
+  broker.warframe.account -> broker.effects 'Reserve a new edit or reconcile the last authorized action'
+  broker.warframe.account -> broker.jobs 'Plan profile, owned order projection and readback as graph products'
+  broker.warframe.account -> broker.network 'Authorize fixed origin and method under the shared market quota'
+  broker.network -> broker.warframe.account 'Deliver credential rotation and private responses to the owning graph'
+  broker.policy -> broker.warframe.presence 'Keep desktop and Warframe demand separate'
+  broker.warframe.presence -> broker.warframe.account 'Request profile verification without an order read for a game-only session'
+  broker.warframe.account -> broker.warframe.presence 'Grant the verified credential or revoke publication and invalidate stale subscriptions'
+  broker.warframe.presence -> broker.jobs 'Load private state or persist the selected account mode off the reactor'
+  broker.warframe.presence -> broker.network 'Request a bounded WFM stream and send the desired status'
+  broker.network -> broker.warframe.presence 'Notify upgrade, assembled messages, liveness and close'
+  broker.warframe.presence -> broker.requests 'Publish one observed state per cursor'
+  broker.query -> broker.warframe.catalog 'Bind export and derived datasets'
+  broker.query -> broker.warframe.reference 'Ask for one public reference page'
+  broker.warframe.reference -> broker.warframe.catalog 'Bind one official manifest or the enemy partition, never both'
+  broker.warframe.reference -> broker.jobs 'Decode only complete inputs and project the requested page'
+  broker.query -> broker.warframe.player 'Select a permitted player snapshot'
+  broker.query -> broker.warframe.events 'Access retained events only under private query permissions'
+  broker.warframe.market -> broker.warframe.events 'Record each failed service check independently of whether it opens an episode'
+  broker.warframe.alerts -> broker.warframe.events 'Report delivery failures without notification contents'
+  broker.warframe.player -> broker.warframe.events 'Report cache publication failures without player data'
+  broker.warframe.events -> broker.writes 'Order daemon warnings and the read barrier with accepted reports'
+  broker.writes -> session.journal 'Append daemon warnings during the blocking operation'
+  broker.warframe.events -> session.journal 'Read completed lines from both sources and their archives'
+  broker.warframe.events -> broker.jobs 'Read files off reactor, normalize and scan after releasing the writer'
+  broker.query -> broker.warframe.observations 'Choose history, capture status or a fresh resolution audit'
+  broker.warframe.observations -> broker.cache 'Bind pool counts, timestamp and revision to one file. Preserve a separate equipment read failure.'
+  broker.warframe.observations -> broker.writes 'Order a private diagnostic snapshot after preceding writes'
+  broker.warframe.observations -> broker.sessions 'Identify the live capture without replaying saved requests'
+  broker.warframe.observations -> broker.warframe.player 'Pin collector sources or inventory, including offline inventory'
+  broker.warframe.observations -> broker.warframe.catalog 'Resolve owned identities and equipped upgrades together'
+  broker.warframe.observations -> broker.jobs 'Join independent products before the query scan'
+
+  broker.domains -> broker.exile.player 'Accept ordered observations or request current session'
+  broker.exile.player -> poeModel 'Compare owned snapshots and use the same XP thresholds without importing the game reader'
+  channel -> poeModel 'Validate and transfer typed observations and event data'
+  broker.exile.player -> broker.sessions 'Notify progress or a session boundary'
+  broker.exile.player -> broker.exile.history 'Checkpoint evidence separately from live authority'
+  broker.exile.history -> broker.jobs 'Order checkpoint, restore and shutdown completion'
+  broker.exile.history -> broker.cache 'Atomically replace a private file or load it on demand'
+  broker.exile.history -> broker.writes 'Release the final drain once no history work remains'
+  broker.domains -> broker.exile.inspection 'Inspect item facts independently of search'
+  broker.exile.inspection -> broker.demand 'Acquire current mapping and profile data'
+  broker.exile.inspection -> broker.cache 'Read validated public affix sources by age; keep disk access off reactor and compute lanes'
+  broker.domains -> broker.exile.trade 'Search, sort, restore or page a trade result'
+  broker.exile.trade -> broker.exile.player 'Resolve requested or observed league'
+  broker.exile.trade -> broker.exile.inspection 'Compile selected constraints against catalog identities'
+  broker.exile.trade -> broker.exile.prices 'Check prediction eligibility locally on Evaluate inspection, without requesting a quote'
+  broker.exile.trade -> broker.demand 'Share search IDs and listing batches with matching scope'
+  broker.exile.trade -> broker.diagnostics 'Report filter preparation, fresh search, exchange and fetch outcomes independently. Never clear provider failures on cache hits or quota deferrals.'
+  broker.exile.trade -> broker.quota 'Before issue, enforce the currently observed shared policies and reserve capacity for manual interaction'
+  broker.network -> broker.exile.trade 'Learn only policy IDs and matching limit windows, independent of response cookies'
+  broker.domains -> broker.exile.prices 'Read an estimate or currency exchange data'
+  broker.exile.prices -> broker.exile.inspection 'Use the canonical item, not a panel selection'
+  broker.exile.prices -> broker.demand 'Schedule independent estimate, exchange and history reads'
+  broker.domains -> broker.exile.market 'Request a market view or validate a shared query'
+  broker.exile.market -> broker.exile.trade 'Reuse the same trade budget, search and fetch machinery'
+  broker.domains -> broker.exile.live 'Replace explicit interests or watch from a cursor'
+  tradeBrowser.marketExtension -> broker.exile.live 'Probe or signal an explicitly watched search by digest and count'
+  broker.exile.player -> broker.exile.live 'Revoke interests at a lease or character boundary'
+  broker.exile.live -> broker.sessions 'Return listing revisions or an explicit event gap'
+
+  broker.network -> wfSources.exports 'Validate and refresh public catalog inputs'
+  broker.network -> wfSources.world 'Coalesce current world reads'
+  broker.network -> wfSources.market 'Budget listings, quotes and permitted account operations'
+  broker.network -> wfSources.builds 'Fetch explicitly requested imports'
+  broker.network -> wfSources.images 'Fetch original artwork'
+  broker.network -> poeProviders.trade 'Apply official search, exchange and fetch limits'
+  broker.network -> poeProviders.repo 'Fetch canonical game facts'
+  broker.network -> poeProviders.estimate 'Request eligible estimates'
+  broker.network -> poeProviders.history 'Read league prices'
+  broker.network -> poeProviders.images 'Fetch artwork'
+}
+
+views {
+  dynamic view exileHistory {
+    title 'Read a prior game observation without resuming the game session'
+    broker.exile.player -> broker.exile.history 'Pin the final reading and changes on detach'
+    broker.exile.player -> broker.sessions 'Withdraw live progress and wake existing watchers with a gap'
+    toolOperations -> channel 'Request initial history for session or events, both in one read for player-authorized MCP'
+    channel -> broker.ingress 'Submit the read'
+    broker.ingress -> broker.domains 'Admit the tool request'
+    broker.domains -> broker.exile.player 'Check for a current lease first'
+    broker.exile.player -> broker.exile.history 'Without a lease, queue behind the final checkpoint'
+    broker.exile.history -> broker.jobs 'Read and validate the saved observation off the reactor'
+    broker.jobs -> broker.exile.history 'Publish only if the connection generation is unchanged'
+    broker.exile.history -> broker.sessions 'Report historical data, missing observation or storage failure'
+  }
+
+  dynamic view worldRecords {
+    title 'Read public world records on demand'
+    commands.requests -> datasetSchema 'Validate selected fields and nested paths'
+    commands.requests -> channel 'Submit a public dataset query'
+    channel -> broker.ingress 'Send the requested fields and page'
+    broker.ingress -> broker.domains 'Admit the request'
+    broker.domains -> broker.query 'Select the world source'
+    broker.query -> broker.warframe.world 'Join the current public response'
+    broker.warframe.world -> broker.warframe.worldLabels 'For named projections only, acquire reference data independently of live consumers'
+    broker.warframe.worldLabels -> broker.warframe.worldRecords 'Use available names or retain unresolved keys'
+    broker.warframe.world -> broker.warframe.worldRecords 'Select a composite revision and page clock'
+    broker.warframe.worldRecords -> broker.query 'Return projected fields or a stale cursor conflict'
+  }
+  dynamic view worldQueries {
+    title 'Compare separate world filters without confusing a failure with removal'
+    commands.terminal -> commands.worldWatch 'Read the ordered list, including duplicate datasets'
+    commands.worldWatch -> datasetSchema 'Check each projection and its row key'
+    commands.worldWatch -> toolOperations 'Issue one bounded batch at a common evaluation clock'
+    toolOperations -> channel 'Bind deadline and own each continuation independently'
+    channel -> broker.ingress 'Read a world dataset'
+    broker.ingress -> broker.domains 'Admit query'
+    broker.domains -> broker.query 'Resolve source and page limits'
+    broker.query -> broker.warframe.world 'Share freshness, local clock and provider backoff'
+    broker.warframe.world -> broker.cache 'Restore a checked, dated snapshot on provider failure when available'
+    broker.warframe.world -> broker.warframe.worldRecords 'Project the requested rows'
+    broker.warframe.worldRecords -> broker.query 'Return one page or a failure'
+    broker.query -> broker.requests 'Complete projection'
+    broker.requests -> broker.sessions 'Finish this request'
+    broker.sessions -> broker.ingress 'Release reply'
+    broker.ingress -> channel 'Return source version and page'
+    channel -> toolOperations 'Check source time and version across pages. Surface stale data on direct reads.'
+    toolOperations -> commands.worldWatch 'Join by source edition; require matching projection revisions for repeated datasets'
+    commands.worldWatch -> toolOperations 'Retry a mixed sample once before baseline replacement'
+    commands.worldWatch -> commands.terminal 'Report additions, changes, removals, failures and recovery. A failed source leaves its previous good rows intact.'
+  }
+  dynamic view rotation {
+    title 'Separate the game rotation from public equipment data'
+    observerWF.equipment -> session.service 'Look up public pools by executable digest'
+    session.service -> channel 'Issue a bounded independent read'
+    channel -> broker.ingress 'Request only the keyed resource'
+    broker.ingress -> broker.domains 'Admit a bounded lookup'
+    broker.domains -> broker.warframe.rotation 'Probe the existing cache'
+    broker.warframe.rotation -> broker.jobs 'Decode only a complete matching pool set'
+    broker.jobs -> broker.requests 'Resolve the matching reader'
+    broker.requests -> broker.ingress 'Consume the request credit'
+    broker.ingress -> channel 'Reply with the digest and optional public pools'
+    channel -> session.service 'Deliver a result to the active lookup'
+    session.service -> observerWF.equipment 'A miss or timeout permits a fresh scan'
+    observerWF.equipment -> session.service 'Publish the seed with any fresh pools'
+    session.service -> channel 'Send on the current producer lease'
+    channel -> broker.ingress 'Check session ownership'
+    broker.ingress -> broker.domains 'Route the observation'
+    broker.domains -> broker.warframe.rotation 'Advance the live revision'
+    broker.warframe.rotation -> broker.cache 'Only fresh public data can replace the stored pools'
+    broker.sessions -> broker.warframe.rotation 'On disconnect withdraw the seed and invalidate outstanding live reads'
+  }
+  dynamic view worldClocks {
+    title 'One public feed, independent revision and expiry clocks'
+    broker.domains -> broker.warframe.world 'Acquire calendar or mission interest'
+    broker.warframe.world -> broker.demand 'Reuse fresh evidence or join an existing refresh'
+    broker.demand -> broker.jobs 'Issue one world read and join available node labels'
+    broker.jobs -> broker.network 'Release the worker during the transfer'
+    broker.network -> compute.completion 'Supply a bounded response'
+    compute.completion -> compute.pool 'Decode schedules and fissures together'
+    broker.jobs -> broker.warframe.world 'Publish immutable intervals and schedule their next local transition'
+    broker.warframe.world -> broker.requests 'Resume only readers whose projection changed'
+  }
+  dynamic view buildStatistics {
+    title 'Calculate against one equipment revision and exact saved members'
+    broker.domains -> broker.warframe.player 'For owned items await offline restore unless a game session owns the inventory'
+    broker.domains -> broker.warframe.statistics 'Select a target, explicit contexts, armor and condition counts'
+    broker.warframe.statistics -> broker.warframe.player 'Pin one inventory for instance IDs, active parents and configurations'
+    broker.warframe.statistics -> broker.writes 'Read saved member revisions together if used'
+    broker.writes -> broker.store 'Snapshot in edit order, release database ownership'
+    broker.warframe.statistics -> broker.warframe.catalog 'Look up names when needed, then reuse the target partition for the reviewed profile'
+    broker.warframe.statistics -> broker.jobs 'Reject ambiguous names, duplicate instances and unspecified conflicting or absent active configurations'
+    broker.warframe.statistics -> broker.jobs 'Resolve ability positions, order authored upgrades and preserve each source across the requested scenarios'
+    broker.jobs -> compute.pool 'Evaluate equipment, then combo, then dependent boosts; quantize the hit packet before critical outcomes'
+    broker.warframe.statistics -> broker.writes 'Reject concurrent group changes'
+    broker.warframe.statistics -> broker.requests 'Recheck inventory and publish condition policy, source contributions and totals from the same revision'
+  }
+  dynamic view buildImport {
+    title 'Preview a source revision separately from saving it'
+    broker.domains -> broker.warframe.imports 'Browse a definition by title, order and offset. Page against the equipment index only.'
+    broker.warframe.imports -> broker.demand 'Use provider sort_by before paging. Bind item_data.id on list rows; reject any contradictory item on detail.'
+    broker.domains -> broker.warframe.imports 'Select one external build ID'
+    broker.warframe.imports -> broker.demand 'Pin the item index; load mods and Rivens from its manifest only for preview'
+    broker.demand -> broker.jobs 'Join the selected build with all three identity maps'
+    broker.jobs -> broker.network 'Read only known source locations'
+    broker.network -> compute.completion 'Return bounded bytes'
+    compute.completion -> compute.pool 'Decode data without executing provider code'
+    broker.warframe.imports -> broker.warframe.gear 'Resolve positions and reject incompatible slots'
+    broker.warframe.imports -> broker.requests 'Return a member draft and content identity'
+    broker.domains -> broker.warframe.builds 'Only on an explicit save: edit the selected group revision'
+    broker.warframe.builds -> broker.writes 'Order with local edits and reject a stale or mismatched target'
+  }
+  dynamic view buildPlan {
+    title 'A plan can outlive an edit, but cannot publish as the new revision'
+    workbench.builds -> channel 'Request a calculation for the saved group ID and revision'
+    channel -> broker.ingress 'Send the plan request'
+    broker.ingress -> broker.domains 'Dispatch with a generation-local ticket'
+    broker.domains -> broker.warframe.builds 'Select a saved group revision'
+    broker.warframe.builds -> broker.warframe.planner 'Admit one finite search'
+    broker.warframe.planner -> broker.writes 'Read the exact snapshot in mutation order'
+    broker.writes -> broker.store 'Return immutable inputs, release the store lane'
+    broker.warframe.planner -> broker.warframe.gear 'Select the matching copy after inventory restoration, otherwise use the saved baseline'
+    broker.warframe.planner -> broker.warframe.catalog 'Load only the missing inputs from compatible releases'
+    broker.warframe.planner -> broker.jobs 'Resolve topology, ranks and constraints'
+    broker.jobs -> compute.pool 'Search disjoint prefixes, reduce in stable order'
+    broker.warframe.planner -> broker.writes 'Check inputs again and revoke a pending commit if the evidence changes'
+    broker.writes -> broker.store 'Conditionally save a distinct stamp at the exact revision; an edit or deletion supersedes it'
+    broker.warframe.planner -> broker.warframe.builds 'Publish a new edition only for durable changes'
+    broker.warframe.planner -> broker.requests 'Return a revision-bound plan or an explicit conflict'
+  }
+  dynamic view relicRecovery {
+    title 'Separate a missing reward table from an unlisted reward'
+    broker.domains -> broker.warframe.relics 'Read selection, planner or a public dataset'
+    broker.warframe.relics -> broker.warframe.market 'Resolve exact listings and unambiguous reward names'
+    broker.warframe.relics -> broker.warframe.catalog 'Pin only the verified relic partition'
+    broker.warframe.relics -> broker.jobs 'Index inventory paths, grades, families and missing tables'
+    broker.jobs -> broker.network 'Only on gaps, obtain drop rows'
+    broker.warframe.relics -> broker.cache 'Read previous drops alongside the repair request'
+    broker.warframe.relics -> broker.jobs 'Fill missing rows from the provider, then last good disk data'
+    broker.warframe.relics -> broker.diagnostics 'Report primary and attempted provider coverage independently of disk rescue'
+    broker.diagnostics -> broker.writes 'Order evidence before subsequent incident reads'
+    broker.warframe.relics -> broker.requests 'Publish useful rows or fail if all reward tables are absent'
+  }
+  dynamic view playerContinuity {
+    title 'Last observed inventory survives a producer lease without becoming a live game observation'
+    broker.domains -> broker.warframe.player 'Commit all parts together and advance the revision'
+    broker.warframe.player -> broker.jobs 'Coalesce pending saves, retaining the last complete source pin'
+    broker.jobs -> broker.cache 'Check compressed sources and atomically replace the private snapshot'
+    broker.sessions -> broker.warframe.player 'Withdraw live stock, instances and pending observations'
+    broker.domains -> broker.warframe.player 'Desktop interest or a player read demands the last observation'
+    broker.warframe.player -> broker.cache 'Wait behind any pending write and read one bounded snapshot'
+    broker.cache -> broker.warframe.player 'Validate again; reject a changed lease or corrupt file'
+    broker.warframe.projections -> broker.warframe.player 'Join inventory with source time and offline status'
+    broker.query -> broker.warframe.player 'Pin the source revision independently of desktop demand'
+    broker.warframe.player -> broker.warframe.worldLabels 'If a typed name participates, request the cached node dictionary'
+    broker.warframe.player -> broker.warframe.catalog 'Join cached official and community names without starting a download'
+    broker.warframe.player -> broker.jobs 'Project typed defaults and resolved names without altering source documents or raw records'
+    broker.sessions -> broker.warframe.player 'New game: suppress the saved view before accepting fresh samples'
+  }
+  dynamic view catalogJoin {
+    title 'One player revision and one verified catalog for desktop and query consumers'
+    broker.domains -> broker.warframe.projections 'Join the demanded player view'
+    broker.warframe.projections -> broker.warframe.player 'Pin the current complete observation, or mark evidence unavailable'
+    broker.warframe.projections -> broker.warframe.catalog 'Resolve the named public partitions and recipe relationships'
+    broker.warframe.catalog -> broker.demand 'Join one version lookup, not one lookup per partition'
+    broker.demand -> broker.jobs 'Share the manifest product across independent consumers'
+    broker.jobs -> broker.network 'Start a read only for absent or changed bytes'
+    broker.network -> compute.completion 'Complete an input without holding a CPU worker'
+    compute.completion -> compute.pool 'Verify partition identities, decode and join in declared order'
+    broker.warframe.projections -> broker.warframe.player 'Recheck the source pin before publication'
+    broker.warframe.projections -> broker.requests 'Publish a coherent output only to current readers'
+  }
+  dynamic view knowledgeRefresh {
+    title 'Explicit catalog refresh: verify the requested scope'
+    commands.requests -> toolOperations 'Validate the full terminal selection before sending. Expand default metadata and remove redundant checks. MCP permits one named source only with refresh access.'
+    toolOperations -> channel 'One typed operation per selected provider scope; no paths or URLs'
+    channel -> broker.ingress 'Bind the receipt to the requested source'
+    broker.ingress -> broker.domains 'Choose the public source owner'
+    broker.domains -> broker.warframe.catalog 'Choose the official index or community manifest and the requested depth'
+    broker.warframe.catalog -> broker.demand 'Coalesce strict requests separately from ordinary cache hits'
+    broker.demand -> broker.jobs 'Serialize publication with the producer already loading this source'
+    broker.jobs -> broker.network 'Revalidate upstream; no offline substitute for an explicit check'
+    broker.network -> compute.completion 'Resume validation without blocking a CPU lane'
+    compute.completion -> compute.pool 'Verify the requested source before replacing the pin'
+    compute.pool -> broker.jobs 'Return verified content or preserve the existing pin on failure'
+    broker.jobs -> broker.warframe.catalog 'Retire only dependent products; older work cannot refill them'
+    broker.warframe.catalog -> broker.warframe.projections 'Wake affected subscriptions and compare input revisions before publication'
+    broker.warframe.catalog -> broker.warframe.reference 'For all exports join recipes and the other 15 files on one index. Verify fixed schema and identity per file.'
+    broker.warframe.catalog -> broker.cache 'For a full WFCD request verify the size and digest of every consumed partition against one release'
+    broker.warframe.catalog -> broker.requests 'Return a source receipt only after its selected products complete'
+    broker.requests -> channel 'One result per requested source'
+    channel -> toolOperations 'Report partial failure, keep independent results and exit nonzero'
+  }
+  dynamic view referenceRefresh {
+    title 'Select a world reference independently of player and world observations'
+    commands.requests -> toolOperations 'Choose nodes, languages, star-chart, trader or world'
+    toolOperations -> channel 'Only explicitly selected live feeds are checked'
+    channel -> broker.ingress 'Request typed revalidation'
+    broker.ingress -> broker.domains 'Select the existing owner'
+    broker.domains -> broker.warframe.mastery 'Star Chart: refresh the same region data used by the rank summary'
+    broker.domains -> broker.warframe.world 'Nodes: serialize with current poll, reproject the saved document without advancing world freshness'
+    broker.warframe.world -> broker.warframe.worldLabels 'Languages: replace only validated vocabulary; stale fallback cannot acknowledge a refresh'
+    broker.warframe.world -> broker.cache 'Trader: separate provider-bound inventory from the scheduled visit. Save only checked item lists.'
+    broker.warframe.world -> broker.warframe.worldRecords 'Expose trader-items separately from baro-items. On outage mark the recovery time and bind pagination to that edition.'
+  }
+  dynamic view worldSnapshot {
+    title 'Save a checked public snapshot, then watch a selected file'
+    commands.terminal -> commands.worldFiles 'Choose distinct destinations. No path supplied by an MCP tool.'
+    commands.worldFiles -> toolOperations 'On explicit update or expiry, request one export per source'
+    toolOperations -> channel 'Name world or trader; do not send a destination'
+    channel -> broker.ingress 'Admit a typed export'
+    broker.ingress -> broker.domains 'Select source'
+    broker.domains -> broker.warframe.world 'Resolve the configured provider'
+    broker.warframe.world -> broker.warframe.snapshots 'Do not join live demand or fall back to a managed archive'
+    broker.warframe.snapshots -> broker.jobs 'Fetch and validate before encoding any receipt'
+    broker.jobs -> broker.requests 'Fresh document or failure'
+    broker.requests -> channel 'Return only validated bytes'
+    channel -> toolOperations 'Match source and receipt type'
+    toolOperations -> commands.worldFiles 'Replace the destination atomically on success only'
+    commands.worldWatch -> toolOperations 'Issue each predicate against its selected file'
+    toolOperations -> channel 'Bind the read path, age policy and continuation'
+    channel -> broker.ingress 'Reject non-world datasets and independent Teshin rotation'
+    broker.ingress -> broker.domains 'Route through normal dataset admission'
+    broker.domains -> broker.query 'Resolve the projection'
+    broker.query -> broker.warframe.world 'Select input before checking managed freshness'
+    broker.warframe.world -> broker.warframe.snapshots 'Pin file edition, page clock and optional stored labels'
+    broker.warframe.snapshots -> broker.warframe.worldRecords 'Project matching rows'
+    broker.warframe.worldRecords -> broker.query 'Normal field selection, paging and conflict rules'
+    broker.query -> broker.requests 'Publish page or failure'
+    broker.requests -> channel 'Include expiry evidence'
+    channel -> toolOperations 'Check continuation'
+    toolOperations -> commands.worldWatch 'Stale and failed reads leave the last complete comparison intact'
+  }
+  dynamic view localSources {
+    title 'User-selected catalogs: local reads isolated from managed demand'
+    toolOperations -> channel 'Bind command or MCP launch roots to matching dataset requests only'
+    channel -> broker.ingress 'LocalDataset request; reject unknown sources and invalid selectors'
+    broker.ingress -> broker.domains 'Resolve each dataset independently'
+    broker.domains -> broker.warframe.reference 'Choose input before acquiring a managed product'
+    broker.warframe.reference -> broker.warframe.localCatalog 'Resolve known partitions for the selected dataset'
+    broker.warframe.localCatalog -> broker.jobs 'Open a directory once; read bounded regular files relative to it'
+    broker.jobs -> compute.pool 'Decode, join in selection order, derive revision'
+    broker.warframe.reference -> broker.query 'Use normal projection and cursor checks'
+    broker.query -> broker.requests 'Publish the requested page or a per-source error'
+  }
+  dynamic view referencePage {
+    title 'Public reference page: one edition, independent readers'
+    broker.domains -> broker.query 'Select a public dataset'
+    broker.query -> broker.warframe.reference 'Acquire a typed snapshot by dataset, not a single deduplicated catalog'
+    broker.warframe.reference -> broker.warframe.catalog 'Resolve the default or explicitly selected files against one manifest'
+    broker.warframe.catalog -> broker.demand 'Join concurrent source interests'
+    broker.demand -> broker.jobs 'Validate cached partitions on blocking lanes; without a manifest verify source, filename and digest'
+    broker.jobs -> broker.network 'Request only missing, changed or damaged partitions'
+    broker.network -> compute.completion 'Resume dependent tasks'
+    compute.completion -> compute.pool 'Keep source rows for Items, merge absent fields and filenames for Codex, join Mods by ID without reordering'
+    compute.plan -> compute.blocking 'For Items and Codex, join validated selection and pending downloads before saving partitions'
+    compute.blocking -> broker.jobs 'A failed decode writes nothing. A failed save fails explicit refresh, not the validated read.'
+    broker.warframe.reference -> broker.jobs 'Scan the shared snapshot with a per-reader predicate and cursor'
+    broker.query -> broker.requests 'Publish a page for this revision only'
+  }
+  dynamic view queryPage {
+    title 'A query reads the same published evidence as interactive consumers'
+    broker.domains -> broker.query 'Request a dataset, predicate, fields, stable order and optional predecessor with its query clock'
+    broker.query -> broker.warframe.player 'Pin a complete published stock revision'
+    broker.query -> broker.jobs 'Compare requested revision and evaluate the expression under a bound'
+    broker.jobs -> compute.pool 'Scan borrowed rows, materialize the selected page and encode its protobuf field'
+    compute.pool -> broker.jobs 'Return immutable bytes or an explicit read failure'
+    broker.query -> broker.warframe.player 'Reject if the game lease or input revision changed while computing'
+    broker.query -> broker.requests 'Resolve the ticket once and attach its connection-specific request ID'
+  }
+  dynamic view providerAdmission {
+    title 'Independent demand, transport and worker capacity'
+    broker.domains -> broker.demand 'Join readers at the scoped product owner'
+    broker.demand -> broker.jobs 'Pin a producer without consuming an upstream slot'
+    broker.jobs -> broker.network 'Enqueue a provider-owned read on the reactor'
+    broker.network -> broker.quota 'Admit by time, transfer class and byte headroom, skipping blocked origins'
+    broker.quota -> broker.network 'Charge only on issue, release on completion or cancellation'
+    broker.network -> compute.completion 'Hand one bounded result to the dependent graph'
+    compute.completion -> compute.pool 'Decode and validate on worker capacity'
+    broker.jobs -> broker.domains 'Publish only to current tickets; drain abandoned products separately'
+  }
+  dynamic view artwork {
+    title 'Scoped artwork acquisition without a frame dependency'
+    broker.domains -> broker.assets 'Resolve a typed source and bounded relative asset name'
+    broker.assets -> broker.demand 'Join all readers of this public identity'
+    broker.demand -> broker.cache 'Read content address and cached bytes'
+    broker.cache -> broker.io 'Bound file reads; never trust a descriptor without its content'
+    broker.jobs -> broker.network 'Issue a provider-owned URL only on miss or refresh'
+    broker.network -> compute.completion 'Deliver a bounded HTTP input without holding a worker'
+    compute.completion -> compute.pool 'Verify image type and dimensions; compute the content identity'
+    broker.jobs -> broker.io 'Install the object before publishing its source reference'
+    broker.assets -> broker.requests 'Return an immutable descriptor per active interest'
+    broker.sessions -> channel 'Return digest, length and local path; never transfer pixels'
+    channel -> session.pictures 'Client pins, verifies and decodes only needed images'
+  }
+  dynamic view controlLease {
+    title 'Independent command credit and health evidence under a game lease'
+    broker.sessions -> broker.controls 'Bind the companion peer process and a fresh generation-local lease'
+    broker.requests -> broker.controls 'One control read from the same process with matching epoch and lease'
+    broker.domains -> broker.controls 'Address a command to the current game; do not queue without a live reader'
+    broker.controls -> broker.requests 'Consume the reader credit; keep one receipt waiter'
+    broker.sessions -> broker.controls 'Accept a matching result, or interrupt on lease loss'
+    broker.controls -> broker.requests 'Complete the original caller exactly once, never replay a command'
+    broker.sessions -> broker.diagnostics 'Replace live status and per-adapter observations from the producer'
+    broker.diagnostics -> broker.writes 'Deduplicate transitions, preserve unresolved failures across sessions'
+    broker.writes -> broker.store 'Persist the attempted checks, not process observations'
+  }
+  dynamic view externalProduct {
+    title 'An asynchronous read remains a dependency without occupying a CPU worker'
+    broker.demand -> broker.jobs 'Build the demanded products and bind cancellation'
+    broker.jobs -> compute.plan 'Submit one graph with sibling reads and their decoders'
+    compute.plan -> compute.completion 'Acquire a private gate before each external start'
+    broker.jobs -> broker.network 'Post an HTTP start to the reactor'
+    compute.plan -> compute.blocking 'For a declared file or transaction node, issue on the bounded Taskflow team'
+    compute.plan -> compute.pool 'Other ready CPU tasks can still run'
+    broker.network -> compute.completion 'Write bytes or an error; dropping the token also completes the edge'
+    compute.completion -> compute.pool 'Release on the original executor, even if the callback was synchronous'
+    compute.pool -> broker.jobs 'Finish dependent computation and wake the publication owner'
+    broker.jobs -> broker.domains 'Admit only the current revision; never retry an uncertain effect as a read'
+  }
+  dynamic view sharedRefresh {
+    title 'Two interests in one world refresh, then a client disconnects'
+    broker.warframe.alerts -> broker.warframe.world 'Acquire background interest'
+    broker.warframe.world -> broker.demand 'Resolve the public world revision'
+    broker.demand -> broker.jobs 'Create one graph when the in-memory freshness deadline passes'
+    broker.jobs -> broker.network 'Issue a bounded read and any due node label refresh'
+    broker.network -> broker.quota 'Reserve one slot in this provider scope without blocking'
+    broker.network -> wfSources.world 'Start an asynchronous transfer'
+    broker.sessions -> broker.domains 'A desktop subscribes while the refresh runs'
+    broker.domains -> broker.warframe.world 'Acquire an independent foreground interest'
+    broker.warframe.world -> broker.demand 'Join the same scoped read without another quota reservation'
+    broker.sessions -> broker.policy 'Desktop disconnects'
+    broker.policy -> broker.demand 'Release only the desktop interest; background demand still exists'
+    broker.network -> compute.completion 'Fulfil the pending response product'
+    compute.completion -> compute.pool 'Resume decoding and validation'
+    compute.pool -> broker.jobs 'Join the products'
+    broker.jobs -> broker.warframe.world 'A withdrawn refresh cannot publish; failed sections report a provider error'
+    broker.warframe.world -> broker.warframe.alerts 'Evaluate only valid missions under the current policy'
+  }
+}

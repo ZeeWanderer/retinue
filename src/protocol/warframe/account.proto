@@ -1,0 +1,80 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+import "common.proto";
+
+message MarketOrder {
+  enum Side { BOTH = 0; BUY = 1; SELL = 2; }
+  string id = 1;
+  string item = 2;
+  Side side = 3;
+  uint32 platinum = 4;
+  uint32 quantity = 5;
+  optional bool visible = 6;
+  optional uint32 rank = 7;
+  optional uint32 charges = 8;
+  optional uint32 amber_stars = 9;
+  optional uint32 cyan_stars = 10;
+  optional uint32 per_trade = 11;
+  string subtype = 12;
+}
+
+message MarketRequest {
+  message Login { string email = 1; string password = 2; }
+  message Close { string id = 1; uint32 quantity = 2; }
+  message Visibility { MarketOrder.Side side = 1; optional bool visible = 2; }
+  message Edit {
+    // Stable across reconnects. The cursor belongs to the account snapshot,
+    // not the socket or a row index in a filtered list.
+    string identity = 1;
+    string account = 2;
+    Cursor expected = 3;
+    oneof action {
+      MarketOrder create = 4;
+      MarketOrder update = 5;
+      string remove = 6;
+      Close close = 7;
+      Visibility visibility = 8;
+    }
+  }
+  message Lookup { string account = 1; string identity = 2; }
+  message Review { Lookup change = 1; Cursor expected = 2; }
+  message Watch { string account = 1; Cursor applied = 2; }
+  message SetPresence { string account = 1; Cursor expected = 2; optional MarketPresence.Mode mode = 3; }
+  oneof action {
+    Read read = 1;
+    Login login = 2;
+    Logout logout = 3;
+    Edit edit = 4;
+    Lookup lookup = 5;
+    Review review = 6;
+    Watch watch = 7;
+    SetPresence set_presence = 8;
+  }
+  message Read {}
+  message Logout { Cursor expected = 1; }
+}
+
+message MarketPresence {
+  enum Mode { INVISIBLE = 0; AUTO = 1; ONLINE = 2; INGAME = 3; }
+  enum Phase { IDLE = 0; CONNECTING = 1; AUTHENTICATING = 2; SYNCING = 3; READY = 4; RETRY = 5; DENIED = 6; }
+  Cursor cursor = 1;
+  string account = 2;
+  Mode mode = 3;
+  Phase phase = 4;
+  optional Mode status = 5;
+  // An unassigned previous preference, never an instruction to publish.
+  optional Mode previous_mode = 6;
+}
+
+message MarketAccount {
+  Cursor cursor = 1;
+  // Only a verified snapshot contains an identity or orders. In particular a
+  // provider failure retains local sign-out authority, not trading authority.
+  string account = 2;
+  string name = 3;
+  repeated MarketOrder orders = 4;
+  string unresolved = 5;
+  enum Issue { NONE = 0; PROVIDER_UNAVAILABLE = 1; UNVERIFIED = 2; EXPIRED = 3; }
+  Issue issue = 6;
+}

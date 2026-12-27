@@ -1,0 +1,1425 @@
+model {
+  clientBuild = library 'C++ build and activation' {
+    metadata { source 'Makefile' configure 'CMakePresets.json' tests 'scripts/tests/build.sh' }
+    compile = component 'Clang and Ninja build graph' {
+      metadata { source 'scripts/build-clients' graph 'CMakeLists.txt' targets 'src/CMakeLists.txt' schemas 'src/protocol/schemas.cmake' tests 'test/installation/protocol.py' }
+      description 'Configure per compiler and flavor. Ninja reads module and protoc import dependencies. Invalidate stale module consumers after interruption and recheck the completed graph before staging. Use LLD for first-party tools, modules and executables. Limit simultaneous debug links independently of compilation to avoid competing reads of shared DWARF inputs.'
+    }
+    profiles = component 'Release profile training' {
+      metadata { source 'scripts/train-pgo.py' configuration 'cmake/ReleaseProfiles.cmake' tests 'scripts/tests/test_train_pgo.py' }
+      description 'Train offscreen clients, static Blend2D and AsmJit with Clang IR counters. Exclude build tools and strip the benchmark entry point. Keep per-application profiles and merge them with equal aggregate weight for shared builds. Validate compiler and source identity before use. Select full LTO independently. Neither training nor evaluation replaces staged programs.'
+    }
+    checks = component 'Source formatting and static analysis' {
+      metadata { source 'scripts/cxx.py' format '.clang-format' diagnostics '.clang-tidy' tests 'scripts/tests/test_cxx.py' }
+      description 'Format owned source including view declarations, never generated files or vendor checkouts. Analyze both generated halves of a component against the selected preset and compiled module graph. Analyze the Proton helper against its own target and sysroot. No implicit fixes, installations or running process changes.'
+    }
+    dialect = component 'SDK authoring contract' {
+      metadata { source 'src/ui/dialect.cppm' hooks 'src/ui/views.cppm' declarations 'src/ui/composition.cppm' }
+      description 'A standalone C++23 module defines source attributes, result-builder operations and typed declaration roles. Both build tools and the UI import it. No Clang dependency in the runtime and no registry of controls in the compiler.'
+    }
+    viewSource = component 'View block lowering' {
+      metadata { source 'tools/viewc/syntax.cppm' driver 'tools/viewc/main.cpp' editor 'scripts/clangd-views' tests 'test/ui/blocks.view.cpp' }
+      description 'Apply the same Clang lexical edits to named view sources before module scanning and to unsaved editor text. Lower expression-position trailing calls without resolving names. Emit SDK builder calls for conditionals and declared helper bodies. Scope if initializers and locals to their block. Sequence interleaved declarations and child values before the original call, preserving receiver, arity and layout slots. Evaluate only the selected branch. No runtime builder object.'
+    }
+    viewUnits = component 'Named view compilation boundary' {
+      metadata { source 'cmake/Views.cmake' compiler 'tools/viewc/syntax.cppm' tests 'test/ui/source.py' poe 'src/poe2companion/CMakeLists.txt' wf 'src/wfcompanion/CMakeLists.txt' }
+      description 'One authored component yields an internal partition with input types and a projection declaration, plus a separate module implementation containing the typed body. Publish changes per output. A body edit does not invalidate an unchanged partition. Helpers and generic views keep ordinary lowering. Editor buffers remain one source.'
+    }
+    viewSema = component 'View semantics in Clang' {
+      metadata { source 'tools/viewc/semantic.cpp' build 'cmake/Views.cmake' tests 'test/ui/semantic.py' }
+      description 'Read SDK role annotations on resolved types and parameters across module imports. Check results, model storage ownership and direct captures only at retained argument sites on the typed AST before code generation. No second parse, runtime reflection, inferred moves or mutation of a finished AST. Property declarations name typed handles and native accessors before parsing; the same module language flags apply to importers.'
+    }
+    ports = component 'Pinned dependencies' {
+      metadata { source 'vcpkg.json' triplet 'cmake/triplets/x64-retinue-linux.cmake' }
+      description 'vcpkg resolves libraries, scanner and protocol data using a checkout-local binary archive unless overridden. Build Blend2D and AsmJit from pinned sources; only these non-module objects use checkout-local ccache. The decompiler is a separate Cargo workspace shared between configurations.'
+    }
+    artwork = component 'Packaged artwork' {
+      metadata { source 'cmake/Artwork.cmake' shared 'cmake/warframe-art.cmake' desktop 'src/wfgui/CMakeLists.txt' launcher 'tools/artwork/main.cpp' tests 'test/installation/gui.py' }
+      description 'Keep original textures, generate bounded raster derivatives and launcher sizes, and deliver static vector geometry to the clients. Only the desktop catalog selects desktop icons. Ship the reward preview samples separately with the companion, not as live fallback art. Provider data never enters this catalog.'
+    }
+    install = component 'Component installation' {
+      metadata { source 'scripts/stage-clients' registration 'cmake/completions.cmake' art 'cmake/warframe-art.cmake' bridge 'cmake/debug-bridge.cmake' bridgeTest 'scripts/tests/bridge.py' tests 'test/installation/clients.py' }
+      description 'Install only the selected executable group and runtime dependencies into the inactive prefix. Generate shell registrations using the installed commands, including development names in debug. Exercise lookup relative to the installed executable before publication.'
+    }
+    activate = component 'Prefix activation and launch links' {
+      metadata { source 'scripts/lib/staging.sh' exchange 'tools/staging/exchange.c' tests 'scripts/tests/staging.sh' }
+      description 'Serialize local staging by prefix. Exchange a complete tree. Reconcile links for installed commands without replacing correct links or unrelated files.'
+    }
+    timing = component 'Frozen performance workloads' {
+      metadata { source 'tools/benchmarks/snapshots.py' execution 'tools/benchmarks/run.py' release 'tools/benchmarks/release.py' tests 'tools/benchmarks/test_release.py' }
+      description 'Build all replays first, then rotate the order of the suites. Launch each scenario, scale and size in a separate process with verified assets and private preferences. Preserve earlier history separately. Only a fresh build of a clean tagged revision qualifies for release publication.'
+    }
+    replay = component 'Accepted frame measurement' {
+      metadata { source 'test/support/frames.cpp' contract 'test/support/frames.cppm' build 'test/CMakeLists.txt' }
+      description 'Link a separate replay executable per application. Time input, update, submission, wait and acceptance before checking progress. Rotate released buffers. Account for missed changes and explicit unstamped repaint controls separately from damage to the last presentation. No instrumentation in installed programs.'
+    }
+    probes = component 'Pipeline experiments' {
+      metadata { source 'test/support/pipeline.cpp' build 'test/CMakeLists.txt' }
+      description 'Separate Google Benchmark executable. Vary the number of arriving rows without changing viewport or proposal. Compare replay and retained layer demand after checking pixels. Account for the executor round trip. These numbers are not end-to-end frame times.'
+    }
+    gameCases = component 'Overlay scenarios' {
+      metadata { warframe 'test/wfcompanion/frames.cpp' exile 'test/poe2companion/frames.cpp' }
+      description 'Use synthetic session inputs, production views and game-specific controls. Check actual geometry and hover selection. No game, private data, requests, compositor or frame-rate estimate.'
+    }
+    archives = component 'Portable release' {
+      metadata { source 'scripts/stage-clients' tests 'test/installation/archives.py' }
+      description 'Build tar and zip independently of local activation. Preserve executable permissions and relative links. Verify contents against a clean CMake install and smoke-test that same prefix on an emulated baseline CPU.'
+    }
+  }
+  arguments = library 'Command declarations and help' {
+    metadata { source 'src/arguments.cppm' build 'src/CMakeLists.txt' }
+    description 'Use the same exception-free args parser for typed options and nested help. Each executable owns its command vocabulary. Preserve the command after the launch separator byte for byte; private exec handoffs are not commands.'
+  }
+  shellRegistration = library 'Shell completion registration' {
+    metadata { source 'src/completion.cppm' tests 'test/installation/clients.py' }
+    description 'Only CLI and Inspect link the shell adapters. Each registration asks the invoked parser for candidates without activating a service.'
+  }
+  compute = library 'Taskflow resource execution' {
+    metadata { source 'src/compute' policy 'src/result.cppm' build 'src/compute/CMakeLists.txt' }
+    storage = component 'Versions and allocation lifetimes' {
+      metadata { source 'src/compute/graph.cppm' }
+      description 'Inputs are immutable for a submission. Local products have one writer. Exported values, external images and transient storage have different owners. Retirement waits for the last reader, not the last scheduled index.'
+    }
+    plan = component 'Resource dependency compiler' {
+      metadata { source 'src/compute/executor.cpp' tests 'test/compute/compute.cpp' }
+      description 'Typed reads define producer edges. Trace backwards from needed outputs, including non-pixel outputs. Fuse ordinary chains but split before an external issue. Nested synchronous work can cooperatively join CPU forks only. Logical cancellation suppresses useful work without cancelling Taskflow cleanup edges.'
+    }
+    completion = component 'One-shot external product' {
+      metadata { source 'src/compute/graph.cppm' lowering 'src/compute/executor.cpp' tests 'test/compute/compute.cpp' }
+      description 'Acquire before issuing an external producer. A move-only token writes one value, failure or abandonment and schedules release on the original Taskflow executor. A dependent task parks at its second acquisition, never a worker. Retain the arena until all callbacks and joins have completed.'
+    }
+    blocking = component 'Blocking Taskflow capacity' {
+      metadata { source 'src/compute/executor.cpp' api 'src/compute/graph.cppm' tests 'test/compute/compute.cpp' }
+      description 'A reachable blocking input activates one bounded secondary team per executor. Run finite calls only. Hold the inputs until the call returns and signal the originating team. The CPU graph drains before the blocking team retires. Waiting for the next event belongs to its event source.'
+    }
+    pool = component 'Cooperative executor' {
+      metadata { source 'src/compute/executor.cpp' hosted 'vendor/blend2d/blend2d/retinue_executor.h' }
+      description 'One shared CPU executor per active owner. Width includes the calling worker. A nested join participates in work; desktop and overlay choose separate limits. Blocking calls use a separate bounded execution lane, never a CPU worker.'
+    }
+  }
+  paint = library 'CPU image pipeline' {
+    metadata { source 'src/paint' }
+    ink = component 'Local display lists' {
+      metadata { source 'src/paint/scene.cppm' bounds 'src/paint/geometry.cppm' }
+      description 'Immutable local operations, ordered children, bounds, clips and declared resource reads. Filled and round-joined stroked paths retain local geometry. Include stroke radius in ink and damage even for flat lines. Movement edits placement, not all child commands.'
+    }
+    assets = component 'Fonts, images and variants' {
+      metadata { source 'src/paint/media.cppm' acquisition 'src/paint/resources.cpp' symbols 'src/paint/symbols.cpp' shaping 'src/paint/text.cpp' tests 'test/paint/text.cpp' }
+      description 'Shape text for the supplied font chain and sizing constraint. Layout can reshape a single line down to its minimum scale, then optionally fit a tail ellipsis at a grapheme boundary using the logical caret map. The final prefix and marker are shaped together. Editable text retains its complete caret map. Include the positioned glyph origins and the y-down font box in the ink used for culling and damage. Where bounded, reject oversized dimensions or pixel count before allocating output. Register face, glyph and image acquisitions as versioned reads; pin backing storage while in use.'
+    }
+    evidence = component 'Local ink facts and layer policy' {
+      metadata { source 'src/paint/scene.cppm' selection 'src/paint/layers_p.cppm' }
+      description 'Reduce local work, opaque coverage, isolation and descendant bounds with the list. Substitution policy reads these facts with current demand and accepted observations. Only concrete products enter the execution graph; evidence does not define identity or retain views.'
+    }
+    history = component 'Reusable products' {
+      metadata { source 'src/paint/layers_p.cppm' tests 'test/paint/raster.cpp' }
+      description 'The runtime distinguishes required opacity groups from optional retained pixels. Repeated full repairs of dense, opaque, pixel-aligned immutable ink can earn a capture. Check later operations through all ancestors. Misses paint directly; only unobscured rectangles are eligible for a bounded post-flush copy. Keep evidence and pixels only from accepted frames, keyed by source, scale, crop and sample phase. Index by source and full sampling geometry. Keep admission order separate from hash lookup: current samples, then observations, then surviving history within budget. Import-only frames share immutable accepted history while its sources remain live. Resolve placements by authored ancestor crop, independent of the repair clip. Pin graph reads through completion. A clear retires samples through the last admitted pass. That pass can present, but cannot seed history again.'
+    }
+    stamps = component 'Primitive and symbol samples' {
+      metadata { source 'src/paint/stamps_p.cppm' issue 'src/paint/blend.cpp' tests 'test/paint/raster.cpp' }
+      description 'Match small rounded primitives and immutable vector symbols by physical size and fractional device phase at replay. Symbols also key on source identity and use premultiplied color. Share A8 coverage only across opaque primitive colors. Fall back to direct issue for cold, unprofitable or clipped demand. Bound work and storage after required dependencies. Keep the previous index immutable until the host commits.'
+    }
+    repair = component 'Target-specific planning' {
+      metadata { source 'src/paint/raster.cppm' region 'src/paint/damage.cppm' changes 'src/paint/changes.cpp' tests 'test/paint/raster.cpp' }
+      description 'Diff local ink against the accepted scene, skipping shared lists. Keep logical changes distinct from repairs required by the leased backing. Moving a placement contributes its old and new clipped ink bounds. Reusing child commands does not transfer backing pixels. Merge up to four missed accepted changes for a known buffer; repair unfamiliar or older buffers in full.'
+    }
+    raster = component 'Blend2D issue and fence' {
+      metadata { source 'src/paint/blend.cpp' tests 'test/paint/raster.cpp' }
+      description 'One owner for each writable target. Preserve painter order, join all borrowed lanes and report raster errors before returning a completed image. Resolve an inner shadow as a local ink operation: a radial ramp for circles, disjoint edge and corner ramps for broad soft rounded insets, or bounded contour samples for other profiles. No extra surface, hit area or layout change. Do not publish a failed target.'
+    }
+  }
+  presentation = library 'Declarative presentation' {
+    metadata { source 'src/ui' tests 'test/ui/views.view.cpp' }
+    updates = component 'Observable properties and bindings' {
+      metadata { source 'src/ui/observation.cppm' }
+      description 'Reads subscribe the current body. A typed projection aliases the current owner by member path. Compare subscribed leaves on publication, not materialized view copies. Replacement write hooks retain a distinct identity. A toggle either writes a binding or requests a change and reads the confirmed value.'
+    }
+    images = component 'Image binding and source lifetime' {
+      metadata { source 'src/ui/composition.cppm' image 'src/ui/views.cppm' program 'src/ui/program.cppm' tests 'test/ui/views.view.cpp' }
+      description 'Image and Canvas consume an immutable asset or a provider. At binding, fixed logical extents combine with layout and display scale to request pixels. Unfiltered or intrinsic use requests source pixels. The mounted owner retains leases separately from immutable worker inputs so an empty-to-empty replacement can switch observations. Carry old pixels through a resize of the same source only. Vector paths stay intact until raster issue.'
+    }
+    canvas = component 'Intrinsic drawing' {
+      metadata { source 'src/ui/canvas.cppm' program 'src/ui/program.cppm' tests 'test/ui/views.view.cpp' }
+      description 'Resolve text, images and paths in logical coordinates during projection. Record one local drawing and its intrinsic size. Measurement reads the size; placement clips and positions the same recording. A new arrangement does not by itself call the drawing function. Input, lifetime and raster reuse follow the ordinary view and frame contracts.'
+    }
+    measuredSlots = component 'Measured layout dependencies' {
+      metadata { source 'src/ui/measure.cpp' policy 'src/ui/views.cppm' tests 'test/ui/views.view.cpp' }
+      description 'An explicit fitting layout names its measured children first. The owner resolves only those intrinsic sizes with the shared proposal and text solver, then allocates the dependent slot in points before mounting it. A policy may order measurements by prerequisite, not visual order. A bounded scroll consumes only its actual demand up to the proposal; overflow-only controls omit their input surface when they fit. Identity and traversal follow structural slots even across a wrap. The immutable arrangement carries the corresponding metrics into the frame graph. A change confined to the dependent slot does not measure its prerequisites again. No presentation-side callback or frame-late correction.'
+    }
+    recipe = component 'C++ views and structural layout' {
+      metadata { source 'src/ui/views.cppm' tests 'test/ui/views.view.cpp' }
+      description 'Every value view returns a typed expression from body(). Containers and decorations take trailing blocks. Groups, conditional branches and ForEach expand into a single ordered stream of siblings for the enclosing layout. Empty branches contribute no spacing. Picker applies one typed selection transform while expanding those same siblings. An option tag selects a value without replacing its structural or collection identity. Read selection inside the mounted option style. A binding writes locally; a projected selection asks the owner to decide. Reserve disjoint structural sites for sibling and conditional positions. Repeated sites retain the full row key and, only for nested collections, the containing keys. Mounted state and motion match the same address. Domain controllers supply data and effects, not redraw scope.'
+    }
+    windows = component 'Logical windows and popovers' {
+      metadata { source 'src/ui/views.cppm' position 'src/ui/composition.cppm' tests 'test/ui/input.view.cpp' }
+      description 'WindowGroup defines the clipped screen on one host surface. WindowStack mounts ordered identities once each. Tab stays in the front window. An exposed peer hit carries a raise action alongside the original target; modal covers instead redirect the exact footprint to dismissal. Holes stay transparent. Window resolves the requested point or initial alignment. Descendants inherit usable bounds and a drag gesture. Popover takes a local or accepted screen anchor, flips or shrinks and creates a new local space. The application owns task lifetime, not coordinate conversion.'
+    }
+    lifetime = component 'Mounted view identity and inherited values' {
+      metadata { source 'src/ui/observation.cppm' tests 'test/ui/identity.view.cpp' }
+      description 'A mounted body owns named draft slots. Keyed reorder preserves the same owner. Replacing a branch drops its state and subscriptions. Resolve each typed environment key at the nearest provider; nested overrides hide outer writes.'
+    }
+    actions = component 'View actions on the event owner' {
+      metadata { source 'src/ui/composition.cppm' controls 'src/session/controls.cppm' tests 'test/session/controls.view.cpp' }
+      description 'Buttons bind a label and activation, including accepted bounds for anchored popups. PanelPosition clamps a transient origin during captured drag after a logical distance threshold. Cancellation drops the preview; only release commits a new requested origin. PopoverPlacement fits temporary content around its control. A disabled scope inherits its ancestor restriction and drops event and focus bindings. Keep exact input regions, including holes, with no activation. A pass-through decoration instead contributes no input regions. A covered owner still publishes the same regions but redirects clicks to dismissal and suspends focus, hover and scrolling. Focus bindings synchronize both ways against accepted controls, even without an ink change. Gesture capture freezes the coordinate conversion at press and resets transient state on release or cancellation. Removing a gesture makes only its drag route inert. Reserve the absent listener position, retire its token and preserve following siblings, including when a help or hover attachment disappears. Help schedules one reveal deadline and never takes input. An interactive hover source instead publishes a typed value and clipped logical bounds to HoverState. The popup keeps the source active across its own controls without replacing the source geometry. Leaving both or retiring the source clears that state. HoverPreview keeps keyed, non-interactive exit values until closing completes, reversing from the sampled amount on reentry. Reveal uses measured height; positioned content is clamped after measurement in logical surface bounds. Workers see only opaque identity, role and geometry.'
+    }
+    schema = component 'Static UI program' {
+      metadata { source 'src/ui/program.cppm' }
+      description 'Compile expression structure and typed input comparisons once per shape. Subtree spans, text slots and read contracts are fixed. Repetition and alternatives use range slots, not a template per length or combination. No surface, model, gesture or worker state here.'
+    }
+    projections = component 'Compiled layout dependencies' {
+      metadata { source 'src/ui/program.cppm' consumer 'src/ui/layout.cpp' }
+      description 'Project only proposal-changing ancestors and mount sites into a static schedule. Read live operands by index, with the same constraint semantics as measurement. Measured decorations add a real dependency. Offsets update placement of ink and input together, not size.'
+    }
+    region = component 'Retained local regions' {
+      metadata { source 'src/ui/composition.cppm' }
+      description 'Bind typed values and ordered mounts on the event owner. Resolve point lengths under the effective layout scale at operand binding, and before indexing virtual rows. Nested mounts inherit scale, while monitor scaling stays in paint. Only evaluate active alternatives. Publish immutable bindings, not callbacks, to layout workers. The identity of an instance, its current inputs and its placement have separate lifetimes.'
+    }
+    layout = component 'Measure, place and virtualize' {
+      metadata { source 'src/ui/layout.cpp' interface 'src/ui/layout.cppm' field 'src/ui/field_p.cppm' }
+      description 'Retain geometry, paint and local action products separately. Only proposal changes, metric inputs or a changed child extent invalidate measurement. Frame bounds constrain child proposals and the returned extent on each axis. A minimum alone preserves intrinsic measurement under an unspecified proposal. A content-sized single-line field uses its shaped display run, including composition, bounded by its own scaled width policy. Alignment uses the resolved frame; clipping remains explicit. An anchored overlay places a measured child around an accepted rectangle, with one scaled offset for both ink and input. Wrapped text determines the actual popover height. Fixed and measured scroll viewports share a clipped translation and thumb route, including the layout scale for keyboard movement. For a capped vertical panel reserve measured fixed views first; the remaining viewport defines clipping, scroll range and input geometry. A filled viewport uses all remaining height even for a short or empty list. Its footer stays in place across content changes. An explicit image slot reserves its size independent of availability or intrinsic dimensions; a new source updates only its centered, contained ink. A background, overlay or alpha mask gets the measured primary size before its own layout. A mask adds no input. A circle uses the frame, not the fitted pixels. Route forwarding depends on child hit bounds rather than the command inside. Visible rows share local structure under one scroll transform. Batch newly mounted matrix cells across team lanes. Solve each fresh subtree within its lane using normal proposals and measured prerequisites. Mounted cells retain identity reconciliation. After placing the child, emit configured contact shadows at the stationary viewport edges where content continues. This ink never contributes routes, track geometry or motion.'
+    }
+    motion = component 'Time and transitions' {
+      metadata { source 'src/ui/motion.cpp' inputs 'src/ui/composition.cppm' wheel 'src/ui/scroll.cppm' tests 'test/ui/motion.view.cpp' }
+      description 'Value-scoped animations and observed writes carry timing. Animatable bodies consume it before layout: sample named input members at frame credit, then project the dependent structure once. Independent fields keep their own start times. Ordinary effects interpolate placed geometry and opacity after layout. Each active branch keeps its original clock across unrelated updates. Compare with the previous target to recognize unchanged motion even when ink or bindings change; retarget changed geometry from the accepted presentation. Do not animate sampled outputs again. Clip, thumb and input use the presented box. First mount and updates share reduced motion. Decorative clocks pause at zero elapsed time while expiry and functional clocks continue. Fresh surfaces enter only explicitly marked scopes. Insertion and removal share an effect unless separately authored. Exits retain the outgoing effect, sampled position, opacity and immutable ink, never input. An interrupted exit resumes visually under a new input lifetime.'
+    }
+    routes = component 'Accepted action map' {
+      metadata { source 'src/ui/routes.cpp' builder 'src/ui/layout.cpp' }
+      description 'Action identity, order, placement and clip publish together. Secondary input resolves a scoped menu, preferring nested actions without adding a primary or keyboard target. Animated edge clips restrict ink and hits on the same axes. Fixed and virtual viewports share indicator geometry: the thumb owns dragging, and a seekable track can start the same capture. One point lookup resolves enclosing hover observers, a clipped hover anchor or its continuation, frontmost control and scroll area. Passive observers never enlarge the overlay input region or enter keyboard traversal. Focus sections group visible controls and scroll viewports in the accepted route tree; an inactive peer or covered subtree supplies no keyboard destinations.'
+    }
+    reveal = component 'Keyboard reveal' {
+      metadata { source 'src/ui/routes.cpp' request 'src/ui/scroll.cppm' placement 'src/ui/layout.cpp' owner 'src/session/controls.cppm' tests 'test/ui/views.view.cpp' focus 'test/session/controls.view.cpp' }
+      description 'Resolve the latest request only against its matching accepted viewport. Row keys are local to that viewport. Walk mounted targets outside the moving clip without granting them input. Propagate corrected row bounds outward through enclosing scrolls; explicit scroll input supersedes a pending request. Suggestions keep the field focused. Bind focus to a requested control only after it becomes visible.'
+    }
+    input = component 'Interaction lifetime' {
+      metadata { source 'src/ui/input.cppm' tests 'test/ui/input.view.cpp' }
+      description 'The event owner holds capture, hover and focus. Reconcile a control by component, structural site and action after publication. Removals cancel interactions; mere movement does not transfer them.'
+    }
+    editor = component 'Text input session' {
+      metadata { source 'src/ui/edit.cppm' controls 'src/ui/views.cppm' tests 'test/ui/edit.cpp' }
+      description 'Committed text and visual editing state are separate signals. A preedit replaces a selection visually, never the model. Steppers read the same committed binding as a text field and apply bounded increments only on activation. Workers see only an immutable display string, marked range, selection, style and version. Secure fields project bullets and convert accepted hits back to original grapheme boundaries. They offer neither clipboard selection nor surrounding text.'
+    }
+  }
+  session = library 'Application and process primitives' {
+    journal = component 'Private rotating event files' {
+      metadata { source 'src/session/journal.cppm' tests 'test/daemon/relics.py' }
+      description 'Append bounded batches to an owned regular file. Use one archive for companion transitions and two for daemon warnings. Each producer orders its own appends off its event loop.'
+    }
+    descriptors = component 'Descriptor ownership and polling' {
+      metadata { source 'src/session/loop.cppm' }
+      description 'Move-only descriptor lifetime and a caller-driven readiness set. No dependency on a desktop or overlay loop.'
+    }
+    process = component 'Linux process lifetime' {
+      metadata { source 'src/session/process.cppm' }
+      description 'PID plus start ticks identify a process. Pin that lifetime with a pidfd without owning or inspecting the game image.'
+    }
+    activation = component 'Game activation' {
+      metadata { source 'src/session/activation.cpp' api 'src/session/desktop.cppm' }
+      description 'Observe the foreground XWayland window on the session reactor. Subscribe to foreground, identity and destruction edges before asynchronous identity reads. Only outstanding requests have timeouts. Reject stale replies after a newer focus edge. Never use this channel to render or consume keyboard input.'
+    }
+    windowCapture = component 'Individual window capture' {
+      metadata { source 'src/session/capture.cpp' tests 'test/wfcompanion/capture.py' }
+      description 'Use the requesting desktop identity, verify the window class, and decode bounded KWin pixels on the calling worker. No screen-wide fallback.'
+    }
+    entries = component 'XDG application entries' {
+      metadata { source 'src/session/xdg.cppm' }
+      description 'Quote a literal executable for the desktop entry format. Replace a complete user file atomically and only on content changes. Never delegate a launcher command to a shell.'
+    }
+    shortcut = component 'Global shortcut session' {
+      metadata { source 'src/session/shortcut.cpp' api 'src/session/desktop.cppm' }
+      description 'Associate the client desktop identity, create a portal session and verify the requested binding. Filter portal signals by sender, session, edge and shortcut ID. The application decides whether the binding currently has meaning.'
+    }
+    catalog = component 'Packaged symbol catalog' {
+      metadata { source 'src/session/pictures.cpp' tests 'test/installation/clients.py' }
+      description 'Acquire only the records selected by the client manifest. Names do not expose file format to views. Reject malformed entries and duplicate names. Only trusted installed art may supply SVG paths.'
+    }
+    pictures = component 'Scene image demand' {
+      metadata { source 'src/session/pictures.cpp' api 'src/session/pictures.cppm' cache 'src/session/thumbnails_p.cppm' tests 'test/session/pictures.cpp' }
+      description 'Join current slots by digest and requested pixel extent. When enabled, first try a verified disk rendition keyed by source digest, recipe and edge. On miss schedule object read, CPU verification, decode and optional resampling. Clear revokes the disk publication ticket without revoking accepted frames. A cache failure must not prevent drawing verified source content. On missing disk content only, resolve the originating provider and key once while still demanded. Require the same digest. Retain only the resulting rendition. Retry a failed pinned rendition once on explicit descriptor refresh, even for unchanged bytes. Publish immutable pixels only on the event owner to slots still demanding that key. Releasing the final slot retires the entry and retry; submitted frames own their own references.'
+    }
+    preview = component 'Offline presentation' {
+      metadata { source 'src/session/preview.cppm' encoder 'src/paint/png.cpp' batch 'scripts/generate-previews' desktop 'tools/ui-reference/gui-previews.mjs' geometry 'tools/ui-reference/gui-layout.mjs' }
+      description 'Use the same composition and acceptance path on a reusable owned buffer, with an explicit sample clock. Only offline callers wait for completion. Inspect compile-time labels on accepted placements only on request. These labels do not add layout instructions, hit regions or state identity. Deliver a PNG, clipped crop or stream frames to a bounded encoder process.'
+    }
+    loop = component 'Linux event owner' {
+      metadata { source 'src/session/loop.cppm' shutdown 'src/session/signals.cppm' }
+      description 'One event owner per process drains input, timers, I/O and eventfd completions without waiting for drawing. Return or cancel a prepared display read before dispatching other events. Coalesce superseded requests, never ordered input edges.'
+    }
+    inbox = component 'Bounded observation inbox' {
+      metadata { source 'src/session/inbox.cppm' tests 'test/session/inbox.cpp' }
+      description 'Keep producer readiness, ordered observations and terminal failure behind one event descriptor. Retain the newest observations up to both limits, accounting for lost items and bytes.'
+    }
+    operation = component 'Single outstanding graph result' {
+      metadata { source 'src/session/operation.cppm' tests 'test/session/pump.cpp' }
+      description 'Submit a typed graph to the process executor. Only the result mailbox and wake descriptor cross the event-owner boundary. Cancellation retains the result slot for reclamation; reset detaches it so a late writer cannot wake or overwrite a successor.'
+    }
+    pacing = component 'Per-surface demand' {
+      metadata { source 'src/session/pump.cppm' tests 'test/session/pump.cpp' }
+      description 'One admitted frame per surface. Keep the newest pending intent, not queued intermediate drafts. Coalesce size changes at admission, preserving the current writer and accepted input. Hiding revokes publication. Physical buffer release, presentation permission and work completion are independent events.'
+    }
+    seat = component 'Wayland input protocol' {
+      metadata { source 'src/wayland/seat_p.cppm' }
+      description 'Seat capabilities and focus select the receiving surface. Set the system cursor on pointer enter with the compositor shape protocol or a theme surface fallback. Resolve keyboard state and repetition, group pointer axes by frame and edit events by text input done. Never expose Wayland objects to layout or client controllers.'
+    }
+    selection = component 'Clipboard transfers' {
+      metadata { source 'src/wayland/clipboard_p.cppm' }
+      description 'One data device for the active seat. Keep outgoing bytes alive for slow readers. Poll bounded incoming and outgoing transfers alongside display events. A read is a response to a specific edit, never an instruction to paste into the next field.'
+    }
+    controls = component 'Control dispatch' {
+      metadata { source 'src/session/controls.cppm' viewports 'src/ui/routes.cpp' binding 'src/ui/scroll.cppm' tests 'test/session/controls.view.cpp' }
+      description 'Deliver ordered input before accepting a new frame. Resolve accepted tokens through the mounted view tree for pointer and keyboard alike. After acceptance, report each observed viewport clipped by its ancestors to its mounted scroll binding. Lazy grids include their column count and row pitch. A keyed refresh may preserve the first visible row and its fractional displacement, but not during a drag, wheel animation or newer input. Reconcile hover and focus across changed geometry and end drag on capture loss. While a scroll, gesture or text drag owns movement, keep picking but defer underlying hover callbacks until release. Capture and composition take precedence over section navigation. A focused editor gets caret keys first, then its owner can consume unhandled search navigation or submission before scrolling. An activated control can offer text to the clipboard only for the duration of that callback with the originating event serial. In declared sections only, resolve scroll against the focused viewport or the section default. Style keyboard focus independently of pointer hover and presses. Retry a still-selected focus binding during entry motion when its first accepted frame has zero visible area. An accepted window switch clears only keyboard focus. Never call controllers from workers.'
+    }
+    lifetime = component 'Launch and reload' {
+      metadata { source 'src/session/launch.cppm' runtime 'src/session/launch.cpp' tests 'test/arc/launch.py' admission 'test/session/replacement.cpp' }
+      description 'The event owner observes child and candidate separately. Block replacement while user work is active. Once sealed, the launch owner polls only the validation deadline, candidate, child and stop signals. A failed probe returns to the previous client loop without accepting commands against a frozen checkpoint. Never forward a wrapper stop to the game.'
+    }
+    checkpoint = component 'Replacement checkpoint' {
+      metadata { source 'src/session/checkpoint.cpp' }
+      description 'Validate application schema, process ownership, child start time and installed path before accepting a bounded sealed descriptor. The probe reads the same checkpoint as the final exec. Never include the game command in it.'
+    }
+    steam = component 'Steam installations' {
+      metadata { source 'src/session/steam.cpp' }
+      description 'Use one bounded KeyValues grammar for Steam manifests, library discovery and local launch option fields. Missing games, ambiguous keys and failed discovery are separate states. Retain edit offsets rather than rewriting unrelated profile data.'
+    }
+    installation = component 'Installed client identity' {
+      metadata { source 'src/session/launch.cpp' }
+      description 'Resolve the staged executable or stable Homebrew opt path at startup. A later directory exchange moves the original image, not the path used for finding its replacement or sibling helpers.'
+    }
+    runtime = component 'Runtime paths' {
+      metadata { source 'src/session/runtime.cppm' locations 'src/session/paths.cppm' }
+      description 'Resolve the per-user root without creating paths for daemon clients. When providing a socket, create private game directories without following links.'
+    }
+    tools = component 'Tool execution' {
+      metadata { source 'src/session/tool.cppm' browser 'src/session/browser.cppm' }
+      description 'Spawn with explicit descriptor handoff outside the frame executor. One-shot commands wait with a deadline. A stream owner controls the lifetime of its producer.'
+    }
+    gameFiles = component 'Installation selection' {
+      metadata { source 'src/session/installation.cppm' tests 'test/inspect/compatibility.py' }
+      description 'Select an explicit executable, validated session or metadata path, or a unique installed image. Distinct Steam paths to the same file do not imply multiple installations.'
+    }
+    identity = component 'Linux process and file identity' {
+      metadata { source 'src/session/game.cpp' api 'src/session/game.cppm' tests 'test/inspect/process.py' }
+      description 'Process identity is PID plus start time. A selected image also names its device, inode and base. Verify the regular file, stream SHA-256 through OpenSSL over the bytes read and recheck metadata and process. Neither an installation nor a launcher implies a live image.'
+    }
+    observation = component 'Game observation' {
+      metadata { source 'src/session/observation.cppm' reader 'src/session/observation.cpp' }
+      description 'A live source is bound to one loaded image. A replay source is an immutable sparse address space with no process descriptor. Mapped pointers and captured bytes are distinct. Bound read work and elapsed time independently of drawing.'
+    }
+    window = component 'Wayland surfaces and interaction' {
+      metadata { source 'src/wayland/window.cpp' interface 'src/wayland/wayland.cppm' tests 'test/wayland/wayland.cpp' compositor 'scripts/tests/wayland.sh' }
+      description 'Desktop toplevel and overlay layer roles, game activation, keyboard handoff, pointer frames, clipboard and IME. Both overlay layers use the utility namespace on Plasma to avoid compositor map/unmap animations. Other hosts retain application namespaces. Presentation permission is separate from buffer validity. Use the same edge geometry for cursor feedback and interactive resize. Acknowledge the latest configuration only after the previous writer has finished. Resize only released backing slots.'
+    }
+    keyboard = component 'Overlay keyboard lease' {
+      metadata { source 'src/wayland/window.cpp' tests 'test/wayland/interaction.view.cpp' }
+      description 'The visible overlay never claims keyboard focus. Editing or shortcut capture uses a separate non-pointer layer with one transparent pixel and surface-local IME geometry. The lease retains a mapped panel when the game loses foreground, never authorizing game grabs. Voluntary return retires the keyboard owner before layer destruction and preserves independent pointer capture. External focus loss cancels capture and ends the lease without a grace period.'
+    }
+    output = component 'Publication and backing leases' {
+      metadata { source 'src/ui/surface.cppm' tests 'test/ui/surface.view.cpp' }
+      description 'Pair a pending visual generation with its input map. Supersession cancels publication, not the physical lifetime. A buffer returns on release. Input-only changes reuse ink; an older backing may still need repair. Resizing retires buffer stamps, not mounted layout. A scale change also invalidates raster samples.'
+    }
+  }
+  workbench = application 'wfgui' {
+    description 'Shell, page and rail models, build editing and per-view actions. Keep GUI favourites and scale in the client configuration.'
+  }
+  observerWF = application 'wfcompanion' {
+    description 'Game events, inventory, relics, kiosk and interactive overlay policy.'
+    runtime = component 'Warframe event owner' {
+      metadata { source 'src/wfcompanion/main.cpp' transport 'src/wfcompanion/client.cppm' tests 'test/wfcompanion/companion.py' }
+      description 'Own the game command lifetime and the daemon link. Attach before inventory is available. Publish typed checks and inventory under one lease. Retire pending requests when the game or connection changes.'
+    }
+    collector = component 'Game observation owner' {
+      metadata { source 'src/wfcompanion/collector.cpp' interface 'src/wfcompanion/collector.cppm' }
+      description 'Discover process plus start time, bind one image per game, and drive response interpretation and periodic native reads outside the event and rendering lanes. A new process discards all reports from the previous session.'
+    }
+    events = component 'Game signals' {
+      metadata { source 'src/wfcompanion/health.cpp' tests 'test/wfcompanion/health.cpp' }
+      description 'Consume the ordered event stream separately from coalesced inventory. Keep screen triggers and counters, not arbitrary message text. The HUD reports bridge readiness. A health pass requires an event from this connection. Publish the first event, not every line. Invalidate triggers on loss.'
+    }
+    equipment = component 'Equipment cache and capture' {
+      metadata { source 'src/wfcompanion/metadata.cpp' tests 'test/wfcompanion/companion.py' }
+      description 'Accept a complete matching snapshot for this executable or submit a cancellable scan. Ignore a late lookup once capture owns the outcome. Keep source provenance across reconnects.'
+    }
+    health = component 'Session evidence' {
+      metadata { source 'src/wfcompanion/health.cpp' api 'src/wfcompanion/health.cppm' tests 'test/wfcompanion/health.cpp' }
+      description 'A fresh attempt updates live time. A transition also changes the publication revision. Preserve the last failure across coalescing. No observation means untested.'
+    }
+    log = component 'Local transition log' {
+      metadata { source 'src/wfcompanion/log_p.cppm' tests 'test/wfcompanion/companion.py' }
+      description 'Record changes to lifecycle, input and typed checks, never game messages, screenshots or inventory. Bound the queue and rotate one private file. Preserve offline access independently of service availability.'
+    }
+    screens = component 'Screen observations' {
+      metadata { source 'src/wfcompanion/screens.cpp' api 'src/wfcompanion/screens.cppm' }
+      description 'The event owner submits at most one finite read of the registry and reusable movie paths. A changed opening requests the next scan immediately. Keep idle delays out of both Taskflow teams. Correlate results with the current opening. A successful absence clears the hover; an interrupted read cannot renew its lease.'
+    }
+    recognition = component 'Relic text recognition' {
+      metadata { source 'src/wfcompanion/recognition.cpp' image 'src/wfcompanion/image_p.cppm' tests 'test/wfcompanion/recognition.py' }
+      description 'Use the game window or an explicitly selected image. Detect squad size below the names and retain physical order. Reject incomplete pages. The same reader supports selection headings and saved-image replay. It supplies labels, never prices or ownership.'
+    }
+    host = component 'Warframe overlay host' {
+      metadata { source 'src/wfcompanion/host.cpp' api 'src/wfcompanion/host.cppm' }
+      description 'Only map content for the active game. Retain model and scroll position across focus loss, not keyboard or pointer capture. Interaction belongs to the current opening. Return a dismissal to the signal owner tagged with the opening before draining new events. A late click cannot dismiss a replacement.'
+    }
+    overlays = component 'Warframe overlay views' {
+      metadata { source 'src/wfcompanion/views/overlay_model.cppm' projection 'src/wfcompanion/projection.cpp' recipes 'src/wfcompanion/views/overlay_view_p.view.cppm' checks 'test/wfcompanion/overlays.cpp' }
+      description 'Project typed changes into immutable display values. Validate the opening and full label sequence before resolving reward details by slug. Forma uses inventory counts independently of tradable components. The reward band follows game height; the centered cards retain a four-player width even for a partial squad. Position badges in the measured game coordinate system, not an assumed desktop size. Interactive and passive presentation share the same view. The recommendation grid scrolls its insets inside the framed viewport. Pending recommendations never create a reward panel.'
+    }
+    previews = component 'Warframe preview scenarios' {
+      metadata { source 'src/wfcompanion/preview.cpp' tests 'test/wfcompanion/previews.py' }
+      description 'Supply fixture or requested scenario inputs and time to the normal views. No game discovery or launch for fixture rendering.'
+    }
+    panels = component 'Panel models' {
+      metadata { source 'src/wfcompanion/panels.cppm' relics 'src/wfcompanion/relics.cpp' kiosk 'src/wfcompanion/ducats.cpp' tests 'test/wfcompanion/panels.cpp' }
+      description 'The event owner updates typed display products. Keep labels and owned state independent of price availability. A connection carries request IDs, a screen carries opening identity and a tooltip selects a matching catalog item. Only rewards publish a pending state before labels. The original opening fixes the 15 second deadline. Keep its retired identity so another scan cannot restart the timer.'
+    }
+    commands = component 'Companion controls' {
+      metadata { source 'src/wfcompanion/commands.cpp' api 'src/wfcompanion/commands.cppm' tests 'test/wfcompanion/commands.cpp' }
+      description 'Apply a typed ticket on the event owner and acknowledge it through the accepting producer. Overlay permission gates presentation, not observations. Retain the pending request and last worker result independently of socket lifetime.'
+    }
+    rewardCapture = component 'Reward recording job' {
+      metadata { source 'src/wfcompanion/capture.cpp' tests 'test/wfcompanion/companion.py' }
+      description 'Only after a requested reward opening settles. Keep window capture, typed game reads, encoding and private writes off the reactor. Preserve partial evidence. Cancel on event loss or retirement.'
+    }
+    inventory = component 'Inventory observation stream' {
+      metadata { source 'src/wfcompanion/inventory.cppm' decoding 'src/wfcompanion/inventory.cpp' tests 'test/wfcompanion/inventory.cpp' }
+      description 'One producer per game lifetime. Decode full responses away from the sampler. Keep a native update only for the current validated baseline and sync. A late login name revises that same account without impersonating a native sample or duplicating gear. Publish an immutable pair; coalescing the latest state never loses the prerequisite.'
+    }
+    stock = component 'Service inventory publisher' {
+      metadata { source 'src/wfcompanion/stock.cppm' wire 'src/protocol/connection.cppm' codec 'src/wfcompanion/account.cpp' tests 'test/daemon/producer.py' }
+      description 'Publish compressed credential-filtered sources alongside typed stacks, profile, XP, ownership and equipment instances. Gear projection failure does not destroy the source. Pin one sequence while a part is outstanding. On reconnect send the complete evidence again. Collector status and account rotation travel independently on the reporting channel.'
+    }
+    continuity = component 'Sealed companion handoff' {
+      metadata { source 'src/wfcompanion/handoff.cpp' inventory 'src/wfcompanion/inventory.cpp' tests 'test/wfcompanion/companion.py' }
+      description 'Keep overlay visibility and an optional explicit HUD choice across replacement. Carry the complete baseline and latest sequence across a sealed replacement. Restore the stream only on the same boot and process lifetime. Never carry an accepted socket revision or call a saved native read fresh.'
+    }
+  }
+  observerPOE = application 'poe2companion' {
+    metadata { source 'src/poe2companion/main.cpp' tests 'test/poe2companion' }
+    description 'Session, trade interactions, alerts, Evaluate, Market and passive HUD policy.'
+  }
+  arcStatus = library 'ARC installation and capabilities' {
+    metadata { source 'src/arc/status.cppm' tests 'test/installation/locations.py' }
+    description 'Report the launch-only capability and Steam installation locally. No session, overlay controls or invented service state.'
+  }
+  launcherARC = application 'arccompanion' {
+    metadata { source 'src/arc/main.cpp' tests 'test/arc/launch.py' }
+  }
+  inspector = application 'retinue-inspect' {
+    metadata { source 'src/inspect' tests 'test/inspect/daemon.py' }
+    description 'Call game readers, issue diagnostic requests and render typed data as JSON or streaming NDJSON. No daemon model ownership.'
+    commands = component 'Inspect command tree' {
+      metadata { source 'src/inspect/commands.cppm' resources 'src/inspect/cache/commands.cppm' entry 'src/inspect/main.cpp' }
+      description 'Parse once. Share the command descriptions with help and shell completion. Never discover a process or open a socket to answer a help or completion request.'
+    }
+    diagnostics = component 'Local session and tool reports' {
+      metadata { source 'src/inspect/process.cppm' tools 'src/inspect/scripts/decompiler.cppm' tests 'test/inspect/process.py' }
+      description 'Inspect doctor reports tool availability independently of game identity. A recorded build match is not a live probe. No daemon or game needed.'
+    }
+    compatibility = component 'Installed-file reports' {
+      metadata { source 'src/inspect/compatibility.cppm' poe 'src/inspect/poe2/output.cppm' wf 'src/inspect/warframe/output.cppm' tests 'test/inspect/compatibility.py' }
+      description 'Reuse complete reports only for the same game, file SHA-256 and mapped analyzer build ID. No ID disables cache use; do not hash the tool or use its installation path as identity. Explicit paths and adapter dumps are always fresh. File checks do not update live health.'
+    }
+    captures = component 'Observation capture and replay' {
+      metadata { source 'src/inspect/memory/capture.cppm' }
+      description 'Validate capture identity, read coverage and size, including sparse captures. Publish recorded bytes only on explicit request under a new private directory. Never access a process to fill a capture gap.'
+    }
+    ranges = component 'Observation queries' {
+      metadata { source 'src/inspect/memory/ranges.cppm' cli 'src/inspect/memory/commands.cppm' query 'src/inspect/memory/query.cppm' tests 'test/inspect/memory.py' }
+      description 'Select either a game instance or a recording. Restrict work to covered intervals and report coverage independently of matches. Re-recording retains only the selected bytes.'
+    }
+    journal = component 'Observation journal' {
+      metadata { source 'src/inspect/memory/journal.cppm' samples 'src/inspect/memory/watch.cppm' }
+      description 'Sample on monotonic deadlines. Keep only changes, count missed polls and separate absence of evidence from unchanged values. A replay never extends past retained coverage.'
+    }
+    player = component 'Warframe live reports' {
+      metadata { source 'src/inspect/warframe/player.cppm' tests 'test/warframe/player.cpp' }
+      description 'Resolve the image once. Report adapter availability per domain, preserve the metadata schema and separate inventory counts from the full player data.'
+    }
+    weapon = component 'Weapon evidence' {
+      metadata { source 'src/inspect/warframe/weapon.cppm' tests 'test/inspect/weapon.py' }
+      description 'The user supplies an instance from a live process or recording. Require the identified image and retain exactly the validated observations on request.'
+    }
+    responses = component 'Warframe GEP reports' {
+      metadata { source 'src/inspect/warframe/gep.cppm' tests 'test/inspect/gep.py' }
+      description 'Report the observed account status and response metadata. In watch mode exclude the baseline, digest payloads after dequeue and save private evidence only on explicit request.'
+    }
+    combat = component 'Combat inspection and replay' {
+      metadata { source 'src/inspect/combat/commands.cppm' format 'src/inspect/combat/data.cppm' tests 'test/inspect/combat.py' }
+      description 'Discover one validated owner before polling. Record changes and a settling sample. Feed decoded journal samples straight to the tracker without a game or its executable.'
+    }
+    interface = component 'Warframe UI evidence' {
+      metadata { source 'src/inspect/ui/commands.cppm' search 'src/inspect/ui/discovery.cppm' text 'src/inspect/ui/text.cppm' recording 'src/inspect/ui/capture.cppm' geometry 'src/inspect/ui/geometry.cppm' tests 'test/inspect/game_ui.py' }
+      description 'Explicit broad discovery and archived fragment recovery are diagnostics, not a substitute for a verified registry. Keep acquisition metadata separate from replayed observations.'
+    }
+    poeSnapshot = component 'PoE2 snapshot commands' {
+      metadata { source 'src/inspect/poe2/snapshot.cppm' manifest 'src/inspect/poe2/manifest.cppm' tests 'test/inspect/poe_snapshot.py' }
+      description 'Own the file format, not the game reader. Resolve current image bindings or load the saved manifest, then report the same typed state.'
+    }
+    archives = component 'Offline reports' {
+      metadata { source 'src/inspect/archive.cppm' tests 'test/inspect/archive.py' }
+      description 'Validate the versioned exported file and its complete program identity before listing or returning queries. Warframe can select a known executable by adapter key before validation.'
+    }
+    scripts = component 'Warframe script commands' {
+      metadata { source 'src/inspect/scripts/commands.cppm' helper 'src/inspect/scripts/decompiler.cppm' tests 'test/inspect/scripts.py' }
+      description 'Select one source and compatible profile. Interpret partial mappings for inspection only. Verify the independent decompiler diagnostic before accepting source.'
+    }
+    corpus = component 'Script workspace' {
+      metadata { source 'src/inspect/scripts/snapshots.cppm' }
+      description 'A single capture writer publishes content-addressed original bytes before its immutable manifest. Preserve extraction failures and unknown instructions separately. Recheck digest, size and executable identity on reuse.'
+    }
+    scriptReview = component 'Script change review' {
+      metadata { source 'src/inspect/scripts/review.cppm' evidence 'src/inspect/scripts/evidence.cppm' diff 'src/inspect/scripts/changes.cppm' coverage 'src/inspect/scripts/coverage.cppm' inference 'src/inspect/scripts/inference.cppm' }
+      description 'Compare typed bodies, instruction maps and atom bindings. Propagate incomplete source evidence and review requirements through ordered feature dependencies. Emit candidates independently of reviewed profiles.'
+    }
+  }
+  wfBuilds = component 'Warframe build identities' {
+    metadata { source 'src/warframe/builds.cppm' }
+    description 'Resolve known recorded build identifiers. They are not a substitute for observing a running game.'
+  }
+  wfProcess = component 'Warframe session selection' {
+    metadata { source 'src/warframe/process.cppm' }
+    description 'Separate the game, launcher and launcher subprocesses. Select profiles from the game image only.'
+  }
+  poeProcess = component 'Path of Exile 2 session selection' {
+    metadata { source 'src/poe2/process.cppm' }
+    description 'Require a mapped sequel image because both games share executable names.'
+  }
+  images = library 'Executable evidence' {
+    file = component 'PE image index' {
+      metadata { source 'src/image/pe.cppm' }
+      description 'Borrow bounded section ranges and validated function limits from one immutable file version. No loaded process required.'
+    }
+    patterns = component 'Instruction evidence' {
+      metadata { source 'src/image/pattern.cppm' decoder 'src/image/x64.cppm' }
+      description 'Compile constant byte patterns and operand locations. Separate candidate sites from corroboration, uniqueness and field validation in each reader.'
+    }
+    checks = component 'File check dependencies' {
+      metadata { source 'src/image/checks.cppm' }
+      description 'Keep missing prerequisites, failed discovery and unavailable corroboration distinct. A check cannot verify itself when its prerequisites are missing.'
+    }
+  }
+  wfBindings = library 'Warframe game layout' {
+    resources = component 'Registry and resource constructors' {
+      metadata { source 'src/warframe/layout.cpp' interface 'src/warframe/layout.cppm' }
+      description 'Resolve shared resource metadata once. Constructor-local fields require independent evidence from the descriptor each feature uses.'
+    }
+    inventory = component 'Account and inventory bindings' {
+      metadata { source 'src/warframe/inventory.cpp' }
+      description 'Verify account, HTTP and native inventory independently. Bind fields to the profile that owns the named inventory, never to an unrelated local copy.'
+    }
+    equipment = component 'Equipment bindings' {
+      metadata { source 'src/warframe/equipment.cpp' }
+      description 'Cross-check serializer labels, accessors and vector strides. Require the adjacent unwind fragments to belong to the same helper.'
+    }
+    damage = component 'Combat display schema' {
+      metadata { source 'src/warframe/damage.cpp' }
+      description 'Require agreement between the constructor, initializer, writer and consumers before accepting a damage record layout. Resolve the Flash class independently of the rest of the movie hierarchy.'
+    }
+    attachments = component 'Weapon upgrade accessors' {
+      metadata { source 'src/warframe/attachments.cpp' }
+      description 'Find the named weapon registration and the paired count and index slots independently of the store. Verify both accessors describe one bounded collection.'
+    }
+    display = component 'Display and geometry bindings' {
+      metadata { source 'src/warframe/display.cpp' }
+      description 'Prove movie ownership through the manager, constructor and table targets. Resolve instance names independently of optional bounds data.'
+    }
+    movies = component 'Packaged control evidence' {
+      metadata { source 'src/warframe/movies.cpp' }
+      description 'Resolve bounded placement paths and shared library symbols from the installation at inspection time. No movie evidence goes into the executable cache.'
+    }
+  }
+  wfResponses = library 'Warframe inventory responses' {
+    metadata { source 'src/warframe/responses/state.cppm' }
+    reader = component 'Response changes' {
+      metadata { source 'src/warframe/responses/reader.cpp' }
+      description 'Read a bounded response owned by the identified HTTP queue. Resolve direct and indirect storage and check for in-place updates, independently of profile availability.'
+    }
+    sampler = component 'Retained response feed' {
+      metadata { source 'src/warframe/responses/sampler.cpp' }
+      description 'A single producer owns the read cursor. Share immutable payloads with the consumer and retain the newest response under backpressure. The consumer owns hashing, decoding and output.'
+    }
+  }
+  wfCombat = library 'Warframe damage displays' {
+    metadata { source 'src/warframe/combat/state.cppm' }
+    pool = component 'HUD snapshot' {
+      metadata { source 'src/warframe/combat/pool.cpp' }
+      description 'Validate both pool owners, slot identities and display mode. Separate a moving counter from invalid evidence.'
+    }
+    tracker = component 'Display sequence tracker' {
+      metadata { source 'src/warframe/combat/tracker.cpp' }
+      description 'Track stable observations after a baseline, including revisions, wraparound and expired sequences. Display text is not a hit packet.'
+    }
+  }
+  wfPlayer = library 'Warframe player observations' {
+    metadata { source 'src/warframe/player/state.cppm' }
+    reports = component 'Player evidence documents' {
+      metadata { source 'src/warframe/player/reports.cppm' }
+      description 'One representation of native collections and ordered equipment pools for Inspect and companion publications. The daemon alone merges observations into player state.'
+    }
+    resources = component 'Observed resource identities' {
+      metadata { source 'src/warframe/player/records.cpp' }
+      description 'Follow resource tokens with a bounded, sample-local dictionary. Retain vector bytes only for the duration of their consistency check.'
+    }
+    account = component 'Primary player profile' {
+      metadata { source 'src/warframe/player/account.cpp' tests 'test/warframe/player.cpp' }
+      description 'Identify the primary profile by validated methods, check its owner and collections and report the rotation seed separately from the inventory.'
+    }
+    stacks = component 'Synchronized inventory' {
+      metadata { source 'src/warframe/player/stacks.cpp' }
+      description 'Match a unique profile and backlink. Return typed stacks and jobs after verifying the synchronization id and all three collections.'
+    }
+    pools = component 'Equipment pools' {
+      metadata { source 'src/warframe/player/pools.cpp' }
+      description 'Resolve store and variant manifests independently. Preserve store order for catalog entries and canonical suit names.'
+    }
+    weapon = component 'Attached weapon resources' {
+      metadata { source 'src/warframe/player/weapon.cpp' }
+      description 'Accept the instance only after proving its resource ancestry, matching mapped code to the file, and verifying every attachment backlink. Never infer mod rank from counters.'
+    }
+  }
+  wfRecording = component 'Replayable UI recordings' {
+    metadata { source 'src/warframe/ui/recording.cppm' files 'src/session/recording.cppm' tests 'test/inspect/game_ui.py' }
+    description 'Share typed acquisition and bounded recording format between Inspect and the companion. Only explicit Inspect commands may fall back to broad discovery.'
+  }
+  wfInterface = component 'Warframe UI observations' {
+    metadata { source 'src/warframe/ui/state.cppm' registry 'src/warframe/ui/registry.cpp' text 'src/warframe/ui/objects.cpp' relics 'src/warframe/ui/relics.cpp' }
+    description 'Identify movies using validated registry entries. Check the owner, registered containers and text object types before interpreting labels. A missing or ambiguous screen is not an empty selection.'
+  }
+  wfDisplay = component 'Warframe display projections' {
+    metadata { source 'src/warframe/ui/geometry.cpp' interface 'src/warframe/ui/state.cppm' }
+    description 'Collect bounded display nodes and project visible bounds through validated parent links. Full inspection and selected paths use the same evidence rules.'
+  }
+  wfKiosk = component 'Ducat hover observation' {
+    metadata { source 'src/warframe/ui/kiosk.cpp' }
+    description 'Revalidate the selected display roles and their ancestors on each sample; rediscover on replacement. Cached addresses never substitute for observed text, visibility or geometry.'
+  }
+  poeModel = component 'PoE2 observation values' {
+    metadata { source 'src/poe2/model.cppm' experience 'src/poe2/xp.inc.in' data 'assets/poe2/experience.json' build 'src/poe2/CMakeLists.txt' }
+    description 'Owned, comparable values for a verified scene, optional fields and attributed failures. One XP threshold table for observation, validation and pace. No game, process, protobuf or daemon dependency.'
+  }
+  poeState = component 'PoE2 observations' {
+    metadata { source 'src/poe2/state.cppm' reader 'src/poe2/state.cpp' social 'src/poe2/social.cpp' entities 'src/poe2/entities.cpp' }
+    description 'Read a coherent game state with independently attributable failures. Recheck scene and vector identity before accepting observations. No capture or transport dependencies.'
+  }
+  poeBindings = component 'PoE2 game layout' {
+    metadata { source 'src/poe2/layout.cppm' discovery 'src/poe2/layout.cpp' methods 'src/poe2/methods.cpp' }
+    description 'Resolve independently verifiable features from one image. Decode only selected routines with Zydis to establish panel and player field identity. Runtime consumers use owned values, never references into a discarded file.'
+  }
+  wfEvents = library 'Warframe debug events' {
+    feed = component 'Prefix feed' {
+      metadata { source 'src/warframe/bridge.cpp' helper 'src/warframe/debug_output.c' build 'cmake/debug-bridge.cmake' }
+      description 'A prefix lock selects one Wine producer. The packaged helper acknowledges DBWIN readiness before the owner listens for subscribers. Other readers connect to its private Unix stream. Validate complete records, disconnect lagging subscribers, and watch game exit and cancellation on the same I/O thread.'
+    }
+    inbox = component 'Game event inbox' {
+      metadata { source 'src/warframe/events.cpp' api 'src/warframe/events.cppm' tests 'test/inspect/events.py' }
+      description 'Preserve observation timestamps and classify game signals separately from presentation. One bounded queue per local consumer. Evict oldest with gap counts; signal errors after already accepted records.'
+    }
+  }
+  wfScripts = library 'Warframe Luau dialect' {
+    metadata { source 'src/warframe/scripts.cppm' reader 'src/warframe/bytecode.cpp' profile 'src/warframe/dialect.cpp' features 'assets/warframe/luau/features.json' dialects 'assets/warframe/luau/profiles' }
+    description 'Bounded structural parser over owned bytes. A validated dialect maps primary opcodes only. Auxiliary words, constants and offsets refer to the source data.'
+  }
+  wfCache = library 'Warframe resources' {
+    package = component 'Package reader' {
+      metadata { source 'src/warframe/resources.cppm' tests 'test/inspect/resources.py' }
+      description 'Stream split tables by blocks. Filter before allocating full paths and keep the last file definition for each selected path. Open data files only for requested splits. Bound compressed reads and expanded output separately.'
+    }
+    decoder = component 'Resource decompression' {
+      metadata { source 'src/warframe/decoder.cppm' }
+      description 'Raw data, LZF and Oodle are separate cases. Resolve a configured decoder lazily. Check complete output lengths. Never treat missing decompression support as empty data.'
+    }
+  }
+  tesseract = boundary 'Optional Tesseract with English data' {
+    description 'One bounded LSTM invocation reads private label crops. No screenshot files, service uploads or desktop capture.'
+  }
+  unoodle = boundary 'External unoodle' {
+    metadata { source 'cmake/ports/unoodle/portfile.cmake' }
+    description 'Upstream decoder packaged as an independent executable. No shared process state or linked decoder runtime.'
+  }
+  decompiler = boundary 'External wf-luau-decompiler' {
+    metadata { source 'cmake/decompiler.cmake' copy 'cmake/StageDecompiler.cmake' }
+    description 'Cargo owns a shared upstream release build. Each CMake preset owns its own copy and dependency file, not the shared binary.'
+  }
+
+  clientBuild.checks -> clientBuild.compile 'Select the configured compile commands and prepare the requested objects'
+  clientBuild.viewUnits -> clientBuild.checks 'Map authored views to the actual compiler inputs'
+  clientBuild.compile -> clientBuild.ports 'Resolve the selected configuration'
+  clientBuild.profiles -> clientBuild.compile 'Configure an isolated instrumented release'
+  clientBuild.profiles -> clientBuild.replay 'Train on distinct deterministic desktop and overlay cases'
+  clientBuild.compile -> clientBuild.profiles 'Validate and import the selected merged profile'
+  clientBuild.ports -> unoodle 'Pin packaged decoder'
+  clientBuild.compile -> decompiler 'Build the independent Inspect tool'
+  clientBuild.compile -> wfEvents.feed 'Cross-build the shared helper for Inspect and Warframe'
+  clientBuild.compile -> clientBuild.install 'Select distribution or component'
+  clientBuild.compile -> clientBuild.artwork 'Derive the selected presentation resources'
+  clientBuild.artwork -> clientBuild.install 'Install source vectors and runtime rasters by owner'
+  clientBuild.artwork -> paint.assets 'Generate desktop exports and bounded raster originals with the same decoder'
+  clientBuild.install -> session.catalog 'Select packaged artwork by component'
+  session.catalog -> paint.assets 'Decode textures or parse flat vector shapes once'
+  session.catalog -> presentation.images 'Provide immutable source identities and natural sizes'
+  clientBuild.artwork -> paint.assets 'Prepare launcher sizes with the same asset reader as the application'
+  clientBuild.timing -> clientBuild.compile 'Build isolated performance executables and assets without staging'
+  clientBuild.timing -> clientBuild.gameCases 'Select an overlay scenario, resolution and scale'
+  clientBuild.gameCases -> observerPOE.evaluate 'Populate Evaluate and verify the accepted comparison'
+  clientBuild.gameCases -> observerWF.overlays 'Supply relic and tooltip state and verify mounted suggestions'
+  clientBuild.gameCases -> clientBuild.replay 'Submit a mounted tree, controller, resources and input trace'
+  clientBuild.probes -> presentation.layout 'Submit mounted grid updates and check action ownership across crossings'
+  clientBuild.probes -> paint.repair 'Compare identical full demands with retained or cleared history'
+  clientBuild.probes -> compute.pool 'Measure elapsed and process CPU on the actual team'
+  clientBuild.replay -> session.controls 'Deliver input at known times against accepted geometry'
+  clientBuild.replay -> session.pacing 'Wait for completion and publish the frame'
+  clientBuild.replay -> clientBuild.timing 'Distinguish no-frame ticks, accepted frames, logical changes, reconstructed repair, CPU and memory'
+  clientBuild.install -> clientBuild.activate 'Only publish a verified tree'
+  clientBuild.install -> clientBuild.archives 'Fresh prefix after executable checks, never the local installation'
+  clientBuild.activate -> session.lifetime 'Stable launch path, replaceable executable'
+
+  observerWF.runtime -> session.lifetime 'Observe the game command and handle replacement'
+  observerWF.runtime -> observerWF.collector 'Start independent observation'
+  observerWF.runtime -> observerWF.events 'Drain after wakeup for the selected game'
+  observerWF.runtime -> observerWF.log 'Observe lifecycle changes and drain before replacement'
+  observerWF.health -> observerWF.log 'Supply check transitions independently of publication'
+  observerWF.log -> session.operation 'Serialize bounded batches on the blocking executor'
+  observerWF.log -> session.journal 'Retain local events without a connection; mirror to an optional override with independent rotation and backoff'
+  session.lifetime -> observerWF.runtime 'Only after validating a replacement, release owned subprocesses before exec'
+  observerWF.runtime -> observerWF.equipment 'Offer one immutable binding profile per game'
+  observerWF.runtime -> observerWF.screens 'Pin game identity and binding profile, cancel on replacement'
+  observerWF.events -> observerWF.screens 'New opening, dismissal or stream loss'
+  observerWF.screens -> wfInterface 'Sample one registry and interpret active relic labels'
+  observerWF.screens -> observerWF.recognition 'On unavailable or failed native reads, recover the current opening only'
+  observerWF.recognition -> session.windowCapture 'Acquire a game-only image on a blocking job'
+  observerWF.recognition -> session.tools 'Provide ordered label crops over private descriptors'
+  observerPOE.host -> session.tools 'Open a requested trade URL on a blocking task; signal the host on completion'
+  session.tools -> tesseract 'Recognize pages with a deadline and cancellation'
+  observerWF.recognition -> observerWF.screens 'Return labels or a distinct fallback error'
+  observerWF.previews -> observerWF.recognition 'Explicit screenshot instead of example content'
+  observerWF.previews -> observerWF.panels 'Resolve scanned labels through the live service'
+  observerWF.screens -> session.operation 'Submit a finite scan, coalesce changes while outstanding'
+  observerWF.screens -> session.loop 'Register next cadence and hover expiry separately'
+  observerWF.equipment -> session.operation 'Return a completed report or error'
+  observerWF.rewardCapture -> session.operation 'Run once and preserve accounting on cancellation'
+  observerWF.screens -> wfKiosk 'Reuse verified paths, not a previous hover'
+  observerWF.screens -> observerWF.health 'Distinguish registry, panel and tooltip evidence'
+  observerWF.screens -> observerWF.panels 'Offer the latest observations with screen generation'
+  session.service -> observerWF.commands 'Deliver exactly one dispatch from the current process lease'
+  observerWF.commands -> observerWF.health 'Current capture phase and terminal result survive a service restart'
+  observerWF.stock -> session.service 'One bounded part per producer credit; share with evidence and command receipts'
+  observerWF.runtime -> observerWF.commands 'Expire requests and cancel on game change'
+  observerWF.commands -> observerWF.continuity 'Transfer visibility after any capture and pending receipt have settled'
+  observerWF.commands -> observerWF.host 'Apply overlay visibility and independent HUD preference'
+  observerWF.events -> observerWF.commands 'New reward opening or event loss'
+  observerWF.commands -> observerWF.rewardCapture 'Bind one job to a game generation'
+  observerWF.rewardCapture -> session.windowCapture 'Request the game window only'
+  observerWF.rewardCapture -> wfRecording 'Save the same UI format used for replay'
+  inspector.interface -> wfRecording 'Capture verified movie reads'
+  wfRecording -> wfInterface 'Record observed fields from a validated registry'
+  observerWF.rewardCapture -> observerWF.commands 'Wake the reactor on completion'
+  observerWF.runtime -> observerWF.panels 'Retire requests with the opening or producer generation'
+  observerWF.panels -> observerWF.host 'Publish locations independently of price and ownership changes'
+  observerWF.host -> session.pictures 'Bind the current reward slots to content digests'
+  session.pictures -> session.operation 'Read, verify and decode as one dependency graph'
+  session.pictures -> channel 'Resolve a disappeared artwork file once while still demanded'
+  session.pictures -> paint.assets 'Preflight dimensions and decode into renderer-owned pixels'
+  session.pictures -> observerWF.overlays 'Set only still-demanded picture signals'
+  observerWF.panels -> observerWF.health 'Record daemon outcomes separately from screen reads'
+  observerWF.equipment -> wfPlayer.pools 'On miss or timeout, scan separately from inventory'
+  observerWF.equipment -> session.service 'Read public pools by build; publish current seed and any fresh pools through the game lease'
+  observerWF.collector -> observerWF.health 'Report per-adapter evidence. Distinguish absent profile, invalid read and inventory matching the active baseline. Publish the last sampler failure with cumulative counts, separately from active faults.'
+  observerWF.events -> observerWF.health 'Readiness, message counts and loss'
+  observerWF.equipment -> observerWF.health 'Differentiate memory reads, cache hits and failures'
+  observerWF.collector -> wfProcess 'Locate a single Warframe lifetime'
+  observerWF.collector -> wfBindings.inventory 'Resolve once per loaded image'
+  observerWF.collector -> wfPlayer.account 'Read primary profile availability independently'
+  observerWF.collector -> observerWF.inventory 'Accept only the owning process and generation'
+  observerWF.collector -> session.inbox 'Replace the complete pending report, never the individual prerequisites'
+  observerWF.runtime -> observerWF.continuity 'Wait for a checkpoint at a quiescent observation boundary'
+  observerWF.continuity -> session.checkpoint 'Validate and seal data for replacement'
+  observerWF.inventory -> wfResponses.sampler 'Consume inventory candidates including the initial value'
+  observerWF.inventory -> wfPlayer.stacks 'Accept synchronized native reads'
+  observerWF.inventory -> observerWF.stock 'Share synchronized stacks and baseline equipment; missing evidence stays unknown'
+  observerWF.runtime -> observerWF.stock 'Drive admission, receipts and reconnect on the event owner'
+  observerWF.stock -> session.identity 'Scope the producer to the selected game lifetime'
+  observerWF.inventory -> observerWF.continuity 'Checkpoint the latest coherent inventory pair'
+  observerWF.continuity -> observerWF.inventory 'Restore a validated baseline, then read collections anew'
+  inspector.player -> wfPlayer.reports 'Use shared player and equipment documents'
+  inspector.commands -> inspector.archives 'Validate an explicitly supplied report'
+  inspector.commands -> wfBuilds 'Resolve a Warframe adapter key for report selection'
+  inspector.commands -> wfCache.package 'Read, extract and search selected resources'
+  wfCache.package -> wfCache.decoder 'Decompress one bounded block into the requested output'
+  wfCache.package -> session.steam 'Locate the Warframe installation'
+  wfCache.decoder -> session.installation 'Locate the bundled helper relative to the installed client'
+  wfCache.decoder -> session.tools 'Pass a bounded Oodle block over anonymous files and require the exact decoded length'
+  session.tools -> unoodle 'Run the path-based decoder'
+  inspector.commands -> session.installation 'Capture install path at startup'
+  inspector.commands -> wfEvents.inbox 'Watch ordered records, bounded by time and count'
+  observerWF.events -> wfEvents.inbox 'Observe signals for the active game lifetime'
+  wfEvents.inbox -> wfEvents.feed 'Start and cancel a reader independent of UI and CLI output'
+  wfEvents.feed -> session.runtime 'Private socket scoped to canonical prefix'
+  wfEvents.feed -> session.identity 'Verify game lifetime before acquiring the feed'
+  wfEvents.feed -> session.installation 'Locate the bundled Win32 helper'
+  wfEvents.feed -> session.tools 'Only the owner spawns a producer'
+  wfEvents.inbox -> session.inbox 'Bound debug lines independently of filtering'
+  session.inbox -> session.loop 'Signal available records or a terminal failure'
+  session.lifetime -> session.installation 'Monitor the stable installed path'
+  observerWF -> session.observation 'Warframe observation policy'
+  observerPOE -> poeState 'Observe the selected session'
+  inspector.commands -> inspector.poeSnapshot 'Observe or replay a PoE2 session'
+  inspector.commands -> inspector.ranges 'Select explicit or game-scoped query and recording options'
+  inspector.ranges -> wfProcess 'Only game-scoped commands can discover a game implicitly'
+  inspector.ranges -> session.identity 'Validate the executable and lifetime of an explicit process'
+  inspector.ranges -> inspector.captures 'Open a memory or UI recording, or publish selected ranges'
+  inspector.ranges -> session.observation 'Read selected intervals'
+  inspector.ranges -> inspector.journal 'Record or replay the changes over time'
+  inspector.commands -> inspector.player 'Inspect live adapters, inventory or game metadata'
+  inspector.commands -> inspector.responses 'Report retained responses or watch changes'
+  inspector.responses -> inspector.ranges 'Bind the identified game'
+  inspector.responses -> wfBindings.inventory 'Resolve HTTP and profile layouts independently'
+  inspector.responses -> wfPlayer.account 'Report the rotation seed or probe failure'
+  inspector.responses -> wfResponses.reader 'Read current payloads'
+  inspector.responses -> wfResponses.sampler 'Subscribe to changes after a baseline'
+  wfResponses.sampler -> wfResponses.reader 'Poll at a bounded cadence'
+  wfResponses.sampler -> session.inbox 'Queue immutable changes without blocking the sampling clock'
+  wfResponses.reader -> session.observation 'Read a bounded body and recheck queue ownership'
+  wfPlayer.account -> wfBindings.inventory 'Use verified profile fields'
+  wfPlayer.account -> wfPlayer.resources 'Verify registry and profile vectors'
+  inspector.commands -> inspector.combat 'Probe, record or replay damage displays'
+  inspector.combat -> inspector.ranges 'Select the source and search once for the owner'
+  inspector.combat -> inspector.journal 'Share recording and bounded replay'
+  inspector.combat -> wfCombat.pool 'Sample a resolved pool'
+  inspector.combat -> wfCombat.tracker 'Apply either observed or recorded samples'
+  inspector.combat -> wfBindings.damage 'Check the identified file before sampling'
+  wfBindings.damage -> wfBindings.resources 'Resolve the registered constructors'
+  wfBindings.damage -> wfBindings.display 'Confirm the Flash class'
+  wfCombat.pool -> session.observation 'Read covered fields only'
+  wfCombat.pool -> wfBindings.damage 'Use validated layout and display mode'
+  inspector.commands -> inspector.weapon 'Inspect one weapon'
+  inspector.weapon -> inspector.ranges 'Bind the game or capture and its executable identity'
+  inspector.weapon -> wfPlayer.weapon 'Read attached resources in slot order'
+  inspector.weapon -> inspector.captures 'Publish verified sparse evidence on request'
+  wfPlayer.weapon -> wfBindings.attachments 'Validate the selected methods against the file'
+  wfBindings.attachments -> wfBindings.resources 'Resolve the named descriptor and shared fields'
+  wfPlayer.weapon -> wfPlayer.resources 'Decode resource names and the upgrades vector'
+  wfPlayer.weapon -> session.observation 'Recheck all live evidence before reporting'
+  inspector.player -> wfBindings.resources 'Resolve the loaded image once for all requested domains'
+  inspector.player -> wfPlayer.stacks 'Read current profile collections'
+  inspector.player -> wfPlayer.pools 'Read ordered equipment metadata'
+  inspector.player -> wfInterface 'Verify live registry independently of inventory'
+  wfPlayer.stacks -> wfBindings.inventory 'Use the profile and collection fields'
+  wfPlayer.pools -> wfBindings.equipment 'Use manifest layout and item descriptors'
+  wfPlayer.stacks -> wfPlayer.resources 'Resolve inventory types and verify collection bytes'
+  wfPlayer.pools -> wfPlayer.resources 'Resolve resources, variants and group identities'
+  wfPlayer.resources -> session.observation 'Use one bounded observation per sample'
+  inspector.commands -> inspector.interface 'Inspect UI evidence'
+  inspector.interface -> inspector.ranges 'Select a Warframe source and restrict discovery to available bytes'
+  inspector.interface -> inspector.captures 'Publish typed movie reads or labelled partial discovery evidence'
+  inspector.interface -> wfInterface 'Decode live state or replay recorded reads'
+  inspector.interface -> wfBindings.resources 'Discover bindings for the selected image'
+  observerWF -> wfInterface 'Request game-specific UI state'
+  wfInterface -> session.observation 'Read bounded fields from one observation'
+  wfInterface -> wfBindings.display 'Use verified display classes and name fields'
+  wfDisplay -> wfInterface 'Verify the owner and registered root objects'
+  wfDisplay -> wfBindings.display 'Use validated transform fields and definition bounds'
+  wfDisplay -> session.observation 'Observe coherent display data'
+  wfKiosk -> wfDisplay 'Read title and popup paths'
+  inspector.interface -> wfDisplay 'Inspect movie trees'
+  inspector.interface -> wfKiosk 'Inspect a single hover'
+  inspector.poeSnapshot -> poeProcess 'Select a live game only for a snapshot'
+  inspector.poeSnapshot -> poeBindings 'Discover or validate the saved layout'
+  inspector.poeSnapshot -> inspector.captures 'Load replay data or persist an explicitly requested recording'
+  inspector.poeSnapshot -> poeState 'Read typed state'
+  inspector.captures -> session.observation 'Exchange bounded sparse ranges'
+  poeState -> poeBindings 'Use image-specific bindings'
+  poeState -> poeModel 'Produce lifetime-independent values and check experience'
+  poeState -> session.observation 'Read only mapped fields with a per-observation deadline'
+  inspector.commands -> inspector.diagnostics 'Process or tool report'
+  inspector.commands -> inspector.compatibility 'Inspect local files or report a layout'
+  inspector.compatibility -> session.gameFiles 'Select a file for this game'
+  session.gameFiles -> session.steam 'Resolve candidates across all libraries'
+  inspector.compatibility -> session.identity 'Read and verify the selected image'
+  clientBuild.compile -> inspector.compatibility 'Embed the analyzer build ID in each linked executable'
+  inspector.compatibility -> poeBindings 'Obtain feature evidence or a usable layout'
+  inspector.compatibility -> wfBindings.resources 'Read game fields from the selected image'
+  inspector.compatibility -> wfBindings.movies 'Recheck packages independently of executable cache hits'
+  wfBindings.resources -> images.file 'Read sections and verify function ownership'
+  wfBindings.resources -> images.patterns 'Select and corroborate fields'
+  wfBindings.resources -> wfBindings.inventory 'Supply shared registry and named profile descriptor'
+  wfBindings.resources -> wfBindings.equipment 'Supply named equipment descriptors'
+  wfBindings.resources -> wfBindings.display 'Supply the registered Flash constructor'
+  wfBindings.resources -> images.checks 'Require independent inventory and equipment evidence before checking agreement'
+  wfBindings.movies -> wfCache.package 'Read only requested interface resources'
+  wfBindings.movies -> images.checks 'Require the corresponding executable evidence'
+  observerWF -> wfBindings.resources 'Resolve live observation inputs from the selected image'
+  inspector.compatibility -> images.checks 'Serialize the file-only report'
+  poeBindings -> images.file 'Read code, data and function ranges'
+  poeBindings -> images.patterns 'Select candidates from executable sections'
+  poeBindings -> images.checks 'Declare feature dependencies'
+  images.patterns -> images.file 'Bound every match to file-backed bytes'
+  observerPOE -> poeBindings 'Select game bindings by executable identity'
+  inspector.diagnostics -> wfProcess 'Identify a Warframe session'
+  inspector.diagnostics -> poeProcess 'Identify a PoE2 session'
+  inspector.diagnostics -> wfBuilds 'Report only known build capabilities'
+  inspector.diagnostics -> wfCache.decoder 'Locate the selected Oodle decoder'
+  inspector.diagnostics -> session.tools 'Check the decompiler description and protocol with a deadline'
+  inspector.scripts -> wfProcess 'Resolve an implicit profile only if no offline source supplies it'
+  inspector.corpus -> session.identity 'Verify executable and evidence files independently of running processes'
+  wfProcess -> session.identity 'Supply command and loaded-image criteria; request Proton prefix'
+  poeProcess -> session.identity 'Supply command and loaded-image criteria'
+  session.lifetime -> session.identity 'Require the original start time and parent before resuming a child'
+  session.identity -> session.process 'Validate the process before binding an image'
+  session.lifetime -> session.process 'Match parent and start time during handoff'
+  session.process -> session.descriptors 'Own an optional pidfd'
+  session.loop -> session.descriptors 'Wait on client inputs and the earliest deadline'
+  session.observation -> session.identity 'Scope observations to one game lifetime'
+  inspector.commands -> inspector.scripts 'Select the offline script workflow'
+  inspector.scripts -> inspector.corpus 'Capture, import, list, show or re-read retained scripts'
+  inspector.scripts -> inspector.scriptReview 'Request coverage, inference, evidence binding or change assessment'
+  inspector.scriptReview -> inspector.corpus 'Open indexed manifests and verify blobs'
+  inspector.scriptReview -> inspector.archives 'Require a query matching the executable before accepting native evidence'
+  inspector.scriptReview -> wfScripts 'Compare verified boundaries and operand semantics'
+  inspector.corpus -> wfCache.package 'Select B-split scripts for a capture'
+  inspector.corpus -> wfScripts 'Measure decode coverage without losing the original bytes'
+  inspector.scripts -> wfCache.package 'Read one script directly'
+  inspector.scripts -> wfScripts 'Inspect or normalize a script'
+  inspector.scripts -> session.installation 'Locate the installed decompiler'
+  inspector.scripts -> session.tools 'Send normalized bytecode and receive source and diagnostic separately'
+  session.tools -> decompiler 'Run the upstream executable'
+  observerWF -> session.lifetime 'Launch and preserve game'
+  observerPOE -> session.lifetime 'Launch and preserve game'
+  launcherARC -> session.lifetime 'Launch only'
+  launcherARC -> arcStatus 'Report installation status'
+  commands.terminal -> arcStatus 'ARC status without connecting to a service'
+  arcStatus -> session.steam 'Discover the installed game'
+  session.lifetime -> session.checkpoint 'Validate prior ownership or prepare an idle handoff'
+  session.observation -> session.loop 'Deliver a value or an explicit fault'
+  session.lifetime -> session.loop 'Stop admission and transfer ownership'
+  workbench -> presentation.recipe 'Describe desktop content'
+  observerWF.panels -> observerWF.overlays 'Publish presentation inputs by panel revision'
+  observerWF.runtime -> observerWF.host 'Drive visual demand, close the display before replacement'
+  observerWF.host -> session.activation 'Match active game on the current process lifetime'
+  observerWF.host -> session.shortcut 'Enable Ctrl+Tab only for an interactive relic panel'
+  observerWF.host -> observerWF.overlays 'Apply current opening, available values and pointer policy'
+  observerWF.host -> session.window 'Mount or withdraw the visible layer'
+  observerWF.host -> session.lifetime 'Defer reload while an interactive opening is visible'
+  session.activation -> session.loop 'Register foreground events and pending replies'
+  session.shortcut -> session.loop 'Register portal events and negotiation deadlines'
+  observerWF.overlays -> presentation.recipe 'Describe contextual panels'
+  observerWF.previews -> observerWF.overlays 'Provide scenario values and sample time'
+  observerWF.previews -> session.preview 'Render requested samples without opening a window'
+  observerWF.previews -> session.window 'Replay a screenshot in an independent desktop window with local keys'
+  observerWF.host -> observerWF.events 'Dismiss only the displayed selection until a lifecycle boundary'
+  observerWF.panels -> observerWF.events 'Remember the last resolved era and release failed reward suppression'
+  observerWF.panels -> observerWF.screens 'Retry wholly unrecognized OCR within the current opening budget'
+  session.preview -> presentation.region 'Bind the same authored composition'
+  session.preview -> paint.raster 'Encode only an accepted target'
+  observerPOE -> presentation.recipe 'Describe interactive windows and HUD'
+  session.window -> session.loop 'Wake on input, focus, frame credit, backing release or a mounted timeline deadline'
+  session.window -> presentation.region 'Read pending subscriptions, active layout animations and the earliest mounted timeline'
+  presentation.region -> presentation.updates 'Invalidate due clocks, coalescing missed intervals'
+  session.loop -> session.window 'Deliver external events or elapsed deadlines'
+  session.loop -> session.pacing 'Request the latest model or sample at a new time'
+  session.window -> session.pacing 'Return permission and released buffers independently'
+  session.pacing -> session.output 'Admit at most one draw per available backing and surface'
+  session.pacing -> session.operation 'Submit a presentation closure'
+  session.operation -> compute.plan 'Schedule the required product only'
+  session.operation -> session.loop 'Wake the owner for acceptance or rejection'
+  observerWF -> arguments 'Declare observation, preview and launch commands'
+  launcherARC -> arguments 'Declare launch and local queries'
+  inspector.commands -> arguments 'Share typed arguments and nested help'
+  inspector.commands -> shellRegistration 'Install Inspect and wfinspect names'
+  session.window -> session.seat 'Associate protocol events with a surface'
+  session.seat -> session.controls 'Forward ordered physical input and composition batches'
+  session.loop -> session.controls 'Drain accepted input before evaluating client effects, frame admission or a due tick'
+  session.controls -> presentation.input 'Resolve keyboard owner, capture and point lookup'
+  session.controls -> presentation.editor 'Apply committed text separately from drafts'
+  session.controls -> session.seat 'Supply candidate geometry and ordinary surrounding text, or password purpose without surrounding text'
+  session.seat -> session.selection 'Bind the data device and cancel reads on focus loss'
+  session.controls -> session.selection 'Offer selected text or a control action using its activation serial, or request a tagged read'
+  session.selection -> session.loop 'Register pipes and deadlines outside the compute pool'
+  session.selection -> session.controls 'Return text to the matching request'
+  session.controls -> session.keyboard 'Request keyboard during overlay editing or explicit capture'
+  session.window -> session.keyboard 'Bound focus to a mapped, interactive panel'
+  session.keyboard -> session.seat 'Associate the temporary surface with the panel inbox'
+  session.keyboard -> session.window 'Keep a mapped panel through its native keyboard handoff'
+  presentation.input -> presentation.routes 'Resolve physical input on the accepted generation'
+  presentation.routes -> presentation.input 'Reconcile current hover, capture and keyboard focus'
+  presentation.input -> presentation.editor 'Route focused edits using accepted field geometry'
+  presentation.editor -> presentation.updates 'Invalidate readers of changed text or visual state'
+  presentation.editor -> paint.assets 'Share grapheme boundaries with shaping'
+  session.loop -> presentation.motion 'Sample a due update'
+  session.loop -> presentation.updates 'Deliver model mutations'
+  presentation.updates -> presentation.region 'Mark dirty scopes and paths'
+  presentation.region -> presentation.lifetime 'Scope draft slots and environment lookup to the mounted body'
+  presentation.lifetime -> presentation.updates 'Subscribe only bodies reading this inherited value or draft'
+  presentation.region -> presentation.actions 'Keep event behavior outside worker data'
+  session.controls -> presentation.actions 'Dispatch accepted input, diff hover regions and reconcile primary capture, focus and gestures'
+  presentation.actions -> session.controls 'Request focus on the accepted surface by token, not screen coordinates'
+  session.controls -> presentation.reveal 'Publish accepted geometry and resolve keyboard destinations on the owner'
+  presentation.routes -> presentation.reveal 'Supply scroll tickets, mounted rows and viewport clips, excluding inactive peers'
+  presentation.reveal -> presentation.updates 'Change only the necessary offsets; keep highlight and committed choice independent'
+  presentation.actions -> presentation.updates 'Invalidate only changed button styles or readers of changed bindings'
+  presentation.layout -> presentation.motion 'Supply resolved geometry; a sampled body consumes its inherited transition'
+  session.output -> presentation.motion 'Read the last accepted sample and its active interval'
+  presentation.motion -> paint.ink 'Sample changed placements and visual exits'
+  presentation.motion -> presentation.routes 'Use only live slots at their displayed positions'
+  clientBuild.dialect -> clientBuild.viewSource 'Source forms and generated builder operations'
+  clientBuild.dialect -> clientBuild.viewSema 'Typed declaration roles'
+  clientBuild.dialect -> presentation.recipe 'Implement hooks and mark declarations'
+  clientBuild.compile -> clientBuild.viewSource 'Lower declared view sources before scanning'
+  clientBuild.viewSource -> clientBuild.viewUnits 'Isolate concrete view bodies before scanning'
+  clientBuild.viewUnits -> clientBuild.viewSema 'Parse changed C++ units with real module imports'
+  clientBuild.viewSema -> presentation.recipe 'Check typed view roles and retained callbacks during compilation'
+  presentation.schema -> presentation.projections 'Omit paint and input scopes from the constraint program'
+  presentation.projections -> presentation.layout 'Resolve child proposals using current bindings'
+  paint.ink -> paint.evidence 'Publish immutable per-list facts with local ink'
+  paint.evidence -> paint.repair 'Prune impossible substitutions before a demand walk'
+  presentation.recipe -> presentation.schema 'Compile the structural expression at build time'
+  presentation.schema -> presentation.region 'Define typed slot bindings and mount sites'
+  presentation.recipe -> presentation.region 'Evaluate only the selected calls at runtime'
+  presentation.windows -> presentation.recipe 'Compose stable layered views with placement offsets, not host windows'
+  presentation.windows -> presentation.lifetime 'Scope logical screen and window geometry to descendants'
+  presentation.actions -> presentation.windows 'Supply requested origins and accepted control anchors'
+  presentation.schema -> presentation.layout 'Provide fixed traversal, measurement and placement structure'
+  presentation.schema -> presentation.routes 'Describe action, clipping and hit-testing scopes independently of ink'
+  presentation.schema -> paint.ink 'Describe local painting and compositing scopes'
+  presentation.region -> presentation.measuredSlots 'Request the intrinsic sizes needed before a dependent body can run'
+  presentation.measuredSlots -> presentation.region 'Bind the remaining size on the owner'
+  presentation.canvas -> presentation.schema 'Bind a measured drawing, not a backend callback'
+  presentation.canvas -> presentation.images 'Resolve the requested destination while evaluating the drawing'
+  session.window -> presentation.images 'Publish physical display scale independently of layout scale'
+  presentation.images -> presentation.updates 'Read only the current rendition and display density'
+  presentation.images -> presentation.schema 'Bind sizing, interpolation and immutable artwork'
+  presentation.canvas -> paint.ink 'Record ordinary local commands at the inherited scale'
+  presentation.measuredSlots -> presentation.layout 'Share metrics and the proposal solver'
+  presentation.region -> presentation.layout 'Constrain changed regions'
+  presentation.layout -> paint.assets 'Resolve intrinsic content'
+  presentation.layout -> presentation.routes 'Prepare candidate placement and actions'
+  presentation.layout -> paint.ink 'Place local programs'
+  presentation.layout -> compute.plan 'Submit independent measurements with known inputs'
+  paint.ink -> paint.assets 'Pin bitmap pixels, local symbol geometry and shaped glyphs'
+  paint.repair -> paint.history 'Resolve visible groups by source, crop, sampling phase and scale'
+  paint.history -> compute.plan 'Import completed images or declare required isolation producers'
+  paint.raster -> paint.history 'After flush, copy eligible unobscured pixels without retaining the host backing'
+  paint.raster -> paint.stamps 'Probe eligible primitives and symbols in painter order'
+  paint.stamps -> paint.history 'Attach bounded samples to the candidate without changing accepted content'
+  paint.ink -> paint.repair 'Provide ordered ink and affected regions'
+  session.output -> paint.repair 'Supply a writable target and its content history'
+  paint.repair -> compute.plan 'Demand only necessary target writes and their producers'
+  compute.plan -> compute.storage 'Bind versioned inputs, outputs and transient lifetimes'
+  compute.plan -> compute.completion 'Split external issue and continuation at submission only'
+  compute.plan -> compute.blocking 'Schedule finite blocking producers on demand'
+  compute.blocking -> compute.completion 'Complete with a value or error without running CPU successors here'
+  compute.completion -> compute.pool 'Reschedule the consumer on the issuing executor even if the result was abandoned'
+  compute.plan -> compute.pool 'Dispatch ready batches'
+  paint.raster -> compute.pool 'Execute independent image passes on the admitted team'
+  paint.raster -> compute.storage 'Hold referenced versions through the fence'
+  paint.raster -> session.loop 'Post success or failure without accepting'
+  session.loop -> session.output 'Validate current scene, focus and surface generation'
+  session.output -> session.window 'Attach, damage and commit; detach revoked layers'
+  session.output -> presentation.routes 'Accept matching visible actions'
+  session.output -> paint.history 'Feed observed reuse for future submissions'
+}
+
+views {
+  dynamic view sourceChecks {
+    title 'Analyze a view with its real imports, not a guessed standalone command'
+    clientBuild.checks -> clientBuild.compile 'Select the preset, compiler and authored files'
+    clientBuild.compile -> clientBuild.viewSource 'Lower any changed view syntax'
+    clientBuild.viewSource -> clientBuild.viewUnits 'Generate partitions and implementations'
+    clientBuild.viewUnits -> clientBuild.checks 'Analyze each mapped unit with the preset database, plugin and imports'
+  }
+  dynamic view clientProfiles {
+    title 'Train shared code without running instrumented product builds'
+    clientBuild.profiles -> clientBuild.compile 'Compile training programs with IR counters'
+    clientBuild.profiles -> clientBuild.replay 'Collect independent profiles for desktop, Warframe and PoE2'
+    clientBuild.compile -> clientBuild.profiles 'Require matching inputs and select the merged counts by digest'
+    clientBuild.timing -> clientBuild.compile 'Build separate evaluation binaries'
+    clientBuild.replay -> clientBuild.timing 'Evaluate held-out cases without updating training data'
+  }
+  dynamic view clientInstallation {
+    title 'Build, verify and activate Warframe without replacing launch links'
+    clientBuild.compile -> clientBuild.ports 'Resolve the triplet and compiler dependencies'
+    clientBuild.compile -> wfEvents.feed 'Track Windows SDK dependencies separately from Linux modules'
+    clientBuild.compile -> clientBuild.install 'Warframe client, bridge and artwork'
+    clientBuild.install -> clientBuild.activate 'Preview succeeded in the inactive prefix'
+    clientBuild.activate -> session.lifetime 'Resolve the release on launch or compatible replacement'
+  }
+  dynamic view installedWarframe {
+    title 'Warframe installation: executable evidence and fresh package checks'
+    inspector.commands -> inspector.compatibility 'Request installed-file evidence'
+    inspector.compatibility -> session.gameFiles 'Resolve one executable'
+    inspector.compatibility -> session.identity 'Combine file SHA-256 with the mapped analyzer ID for reuse'
+    inspector.compatibility -> wfBindings.resources 'On a cache miss, index registry and resource constructors'
+    wfBindings.resources -> images.file 'Restrict discovery to validated sections and functions'
+    wfBindings.resources -> wfBindings.display 'Resolve display classes, names and optional geometry'
+    wfBindings.resources -> wfBindings.inventory 'Check account, HTTP and profile fields'
+    wfBindings.resources -> wfBindings.equipment 'Corroborate equipment accessors'
+    wfBindings.resources -> images.checks 'Require field agreement; cache only complete executable checks'
+    inspector.compatibility -> wfBindings.movies 'Read the current movies, even on a cache hit'
+    wfBindings.movies -> wfCache.package 'Request selected movie paths'
+    wfBindings.movies -> images.checks 'Check placements against the shared library'
+    inspector.compatibility -> session.identity 'Reject a replaced executable'
+    inspector.compatibility -> images.checks 'Publish individual file checks'
+  }
+  dynamic view installedPoe {
+    title 'Installed PoE2 file evidence, independent of a session'
+    inspector.commands -> inspector.compatibility 'Request a report or binding dump'
+    inspector.compatibility -> session.gameFiles 'Resolve a single executable'
+    session.gameFiles -> session.steam 'Enumerate libraries only if no path was selected'
+    inspector.compatibility -> session.identity 'Hash the exact bytes; reuse also requires the mapped analyzer ID'
+    inspector.compatibility -> poeBindings 'On a miss or a direct dump, discover the typed layout'
+    poeBindings -> images.file 'Borrow the image sections and method boundaries'
+    poeBindings -> images.patterns 'Corroborate operands and reject conflicting evidence'
+    poeBindings -> images.checks 'For a report, evaluate prerequisites per feature'
+    inspector.compatibility -> session.identity 'Reject a replaced installation before publishing'
+    inspector.compatibility -> images.checks 'Return file verification results, not live reader state'
+  }
+  dynamic view combatRecording {
+    title 'Damage display acquisition, recording and offline replay'
+    inspector.commands -> inspector.combat 'Choose a live source or memory capture'
+    inspector.combat -> inspector.ranges 'Verify its executable and image mapping'
+    inspector.combat -> wfBindings.damage 'Validate the record schema against the executable'
+    inspector.combat -> inspector.ranges 'Unless an owner was supplied, search the selected ranges once'
+    inspector.combat -> wfCombat.pool 'Require exactly one valid owner and a stable baseline'
+    inspector.combat -> inspector.journal 'Write the baseline before reporting readiness'
+    inspector.combat -> wfCombat.pool 'Poll the selected owner on each deadline'
+    inspector.combat -> inspector.journal 'Save changes and a confirming sample, or mark unstable reads'
+    inspector.combat -> wfCombat.tracker 'Advance only through retained samples'
+    inspector.commands -> inspector.combat 'Later, request offline replay'
+    inspector.combat -> inspector.journal 'Read complete lines and validate the baseline'
+    inspector.combat -> wfCombat.tracker 'Use the same display, revision and gap rules'
+  }
+  dynamic view warframeScreen {
+    title 'Warframe kiosk observation and evidence'
+    inspector.commands -> inspector.interface 'Select live inspection or replay'
+    inspector.interface -> inspector.ranges 'Bind process identity and available bytes'
+    inspector.interface -> wfInterface 'Read one verified registry'
+    wfInterface -> session.observation 'Validate registered Flash instances'
+    inspector.interface -> wfKiosk 'Inspect the inventory title and optional popup'
+    wfKiosk -> wfDisplay 'Read relevant movies from that registry'
+    wfDisplay -> wfInterface 'Check ownership and root membership'
+    wfDisplay -> session.observation 'Check display links, transforms and current labels'
+    wfDisplay -> wfKiosk 'Return projected nodes and consistency'
+    wfKiosk -> inspector.interface 'Return closed, open, hover or observation failure'
+    inspector.interface -> inspector.captures 'Optionally publish the observed bytes with identity-bound geometry'
+  }
+  dynamic view poeObservation {
+    title 'PoE2 recorded observation, with no process discovery or fallback'
+    inspector.commands -> inspector.poeSnapshot 'Replay a selected directory'
+    inspector.poeSnapshot -> poeBindings 'Validate the manifest against the recorded image constraints'
+    inspector.poeSnapshot -> inspector.captures 'Check the recorded process identity and file bounds'
+    inspector.captures -> session.observation 'Index nonoverlapping address ranges and enforce read limits'
+    inspector.poeSnapshot -> poeState 'Observe the same typed state as for a live session'
+    poeState -> session.observation 'Read mapped, recorded fields and recheck structure before publication'
+    poeState -> inspector.poeSnapshot 'Return a scene and field issues, or fail the observation'
+  }
+  dynamic view clientProgram {
+    title 'From a C++ view to accepted pixels and actions'
+    clientBuild.dialect -> clientBuild.viewSource 'Translate expression blocks and property syntax before module scanning'
+    clientBuild.dialect -> presentation.recipe 'Export annotated declarations and builder operations'
+    clientBuild.viewSource -> clientBuild.viewUnits 'Preserve typed body projection behind a stable input partition'
+    clientBuild.viewUnits -> clientBuild.viewSema 'Parse generated units with SDK module imports'
+    clientBuild.viewSema -> presentation.recipe 'Check the typed C++ module before code generation'
+    presentation.recipe -> presentation.schema 'At compile time, specialize the static structure'
+    presentation.schema -> presentation.projections 'Compile mount constraints once per shape'
+    presentation.schema -> presentation.region 'At runtime, bind values and keyed spans'
+    presentation.region -> presentation.measuredSlots 'For fitting containers, measure the prerequisite slots'
+    presentation.measuredSlots -> presentation.region 'Expand dependent content once at its allocated size'
+    session.loop -> session.pacing 'Coalesce pending redraws'
+    session.pacing -> session.output 'Admit a draw when permitted'
+    session.output -> paint.repair 'Snapshot the accepted version and backing history'
+    presentation.projections -> presentation.layout 'Evaluate projected inputs'
+    presentation.region -> presentation.layout 'Read only immutable versions'
+    presentation.layout -> compute.plan 'Schedule independent constrained work'
+    presentation.layout -> presentation.routes 'Retain local candidate hit data'
+    presentation.layout -> paint.ink 'Lower affected paint scopes; opaque circular masks over a single image can fuse'
+    paint.ink -> paint.evidence 'Share local and descendant facts'
+    paint.ink -> paint.repair 'Diff accepted ink independently of route changes, then include missed backing history'
+    paint.evidence -> paint.repair 'Select layer candidates that intersect the required repair'
+    paint.repair -> compute.plan 'Expand the raster demand on the layout worker'
+    compute.plan -> compute.pool 'Dispatch ready batches'
+    compute.pool -> paint.raster 'Execute on the shared team'
+    paint.raster -> session.loop 'Signal completion'
+    session.loop -> session.output 'Reject stale intent or commit'
+    session.output -> presentation.routes 'Only then change the input map'
+    presentation.routes -> presentation.input 'Reconcile live interaction owners'
+  }
+  dynamic view clientHover {
+    title 'Hover without claiming the game underneath'
+    session.seat -> session.controls 'Deliver pointer movement or button state'
+    session.controls -> presentation.input 'Reconcile position and primary capture'
+    presentation.input -> presentation.routes 'Walk accepted geometry in reverse paint order'
+    presentation.routes -> presentation.input 'Collect observers and the clipped anchor up to the frontmost control'
+    session.controls -> presentation.actions 'An interactive continuation retains the source anchor across the popup buttons'
+    session.controls -> presentation.actions 'Emit enter and leave edges, not a callback per motion'
+    presentation.actions -> presentation.updates 'Invalidate a styled label only when hovered or pressed state changes'
+    presentation.updates -> presentation.region 'Refresh affected label regions'
+  }
+  dynamic view clientResize {
+    title 'Resize without starving a visible surface'
+    session.window -> session.seat 'Resolve cursor and drag edge against the configured window'
+    session.window -> session.loop 'Keep the last configure until credit and writer completion'
+    session.loop -> session.pacing 'Admit the latest dimensions without cancelling a visible frame'
+    session.pacing -> session.output 'Retain accepted input and offer one released slot at the new extent'
+    session.output -> paint.repair 'Begin a new backing epoch with full damage'
+    presentation.region -> presentation.layout 'Match cell identities and prune unchanged descendants'
+    presentation.layout -> compute.plan 'Resolve independent cell reflows on worker lanes'
+    presentation.layout -> presentation.routes 'Record proposed hit geometry'
+    presentation.layout -> paint.ink 'Reuse local lists where inputs still match'
+    paint.repair -> paint.history 'Revalidate sampling geometry and the new residency budget'
+    compute.pool -> paint.raster 'Render the full resized backing'
+    paint.raster -> session.loop 'Signal completion'
+    session.loop -> session.output 'Validate publication'
+    session.output -> session.window 'Attach the leased slot'
+    session.output -> presentation.routes 'Switch input only on successful presentation'
+  }
+  dynamic view clientScroll {
+    title 'Crossing a row boundary'
+    session.window -> session.seat 'Receive a pointer frame'
+    session.seat -> session.controls 'Deliver one fractional wheel or pixel delta'
+    session.controls -> presentation.input 'Handle a pointer frame'
+    presentation.input -> presentation.routes 'Determine scroll owner before applying the delta'
+    session.controls -> presentation.actions 'Resolve the mounted scroll binding; no controller dispatch'
+    session.loop -> presentation.updates 'Change offset and visible interval'
+    presentation.updates -> presentation.region 'Visit affected paths'
+    presentation.region -> presentation.layout 'Retain survivors and batch fresh cells with their local layout dependencies'
+    presentation.layout -> presentation.routes 'Build local hit data for new rows'
+    presentation.layout -> paint.ink 'Keep order and move surviving spans by their parent'
+    session.output -> paint.repair 'Lease when available'
+    paint.ink -> paint.repair 'Include both clipped bounds of moved ink and changes within stationary scopes'
+    paint.repair -> paint.history 'Locate required offscreen images'
+    paint.history -> compute.plan 'Share reads across matching placements'
+    paint.repair -> compute.plan 'Declare required outputs including isolated mask and content inputs'
+    compute.plan -> compute.pool 'Schedule the live dependency closure'
+    compute.pool -> paint.raster 'Issue target work'
+    paint.raster -> session.loop 'Signal raster completion'
+    session.loop -> session.output 'Check freshness'
+    session.output -> session.window 'Submit the buffer with logical damage'
+    session.output -> presentation.routes 'Publish input for this frame'
+  }
+  dynamic view clientModelChange {
+    title 'Change a component without re-evaluating the enclosing page'
+    session.controls -> presentation.actions 'Resolve an accepted action on the event owner'
+    presentation.actions -> presentation.updates 'Write through a binding'
+    session.service -> session.loop 'Publish a model revision'
+    session.loop -> presentation.updates 'Write changed properties'
+    presentation.updates -> presentation.region 'Mark readers and ancestor paths'
+    presentation.recipe -> presentation.region 'Evaluate affected view bodies with retained typed inputs'
+    presentation.region -> presentation.lifetime 'Read local state and inherited keys in the mounted scope'
+    presentation.region -> presentation.layout 'Publish immutable changes only if outputs differ'
+    presentation.layout -> presentation.routes 'Prepare matching actions'
+    presentation.layout -> paint.ink 'Place new or retained local output'
+  }
+  dynamic view clientWake {
+    title 'Wake a mounted view only when due'
+    session.window -> presentation.region 'Read pending work and the earliest active timeline'
+    session.window -> session.loop 'Arm one deadline only if a frame can be admitted'
+    session.loop -> session.window 'Wake on a due deadline or newly granted frame credit'
+    session.window -> presentation.region 'Sample one time for the tree'
+    presentation.region -> presentation.updates 'Invalidate due timelines and actively interpolating bodies'
+    presentation.updates -> presentation.region 'Mark readers and paths; drop clocks with retired owners'
+    session.window -> session.pacing 'Offer changed output or sample an active transition with credit'
+  }
+  dynamic view clientFade {
+    title 'Sample an interrupted transaction and demand isolated groups'
+    session.loop -> presentation.motion 'Supply a time and motion policy'
+    session.output -> presentation.motion 'Supply the last visible layout'
+    presentation.region -> presentation.layout 'Resolve or reuse the destination'
+    presentation.layout -> presentation.motion 'Share stationary children'
+    presentation.motion -> presentation.routes 'Move live actions, omit departed controls'
+    presentation.motion -> paint.ink 'Place lists with sampled origins and opacity'
+    paint.ink -> paint.repair 'Intersect visible ink with backing damage'
+    paint.repair -> paint.history 'Index by source, phase, extent and scale; bind by ancestor crop, independent of opacity and damage'
+    paint.history -> compute.plan 'Replay optional misses directly; declare producers for required isolation'
+    compute.plan -> compute.pool 'Schedule missing isolated products before their consumers'
+    compute.pool -> paint.raster 'Draw in painter order; apply opacity at composite'
+    paint.raster -> paint.stamps 'Reuse matching small primitives within the target'
+    paint.stamps -> paint.history 'Keep the trial private to the frame'
+    paint.raster -> paint.history 'After flush, copy proven final rectangles within budget'
+    paint.raster -> session.loop 'Complete the candidate'
+    session.loop -> session.output 'Commit if still current'
+    session.output -> paint.history 'Accept observations and bounded reusable products together'
+  }
+  dynamic view clientEdit {
+    title 'Compose text without committing a search'
+    session.window -> session.seat 'Receive text input for a focused surface'
+    session.seat -> session.controls 'Deliver the composition batch at done'
+    session.controls -> presentation.input 'Resolve the keyboard owner'
+    presentation.input -> presentation.editor 'Retain the original selection'
+    presentation.editor -> presentation.updates 'Invalidate the field but not committed text readers'
+    presentation.updates -> presentation.region 'Bind display text and marked range'
+    presentation.region -> presentation.layout 'Measure the displayed string'
+    presentation.layout -> presentation.routes 'Attach shaped caret geometry'
+    session.output -> presentation.routes 'Publish after the associated frame commits'
+    presentation.routes -> presentation.input 'Reconcile the focused control'
+    presentation.input -> presentation.editor 'Return its visible caret'
+    session.controls -> session.seat 'Position the candidate UI from accepted geometry'
+  }
+  dynamic view clientHandoff {
+    title 'Return keyboard to the previous client without unmapping the panel'
+    session.seat -> session.controls 'Deliver editor press against accepted geometry'
+    session.controls -> session.keyboard 'Acquire only for editing'
+    session.keyboard -> session.window 'Retain panel visibility during native focus acquisition'
+    session.keyboard -> session.seat 'Route keyboard and text input to the same inbox'
+    session.seat -> session.controls 'Pointer leaves the panel'
+    session.controls -> session.keyboard 'Release the keyboard layer independently of frame credit'
+    session.keyboard -> session.seat 'Forget its binding, let the compositor restore its previous client'
+    session.keyboard -> session.window 'Bridge voluntary return until foreground confirmation or timeout'
+  }
+  dynamic view clientEditorClick {
+    title 'Leave an editor and activate a button in one gesture'
+    session.seat -> session.controls 'Press over the exposed button'
+    session.controls -> presentation.input 'Capture its accepted target, not the editor'
+    session.controls -> presentation.actions 'Raise a peer if requested without consuming the press'
+    session.controls -> session.keyboard 'End editing and return the keyboard layer'
+    session.keyboard -> session.seat 'Retire the lease and its pending text input before unmapping'
+    session.seat -> session.controls 'Voluntary return preserves button capture'
+    session.seat -> session.controls 'Release on the visible surface'
+    session.controls -> presentation.input 'Require the same accepted target and button'
+    session.controls -> presentation.actions 'Invoke once unless cancelled or replaced'
+  }
+  dynamic view clientPaste {
+    title 'Receive an asynchronous paste during editing'
+    session.seat -> session.controls 'Deliver the paste shortcut'
+    session.controls -> session.selection 'Request the current UTF-8 offer with an edit ticket'
+    session.selection -> session.loop 'Watch the pipe while the surface keeps presenting'
+    session.selection -> session.controls 'Deliver a bounded result at EOF'
+    session.controls -> presentation.editor 'Replace only if field, revision and selection still match'
+    presentation.editor -> presentation.updates 'Invalidate committed readers and the field'
+  }
+  dynamic view clientFocusLoss {
+    title 'Focus lost during raster work'
+    compute.pool -> paint.raster 'Start an admitted pass'
+    session.window -> session.loop 'Activation moves outside the game and editor'
+    session.loop -> session.pacing 'Discard queued intent and cancel work'
+    session.pacing -> session.output 'Revoke publication and captures'
+    session.output -> session.window 'Hide according to client policy'
+    paint.raster -> session.loop 'Finish the old lease'
+    session.loop -> session.output 'Retire without accepting its actions'
+  }
+  dynamic view inventoryPublication {
+    title 'Preserve inventory dependencies through coalescing and reconnect'
+    wfResponses.sampler -> observerWF.inventory 'Read a candidate independently of socket I/O'
+    observerWF.inventory -> observerWF.inventory 'Validate and filter before handoff or publication; compress the source once per observation'
+    wfPlayer.stacks -> observerWF.inventory 'A native collection read may finish after its baseline has changed'
+    observerWF.inventory -> observerWF.stock 'Accept a sample only for the matching sync after the baseline'
+    observerWF.stock -> session.service 'Offer the latest immutable pair; omit gear only on an acknowledged baseline'
+    session.service -> channel 'Transfer counts, profile, gear and source documents in bounded parts'
+    channel -> observerWF.stock 'Only a matching final receipt advances the baseline'
+    observerWF.stock -> session.service 'On a new lease send all evidence again without waiting for another game update'
+  }
+  dynamic view warframePanels {
+    title 'Observe screens without waiting on price data'
+    observerWF.runtime -> observerWF.screens 'Start once per identified game after binding discovery'
+    observerWF.events -> observerWF.screens 'Wake on a screen signal, without discarding intervening dismissals'
+    observerWF.screens -> observerWF.panels 'Reconcile the current opening before any new scan finishes'
+    observerWF.panels -> observerWF.overlays 'Rewards only: passive pulse until labels arrive or the opening retires'
+    observerWF.screens -> wfInterface 'Sample the registry; resolve labels only for the requested opening'
+    observerWF.screens -> wfKiosk 'Check the kiosk and read the current tooltip'
+    observerWF.screens -> observerWF.panels 'Discard obsolete relic results and expired hovers'
+    observerWF.panels -> session.service 'Request item metadata or resolve reward names'
+    observerWF.panels -> session.service 'Fetch prices independently, retaining existing display data'
+    observerWF.panels -> observerWF.health 'Record the outcome against the corresponding operation'
+    observerWF.panels -> observerWF.overlays 'Project current labels and prices independently'
+    observerWF.overlays -> presentation.recipe 'Bind authored controls and placements'
+  }
+  dynamic view warframeRelicRecovery {
+    title 'Recover a failed relic read without disguising the failure'
+    observerWF.screens -> observerWF.health 'Retain the native outcome separately'
+    observerWF.screens -> session.loop 'Set a stabilization deadline without occupying a worker'
+    observerWF.screens -> observerWF.recognition 'Start one cancellable fallback at a time for this opening'
+    observerWF.recognition -> session.windowCapture 'Request the Warframe window only'
+    observerWF.recognition -> session.tools 'Pass one page per visible label'
+    session.tools -> tesseract 'Run once for the entire squad'
+    observerWF.recognition -> observerWF.screens 'Discard on close, replacement or native success'
+    observerWF.screens -> session.loop 'On a failed frame schedule one retry, after 1 s for selection or 1.5 s for rewards'
+    observerWF.screens -> observerWF.health 'Report fallback outcome, never a native pass'
+    observerWF.screens -> observerWF.panels 'Late success may replace an error, not an accepted result or expired opening'
+  }
+  dynamic view warframeRewardCapture {
+    title 'Record a requested reward opening'
+    session.service -> observerWF.commands 'Arm for the next reward, not the current opening'
+    observerWF.events -> observerWF.commands 'Accept a new opening within the arm interval'
+    observerWF.commands -> observerWF.health 'Report the triggered request'
+    observerWF.commands -> observerWF.rewardCapture 'Start after stabilization with pinned identity'
+    observerWF.rewardCapture -> session.windowCapture 'Capture the identified game window'
+    observerWF.rewardCapture -> wfRecording 'Retain validated reads even if the image failed'
+    wfRecording -> wfInterface 'Walk the registry with the current display profile'
+    observerWF.rewardCapture -> observerWF.commands 'Report terminal state without disturbing a subsequent arm'
+    observerWF.commands -> observerWF.health 'Publish the job result even after reconnect'
+  }
+  dynamic view warframeRewardArt {
+    observerWF.panels -> observerWF.overlays 'Publish prices, set parts and empty picture slots immediately'
+    observerWF.panels -> session.service 'Resolve distinct visible part assets by provider and image name'
+    session.service -> observerWF.panels 'Publish each verified object only to the opening that requested it'
+    observerWF.panels -> observerWF.host 'Offer the newest known content for this opening'
+    observerWF.host -> session.pictures 'Replace the set of live slots'
+    session.pictures -> session.operation 'Submit read and decode together'
+    session.operation -> compute.plan 'Bind input pins and one completion'
+    compute.plan -> compute.blocking 'Read the requested object'
+    compute.blocking -> compute.completion 'Complete the byte input'
+    compute.completion -> compute.pool 'Verify the exact digest, then decode on the CPU team'
+    session.pictures -> paint.assets 'Decode with remaining pixel budget'
+    session.operation -> session.loop 'Signal completion by eventfd'
+    session.pictures -> observerWF.overlays 'Deliver shared pixels only if still demanded'
+  }
+  dynamic view warframePreviews {
+    observerWF.previews -> observerWF.overlays 'Supply sampled elapsed time and scenario data'
+    observerWF.overlays -> presentation.recipe 'Build the same overlay used on a display'
+    observerWF.previews -> session.preview 'Provide the reusable composition and output dimensions'
+    session.preview -> presentation.region 'Update only the changed scopes'
+    session.preview -> paint.raster 'Encode the accepted frame, then allow buffer reuse'
+  }
+  dynamic view liveDiagnostics {
+    title 'Submit health transitions and explicitly refreshed observations'
+    observerWF.collector -> observerWF.health 'Probe account independently. Inventory demand starts a three-second confirmation window for absent profiles. Only a matching sample restores health.'
+    observerWF.screens -> observerWF.health 'Expect movies after login, an opening or a prior success. Distinguish an empty registry from invalid candidates. Drop cancelled scans on retirement.'
+    observerWF.events -> observerWF.health 'Distinguish waiting, first data and interruption on this stream. Keep line text local.'
+    observerWF.equipment -> observerWF.health 'Keep cache hits distinct from successful reads'
+    observerWF.runtime -> observerWF.log 'Collect changed session and panel states'
+    observerWF.health -> observerWF.log 'Record changed checks without game payloads'
+    observerWF.log -> session.operation 'Append locally without waiting for disk on the event loop'
+    observerWF.health -> session.service 'Send changed checks independently of live requests'
+    session.service -> observerWF.commands 'A status refresh requests a new sample, independent of inventory'
+    observerWF.commands -> observerWF.health 'Snapshot current evidence on the event owner'
+    observerWF.health -> session.service 'Publish the report before confirming the refresh'
+  }
+  dynamic view warframeEvents {
+    title 'Observe one Proton debug stream from multiple clients'
+    inspector.commands -> wfProcess 'Identify the game, Proton prefix and runtime'
+    inspector.commands -> wfEvents.inbox 'Start an observer for the selected session'
+    wfEvents.inbox -> wfEvents.feed 'Run the reader separately from the consumer'
+    wfEvents.feed -> session.identity 'Pin game lifetime'
+    wfEvents.feed -> session.runtime 'Acquire prefix lock or subscribe to the existing owner'
+    wfEvents.feed -> session.tools 'Only if elected owner, start the Win32 helper'
+    session.tools -> wfEvents.feed 'Packaged helper confirms DBWIN readiness before subscriptions open'
+    wfEvents.feed -> wfEvents.inbox 'Publish connection time, starting the observation interval'
+    wfEvents.feed -> wfEvents.inbox 'Deliver complete timestamped frames'
+    wfEvents.inbox -> session.inbox 'Enqueue observations up to the item and byte limits'
+    session.inbox -> session.loop 'Wake consumer on first record or termination'
+    session.loop -> inspector.commands 'Drain ordered events, emit summary with drop counters'
+    inspector.commands -> wfEvents.inbox 'At the limit, deadline or stop signal, cancel and join; only the owner reaps a producer'
+  }
+  dynamic view scriptReplay {
+    title 'Reconstruct a script without a running game'
+    inspector.commands -> inspector.scripts 'Identify retained script and requested action'
+    inspector.scripts -> inspector.corpus 'Load immutable snapshot and verify the selected blob'
+    inspector.corpus -> inspector.scripts 'Supply original bytes and profile'
+    inspector.scripts -> wfScripts 'Validate the mapping and instruction boundaries'
+    wfScripts -> inspector.scripts 'Return normalized bytecode only for a complete mapping'
+    inspector.scripts -> session.tools 'Pass arguments and isolated input, output and error streams'
+    session.tools -> decompiler 'Execute with a deadline'
+    session.tools -> inspector.scripts 'Return exit status and streams'
+    inspector.scripts -> inspector.commands 'Accept source only after checking the protocol diagnostic'
+  }
+  dynamic view clientReplacement {
+    title 'Replace a companion without relaunching a game'
+    observerPOE -> session.lifetime 'Interaction delays the pending replacement'
+    observerPOE.runtime -> observerPOE.continuity 'Release the last interaction and capture committed state'
+    observerPOE.continuity -> session.lifetime 'Submit the sealed handoff payload'
+    session.lifetime -> session.loop 'Stop admission and drain the handoff state'
+    session.loop -> session.output 'Retire old publications'
+    session.lifetime -> session.checkpoint 'Seal current state; probe the pinned replacement'
+    session.lifetime -> session.loop 'Wait for stop, child or probe, with a deadline'
+    session.lifetime -> session.checkpoint 'Revalidate before exec; consume before launching services'
+    session.lifetime -> session.loop 'Resume the same child on the new executable'
+    observerPOE.continuity -> observerPOE.observation 'Restore visibility and verify fresh player identity'
+    observerPOE.continuity -> observerPOE.offers 'Reconcile the log before tailing new records'
+  }
+}

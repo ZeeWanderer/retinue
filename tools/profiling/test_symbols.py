@@ -1,58 +1,12 @@
 import json
-import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 
-import build
 import symbols
-
-
-class BuildSettingsTests(unittest.TestCase):
-    def test_flavors_preserve_optimization_and_assertion_defaults(self):
-        for flavor, profile in (("dev", "dev"), ("prod", "release")):
-            args = build.command("poe2companion", flavor)
-            self.assertIn(profile, args)
-            self.assertIn(f"profile.{profile}.debug=2", args)
-            self.assertIn(f'profile.{profile}.strip="none"', args)
-            self.assertNotIn("--features", args)
-            self.assertFalse(any("opt-level" in arg or "debug-assertions" in arg for arg in args))
-
-    def test_symbols_use_isolated_output_and_preserve_native_flags(self):
-        with patch.dict(os.environ, {"CXXFLAGS": "-fPIC", "RUSTFLAGS": "-Copt-level=2"}, clear=True):
-            env = build.environment("dev", Path("/isolated"))
-        self.assertEqual(env["CARGO_TARGET_DIR"], "/isolated")
-        self.assertEqual(env["CXXFLAGS"], "-fPIC -g")
-        self.assertEqual(env["CFLAGS"], "-g")
-        self.assertEqual(env["RETINUE_CPU_BASELINE"], "")
-        self.assertIn("-Copt-level=2", env["CARGO_ENCODED_RUSTFLAGS"])
-        self.assertNotIn("RUSTFLAGS", env)
-
-    def test_encoded_flags_take_precedence_and_default_production_baseline_matches(self):
-        with patch.dict(os.environ, {"CARGO_ENCODED_RUSTFLAGS": "-Clink-arg=path with spaces",
-                                     "RUSTFLAGS": "ignored"}, clear=True), \
-                patch("build.platform.machine", return_value="x86_64"):
-            env = build.environment("prod", Path("/isolated"))
-        flags = env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
-        self.assertEqual(flags[0], "-Clink-arg=path with spaces")
-        self.assertNotIn("ignored", flags)
-        self.assertIn("-Ctarget-cpu=x86-64-v2", flags)
-        self.assertEqual(env["RETINUE_CPU_BASELINE"], "x86-64-v2")
-
-    def test_explicit_baseline_is_respected(self):
-        with patch.dict(os.environ, {"RETINUE_CPU_BASELINE": "native"}, clear=True):
-            env = build.environment("prod", Path("/isolated"))
-        self.assertEqual(env["RETINUE_CPU_BASELINE"], "native")
-
-    def test_existing_output_is_never_overwritten(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaises(FileExistsError), patch("build.subprocess.run") as run:
-                build.build("wfgui", "prod", Path(directory), Path(directory) / "cargo")
-            run.assert_not_called()
 
 
 @unittest.skipUnless(platform.system() == "Linux" and shutil.which("cc"), "requires Linux and a C compiler")

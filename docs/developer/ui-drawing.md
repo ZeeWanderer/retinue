@@ -1,110 +1,93 @@
-# Text, Images And Drawing
+# Text, images and drawing
 
-[api:Text]: fn@retinue_ui::authoring::Text
-[api:Image]: fn@retinue_ui::authoring::Image
+[api:Text]: retinue::ui::Text
+[api:Image]: retinue::ui::Image
+[api:Canvas]: retinue::ui::Canvas
+[api:GraphicsContext]: retinue::ui::GraphicsContext
 
-Choose a view boundary for independent layout, observation, input or reuse. A card
-can be one Canvas, several views or a mixture; a view does not imply a separate
-raster buffer. All these descriptions feed the same retained renderer.
+Use a view hierarchy when the parts need separate layout, focus or actions.
+Use a `Canvas` for a single illustration whose layers share measurements.
+The two approaches can coexist: a button can have a drawn label.
 
-## Text And Images
+## Text
 
-Use `Text` when text participates in layout. It measures and wraps under its
-proposal, supports line limits and baseline alignment, and inherits `Typography`
-unless its font, size or color is overridden. Custom drawing can use the same
-`drawing::text::Paragraph` service instead of inventing a second text-measurement path.
-It retains Parley shaping and records Blend2D glyph runs from the same layout.
-Keep the paragraph for repeated width proposals; changing color does not reshape it.
-`layout(width, alignment)` returns a checked, borrowed placement. Release that borrow
-before requesting another placement; recorded commands retain their own glyph data.
-Static TrueType/CFF outlines are supported without hinting. Unsupported fonts or
-invalid sizes return an error; `Text` propagates it through layout without replacing
-the last successfully published frame.
+Use `Text` when text participates in measurement. A label inherits its
+font and foreground unless it supplies its own. A single line can shrink
+to a minimum scale and truncate at a grapheme boundary. A multiline
+label wraps when allowed. An editable field needs its full caret map, not
+a cropped label.
 
-Text and editable fields use the requested face first. On Linux, a missing
-grapheme can use an installed outline face chosen through Fontconfig. Parley
-uses HarfRust for shaping; Blend2D paints the same faces and positions used for caret
-and selection geometry. If no compatible face covers a character, it remains
-a missing glyph. See the [color font limitation](blend2d-issues.md#color-glyph-runs-capability-gate).
+`Text::multilineTextAlignment()` aligns each line within the measured label.
+Stack alignment positions the entire label among its siblings.
 
-Interactive hosts prepare the Linux font catalog as background work when the
-render executor has spare capacity. Startup does not preload faces or wait for
-the catalog. A missing glyph can still incur a first lookup.
+`src/paint/text.cpp` shapes the run and resolves glyph placement.
+`src/paint/blend.cpp` submits it. Keep glyph positioning and ink bounds
+together: text that extends beyond a naive line box still needs damage.
 
-In desktop text fields, `LineEdit::preedit` changes what is drawn, not the
-committed value returned by `text()`. Commit through the same validated insertion
-as keyboard input. Cancellation restores the original selection. Password
-fields do not offer composition or candidate geometry to the input method.
+## Images and masks
 
-`Image` observes an `ImageResource`, not a URL or a synchronous decoder. It supports
-intrinsic sizing, `resizable`, fit/fill and a placeholder size while metadata is
-unavailable. Use background/overlay views for loading or failure decoration.
+Pass a packaged asset, decoded pixels or a [provider resource](assets.md)
+to `Image`. The view does not need a file extension, a pixel count or a cache.
+An image uses its natural size by default. Use `resizable()` to stretch it to
+its frame, or `scaledToFit()` to preserve its aspect ratio and center it.
+Both reserve the proposed space while a download is pending.
 
-The resource owner starts requests and publishes immutable renditions on the UI
-thread. `begin` returns an identity used by `set_metadata`, `publish`, `complete`
-and `fail`; obsolete responses are rejected. Freshness, loading status and usable
-pixels are separate. Refresh failure need not discard the image already shown.
-Views do not fetch data in their bodies or decode files while painting.
-
-## Record Custom Drawing
-
-Implement [CanvasContent](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui/drawing/trait.CanvasContent/)
-with comparable drawing inputs:
-
-```rust
-use retinue_ui::{prelude::*, Bounds};
-
-#[derive(PartialEq)]
-struct Meter { fraction: f32 }
-
-impl CanvasContent for Meter {
-    fn draw(&self, context: &mut DrawingContext) {
-        let bounds = context.bounds;
-        context.fill(bounds, 4.0, Color::rgb(0x252b30));
-        context.fill(
-            Bounds::new(bounds.x, bounds.y,
-                bounds.width * self.fraction.clamp(0.0, 1.0), bounds.height),
-            4.0,
-            Color::rgb(0x2ca379),
-        );
-    }
-}
-
-let meter = Canvas(Meter { fraction: 0.6 }).frame(Frame::new().width(180.0).height(12.0));
+```cpp
+Image(item).placeholder(icon).scaledToFit().frame({.width = 72, .height = 72});
+Image(pixelArt).resizable().interpolation(Interpolation::none)
+    .frame({.width = 40, .height = 40});
 ```
 
-The context uses local logical coordinates. It records commands rather than
-executing Blend2D calls. Do not multiply by display scale, convert to window
-coordinates, manage a rendering thread or create a native context here.
+The default bitmap filter is linear. Choose nearest pixels for pixel art.
+Filtering is independent of layout: a vector uses its paths at the display
+scale in either case. A mask affects the composed pixels, not the control's
+input area.
 
-Compare every input that changes the drawing. Recording must be deterministic
-for those inputs; execution can be replayed for several repairs or skipped.
-Do not mutate models, advance time or acquire external data in `draw`.
+```cpp
+Rectangle{}.fill(tint).frame({.width = 19, .height = 19}).mask()
+{
+    Image(icon).scaledToFit();
+}
+```
 
-## Available Operations
+Use the same modifier for a composite label. See [Activity rail](../../src/wfgui/rail/rail_p.view.cppm).
+For custom drawings, `GraphicsContext::draw` accepts the same resources.
+The provider overload returns false if there are no pixels to draw yet.
 
-[DrawingContext](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui/drawing/struct.DrawingContext/)
-supplies fills, outlines, lines, rings, images, scoped rectangular
-clips and translations. `emit` also accepts typed renderer commands such as
-text, polygons, inset shadows and retained fragments. See the linked API for exact
-signatures. `PixelCanvas` and `PixelLayers` are lower-level tools for existing
-pixel-oriented layouts, not another renderer.
+## Shapes
 
-The recorded API does **not** yet expose every Blend2D path, brush, transform or
-compositing operation. Bounded external drawing is the escape hatch; it must
-declare its affected region and dependencies. It must not flush or terminate the
-host context. Broader capability work belongs in the typed representation and
-analysis together; see the separate [drawing design notes](ui-drawing-design.md).
+Use rectangles, rounded rectangles, circles and paths for simple geometry.
+Compose the border and fill at the same logical size. Clipping a rectangular
+stroke does not construct a rounded border. Draw operations belong to the
+[local display list](render-pipeline.md#display-lists), not a context shared
+with the host.
 
-## Let The Renderer Repair
+## Draw a measured illustration
 
-Typed commands provide paint bounds. Frame comparison derives damage, and buffer
-history determines the repair regions. Local Canvas coordinates and its layout
-rectangle are not a substitute for the true footprint of strokes or effects.
-Movement and removal must repair old output as well as new output.
+For a label on a colored plate, let the text determine the height. Resolve
+the label once, then draw that same result. The closure receives a
+`GraphicsContext` and returns the size of the illustration in logical points.
 
-Record the complete drawing, not only the current dirty rectangle. The renderer
-needs retained content to uncover it later. Native escape hatches must obey their
-bounds; ordinary views should not hand-maintain dirty rectangles or force caches.
-See [the render pipeline](render-pipeline.md), [repair](render-relocate.md) and
-[animation](../ui/animation.md) for the downstream behavior.
+```cpp
+Canvas([](GraphicsContext& context) -> Size
+{
+    auto label = context.resolve("Primed Point Blank", {17}, 144,
+        HorizontalAlignment::center);
+    Size size{160, label.size.height + 12};
+    context.fill({0, 0, size.width, size.height}, {0xff172030}, 6);
+    context.draw(label, {(size.width - label.size.width) / 2, 6}, {0xffffffff});
+    return size;
+})
+```
+
+The returned bounds clip the drawing. Don't multiply them by the window
+scale. To reveal part of an image, pass a clip to `GraphicsContext::draw()`
+without changing the destination size. To let an illustration outgrow a
+scrolling cell, present it in an overlay rather than drawing outside the cell.
+
+The [Build Planner card](../../src/wfgui/builds/mod_card_p.view.cppm)
+measures the title and effects before allocating artwork space. A long
+description extends the body between the fixed frame ends. The
+[hover presentation](../../src/wfgui/builds/card_overlay_p.view.cppm)
+owns the animation and the slot anchor. Moving that recording alone doesn't
+run the drawing closure again or require a separate image cache.

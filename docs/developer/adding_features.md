@@ -1,38 +1,21 @@
-# Adding Features
+# Add a feature
 
-Use this checklist after choosing the owning application in [`structure.md`](structure.md).
+Consider showing a new Warframe world-state value in both the terminal and
+the desktop app.
 
-## Worldstate-derived features
+1. Look for an existing [world record](worldstate.md). If the value is
+   already exposed through a [dataset](query-language.md), reuse it.
+2. If a new projection is needed, define its types and source requirements
+   in `src/protocol/datasets.cppm`. For a new operation, follow the
+   [wire contract](shared_utilities.md) through request, response and admission.
+3. Compute the result in `src/daemon/warframe`. Specify its revision, freshness
+   and behavior on a failed refresh. Add a fixture with missing as well as
+   valid data.
+4. In the client, distinguish waiting, failure, empty and populated states.
+   Keep the previous valid result during refresh when it still represents the
+   same request. Read the value from a [view](../ui/first-view.md).
+5. Exercise the [CLI](cli.md), the typed client and the [installed workflow](testing.md).
+   Update the affected architecture views, usage examples and command help.
 
-- Use daemon-owned `wf_resolve:resolve/3` for name resolution and translation (keys like
-  `item`, `node`, `faction`, `missiontype`, `modifier`, `season`, `dt`, `any`).
-- Use `wf_worldstate_projector` for semantic display values such as expiry windows.
-- Use the existing index pattern:
-  - Build entries in `wf_worldstate:index_raw/2`.
-  - Use `wf_entity_worldstate:build/5` for sparse optional fields.
-  - Add query fields/default sorts in daemon entity metadata.
-  - Add shared table columns in `wf_worldstate_schema`.
-  - Add terminal block order in `wf_worldstate_presentation`.
-
-## CLI features
-
-- Add the command's `argparse` specification beside its handler; root grouping belongs to
-  `wf_cli`. Help and completion derive from that specification.
-- Follow [CLI parsing and output rules](cli.md); test both parsing and real process behavior.
-
-## New data sources
-
-- Favor `languages.json` for display strings when the key exists.
-- Export data is loaded from the [managed Warframe cache](exports.md#storage-and-updates).
-- Add managed exports to `?EXPORT_FILES` in
-  `apps/retinue_daemon/src/games/warframe/catalog/wf_metadata_update.erl` and place them in only the resolver or
-  Codex scope that needs them.
-- For exports-backed commands, build entries via `wf_entity_exports.erl` so table rendering/search stays consistent.
-- Add managed-source requirements in `wf_source_manager`; never write into explicit custom
-  source directories.
-
-## Tests
-
-- Add focused EUnit or Common Test coverage under the owning application's test directory.
-- Update `test/fixtures/worldstate_sample.json` only when the feature needs source data
-  absent from the fixture.
+For an entirely visual feature, start at step four. A new window position or
+an expanded row is not a reason to change the service contract.

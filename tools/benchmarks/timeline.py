@@ -25,7 +25,7 @@ def trend_dimensions(report):
     dimensions = {"suite": report["suite"], "workload": c.get("workload"), "adapter": c.get("adapter"),
                   "host": machine.get("host"), "cpu": machine.get("cpu"), "threads": config.get("threads"),
                   "hz": config.get("hz", 0)}
-    if c.get("adapter") in ("overlay", "quality"):
+    if c.get("adapter") in ("overlay", "quality") or report["suite"].endswith("-frames"):
         dimensions["samples"] = config.get("samples")
     return dimensions
 
@@ -33,7 +33,8 @@ def trend_dimensions(report):
 def export(root, dest):
     groups = defaultdict(list)
     revisions = set()
-    suites = catalog()["suite"]
+    specs = catalog()
+    suites = {**specs.get("history", {}), **specs["suite"]}
     accepted = baselines(root)["series"]
     for path in sorted((root / "records").glob("*.json")):
         report = read_json(path)

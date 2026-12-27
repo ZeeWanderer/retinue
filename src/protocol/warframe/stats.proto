@@ -1,0 +1,75 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+import "common.proto";
+import "warframe/builds.proto";
+import "warframe/inventory.proto";
+
+message ReadStats {
+  enum Role { UNSPECIFIED = 0; PRIMARY = 1; SECONDARY = 2; FRAME = 3; MELEE = 4; }
+  message Loadout {
+    string definition = 1;
+    optional uint32 rank = 2;
+    repeated GearInstance.Upgrade upgrades = 3;
+    string evolutions = 4;
+    repeated string shards = 5;
+    repeated string abilities = 6;
+    optional uint32 replaced_slot = 7; // Zero-based position in the native ability list.
+    map<string, uint32> ability_ranks = 8;
+    map<uint32, string> upgrade_slots = 9; // Inventory position -> authored source ID.
+    repeated string shard_slots = 10;
+  }
+  message Member { BuildReceipt group = 1; string id = 2; }
+  message Item {
+    string selector = 1;
+    optional uint32 config = 2;
+    bool unmodded = 3;
+  }
+  message Selection {
+    Role role = 1; // May be inferred only for item selectors.
+    oneof source {
+      Loadout loadout = 2;
+      ReadGear gear = 3;
+      Member saved = 4;
+      Item item = 5;
+    }
+    string slot = 6; // Optional user label, also the prefix for effect keys.
+  }
+  message Condition { string key = 1; uint32 count = 2; }
+  // First selection is the target. All owned selections share one inventory cursor.
+  repeated Selection selections = 1;
+  uint32 armor = 2;
+  bool bounds = 3;
+  repeated Condition effects = 4;
+}
+message BuildStats {
+  message Binding {
+    string slot = 1;
+    string definition = 2;
+    string instance = 3;
+    optional uint32 config = 4;
+    bool unmodded = 5;
+  }
+  enum Mode { SELECTED = 0; INACTIVE = 1; LOWER = 2; UPPER = 3; }
+  message Condition { string key = 1; uint32 limit = 2; uint32 selected = 3; bool enabled = 4; bool automatic = 5; }
+  message Metric { string name = 1; double value = 2; }
+  message Outcome { uint32 tier = 1; double probability = 2; double raw = 3; uint32 health = 4; }
+  message Source { string key = 1; repeated string depends_on = 2; repeated Metric metrics = 3; }
+  message State {
+    Mode mode = 1;
+    repeated Metric metrics = 2;
+    repeated Outcome outcomes = 3;
+    repeated Source sources = 4;
+  }
+  string target = 1;
+  string profile = 2;
+  string rules = 3;
+  string source_digest = 4;
+  repeated string excluded = 5;
+  repeated Condition conditions = 6;
+  repeated State states = 7; // Empty if the requested profile is unsupported.
+  Cursor equipment = 8;
+  repeated BuildReceipt groups = 9;
+  repeated Binding bindings = 10;
+  string selection_error = 11; // A failed binding has no calculated states.
+}

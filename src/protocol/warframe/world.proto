@@ -1,0 +1,59 @@
+syntax = "proto3";
+package retinue.local.v1;
+
+import "common.proto";
+
+enum NotificationMode {
+  OFF = 0;
+  SESSION = 1;
+  PERSISTENT = 2;
+}
+message ReadNotifications {}
+message WatchNotifications { Cursor applied = 1; }
+message SetNotifications {
+  string mutation_id = 1;
+  optional uint64 expected_revision = 2;
+  optional NotificationMode mode = 3;
+  repeated FissureFilter filters = 4; // Empty preserves the current filters.
+}
+
+message Notifications {
+  Cursor cursor = 1;
+  NotificationMode mode = 2;
+  repeated FissureFilter filters = 3;
+}
+message FissureFilter {
+  string location = 1;
+  string mode = 2;
+  string steel_path = 3;
+  string type = 4;
+}
+
+message WatchFissures { Cursor applied = 1; }
+message WatchCalendar { Cursor applied = 1; }
+message Calendar {
+  message Entry {
+    string id = 1;
+    string kind = 2;
+    string name = 3;
+    string phase = 4;
+    string node = 5;
+    uint64 starts_ms = 6;
+    uint64 expiry_ms = 7;
+  }
+  Cursor cursor = 1;
+  repeated Entry items = 2;
+}
+message Fissures {
+  message Entry {
+    string id = 1;
+    string tier = 2;
+    string mission = 3;
+    string node = 4;
+    string code = 5;
+    uint64 expiry_ms = 6;
+    bool hard = 7;
+  }
+  Cursor cursor = 1;
+  repeated Entry items = 2;
+}

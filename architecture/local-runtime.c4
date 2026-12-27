@@ -5,30 +5,41 @@ specification {
 
 deployment {
   linux = machine 'Linux user session' {
-    apps = processGroup 'User applications (independently launched)' {
-      instanceOf cli
-      instanceOf desktop
-      instanceOf inspect
+    apps = processGroup 'Independent user applications' {
+      instanceOf commands
+      instanceOf workbench
+      instanceOf inspector
+      instanceOf tradeBrowser
     }
-    companions = processGroup 'Game companions (separate executables)' {
-      instanceOf wf
-      instanceOf poe
-      instanceOf arc
+    companions = processGroup 'Game launchers and companions' {
+      instanceOf observerWF
+      instanceOf observerPOE
+      instanceOf launcherARC
     }
-    beam = processGroup 'One daemon BEAM instance' {
-      instanceOf daemon
+    manager = processGroup 'Optional user manager' {
+      instanceOf activation
     }
-    apps.desktop -> beam.daemon 'Local Unix socket'
-    apps.inspect -> beam.daemon 'Local Unix socket for daemon-backed commands'
-    companions.wf -> beam.daemon 'Local Unix socket'
-    companions.poe -> beam.daemon 'Local Unix socket'
+    supervisor = processGroup 'Daemon supervisor' {
+      instanceOf switchboard
+    }
+    generation = processGroup 'Service worker' {
+      instanceOf broker
+    }
+    manager.activation -> supervisor.switchboard 'Keep the listener across idle exits and restarts'
+    supervisor.switchboard -> generation.broker 'Pass the listener and grant a single generation the right to write'
+    apps.commands -> generation.broker 'Local commands and subscriptions'
+    apps.workbench -> generation.broker 'Desktop projections and actions'
+    apps.inspector -> generation.broker 'Daemon-backed inspection'
+    companions.observerWF -> generation.broker 'Warframe lease, observations and services'
+    companions.observerPOE -> generation.broker 'PoE2 lease, observations and services'
+    apps.tradeBrowser -> generation.broker 'Optional loopback listing counts, not the Unix control socket'
   }
 }
 
 views {
   deployment view localRuntime {
     title 'Local process boundaries'
-    description 'Optional clients are shown together, not required to run together. Game services share one daemon VM; a companion reload does not restart it.'
-    include linux.apps.*, linux.companions.*, linux.beam.*
+    description 'Clients may run separately or together. Both game leases share one active worker. The managed supervisor detects changed package images. For automatic or explicit replacement it probes another worker before transferring authority. Identical copies leave clients connected. Companion reload does not restart the daemon.'
+    include linux.apps.*, linux.companions.*, linux.manager.*, linux.supervisor.*, linux.generation.*
   }
 }

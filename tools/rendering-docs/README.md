@@ -1,11 +1,9 @@
-# Rendering Reference
+# Blend2D reference tools
 
-Run `./tools/rendering-docs/generate` with Doxygen installed. It generates the
-complete public API reference from the pinned Blend2D headers under
-`research/rendering/docs/blend2d-pinned/`. Open `html/index.html`; the source
-revision and generation log are beside it.
+With Doxygen installed, run `./tools/rendering-docs/generate` from a checkout
+with initialized submodules. Open the generated HTML index reported by the
+tool. Rerun after changing the source revision or generator.
 
-Rerunning is cheap: source, generator or Doxygen changes refresh the output.
-This is an optional research tool, not an application build dependency.
-Use the pinned headers for implementation details. Online guides may describe a
-different version.
+This optional reference describes the checked-out headers. It is not a
+prerequisite for the Retinue site. Compare [renderer submission](../../src/paint/blend.cpp)
+with the [executor interface](../../vendor/blend2d) for this checkout.

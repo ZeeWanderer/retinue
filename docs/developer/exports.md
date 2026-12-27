@@ -1,56 +1,24 @@
-# Export Files
+# Public exports
 
-Official PublicExport files provide item names, metadata, recipes, and identifier lookups.
+The [export owner](../../src/daemon/warframe/exports.cpp) resolves the
+official index and versioned partitions. Names, definitions and recipes
+used in a single catalog must belong to a compatible release. A new index
+does not authorize publication of half a replacement.
 
-## Storage And Updates
+Load only the requested parts. Validate downloaded data before replacing
+a local partition. A temporarily unavailable manifest need not block reads
+from a verified local copy. On a schema change, exercise the consumers
+that actually join rows, not just a successful download.
 
-Managed files live in the per-user Warframe cache. `wf_source_manager` validates
-required files and `wf_metadata_update` downloads replacements atomically.
+Compare `retinue warframe query items --limit 5` with the visible
+[Codex](entities.md). To recheck the provider use
+`retinue warframe refresh recipes` for the lightweight check or
+`retinue warframe refresh exports` for all files. [Manual updates](../data-sources.md#manual-updates)
+lists narrower options. The [reference tests](../../test/daemon/reference.py)
+use controlled inputs and do not require game access.
 
-Explicit `--exports-dir` paths are caller-owned. Missing or invalid files there fail with
-`source_unavailable`; the daemon never modifies the directory.
-
-Common files include:
-
-- `ExportUpgrades_en.json`
-- `ExportWeapons_en.json`
-- `ExportWarframes_en.json`
-- `ExportResources_en.json`
-- `ExportRecipes_en.json`
-- `ExportRelicArcane_en.json`
-- `ExportManifest.json`
-
-The complete managed list is `?EXPORT_FILES` in
-`apps/retinue_daemon/src/games/warframe/catalog/wf_metadata_update.erl`.
-
-## File Scopes
-
-PublicExport has three deliberate scopes:
-
-- `wf_worldstate:export_files/0`: every managed official file
-- `wf_worldstate:resolver_export_files/0`: files scanned for identifier resolution
-- `wf_worldstate:codex_export_files/0`: files contributing searchable Codex records
-
-Keep these scopes separate. Large Codex files do not belong on the hot identifier-resolution path.
-
-## Query Path
-
-`wf_exports_store` owns source preparation, signatures, entity caches, and request execution.
-`wf_entity_exports` builds typed query entities. The focused `mods` and `items` commands and
-unified `query` submit to that service; CLI modules only parse flags and render replies.
-
-`mods` searches upgrades by type, polarity, rarity, compatibility, drain, and text. `items`
-searches names and fields across selected exports. An explicit `file=` selector may load a managed
-file outside the default item set. Query syntax is documented in
-[Query language and watches](../query.md).
-
-## Inspection
-
-Use `rg` directly or the repository helpers:
-
-```bash
-scripts/priv_search.sh "Calendar1999"
-scripts/export_keys.py ExportUpgrades_en.json uniqueName name locName
-```
-
-See [Helper scripts](tools.md) for other data-inspection commands.
+The [local reader](../../src/daemon/warframe/reference/local.cpp) binds a
+[snapshot query](../query.md#local-catalogs) to one open directory and
+selects only known filenames. Its file reads feed the same row decoders
+and projections without acquiring, replacing or refreshing a managed
+product. A continuation rechecks the content revision before returning rows.

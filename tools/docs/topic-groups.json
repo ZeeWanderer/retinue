@@ -1,8 +1,200 @@
 {
-  "retinue_ui/index": {
-    "Defining a view": ["retinue_ui/authoring/trait.View", "retinue_ui/authoring/trait.Body", "retinue_ui/authoring/attr.view"],
-    "Arranging content": ["retinue_ui/authoring/fn.VStack", "retinue_ui/authoring/fn.HStack", "retinue_ui/authoring/fn.ZStack", "retinue_ui/authoring/fn.ScrollViewport"],
-    "Drawing and displaying content": ["retinue_ui/authoring/fn.Text", "retinue_ui/authoring/fn.Image", "retinue_ui/authoring/fn.Rectangle", "retinue_ui/authoring/fn.Canvas"],
-    "Updating a view": ["retinue_ui/state/struct.State", "retinue_ui_macros/attr.observable", "retinue_ui/ir/struct.InstanceGraph"]
+  "retinue.ui": {
+    "description": "Build a desktop page or game overlay from views, data and actions.\n\nStart with `View` and compose its body with `VStack`, `HStack` or `ZStack`. Keep state with its owner and pass a `Binding` to an editor. Choose `Canvas` only when one illustration needs coordinated drawing and measurement.\n\nThe examples use Retinue view syntax in a `.view.cppm` file with the `retinue::ui` namespace in scope.",
+    "topics": {
+      "Composing a view": {
+        "retinue::ui::View": "A component that describes its content in a body.\n\nA parent supplies inputs as values. Read observables in the body that needs them. A view builder keeps the identity of neighboring children when a conditional changes.\n\n```cpp\nstruct Heading : View\n{\n    std::string name;\n\n    auto body() const\n    {\n        return Text(name).font(18);\n    }\n};\n```",
+        "retinue::ui::Group": "Compose sibling views without adding a new layout container. Use a stack instead when the group needs an axis or spacing."
+      },
+      "Arranging children": {
+        "retinue::ui::VStack": "Arrange children from top to bottom. Spacing separates siblings, while padding adds space around the stack.\n\n```cpp\nVStack({.spacing = 6, .alignment = HorizontalAlignment::leading}) {\n    Text(\"Foundry\").font(18);\n    Text(\"3 items ready\");\n}.padding(8)\n```",
+        "retinue::ui::HStack": "Arrange children in a row. Use a spacer between the label and its value to consume the remaining width.\n\n```cpp\nHStack({.spacing = 8}) {\n    Text(\"Owned\");\n    Spacer();\n    Text(\"12\");\n}\n```",
+        "retinue::ui::ZStack": "Layer siblings in their written order, with the last child in front. Choose a shared alignment when children have different sizes.\n\n```cpp\nZStack(Alignment::topLeading) {\n    Image(icon).scaledToFit();\n    Text(\"New\");\n}\n```",
+        "retinue::ui::ForEach": "Build a child for every value. The key identifies the same child across insertions and reordering. Choose a unique numeric ID, not the position in the filtered list.\n\n```cpp\nForEach(items, [](auto const& item) { return item.id; },\n    [](auto const& item) { return Text(item.name); })\n```",
+        "retinue::ui::ScrollView": "Present vertically moving content with a shared scroll position. The three-child form keeps a header and footer outside the moving clip. Both count toward the height limit.\n\n```cpp\nScrollView(style, offset) {\n    Text(\"Inventory\");\n    rows();\n    Text(\"End of list\");\n}\n```",
+        "retinue::ui::FittingLayout": "Measure specified children before allocating space to dependent content. Use this when an adjacent control needs the remaining width, rather than reading the entire window size.",
+        "retinue::ui::LazyVGrid": "Mount the visible interval of a scrollable grid using stable data keys.\n\nPass an immutable collection and the scroll position for this viewport. The builder receives an item and, optionally, its proposed size in points. Using a filtered index as the key can transfer state to another item.\n\n```cpp\nLazyVGrid(style, scroll, items,\n    [](auto const& item) { return item.id; },\n    [](auto const& item) { return Text(item.name); })\n```"
+      },
+      "Displaying text and images": {
+        "retinue::ui::Text": "Show a string using the inherited font and foreground color unless you override them. Wrapping is opt-in.\n\n```cpp\nText(\"Market orders\").font(16).multiline().multilineTextAlignment(HorizontalAlignment::center)\n```",
+        "retinue::ui::Image": "Display a packaged symbol, bitmap or asynchronous resource. Use the natural size, stretch with `resizable()`, or preserve the aspect ratio with `scaledToFit()`. Give a loading image a frame to reserve space. `interpolation(Interpolation::none)` selects nearest pixels for bitmaps.\n\n```cpp\nImage(icon).scaledToFit().frame({.width = 32, .height = 32})\n```",
+        "retinue::ui::Rectangle": "Fill a rectangular area. Apply a frame when the parent does not supply a definite size.\n\n```cpp\nRectangle{}.fill(accent).frame({.height = 2})\n```",
+        "retinue::ui::RoundedRectangle": "Describe a rounded shape for a background, mask or border. To round the stroke itself, draw the rounded shape instead of clipping a rectangular stroke."
+      },
+      "Drawing a custom view": {
+        "retinue::ui::Canvas": "Draw a single illustration and report its intrinsic size in points.\n\nUse a `GraphicsContext` to measure and draw the same shaped text. The returned `Size` controls layout and clips the recorded commands. The closure runs when the view is projected, not on every replay. Keep actions and independently focusable components in the view hierarchy.\n\n```cpp\nCanvas([](GraphicsContext& context) -> Size\n{\n    auto title = context.resolve(\"Boar Prime\", {17}, 160);\n    Size size{title.size.width + 16, title.size.height + 12};\n    context.fill({0, 0, size.width, size.height}, {0xff172030}, 6);\n    context.draw(title, {8, 6}, {0xffffffff});\n    return size;\n})\n```",
+        "retinue::ui::GraphicsContext": "Measure text and record paths, images and labels in a canvas’s local coordinate space.\n\n`Canvas` provides the context and the inherited font families. Use `resolve()` once and reuse the result for layout and drawing. A destination rectangle sizes an image; its optional clip limits visibility without rescaling the source."
+      },
+      "Responding to input": {
+        "retinue::ui::Button": "Run an action when a label is activated. Supply a title for a text label or use a view as the label. Capture the state the action needs by value.\n\n```cpp\nButton(\"Reset\", [count] { count.set(0); })\n```",
+        "retinue::ui::TextField": "Edit one line of text. Pass a string binding to share the edited value with another view, or a TextInput for an independently managed editing session.\n\n```cpp\nTextField(query.binding(), {.size = 14})\n```",
+        "retinue::ui::FocusState": "Track which control has keyboard focus. Use distinct values for fields that share the same state and reserve the default value for no focus.\n\n```cpp\nTextField(query.binding()).focused(focus, Field::search)\n```",
+        "retinue::ui::Toggle": "Present a binary choice. Use a binding when the control owns the edit, or provide a read-only selection and request a change from its owner.",
+        "retinue::ui::Picker": "Display a choice among tagged children. A tag identifies the selected value, independently of a row’s structural identity."
+      },
+      "State and time": {
+        "retinue::ui::Observable": "Share a value between readers. Calling the observable inside a view body registers that read. Use a binding to let a child edit a field.\n\n```cpp\nObservable<std::string> name{\"Atlas\"};\nText(name())\n```",
+        "retinue::ui::Binding": "Read or update a value owned elsewhere. Project one member when the editor only depends on that member.\n\n```cpp\nauto name = profile.binding<&Profile::name>();\nname.set(\"Mesa\");\n```",
+        "retinue::ui::withAnimation": "Associate an animation with the changes made by an action. Keep the state change synchronous; animate the presentation of that value.\n\n```cpp\nwithAnimation(timing, [&] { expanded.set(!expanded()); });\n```",
+        "retinue::ui::TimelineView": "Schedule the next visible change of a time-dependent child. Leave next unset when the countdown has finished. A fixed interval is also available.\n\n```cpp\nTimelineView([expiry](TimelineContext& tick) {\n    if (tick.now < expiry) tick.next = expiry;\n    return Text(tick.now < expiry ? \"Pending\" : \"Ready\");\n})\n```"
+      },
+      "Presenting windows": {
+        "retinue::ui::WindowGroup": "Set the logical screen size and clipping boundary for the windows inside it. Children share the same top-leading origin.\n\n```cpp\nWindowGroup(size) {\n    content();\n    notifications();\n}\n```",
+        "retinue::ui::Window": "Position a panel within a window group. Each independently movable panel needs its own PanelPosition. Moving a panel does not transfer its state to another window.\n\n```cpp\nWindow(position, placement) {\n    panel();\n}\n```",
+        "retinue::ui::WindowStack": "Present windows in the supplied order. Give each window a stable identity and keep its position separate from keyboard focus.",
+        "retinue::ui::Popover": "Position temporary content relative to a supplied anchor. Use a window instead for an independent panel that can outlive its source.",
+        "retinue::ui::HoverPreview": "Keep a preview attached to a hovered source while its size or content changes. A closing preview can remain visible without taking new input."
+      },
+      "Animation and transitions": {
+        "retinue::ui::Animation": "Set the timing and curve for a change of presentation. Use `withAnimation` to associate a timing with a state update.",
+        "retinue::ui::Animatable": "Expose the values to interpolate from a custom view through its animatableData() member. Sample those values before constructing the body.",
+        "retinue::ui::Transition": "Describe how a view enters and leaves a hierarchy. Choose a transition for changes in presence, rather than for a value changing inside the same view."
+      },
+      "Layout measurements": {
+        "retinue::ui::Stack": "Configure spacing and alignment on a row or column. A vertical stack uses horizontal alignment; a horizontal stack uses vertical alignment.",
+        "retinue::ui::HorizontalAlignment": "Choose how a child is placed across its available width.",
+        "retinue::ui::VerticalAlignment": "Choose how a child is placed within its available height.",
+        "retinue::ui::GridLayout": "Specify the dimensions and spacing used to turn a collection into rows and columns.",
+        "retinue::ui::ScrollLayout": "Set the viewport limit, fitting behavior and scroll indicator.",
+        "retinue::ui::EdgeInsets": "Provide independent padding on each side of a view."
+      },
+      "Compiled view programs": {
+        "retinue::ui::ir::Body": "Read the instructions, values and constraints for one projected view. Comparing two bodies determines which consumers must run again.",
+        "retinue::ui::ir::Instruction": "Describe a structural operation, its input dependencies and the end of its subtree.",
+        "retinue::ui::ir::Constraint": "Refer to a constraint-changing instruction by index without copying a second set of operands.",
+        "retinue::ui::ir::Drawing": "Pair a recorded local scene with its measured extent. Placement clips it without invoking the canvas closure."
+      }
+    },
+    "members": {
+      "retinue::ui::GraphicsContext": {
+        "Measuring text": {
+          "resolve": "Shape text within a width in points. The returned measurement includes wrapped lines.",
+          "ResolvedText": "The shaped glyphs and the size used to position them."
+        },
+        "Recording artwork": {
+          "draw": "Place a resolved label or image, optionally clipped to a local rectangle.",
+          "fill": "Fill a rectangle, rounded rectangle or path.",
+          "stroke": "Outline a path with a width in logical points."
+        }
+      },
+      "retinue::ui::Text": {
+        "Styling a label": {
+          "font": "Set the size or choose a specific family and size.",
+          "foregroundStyle": "Override the inherited text color."
+        },
+        "Fitting the text": {
+          "multiline": "Allow the label to wrap when space is constrained.",
+          "multilineTextAlignment": "Align individual lines within the text block without changing the placement of the label itself.",
+          "minimumScaleFactor": "Limit how far the font can shrink before truncation.",
+          "truncationMode": "Choose which part of a shortened label remains visible."
+        }
+      },
+      "retinue::ui::Observable": {
+        "Reading a value": {
+          "operator()": "Read the current value and register a dependency during view evaluation.",
+          "project": "Observe a projection without handing out write access."
+        },
+        "Editing a value": {
+          "binding": "Give an editor access to the whole value or to one member.",
+          "set": "Replace the value and notify affected observers.",
+          "update": "Apply a change to the stored value."
+        }
+      }
+    },
+    "namespaces": {
+      "retinue::ui::ir": "UIIR"
+    }
+  },
+  "retinue.surface": {
+    "description": "Publish the visible layout, input targets and pixels as one accepted frame.",
+    "topics": {
+      "Presenting a frame": {
+        "retinue::ui::Surface": "Coordinate rendering and host presentation. A rejected commit leaves the previous visual state and input targets active.",
+        "retinue::ui::Frame": "Carry the candidate pixels and presentation to the host for acceptance.",
+        "retinue::ui::Interaction": "Dispatch input using the geometry of the accepted presentation."
+      }
+    },
+    "members": {
+      "retinue::ui::Surface": {
+        "Preparing and presenting": {
+          "draw": "Return a frame product to be resolved on the compute graph.",
+          "present": "Ask the host to commit the candidate before publishing its presentation."
+        },
+        "Handling interaction": {
+          "accepted": "Read the layout associated with the last successful presentation.",
+          "input": "Access input routing for the surface."
+        }
+      }
+    }
+  },
+  "retinue.operations": {
+    "description": "Typed requests exchanged with the local daemon. Choose the operation that owns the data you need; do not fetch it in the view.",
+    "topics": {
+      "Exchanging messages": {
+        "retinue::service::Request": "Identify one typed operation and its request ID.",
+        "retinue::service::Response": "Associate the result of an operation with its originating request.",
+        "retinue::service::frame": "Encode a request or response with the length prefix used on the service socket."
+      },
+      "Saving observations": {
+        "retinue::service::SavedInventory": "Keep a time-stamped Warframe stock observation alongside its retained source data. A saved observation is not proof of a current game session."
+      }
+    }
+  },
+  "retinue.daemon.generation": {
+    "description": "Coordinate a running service worker and its replacement without transferring the listening socket to a client."
+  },
+  "retinue.scene": {
+    "description": "Describe local ink and compose it into ordered scenes without issuing raster calls.",
+    "topics": {
+      "Recording local content": {
+        "retinue::paint::Recorder": "Record drawing commands and child placements in painter order. Finish the recording before publishing it to another consumer.",
+        "retinue::paint::List": "Inspect a completed list of drawing operations and their recorded ink bounds.",
+        "retinue::paint::Placement": "Position an existing recording inside a parent without changing the local coordinates of its content."
+      }
+    }
+  },
+  "retinue.raster": {
+    "description": "Repair and present a target buffer with the CPU renderer.",
+    "topics": {
+      "Managing a target": {
+        "retinue::paint::Buffer": "A writable backing for an output. The backing can require additional repairs when reused.",
+        "retinue::paint::Output": "Track accepted frames and decide how to repair the selected backing. A failed host commit must not advance history."
+      },
+      "Rendering a frame": {
+        "retinue::paint::Pass": "Render into a prepared target with the repairs required by that backing.",
+        "retinue::paint::Candidate": "Hold a rendered result until the host accepts it. Completion of drawing alone does not publish a frame."
+      }
+    }
+  },
+  "retinue.compute": {
+    "description": "Express work as products and dependencies. The executor schedules producers whose inputs are ready.",
+    "topics": {
+      "Building a graph": {
+        "retinue::compute::Graph": "Declare producers, their inputs and the output that the caller needs. Submit the graph with its root product to begin execution.",
+        "retinue::compute::Product": "Refer to a typed output in a graph. The handle identifies the dependency, not a copy of its eventual value.",
+        "retinue::compute::Reads": "Declare which products a producer reads."
+      },
+      "Running work": {
+        "retinue::compute::Executor": "Schedule graph operations on the shared worker pool.",
+        "retinue::compute::Team": "Use a producer’s cooperating lanes. The caller serves as lane zero and the team is valid only during that producer.",
+        "retinue::compute::Submission": "Track a submitted operation and its lifetime."
+      }
+    }
+  },
+  "retinue.connection": {
+    "description": "Exchange typed requests with the local service over a Unix socket.",
+    "topics": {
+      "Opening a session": {
+        "retinue::service::Connection": "Connect to a local endpoint and advance a pending request as the socket becomes ready."
+      }
+    }
+  },
+  "retinue.daemon.jobs": {
+    "description": "Coordinate work that finishes outside the service event loop.",
+    "topics": {
+      "Publishing work": {
+        "retinue::service::Jobs": "Submit a product graph and deliver completion on the service owner. Closing the owner prevents late callbacks from publishing results."
+      }
+    }
   }
 }

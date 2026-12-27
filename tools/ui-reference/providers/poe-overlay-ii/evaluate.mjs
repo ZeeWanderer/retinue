@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
 import { repositoryRoot as root } from "../../shared/paths.mjs";
 import { states, exerciseState } from "./states.mjs";
+import { armour, exactArmour } from "./armour.mjs";
 import { prepareCurrencies } from "./currencies.mjs";
 
 const { values } = parseArgs({ options: {
@@ -16,11 +17,22 @@ const { values } = parseArgs({ options: {
   width: { type: "string", default: "1920" },
   height: { type: "string", default: "1080" },
   state: { type: "string", default: "ready" },
+  "list-states": { type: "boolean" },
   fixture: { type: "string" },
   selector: { type: "string" },
   exercise: { type: "string" },
 } });
 const fixture = values.fixture ? JSON.parse(await readFile(values.fixture, "utf8")) : {};
+if (["armour", "armour-preview", "armour-estimate"].includes(values.state))
+  fixture.evaluate = {item: armour(false), ...fixture.evaluate};
+if (values.state === "armour-exact")
+  fixture.evaluate = {item: exactArmour(), ...fixture.evaluate};
+if (values.state === "weapon") {
+  const cases = JSON.parse(await readFile(path.join(root, "test/fixtures/poe2_trade_properties.json"), "utf8"));
+  const bow = cases.find(c => c.category === "weapon.bow" && c.rarity === "Rare" && !c.corrupted);
+  const raw = await readFile(path.join(root, "test/fixtures/poe2_property_weapon.txt"), "utf8");
+  fixture.evaluate = {item: {raw, category: bow.category, properties: bow.properties}, ...fixture.evaluate};
+}
 const scale = Number(values.scale);
 if (!Number.isFinite(scale) || scale < 0.5 || scale > 3) throw new Error("Invalid scale");
 const screen = { width: Number(values.width), height: Number(values.height) };
@@ -29,8 +41,8 @@ if (!Number.isInteger(screen.width) || !Number.isInteger(screen.height) ||
   throw new Error("Invalid resolution");
 }
 const inspect = values.state === "inspect";
-const trade = ["trade-offers", "trade-alert"].includes(values.state);
-const hint = {
+const trades = ["trade-offers", "trade-alert"];
+const hints = {
   "tip-evaluate": "ingame-evaluate-item-context",
   "tip-inspect": "ingame-inspect-waystone-context",
   "tip-market": "ingame-market-context",
@@ -38,13 +50,19 @@ const hint = {
   "tip-dps": "ingame-inspect-static",
   "tip-well": "ingame-evaluate-well-context",
   "tip-expedition": "ingame-evaluate-expedition-context",
-}[values.state];
+};
+if (values["list-states"]) {
+  console.log([...states, "inspect", ...trades, ...Object.keys(hints)].join("\n"));
+  process.exit(0);
+}
+const trade = trades.includes(values.state);
+const hint = hints[values.state];
 const panel = trade ? "trade" : hint ? "tutorial" : inspect ? "inspect" : "evaluate";
 if (!inspect && !trade && !hint && !states.includes(values.state)) throw new Error(`Unknown state: ${values.state}`);
 const output = values.output ?? path.join(root, `previews/poe2/${screen.width}x${screen.height}/reference/${panel}`);
 const exchange = values.state === "exchange";
 const itemFixture = exchange ? "evaluate-exchange.json" : "evaluate-reference.json";
-const sample = JSON.parse(await readFile(path.join(root, "apps/poe2companion/tests/fixtures", itemFixture), "utf8"));
+const sample = JSON.parse(await readFile(path.join(root, "test/poe2companion/fixtures", itemFixture), "utf8"));
 await mkdir(path.dirname(output), { recursive: true });
 const currencies = inspect || trade || hint ? { assets: [], groups: [] } : await prepareCurrencies();
 const browser = await chromium.launch({ headless: true, args: ["--allow-file-access-from-files"] });
@@ -114,7 +132,13 @@ try {
                 state.webTradeConfig.language = "en";
                 state.webTradeData.leagues = sample.evaluation.leagues;
                 state.webTradeData.staticGroups = currencyGroups;
-                state.evaluateConfig.profiles = [
+                if (scenario === "mixed-results") {
+                  state.pricing.currencies = ["exalted", "divine"];
+                  state.pricingData.league = state.webTradeConfig.league;
+                  state.pricingData.latestTimestamp = Date.now();
+                  state.pricingData.prices = {divine: {exalted: [{price: 200, stock: 10, timestamp: Date.now()}]}};
+                }
+                if (scenario !== "inspect") state.evaluateConfig.profiles = [
                   { id: "bases", name: "Crafting Base", categories: ["base"], modsConfig: { minRange: 0, selectedTypes: ["implicit", "fractured", "skill"], copySelectedFromPrevious: false }, preset: true },
                   { id: "nomods", name: "Quick Price", categories: ["nonunique", "base"], modsConfig: { minRange: 0, selectedTypes: [], copySelectedFromPrevious: false }, preset: true },
                   { id: "allmods", name: "Exact Match", categories: ["unique", "unmodifiable", "relic-flask"], modsConfig: { minRange: 0, selectedTypes: [], copySelectedFromPrevious: false }, preset: true },
@@ -139,18 +163,31 @@ try {
                     extended: {hashes: {}, mods: {}},
                     raw: `Item Class: Stackable Currency\nRarity: Currency\n${item.base}\n--------\nStack Size: ${count}`,
                   };
+                } else if (scenario === "unique-choices" || scenario === "unique-picked") {
+                  const base = "Gold Ring";
+                  const variants = ["Andvarius", "Perandus Seal", "Ventor's Gamble"].map(name => ({name, typeLine: base}));
+                  state.evaluate.item = {
+                    name: "", nameAlt: "", type: base, typeLine: base, typeLineAlt: base, baseType: base,
+                    category: "accessory.ring", frameTypeId: require(47746).y.Unique, rarity: "Unique", frameType: 3,
+                    itemLevel: 82, ilvl: 82, identified: false, variants, sockets: [], requirements: [], properties: [],
+                    explicitMods: [], extended: {hashes: {}, mods: {}},
+                    raw: "Item Class: Rings\nRarity: Unique\nGold Ring\n--------\nItem Level: 82\n--------\nUnidentified",
+                  };
                 } else if (scenario === "gem-auto") {
                   const property = require(29924);
                   state.evaluate.item = {
                     name: "", type: "Tame Beast", typeLine: "Tame Beast", baseType: "Tame Beast",
                     nameAlt: "", category: "gem.activegem", frameTypeId: require(47746).y.Gem,
-                    identified: true, variants: [], sockets: [], requirements: [], explicitMods: [],
-                    properties: [{name: "Level", type: property.l.GemLevel, values: [["13", 0]], displayMode: 0}],
+                    identified: true, variants: [], sockets: [], explicitMods: [],
+                    requirements: [{name: "Level", type: 62, values: [["52", 0]], displayMode: 0},
+                      {name: "Dex", type: 64, values: [["92", 0]], displayMode: 1}],
+                    properties: [{name: "Level", type: property.l.GemLevel, values: [["13", 0]], displayMode: 0},
+                      {name: "Sockets", type: property.l.GemSockets, values: [["2", 0]], displayMode: 0}],
                     extended: {hashes: {}, mods: {}},
-                    raw: "Item Class: Skill Gems\nRarity: Gem\nTame Beast\n--------\nLevel: 13",
+                    raw: "Item Class: Skill Gems\nRarity: Gem\nTame Beast\n--------\nLevel: 13\n--------\nRequires: Level 52, 92 Dex\n--------\nSockets: G G",
                   };
                 } else {
-                  state.evaluate.item = {
+                  const card = {
                     name: item.name, type: item.base, typeLine: item.base, baseType: item.base,
                     nameAlt: "", category: "accessory.ring",
                     rarity: "Rare", frameTypeId: require(47746).y.Rare, itemLevel: 82, ilvl: 82, identified: true,
@@ -164,9 +201,8 @@ try {
                     },
                     raw: "Item Class: Rings\nRarity: Rare\nGloom Finger\nGold Ring\n--------\nItem Level: 82\n--------\n+80 to maximum Life\n+35% to Fire Resistance\n+28% to Cold Resistance",
                   };
-                }
-                if (scenario === "inspect") {
-                  state.inspect.item = { ...state.evaluate.item, typeLineAlt: item.base };
+                  if (scenario === "inspect") state.inspect.item = {...card, typeLineAlt: item.base};
+                  else state.evaluate.item = card;
                 }
                 if (scenario === "cooldown") {
                   state.webRateLimit.policies.preview = {name: "preview", rules: [], retryAfterTimestamp: Date.now() + 10000};
@@ -176,6 +212,23 @@ try {
               for (const [slice, value] of Object.entries(fixture)) {
                 if (!(slice in state)) throw new Error(`Unknown vendor state slice: ${slice}`);
                 state[slice] = { ...state[slice], ...value };
+              }
+              if (scenario === "weapon") {
+                const item = state.evaluate.item;
+                const types = require(29924).l;
+                Object.assign(item, {
+                  name: "Dusk Flight", nameAlt: "", typeLine: "Short Bow", type: "Short Bow", baseType: "Short Bow",
+                  frameTypeId: require(47746).y.Rare, rarity: "Rare", frameType: 2, ilvl: 80, itemLevel: 80,
+                  identified: true, variants: [], sockets: [], requirements: [], explicitMods: [],
+                  properties: item.properties.map(p => ({name: p.name, type: types[p.type],
+                    values: p.values.map(value => [value, 0]), displayMode: 0})),
+                  extended: {hashes: {}, mods: {}},
+                });
+                // Run the original 1.80 quality and damage steps, in main-process order.
+                const property = require(79871), damage = require(49941);
+                const fields = property.R(item.properties);
+                damage.g(item.extended, fields, property.A(fields[types.Quality], 0), require(18894).O(item.extended));
+                damage.s(item);
               }
               const listeners = new Set();
               const actions = [];
@@ -225,7 +278,12 @@ try {
     });
   }, {fixture, sample, screen, scenario: values.state, currencyGroups: currencies.groups, hint});
   await page.goto(pathToFileURL(path.join(values.source, `renderer/ingame-${panel}.html`)).href);
-  await page.waitForFunction(() => window.renderPhase === "mounted" && window.reference?.calls.some(call => call.key === "setSize"));
+  try {
+    await page.waitForFunction(() => window.renderPhase === "mounted" && window.reference?.calls.some(call => call.key === "setSize"));
+  } catch (cause) {
+    const phase = await page.evaluate(() => window.renderPhase);
+    throw new Error(`Original ${panel} did not size its window (${phase ?? "not initialized"}): ${errors.slice(0, 3).join("\n")}`, {cause});
+  }
   const requested = await page.evaluate(() => window.reference.calls.filter(call => call.key === "setSize").at(-1).args[0]);
   if (requested?.width > 0 && requested?.height > 0) {
     await page.setViewportSize({ width: Math.round(requested.width / scale), height: Math.round(requested.height / scale) });

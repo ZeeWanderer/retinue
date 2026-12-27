@@ -1,3 +1,5 @@
 CompileFlags:
-  Remove:
-    - -fno-enforce-eh-specs
+  CompilationDatabase: _build/cxx/release
+
+Index:
+  Background: Build

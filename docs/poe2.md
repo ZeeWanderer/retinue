@@ -1,8 +1,7 @@
 # Path of Exile 2
 
 `poe2companion` reads the running game's memory and publishes character, XP, gold,
-life, area and panel state to Retinue's daemon. Observation runs once per second;
-changed snapshots are published immediately.
+life, area and panel state to Retinue's daemon.
 
 ## Steam Launch
 
@@ -23,10 +22,10 @@ The XP line and corner button do not delay reload. Set
 To attach separately to an already running game:
 
 ```bash
-poe2companion watch
+poe2companion
 ```
 
-`watch` is the default command. Use `--pid PID` to select a particular process.
+Use `--pid PID` to select a particular process.
 
 ## Inspect
 
@@ -51,20 +50,22 @@ refreshes it while the item is visible. This downloads public data without
 sending the item or running a trade search. **Unchecked** means Inspect
 could not verify that modifier, not that it passed your rules.
 
-**Alt+Q** and **Alt+E** replace the current panel. **Escape** closes it.
+**Alt+Q** and **Alt+E** select the item view. **Escape** dismisses the front panel.
 Both shortcuts work only while the game has focus. KDE may ask permission to
 copy item text. If the game supplies no item or the text isn't recognized,
-a notice disappears after five seconds. It doesn't capture clicks or delay
+a brief notice fades out. It doesn't capture clicks or delay
 reload. Hover the item and try again.
 
 ## Settings
 
 Press **F9** in game to change UI scale, toggle the XP display or open the
-session recap. With Inspect or Evaluate open, **F9** toggles its gear menu.
+session recap. Settings is a separate window. Opening it preserves the current item and results.
 Choose **Evaluate profiles** to [customize search defaults](#evaluate-profiles).
 
 In **Keyboard shortcuts**, click a binding, press the new shortcut and
-choose **Save**. **Defaults** restores the suggested keys. **F9** and **Esc**
+choose **Save**. **Defaults** fills in the suggested keys without applying
+them. Choose **Cancel** to keep your current bindings. A shortcut already
+claimed by another application is marked in the list. **F9** and **Esc**
 stay fixed. The shortcuts below are defaults; enable each wheel in its own
 panel before using it.
 
@@ -82,7 +83,9 @@ Only the close button, corner gear and trade alert accept clicks on the HUD.
 ## Notes And Images
 
 Open **F9 → Notes and images → Add note**. Give it a name and enter or
-paste Markdown. **Enter** starts a new line. **Ctrl+S** saves.
+paste Markdown. **Enter** starts a new line. **Ctrl+S** or **Ctrl+Enter** saves.
+Reopen the notebook to pick up changes made outside Retinue. If the file
+changes while you edit, Retinue keeps your draft and refuses to overwrite it.
 For a cheat sheet, change **Markdown** to **Image** and enter the absolute
 path to a local PNG, JPEG or WebP file. Keep the file in place.
 
@@ -97,6 +100,11 @@ Open **F9 → Stash searches and commands**. Save up to ten stash searches
 and six chat commands. **Copy** preserves the exact text, including regular
 expressions. Paste it into stash search or chat yourself. Retinue doesn't
 send commands or select a stash tab.
+
+**F9** toggles Settings without closing the preset editor. The Settings
+link brings an open editor to the front. **X** or **Escape** cancels an
+unsaved edit first; press it again to close the list. Switching between
+Stash searches and Commands also discards the unfinished edit.
 
 Each tab has an optional wheel. With the panels closed, hold **Alt+Shift+F**
 for searches or **Alt+Shift+Q** for commands. Point at an entry and release
@@ -132,13 +140,13 @@ Every 15 seconds Mini cycles between session totals, the last four completed
 visits and the last four offers you marked **Done**. Empty pages are skipped.
 Prices are the quoted amounts, not verified earnings.
 
-**Trades** shows the latest 128 offers marked **Done**. The totals include
+**Trades** shows up to 128 offers marked **Done** in the current session. The totals include
 older trades from this session. Click the currency at top left to switch
 between Exalted, Chaos, Annulment and Divine Orbs. Net is estimated sales
 minus purchases at current rates, not a change in stash value.
 
 The count shows how many trades could be valued. Trades from another
-league, missing prices and prices without a rate for every currency are
+league, missing prices and prices without a current rate for every currency are
 excluded from the estimate. Their original quotes stay visible.
 
 Use the **AFK** button to choose **Mini**, **Full** or **Off**. These
@@ -147,12 +155,15 @@ Full disappears immediately and Mini closes after 2.5 seconds. Leave the
 separate **Mini** switch off to see the summary only while away.
 
 Reloading keeps XP and area progress, but not trade history.
-**Restart session** clears the totals, visits, trades and hourly rate
-after confirmation.
+**Restart session** resets the totals, visits and hourly rate after the
+service confirms the restart. Earlier trades leave the recap but remain in
+**Trade offers → History**, along with dismissed offers. **Clear history**
+removes those records and resets trade totals. Neither action removes
+pending offers.
 
 ## Trade Offers
 
-Choose **F9 → Trade offers → Listen for offers**. Incoming and outgoing
+Choose **F9 → Trade offers → Listen**. Incoming and outgoing
 whispers appear beside the inventory. **In Area** means the trader
 joined your area. Outside town or a hideout the list collapses to
 items and prices. Click a row for stash coordinates and more actions.
@@ -207,8 +218,13 @@ and traders joining your area. These use Linux desktop sounds through
 `canberra-gtk-play`. The list works without it.
 
 Trade offers, AFK recap and Area log are independent and off by default.
-They share a local reader for `Client.txt` or `KakaoClient.txt`. Only new
-lines can trigger offer or AFK notifications.
+They share a reader for `logs/Client.txt` beside the game executable. If that
+file is absent, Retinue tries `logs/KakaoClient.txt`. Only new lines can
+trigger offer or AFK notifications. While any of these features is enabled,
+`retinue poe2 doctor` reports `client_log` separately from game state.
+The Session recap and Trade offers titles show when a requested log is
+pending, missing or unreadable. The settings stay enabled. In `doctor`,
+a missing file is untested; a read error is a failure.
 Retinue keeps up to 32 offers in memory. Disabling offers,
 switching characters or reloading the companion clears them.
 
@@ -273,15 +289,17 @@ and paste the code. Check the name, counts and destination, then choose
 
 From a search or **Evaluate**, press **Alt+M** and choose **Save current filters**.
 **Run** searches the currently selected league. **Edit** lets you rename,
-move, replace or delete a favorite.
+move, replace or delete a favorite. When replacing filters, confirm with the
+source item or search still open and unchanged. Closing or editing it cancels
+that confirmation. A failed save keeps the editor or import preview open
+for another attempt.
 
 Choose **Folders** to browse or create a folder. **Save current filters**
 saves into the selected folder. To move a favorite, choose **Edit**, then
 **Change folder** and **Save**. Removing a folder keeps its searches in
 **Unfiled**.
 
-Favorites store the selection, filters and any copied item text in
-`$XDG_CONFIG_HOME/retinue/games/poe2/companion/market.json`.
+Favorites store the selection, filters and copied item text locally. See `poe2companion paths` for your directories.
 Saving alone doesn't monitor listings. If an item or modifier is no longer available,
 the search stops instead of dropping the filter.
 
@@ -309,7 +327,10 @@ For a Flatpak browser, copy the extension folder to Downloads if it isn't visibl
 The extension sends a search fingerprint and a count to the companion on
 this computer. Your sign-in stays in the browser. Existing rows don't trigger
 alerts. If you see **!**, check the alert setting and reopen the search from
-Market. The companion remembers the last 20 live searches until it restarts.
+Market. The companion remembers the 20 most recent live searches for this
+session. A live reload restores them only for the same game process and
+character. **F9 → Stop all live searches** forgets these searches and cancels
+queued listing sounds. It doesn't mute trade whispers.
 
 ## Evaluate
 
@@ -322,10 +343,19 @@ manual choices persist between items. If detection is unavailable, it retains a
 valid selection or uses the trade API's first league. Click modifiers to include them,
 adjust their ranges, then select **Search** or press Enter outside a numeric field.
 Crafting bases, identified uniques and categories outside equipment, jewels and
-maps search automatically when trade rate usage is below 75%. Other items wait
-for Search. League detection does not require an account login.
+maps search automatically when trade rate usage is below 75%. For other items,
+Evaluate can restore recent results when you reopen an item or change the
+filters back. If the league, filters and sort order don't match a recent search,
+the panel waits for **Search**. Editing a filter doesn't submit a new trade query.
+League detection does not require an account login.
 
-The results table grows to fit the available height. The panel fetches
+Evaluate and Market share the trade usage bar and retry countdown. Closing one
+window won't reset the other. During a cooldown you can edit filters and
+compare existing results. Additional pages wait for the latest retry time;
+sorting loaded Exchange offers doesn't make a trade request.
+
+The item and results scroll independently. Short items leave more space for
+results. In a short window, expanded price details can also scroll. The panel fetches
 asking-price listings in batches of ten. Scroll with the wheel
 or drag the results scrollbar; approaching the end loads more.
 Hover an equipment row to compare the listed item's stats with your own.
@@ -346,10 +376,15 @@ listing details can be reused within the same league; **Refresh** asks for fresh
 prices. A failed update keeps the table and shows an error beside its count.
 Rate-limit countdowns disable requests until they can resume.
 
-The scales icon opens the full
-search on the trade website. Search defaults to **Instant Buyout**, matching the
-reference provider. Settings and result selectors offer status, currency and
-listing-age filters. Unresolved modifiers remain readable without range controls;
+The scales icon in the title bar opens **Market** without closing Evaluate.
+Click the results heading to open the search on the trade website.
+Search initially uses **Instant Buyout**. The gear opens that window's
+search defaults. Evaluate and Market have separate **Buyout Price** and
+**Status** settings. Evaluate also remembers **Listed**. Changes on a results
+table apply to that search only. Switching profiles reapplies Evaluate
+defaults; reopening a favorite uses its saved filters.
+
+Unresolved modifiers remain readable without range controls;
 hover for the reason. Equivalent trade IDs are searched as alternatives, and
 repeated stats are combined. English equipment, skill gems, currency and quest
 item text is supported. Items absent from the current trade catalog remain
@@ -423,81 +458,40 @@ Ctrl+A/C/X/V. Focus selects the number; clicking again places the caret.
 Tab/Shift+Tab moves between included bounds without selecting other filters.
 Drag the title or empty title-bar space
 to move it; only the league name opens the selector. Zoom is in **Settings**, in
-5% steps. League, search status, scale and HUD settings persist in
-`$XDG_CONFIG_HOME/retinue/games/poe2/companion/evaluate.json`.
+5% steps. League, search status, scale and HUD settings persist between sessions.
 Use `--no-overlay` for observation without desktop integration.
 
-For a deterministic cropped preview, without the game or a desktop session:
+## Status and events
 
 ```bash
-poe2companion preview --output /tmp/evaluate.png --scale 1.25
+retinue poe2 status
+retinue poe2 doctor
+retinue poe2 session --watch
+retinue poe2 events --watch
 ```
 
-`--input FILE` accepts an evaluation/results JSON fixture; `--width` and `--height`
-set the simulated output size. An optional `editor` object with `modifier` index,
-`bound` (`minimum` or `maximum`) and `select_all` previews an active field.
-An optional `menu` (`settings`, `trade-language`, `rarity`, `status`, `currency`, `indexed`) opens
-that menu. This uses the live overlay's renderer.
+Omit `--watch` for a single read. With the game closed, `session` shows the
+last observation, including its time and any read error. `events` shows up to
+128 recent changes. The daemon saves these in a private local cache;
+deleting the cache removes this history. A saved observation does not resume
+XP tracking or select the league for a trade.
 
-`--full-frame` keeps the requested canvas size and writes a JSON geometry sidecar.
-`--state` includes `xp`, `session`, `session-areas`, `session-trades`, `session-mini`,
-`session-mini-areas`, `session-mini-trades`, `session-afk`,
-`session-closing`, `tip-evaluate`, `tip-inspect`, `tip-market`,
-`tip-price`, `tip-dps`, `settings`, `keyboard`,
-`profiles`, `waystone-warnings`, `item-notice`, `trade-offers`, `trade-alert`, `trade-details`,
-`trade-replies`, `trade-whisper`, `trade-stash`,
-`notes`, `note-edit`, `note-wheel`,
-`note-preview`, `shortcuts`, `command-edit`, `stash-wheel`, `inspect`,
-`market`, `market-alert`, `market-folders`, `market-edit`, `market-search`,
-`market-stats`, `market-results`, `market-exchange`, `market-currencies`,
-`ready`, `searching`, `results` (default), `listing-preview`,
-`empty`, and `search-error`.
-`make previews-poe2 PREVIEW_MEDIA=image` renders native and reference states at
-1080p and 1440p under `previews/poe2/<resolution>/`.
+In JSON, a saved result has `"connected": false` and `"historical": true`.
+An active watch reports a gap on disconnect instead of replaying old events.
+A new watch can start with saved data and stays open until interrupted.
+The [MCP server](mcp.md) offers the same observation and changes together
+through `poe2_session` when started with `--player`. If the latest save
+failed, the running daemon reports a storage error instead of presenting
+an older observation as the latest.
 
-## Status And Events
+An untested observer is not a successful read. See [health reporting](developer/health.md).
+
+## Preview without a game
 
 ```bash
-retinue poe2 companion status
-poe2cli doctor
-poe2cli diagnostics events
-poe2cli diagnostics status --json
+poe2companion preview list
+poe2companion preview image armour-peers peers.png
+poe2companion preview image listing-preview listing.png
 ```
 
-`poe2cli` is the game-scoped alias for `retinue poe2`. Status shows the observer,
-process, current snapshot and read failures. Events track state, character, XP,
-gold, area, panel changes and observed deaths. Missing or invalid reads remain
-unknown. The daemon retains the snapshot and at most 128 events in
-`$XDG_CACHE_HOME/retinue/games/poe2/session.json`; stored data alone does not mean
-the game is still running.
-
-## Memory Diagnostics
-
-```bash
-retinue-inspect poe2 adapter
-retinue-inspect poe2 snapshot --output research/poe2-capture
-retinue-inspect poe2 replay research/poe2-capture
-```
-
-`adapter` checks the installed Steam executable, or one supplied with `--exe PATH`,
-without a running game. It checks each group of bindings separately. A successful
-check means the reader found a plausible layout, not that live values are valid.
-`poe2cli doctor` checks the installed executable and required component getters
-even with the game closed. Enter the game with a character to check live observations.
-The reader locates the name, level and XP fields using the game's labeled character
-diagnostics. XP must fit the reported level. If it cannot be verified, `doctor`
-reports the XP failure separately. The next valid reading restarts the hourly
-rate calculation without clearing session totals.
-
-Inventory, Stash, the passive tree, the character sheet and the shop hide
-the XP display and corner button while open. If either stays hidden, check
-`poe2cli doctor` for **Panels** (installed game) and **Panel memory** (live
-objects). The reader checks each panel's type before reporting visibility.
-An unrecognized panel is unknown, not open.
-
-`snapshot` uses the same reader as the companion; `--output` saves
-the reads for offline replay in a new private directory. See the
-[inspector guide](wfinspect.md) for generic memory queries.
-
-`poe2companion paths --json` reports its used directories; `retinue paths` includes
-the daemon-owned session cache.
+These examples use fixture data; they submit no trade requests.

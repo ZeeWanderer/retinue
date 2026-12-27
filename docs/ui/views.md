@@ -1,57 +1,48 @@
-# Views And Identity
+# Views and identity
 
-[api:Layout]: retinue_ui::layout::Layout
-[api:ForEach]: fn@retinue_ui::authoring::ForEach
-[api:ViewProperties]: derive@retinue_ui_macros::ViewProperties
+A structural site identifies a child in its parent. A value changing at the
+same site normally updates the existing child. Do not attach a new ID to
+every revision of its data: that would also discard local state and motion.
 
-Use `View` for a composite description with a `body`. Use structural layouts to
-arrange children and primitives for drawing. These are distinct contracts:
+## Conditional children
 
-| Contract | Responsibility |
-| --- | --- |
-| `authoring::View` | Describe content from inputs and observed data |
-| [Layout](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui/layout/trait.Layout/) | Measure and place declared children |
-| [Primitive](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui/view/primitive/trait.Primitive/) | Resolve immutable drawing from input data |
-| `authoring::Body` | Describe structure and bind its changing inputs to a shared template |
+```cpp
+return HStack({.spacing = 4})
+{
+    Text(title);
+    if (hasWarning)
+    {
+        Text("Check build");
+    }
+    Button("Open", open);
+};
+```
 
-Use `#[view]` on a body or `ui!` for a layout expression. Nest stacks and
-conditionals directly. Use `compose(child)` for an ordinary child view and
-`ForEach` for a changing collection. The [first view](first-view.md) shows the
-syntax in a complete example.
+Only the chosen branch reads state and produces children. An absent child
+does not reserve a gap. The trailing button keeps its identity whether or
+not the warning is present. A group contributes siblings rather than a new
+layout container.
 
-## Preserve The Right State
+## Collections
 
-Static children have structural identity; keyed children have an explicit identity.
-Use domain IDs for reorderable rows, not visible cell indices. Reorder within the
-same parent preserves owned state; removal, a different type or a different key
-releases it. Moving a key to another parent is not a state transfer.
+`ForEach(rows, makeRow)` uses each row's numeric `id`. For another stable
+key use `ForEach(rows, &Row::key, makeRow)`. Keep keys unique among siblings.
+In a list of saved builds, identity follows the build, not its index after sorting.
+Use `ForEachIndex(count, makeSlot)` only when the slots themselves are stable,
+as in the [reward panel](../../src/wfcompanion/views/rewards_p.view.cppm).
 
-`context.state` retains a local field. `context.owned` retains a model handle.
-`ViewProperties` gives those declarations named members alongside environment
-inputs. A passed-in model can remain an ordinary view member. Put data that must
-outlive navigation in an owner above the departing page.
+For a uniform grid with a large collection, use `LazyVGrid` to request the
+visible range rather than expanding every element.
 
-Only active branches mount. Changing pages does not evaluate all possible
-pages or keep their resources alive speculatively.
+For content between fixed bars, set `.indicator = {.topShadow = {0x30000006},
+.bottomShadow = {0x30000006}}` on a scroll view or grid. Each shadow appears
+only while more content lies beyond that edge. It stays inside the viewport
+and stops before the scrollbar. See [relic suggestions](../../src/wfcompanion/views/suggestions_p.view.cppm).
 
-In the compiled API (`retinue_ui::authoring`), use `ForEach` for ordinary
-keyed composition. For a virtual window backed by `Items<T>`, use
-`ItemViews::<CardView>(items.clone())` when each row should observe its own
-inputs. Implement `ItemView::from_item(key, item)` on the row view; read the
-provided `State<T>` in its body. Publish window changes with
-`items.set_order_with(order, |index, key| ...)` to construct only entering
-rows, and use `items.set(key, value)` for edits to retained rows.
+## Intentional replacement
 
-## Compose In Order
-
-Modifiers wrap the preceding description. Padding before background includes the
-padding in the decoration; background before padding does not. Background and
-overlay use the primary child's measurement rather than enlarging it. Use
-explicit layout or a custom `Layout` when decoration should affect sizing.
-
-An `offset` changes placement, not model data. Custom drawing uses local
-coordinates; the host resolves placement, clipping and display scale. Do not
-flatten logical layout into rounded pixels or rebuild an input tree separately.
-
-See [layout](../developer/declarative-layout.md), [state and bindings](state.md)
-and the [detailed retention contract](../developer/ui-contracts.md#retained-views).
+Use `.id(...)` when the same structural position represents a new object.
+The [desktop workspace](../../src/wfgui/shell/workspace_p.view.cppm)
+uses a page ID for the collection slot. Changing a filter within a page is
+not changing pages. See [identity tests](../../test/ui/identity.view.cpp)
+and [transition lifetimes](animation.md).

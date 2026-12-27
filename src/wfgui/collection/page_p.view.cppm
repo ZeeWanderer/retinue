@@ -1,0 +1,166 @@
+module;
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <cmath>
+#include <span>
+#include <vector>
+
+module retinue.wfgui.app:page_p;
+import :model;
+import :style_p;
+import :equipment_p;
+import :mastery_p;
+import :stock_p;
+import :relic_p;
+import :toolbar_p;
+import :progress_p;
+
+namespace retinue::wfgui::views
+{
+	using namespace ui;
+
+	inline Scroll collection_scroll(Workbench* w, Page page, std::shared_ptr<Catalog const> data)
+	{
+		auto& model = w->collection(page);
+		return model.offset.onScrollGeometryChange(
+			[w, page, data, previous = std::optional<GridRange>{}](ScrollGeometry frame) mutable
+			{
+				auto& current = w->collection(page);
+				if (current.catalog() != data) return;
+				current.accepted = frame;
+				if (page == Page::foundry || !frame.visibleItems || frame.visibleItems == previous) return;
+				previous = frame.visibleItems;
+				std::vector<std::string> paths;
+				paths.reserve(previous->end - previous->first);
+				for (auto i = previous->first; i < previous->end; ++i) paths.push_back((*data->rows)[i].id());
+				w->desktop.visible_values(std::move(paths));
+			});
+	}
+
+	struct CollectionPage : View
+	{
+		Page page;
+		Size size;
+		bool operator==(CollectionPage const&) const = default;
+		auto body() const
+		{
+			auto w = app();
+			auto& m = w->collection(page);
+			auto data = m.catalog();
+			bool relics = page == Page::relics;
+			bool stacks = page == Page::inventory;
+			bool mastery = page == Page::mastery;
+			double width = size.width - 24;
+			auto& inventory = w->arsenal();
+			auto issue = relics ? w->relics->error : inventory.error;
+			auto pending = relics ? !w->relics->value : !inventory.value;
+			bool unknown = !pending && inventory.value &&
+			               ((page == Page::inventory && !inventory.value->observed) ||
+							   (mastery && !inventory.value->equipment_observed));
+			if (stacks && ranked_tab(m.filter->category) && inventory.value && !unknown)
+			{
+				unknown = !inventory.value->upgrades.revision;
+				if (!unknown)
+				{
+					auto& selected = w->upgrades();
+					if (issue.empty()) issue = selected.error;
+					pending = !selected.value || selected.value->arcanes != (m.filter->category == 3);
+				}
+			}
+			if (stacks && m.filter->category == 5 && inventory.value && !unknown)
+			{
+				auto& sets = w->appraisals();
+				if (issue.empty()) issue = sets.error;
+				pending = !sets.value || sets.value->scope != service::AppraisalScope::sets ||
+				          sets.value->arsenal != inventory.value->cursor;
+			}
+			auto empty = !issue.empty() ? std::string(issue) :
+			             pending        ? "Loading..." :
+			             unknown        ? "Waiting for Warframe inventory" :
+			                              "No matching items";
+			auto header = VStack({.spacing = 8})
+			{
+				if (mastery)
+				{
+					MasteryProgress{.width = width};
+				}
+				Toolbar{.page = page, .width = width};
+			}
+			.width(width).inspectionID<"page.toolbar">();
+			auto content = [w, page = page, mastery, stacks, relics, data, width, empty, failed = !issue.empty()](
+							   Size slot)
+			{
+				auto& m = w->collection(page);
+				auto grid = GridLayout{.viewport = slot,
+					.minimum_cell = {relics  ? 365. :
+									 stacks  ? 360. :
+									 mastery ? 370. :
+											   256.,
+						relics  ? 104. :
+						stacks  ? 130. :
+						mastery ? 88. :
+								  142.},
+					.gap = {8, 8},
+					.inset = {.trailing = 6, .bottom = 14, .leading = 8},
+					.track = 5,
+					.thumb = {0x70ffffff}};
+				return ZStack()
+				{
+					if (relics && data)
+					{
+						LazyVGrid(grid, collection_scroll(w, page, data), data->rows, &Card::key,
+							[w, owned = m.filter->options[unsigned(Facet::owned)] == true, sort = m.filter->sort](
+								Card const& item, Size cell)
+							{
+								return Relic{.card = item,
+									.picture = w->image(item.image()),
+									.size = cell,
+									.owned_only = owned,
+									.sort = sort};
+							});
+					}
+					else if (data)
+					{
+						if (mastery)
+						{
+							LazyVGrid(grid, collection_scroll(w, page, data), data->rows, &Card::key,
+								[w](Card const& item, Size cell)
+								{ return Mastery{.card = item, .picture = w->image(item.image()), .size = cell}; });
+						}
+						else if (stacks)
+						{
+							LazyVGrid(grid, collection_scroll(w, page, data), data->rows, &Card::key,
+								[w, ratio = m.filter->ordering(page).sort == Sort::ratio](Card const& item, Size cell)
+								{
+									return Stock{
+										.card = item, .picture = w->image(item.image()), .size = cell, .ratio = ratio};
+								});
+						}
+						else
+						{
+							LazyVGrid(grid, collection_scroll(w, page, data), data->rows, &Card::key,
+								[w](Card const& item)
+								{ return Equipment{.card = item, .picture = w->image(item.image())}; });
+						}
+					}
+					if (!data || data->rows->empty())
+					{
+						label(empty, 16, failed ? red : muted).width(width);
+					}
+				}
+				.frame({.width = grid.viewport.width, .height = grid.viewport.height}).inspectionID<"page.grid">();
+			};
+			return FittingLayout(
+				RemainingColumn{.size = {size.width - 8, std::max(0., size.height - 14)}, .spacing = 10}, content,
+				header)
+			    .padding({.top = 14})
+			    .frame({.width = size.width, .height = size.height, .alignment = Alignment::top})
+			    .clipped();
+		}
+	};
+} // namespace retinue::wfgui::views

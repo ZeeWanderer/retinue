@@ -1,108 +1,108 @@
-# Daemon Control
+# Local service
 
-[api:retinue_daemon]: app:retinue_daemon
+Run `retinue service install` from a terminal in the account that plays the game.
+Do not run it with sudo or from a Proton launch command. The user service owns
+data shared by the command line, desktop and companions. The socket remains
+available even when a worker exits.
 
-`retinue-daemon` runs shared services for both games. Warframe services handle
-queries, watches, Market access, player state and Forma planning. Path of Exile 2
-services handle [session observations](poe2.md#status-and-events), trade searches,
-estimates and exchange history. Clients start the daemon when needed.
-
-## Lifecycle
+## Status
 
 ```bash
-retinue daemon status
-retinue daemon ensure
-retinue daemon start
-retinue daemon start --idle-shutdown
-retinue daemon start --idle-timeout 1800
-retinue daemon restart
-retinue daemon stop
+retinue service status
+systemctl --user status retinue-daemon.socket retinue-daemon.service
+journalctl --user -u retinue-daemon.service -n 40
 ```
 
-`status` reports installation source and root, build identity, both client protocol contracts,
-runtime queues, and idle policy.
+**Daemon idle; socket ready** means the registered program is executable and
+the listener matches this login's socket. Status checks both without starting
+the worker. A read such as `retinue warframe circuit`
+will wake the worker. Opening a catalog and following a live feed are different:
+a one-time lookup need not keep the process running. One instance of each
+game can connect at the same time.
 
-Implicit startup stops the daemon after ten idle minutes. Explicit `start` and `restart` keep it
-running until `stop` unless an idle option is supplied. Starting an already-running daemon applies
-the requested idle policy. `ensure` starts an absent daemon without changing a running daemon.
+If the socket isn't present, check that the installer ran in your desktop login
+and the installation is still at the same path. If you moved the install, run
+the installer again from its new location. The normal endpoint is
+`$XDG_RUNTIME_DIR/retinue/service-v1.sock`. Use `--socket` only to address a
+separate, already running test service.
 
-Queued work, subscriptions and active companion connections prevent idle shutdown.
-Keeping the daemon running does not by itself trigger Warframe downloads. It
-[checks managed data](data-sources.md#automatic-refresh) on demand and while a
-Warframe companion or desktop client is connected.
+## Worker lifetime
 
-## Login Autostart
+By default the worker exits after 30 seconds without demand. Open clients and
+persistent alerts keep it running. Polling `retinue service status` does not.
+The socket remains available to clients, including games launched through Proton.
+
+To change the running service without disconnecting clients, choose one of:
 
 ```bash
-retinue daemon autostart status
-retinue daemon autostart enable
-retinue daemon autostart disable
+retinue service lifetime resident   # Stay running even with no clients
+retinue service lifetime idle 60    # Exit after 60 seconds without demand
+retinue service lifetime default    # Use the unit setting again
 ```
 
-`enable` registers and starts the daemon through `brew services` for Homebrew
-installs or a systemd user service for source builds. `disable` removes login
-startup but leaves a daemon running. To stop it too, run `retinue daemon stop`.
+These commands can wake a stopped worker. A successful change reports the
+effective policy, also shown by `retinue service status` while running. The
+override survives a worker reload, but ends when the service stops, restarts
+or exits on idle. A foreground daemon has no idle policy.
 
-Development and production use separate units:
+For a persistent setting, run `systemctl --user edit retinue-daemon.service`
+and set the interval in whole seconds. Zero keeps the worker running:
 
-- `retinue-daemon-dev.service` for development builds
-- `retinue-daemon.service` for production builds
+```ini
+[Service]
+Environment=RETINUE_IDLE_SECONDS=0
+```
 
-The client detects its installation and refreshes stale service ownership before startup.
-Source-build services wait up to 90 seconds for the executable and state directory
-when a drive mounts late at login. During this wait the service is `activating`.
+Apply it with `systemctl --user restart retinue-daemon.service`. Remove the
+setting and restart again to restore the default. To start only on client
+demand at login, leave the socket enabled and run
+`systemctl --user disable retinue-daemon.service`. This also postpones
+persistent alerts until a client connects. Enable the service again to
+restore the login check.
 
-## Updates
+## First start and upgrades
 
-Each connection checks required interface versions, build flavor, and a fingerprint of
-`retinue_core`, `wfcore`, `poe2core`, and `retinue_daemon`. Stale modules are hot-loaded automatically;
-unresolved mismatches restart the requested release.
+The default data directory is `${XDG_DATA_HOME:-$HOME/.local/share}/retinue/daemon`.
+Before importing an earlier installation, stop the old daemon, including any
+detached instance, and disable its development service. The installer uses
+`pgrep` to check for a running legacy daemon. It verifies the previous data in
+a trial import and checks for competing writers again before the final import.
+It does not stop an unrecognized service. If the old socket remains after
+shutdown, confirm the old process has stopped before removing that socket.
 
-A running daemon also watches the staged `BUILD_ID`, so replacing a repository or packaged build
-does not require a client request. Manual update remains available:
+Once `state.db` exists, subsequent installs check that database instead of
+replaying the import. Do not delete the database to refresh stale prices.
+Build groups and preferences are not replaceable catalog data.
+
+A running managed service checks its installed executable every five seconds.
+It skips identical copies and probes a changed build before switching workers.
+An idle service starts with the installed build on the next request.
+A foreground daemon updates only on an explicit reload.
+
+Run `retinue service install` after a package upgrade to update the unit files
+and verify the change. If the active service
+and socket definitions are unchanged, this asks the supervisor to load the
+replacement and checks whether the new worker took over. A rejected candidate
+does not count as a successful upgrade. With an enabled socket, updates
+preserve a disabled login service. If a replacement at a different path fails
+to start, the installer restores the previous managed units and their active
+states. It does not roll back changes to your data.
+
+An upgrade can temporarily disconnect clients. Check `retinue service status`
+and the game's [doctor](cli.md#troubleshooting) after installing. An old client
+and a new service should be updated together.
+
+## Notifications
 
 ```bash
-retinue daemon update
-retinue daemon update --release RELEASE
+retinue warframe notifications
+retinue warframe notifications session
+retinue warframe notifications persistent
+retinue warframe notifications off
 ```
 
-The first form loads changed BEAMs from the active staged build. The second applies a versioned OTP
-release upgrade package.
-
-## Shared Work
-
-One-off requests are monitored until one reply is delivered. Watches remain subscribed. If a
-client exits, its queued or active operation is cancelled without polling.
-
-Worldstate watches share one fetch and parse cycle. Market requests use a separate rate-limited
-queue and coalesce matching work. Managed knowledge refreshes through its own serialized source
-queue; see [Data sources and updates](data-sources.md).
-
-Market account mutations are serialized separately from public quotes. The session token and
-presence mode are owner-only state files; passwords are neither persisted nor returned to clients.
-An online Market presence prevents idle shutdown.
-
-Fissure notification policy is persisted by the daemon. Session mode runs while a GUI is
-connected; persistent mode runs for the daemon lifetime. A new watch records its first snapshot,
-then notifies about matching fissures added later.
-
-## Logs
-
-Warnings and errors are saved to `$XDG_STATE_HOME/retinue/daemon.log`, normally
-`~/.local/state/retinue/daemon.log`. The log rotates at 1 MiB and keeps two archives.
-Knowledge refresh incidents include the source, failing URL and reason, including mirror failures
-that recover through a fallback.
-
-Crash dumps are written to `$XDG_STATE_HOME/retinue/erl_crash.dump`, normally
-`~/.local/state/retinue/erl_crash.dump`. Use `retinue daemon paths` for all daemon directories.
-
-## Native Socket
-
-[term:RETINUE_DAEMON_SOCKET]: retinue_local_api:socket_path/0
-
-Native clients share `$XDG_RUNTIME_DIR/retinue/daemon.sock`; without a valid runtime base,
-the owner-only fallback is `/tmp/retinue-UID/daemon.sock`. `RETINUE_DAEMON_SOCKET` overrides
-the socket path. Game caches and durable data live below `retinue/games/<game>` in their
-respective XDG roots; see [storage](data-sources.md#storage).
-
-Implementation details are in [Daemon architecture](developer/daemon.md).
+These are alternatives, not a setup sequence. Session mode needs the desktop app;
+persistent mode can deliver alerts with it closed. The setting also appears
+on the Activity rail. `retinue warframe notifications --watch` follows changes
+without making edits. For changes with uncertain results see
+[confirmed writes](developer/daemon.md#confirmed-writes).

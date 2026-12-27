@@ -1,12 +1,10 @@
 {
-  "rust-analyzer.linkedProjects": [
-    "Cargo.toml"
-  ],
-  "rust-analyzer.cargo.targetDir": "_build/rust-analyzer",
+  "files.associations": {
+    "*.cppm": "cpp"
+  },
+  "clangd.path": "${workspaceFolder}/scripts/clangd-views",
   "clangd.arguments": [
-    "--background-index",
-    "--compile-commands-dir=${workspaceFolder}/_build/native/clangd",
-    "--query-driver=**/clang++,**/x86_64-w64-mingw32-*"
+    "--background-index"
   ],
   "C_Cpp.intelliSenseEngine": "disabled",
   "makefile.configureOnOpen": false

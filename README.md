@@ -30,11 +30,11 @@ brew install zeewanderer/sundries/retinue
 ```
 
 Follow [installation and Steam setup](https://zeewanderer.github.io/retinue/guides/installation/), then run
-`retinue doctor` to check the setup.
+`retinue warframe doctor` or `retinue poe2 doctor` to check the setup.
 
 ## Tools
 
-- `retinue`: shared CLI and daemon controls. `wfcli` and `poe2cli` select a game.
+- `retinue`: shared CLI and daemon controls. Select a game with `retinue warframe` or `retinue poe2`.
 - `wfgui`: Warframe desktop app.
 - `retinue-inspect`: memory, capture and game-research tools.
 - `retinue mcp`: MCP server.

@@ -5,7 +5,6 @@ import re
 import sys
 from pathlib import Path
 
-from lib.warframe_cache import cache_file
 
 
 def load_json(path):
@@ -46,7 +45,7 @@ def collect_matches(obj, key_re=None, value_re=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Inspect a cached worldstate JSON file.")
-    parser.add_argument("path", nargs="?", help="path to worldstate.json")
+    parser.add_argument("path", help="path to worldstate.json")
     parser.add_argument("--keys", help="regex to match key names")
     parser.add_argument("--values", help="regex to match scalar values")
     parser.add_argument("--top-keys", action="store_true", help="print top-level keys")
@@ -54,7 +53,7 @@ def main():
     parser.add_argument("--calendar", action="store_true", help="print KnownCalendarSeasons summary")
     args = parser.parse_args()
 
-    path = Path(args.path) if args.path else cache_file("worldstate.json")
+    path = Path(args.path)
     if not path.is_file():
         print("error: worldstate.json not found; provide a path", file=sys.stderr)
         return 1

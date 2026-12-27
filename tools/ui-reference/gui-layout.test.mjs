@@ -4,20 +4,22 @@ import { compareLayout } from "./gui-layout.mjs";
 
 test("crosswalk preserves measured units and distinguishes Qt source constants", () => {
   const bounds = { x: 10, y: 20, width: 37, height: 37 };
-  const report = compareLayout("relics", { layout: {
-    scale: 1.25, regions: { "relic.card.reward": bounds }, elements: [
-      { kind: "component_glow", bounds, color: "#46d234ff" },
-      { kind: "text", bounds: { ...bounds, x: 70 }, text: "Other" },
+  const pixels = { x: 112.5, y: 75, width: 46.25, height: 46.25 };
+  const report = compareLayout("foundry", {
+    scale: 1.25, crop: { x: 100, y: 50, width: 640, height: 480 }, regions: [
+      { target: "page.part#0", bounds: pixels, visible: pixels },
+      { target: "left-rail#0", bounds, visible: bounds },
     ],
-  } }, { elements: { ".foundryObjectComponentsComponent": [{ bounds }] } });
-  const reward = report.components.find(c => c.name === "Reward");
-  assert.deepEqual(reward.native.bounds, bounds);
-  assert.equal(reward.native.elements.length, 1);
-  assert.equal(reward.qt.diameter, 37);
-  assert.match(reward.qt.source, /relic_card_layout.cpp$/);
-  assert.match(reward.qt.source, /^https:\/\/github.com\/ZeeWanderer\/retinue\/blob\/eaae51a\//);
-  assert.equal(reward.qt.historical, true);
-  assert.equal(reward.aleca.elements.length, 1);
+  }, { elements: { ".foundryObjectComponentsComponent": [{ bounds }] } });
+  assert.equal(report.controls.length, 1);
+  const part = report.components.find(c => c.name === "Component");
+  assert.deepEqual(part.native.bounds, bounds);
+  assert.equal(part.native.elements.length, 1);
+  assert.equal(part.qt.diameter, 39);
+  assert.match(part.qt.source, /player_item_grid_widget.cpp$/);
+  assert.match(part.qt.source, /^https:\/\/github.com\/ZeeWanderer\/retinue\/blob\/eaae51a\//);
+  assert.equal(part.qt.historical, true);
+  assert.equal(part.aleca.elements.length, 1);
   assert.equal(report.units, "logical_pixels");
 });
 

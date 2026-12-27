@@ -7,8 +7,8 @@ import {join} from 'node:path';
 import {load} from 'cheerio';
 import {topic, linkResolver} from '../markdown.mjs';
 import {protocolPages} from '../protocol.mjs';
-import {root, basePath, erlangApps} from '../paths.mjs';
-import {prose, erlangPages} from '../reference.mjs';
+import {root, basePath} from '../paths.mjs';
+import {prose} from '../reference.mjs';
 import {publicFiles} from '../public-files.mjs';
 import {route} from '../prepare.mjs';
 import {navigationErrors, hasAnchor} from '../check.mjs';
@@ -22,35 +22,12 @@ test('research documentation is publishable while raw evidence remains ignored',
   assert.equal(ignored('research/capture.bin').status, 0);
 });
 
-test('compiler-resolved shortcuts link; unresolved prose does not invent a target', () => {
+test('declared shortcuts link; unresolved prose does not invent a target', () => {
   assert.match(
     prose('Read [State].', {State: '/retinue/reference/state/'}),
     /href="\/retinue\/reference\/state\/"/,
   );
   assert.doesNotMatch(prose('Read [Foreign](missing-type).'), /href=/);
-});
-
-test('Erlang distinguishes arity and member kind and connects a behaviour in both directions', () => {
-  const modules = erlangApps.map((app) => ({
-    app,
-    name: app,
-    description: '',
-    members: [],
-    behaviours: [],
-  }));
-  const [contract, impl] = modules;
-  contract.members = ['type', 'function', 'callback'].map((kind) => ({kind, name: 'open', arity: 1}));
-  impl.behaviours = [contract.name];
-  const pages = erlangPages(modules, () => undefined);
-  const find = (m) => pages.find((p) => p.role === 'Module' && p.title === m.name);
-  assert.deepEqual(
-    find(contract)
-      .groups.flatMap((g) => g.items.map((i) => i.anchor))
-      .filter(Boolean),
-    ['open/1', 't:open/1', 'c:open/1'],
-  );
-  assert.equal(find(contract).groups.at(-1).items[0].name, impl.name);
-  assert.equal(find(impl).groups.at(-1).items[0].name, contract.name);
 });
 
 test('public repository links must resolve even if the target is outside the usual ignore directories', () => {
@@ -59,9 +36,9 @@ test('public repository links must resolve even if the target is outside the usu
     assets: new Set(),
     repository: 'https://example.org',
     ref: 'abc',
-    published: new Set(['src/ok.rs']),
+    published: new Set(['src/ok.cppm']),
   });
-  assert.match(resolve('../src/ok.rs', 'docs/topic.md'), /src\/ok.rs$/);
+  assert.match(resolve('../src/ok.cppm', 'docs/topic.md'), /src\/ok.cppm$/);
   assert.throws(() => resolve('../dev/local.log', 'docs/topic.md'), /Not a public repository path/);
 });
 
@@ -71,14 +48,14 @@ test('publishing excludes untracked drafts while previews still exclude ignored 
   assert.equal(spawnSync('git', ['init', '-q'], {cwd: dir}).status, 0);
   for (const [name, body] of [
     ['.gitignore', 'secret.log\n'],
-    ['published.rs', ''],
-    ['draft.rs', ''],
+    ['published.cppm', ''],
+    ['draft.cppm', ''],
     ['secret.log', ''],
   ])
     writeFileSync(join(dir, name), body);
-  assert.equal(spawnSync('git', ['add', '.gitignore', 'published.rs'], {cwd: dir}).status, 0);
-  assert.deepEqual([...publicFiles(dir, true)].sort(), ['.gitignore', 'published.rs']);
-  assert.deepEqual([...publicFiles(dir, false)].sort(), ['.gitignore', 'draft.rs', 'published.rs']);
+  assert.equal(spawnSync('git', ['add', '.gitignore', 'published.cppm'], {cwd: dir}).status, 0);
+  assert.deepEqual([...publicFiles(dir, true)].sort(), ['.gitignore', 'published.cppm']);
+  assert.deepEqual([...publicFiles(dir, false)].sort(), ['.gitignore', 'draft.cppm', 'published.cppm']);
 });
 
 test('navigation validation rejects empty groups and unlinked topics', () => {
@@ -88,9 +65,7 @@ test('navigation validation rejects empty groups and unlinked topics', () => {
     'Empty sidebar group: Development',
     `Missing sidebar link: ${basePath}developer/testing/`,
   ]);
-  assert.deepEqual(navigationErrors(load('<main>Overview</main>'), []), [
-    'Missing documentation sidebar',
-  ]);
+  assert.deepEqual(navigationErrors(load('<main>Overview</main>'), []), ['Missing documentation sidebar']);
 });
 
 test('navigation validation accepts collapsed nested links and a separate search page', () => {
@@ -136,8 +111,8 @@ test('Markdown conversion preserves code while resolving real links and images',
   assert.match(result.body, /`\[not a link\]\(gui.md\)`/);
   assert.match(result.body, /src="\/retinue\/docs\/images\/gui.webp"/);
   assert.equal(
-    resolve('../crates/file.rs', 'docs/test.md'),
-    'https://github.com/owner/repo/blob/abc/crates/file.rs',
+    resolve('../src/file.cppm', 'docs/test.md'),
+    'https://github.com/owner/repo/blob/abc/src/file.cppm',
   );
   assert.throws(() => resolve('../research/capture.bin', 'docs/test.md'), /Unpublished evidence/);
   assert.equal(
@@ -148,32 +123,39 @@ test('Markdown conversion preserves code while resolving real links and images',
 
 test('Protobuf reflection keeps field numbers, oneofs and cross-schema type links', async () => {
   const pages = await protocolPages(root, (route) => '/retinue/' + route);
-  assert.equal(pages.length, 4);
-  const envelope = pages.find((page) => page.title === 'retinue_wire.proto');
-  assert.match(envelope.body, /id="retinuewirev1packet-request"><code>request<\/code><\/span> \| 1 \|/);
-  assert.ok(envelope.symbols.some(([name, , short]) => name === 'retinue.wire.v1.Packet.request' && short === 'Packet.request'));
-  assert.match(envelope.body, /oneof body/);
-  assert.match(envelope.body, /\[retinue.wire.v1.Request\]/);
-  const game = pages.find((page) => page.title === 'wf_native.proto');
-  assert.match(game.body, /reference\/protocol\/retinue_wire\/#/);
+  assert.equal(pages.length, 11);
+  const envelope = pages.find((page) => page.title === 'service.proto');
+  assert.match(
+    envelope.body,
+    /id="retinuelocalv1request-watch_fissures"><code>watch_fissures<\/code><\/span> \| 17 \|/,
+  );
+  assert.ok(
+    envelope.symbols.some(
+      ([name, , short]) => name === 'retinue.local.v1.Request.id' && short === 'Request.id',
+    ),
+  );
+  assert.match(envelope.body, /oneof operation/);
+  assert.match(envelope.body, /reference\/protocol\/poe2\/trade\/#retinuelocalv1traderequest/);
+  assert.match(envelope.body, /reference\/protocol\/warframe\/world\/#retinuelocalv1watchfissures/);
+  const game = pages.find((page) => page.title === 'warframe/world.proto');
   assert.match(game.body, /\| optional \|/);
 });
 
 test('guide and API relationships keep navigation in its subsystem', () => {
   assert(
-    relatedAPI('ui/state').some((link) => link.link === basePath + 'reference/rust/retinue_ui/state/'),
+    relatedAPI('ui/state').some((link) => link.link === basePath + 'reference/cpp/retinue.ui/Observable/'),
   );
   assert(
-    relatedTopics('reference/rust/retinue_ui/state/struct.State.html').some(
+    relatedTopics('reference/cpp/retinue.ui/Observable.html').some(
       (link) => link.link === basePath + 'ui/state/',
     ),
   );
   const nav = navigator(outline([], []));
-  assert.equal(nav.breadcrumbs(basePath + 'ui/state/')[0].link, basePath + 'reference/rust/retinue_ui/');
-  assert.equal(nav.breadcrumbs(basePath + 'developer/daemon/')[0].label, 'retinue_daemon');
+  assert.equal(nav.breadcrumbs(basePath + 'ui/state/')[0].link, basePath + 'developer/ui-sdk/');
+  assert.equal(nav.breadcrumbs(basePath + 'developer/health/')[0].label, 'Daemon');
 });
 
-test('anchor checks handle Rust source ranges and escaped implementation IDs', () => {
+test('anchor checks handle source ranges and escaped implementation IDs', () => {
   const ids = new Set(['1', '8', 'impl%3CFoo%3E']);
   assert(hasAnchor(ids, '#1-8'));
   assert(hasAnchor(ids, '#impl%3CFoo%3E'));

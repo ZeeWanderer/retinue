@@ -1,6 +1,6 @@
 # Blend2D Integration Issues
 
-Applies to the [pinned Blend2D development revision](https://github.com/blend2d/blend2d/tree/dae2d66b03e1561cbb4e3feff009b43517a6521f).
+These experiments used the [Blend2D development revision](https://github.com/blend2d/blend2d/tree/dae2d66b03e1561cbb4e3feff009b43517a6521f).
 
 ## Integer Translation and Conic Stroke Coverage
 
@@ -51,9 +51,9 @@ without evidence of a previously supported version.
 
 ## Color Glyph Runs: Capability Gate
 
-Retinue keeps text on native Blend2D glyph runs. The current [face
-validator](../../crates/retinue-render/src/text/font.rs) accepts static outline
-fonts, not color or bitmap faces. Reference overlays can use host color emoji;
+The original experiment used native Blend2D glyph runs and restricted the
+font set to static outlines. For the current integration see [text shaping](../../src/paint/text.cpp)
+and [glyph submission](../../src/paint/blend.cpp). Reference overlays can use host color emoji;
 prefer a compatible monochrome outline for a missing glyph, or the primary
 face's missing-glyph box. Do not discard the rest of the line or add a second
 rasterizer. This is an integration limitation, not a reported upstream bug.
@@ -66,7 +66,6 @@ this result does not show that every glyph in a mixed font lacks an outline.
 
 On a Blend2D update that adds native color glyph rendering, test a mixed
 text/emoji run with a real color font: check color pixels, face/index selection,
-editor advances and queued draw lifetime. Relax only the tested format in the
-validator. Successfully opening a color font does not establish color rendering.
+editor advances and queued draw lifetime. Relax restrictions only for formats tested end to end. Successfully opening a color font does not establish color rendering.
 
 [mask-transform]: https://github.com/blend2d/blend2d/blob/dae2d66b03e1561cbb4e3feff009b43517a6521f/blend2d/raster/raster_context.cpp#L3694-L3709

@@ -40,6 +40,46 @@ test("tutorial uses the active shortcut and places hints beside the relevant pan
   }
 });
 
+test("Inspect shows only enabled Waystone warnings in the original renderer", {skip: !existsSync(current)}, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "retinue-inspect-"));
+  const base = "Waystone (Tier 14)";
+  const explicitMods = ["20% increased Monster Damage", "22% more Monster Life"];
+  const ids = ["map_monsters_damage_+%", "map_monsters_life_+%"];
+  const item = {
+    name: "Desolate Route", nameAlt: "", type: base, typeLine: base, typeLineAlt: base, baseType: base,
+    category: "map.waystone", identified: true, frameType: 2, rarity: "Rare", frameTypeId: "Rare",
+    variants: [], sockets: [], requirements: [], properties: [], itemLevel: 80, ilvl: 80, explicitMods,
+    extended: {
+      hashes: {explicit: ids.map((id, i) => ["explicit.stat_" + i, [i]])},
+      mods: {explicit: ids.map((id, i) => ({
+        magnitudes: [{id, hash: "explicit.stat_" + i, min: 20, max: 24, value: i ? 22 : 20}],
+      }))},
+    },
+    raw: ["Item Class: Waystones", "Rarity: Rare", "Desolate Route", base,
+      "--------", "Item Level: 80", "--------", ...explicitMods].join("\n"),
+  };
+  try {
+    for (const active of [false, true]) {
+      const output = path.join(directory, active ? "enabled" : "disabled");
+      const fixture = path.join(directory, "inspect.json");
+      const warnings = active ? {[ids[0]]: true} : {};
+      await writeFile(fixture, JSON.stringify({inspect: {item}, inspectConfig: {warnings}}));
+      const result = spawnSync(process.execPath, ["tools/ui-reference/render.mjs", "poe-overlay-ii", "evaluate",
+        "--source", current, "--state", "inspect", "--fixture", fixture, "--output", output],
+        {cwd: repositoryRoot, encoding: "utf8", timeout: 45000});
+      assert.equal(result.status, 0, result.stderr);
+      const report = JSON.parse(await readFile(output + ".json", "utf8"));
+      assert.deepEqual(report.errors, []);
+      assert.ok(report.text.includes("Desolate Route"));
+      assert.equal(report.text.includes(explicitMods[0]), active);
+      assert.ok(!report.text.includes(explicitMods[1]));
+      assert.ok(!report.actions.some(action => action.meta?.trigger === "webTrade/search"));
+    }
+  } finally {
+    await rm(directory, {recursive: true, force: true});
+  }
+});
+
 test("request-correlated trade responses reach the fetched listing tooltip", {skip: !existsSync(current)}, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "retinue-listing-"));
   try {

@@ -11,14 +11,43 @@ The overlays currently require KDE Plasma on Wayland. Warframe also needs KScree
 and Tesseract 5 with English language data. CLI and research tools do not require
 a running game or desktop session unless their command uses one.
 
-Upgrading from `wfcli`? [Migrate storage](data-sources.md#migrate-wfcli-storage)
-to retain settings and saved builds. For source builds, follow
-[development workflows](developer/workflows.md#build).
+For this checkout, follow [Build from source](developer/workflows.md#build).
+Check that `retinue --help` lists `service` and your game. A package from an earlier release can have different commands.
+
+## Install the user service
+
+Run this from your normal login shell, outside Steam:
+
+```bash
+retinue service install
+retinue service status
+```
+
+The installer registers the socket and service with your systemd user manager.
+It checks existing data before switching to the installed executable. Re-run
+after moving the installation. See [service setup and import](daemon.md).
 
 ## Steam
 
-In the game's **Properties > General > Launch Options**, enter the line for
-your game.
+For a reversible setup, preview the profile, exit Steam completely, then
+install the wrapper. Replace `warframe` with `poe2` for Path of Exile 2.
+
+```bash
+retinue warframe steam install --dry-run
+retinue warframe steam install
+```
+
+If several profiles own the game, add `--account ID` to both commands, using
+the numeric folder under Steam's `userdata`. Retinue inserts the companion
+before `%command%`, keeping existing arguments. For custom shell commands
+or quoted placeholders, use manual setup instead.
+
+To undo the change, exit Steam and run `retinue warframe steam restore`.
+If the launch command has changed since installation, Retinue leaves it
+alone. The restore command also reads earlier Warframe setup receipts.
+
+For manual setup, enter the line for your game in **Properties > General >
+Launch Options**.
 
 **Warframe**
 
@@ -36,41 +65,26 @@ Keep existing wrappers such as `gamemoderun` after `--`. If Steam can't find the
 command, replace its name with the output of `command -v wfcompanion` or
 `command -v poe2companion` in your terminal.
 
-Launch the game. The companion starts the daemon if needed. See the
+Launch the game. The first connection activates an idle service. See the
 [Warframe controls](companion.md#interaction) or [PoE2 Evaluate](poe2.md#evaluate).
 
 ## Desktop App
 
 ```bash
-wfcli gui install
+retinue warframe gui install
 wfgui
 ```
 
 This registers the Warframe GUI in the application menu and installs its
 notification identity. See the [GUI guide](gui.md).
 
-## Optional Service
-
-Clients normally start the daemon when needed. Enable login autostart for
-persistent watches or notifications without an open client:
+## Check the setup
 
 ```bash
-retinue daemon autostart enable
-retinue daemon autostart status
+retinue warframe doctor
+retinue poe2 doctor
 ```
 
-Homebrew installations use `brew services`; source builds use a systemd user unit.
-See [daemon control](daemon.md) for lifecycle and idle behavior.
-
-## Check The Setup
-
-```bash
-wfcli doctor
-poe2cli doctor
-```
-
-Run the check for your game while it's open. `retinue doctor` checks all games.
-These commands inspect existing state without starting the daemon. If a companion
-can't start it from Steam, run `retinue daemon ensure` in a terminal and retry.
-A check can remain untested until you use the corresponding feature.
-See [CLI usage](cli.md), [diagnostics](daemon.md) and [MCP setup](mcp.md).
+Use the command for your game. Installed-file checks can run without a game.
+A live check may remain untested until you visit a particular screen.
+See [diagnostics](developer/health.md) for how to tell an old failure from a new one.

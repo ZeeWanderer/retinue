@@ -1,119 +1,99 @@
-# Build Stats
+# Build statistics
 
-`build-stats` evaluates an item alone or in a **buildset**: one build per equipment slot.
-The calculator is experimental. Reviewed normal-fire profiles cover Vasto, Vasto Prime,
-Akvasto Prime, Braton, Braton Prime, Karak, Hek, Boar and Boar Prime. Rules include common ranged
-mods, Primary Crux, Mesa's pistol passives, Topaz shards, selected Vasto/Boar evolutions and Ceramic
-Dagger / Secondary Outburst interactions, plus Helminth Nourish's weapon buff.
-Frame profiles cover Mesa, Mesa Prime, Nova, Nova Prime and Excalibur. Accepting a
-build does not imply every mechanic is supported.
+Use the exact item name, definition path or owned instance ID. A name ignores
+case but must identify one copy. The daemon uses the saved inventory after the
+game exits. A new game session needs its own observation.
 
 ```bash
-wfcli build-stats 'Vasto Prime' --config 0
-wfcli build-stats 'Vasto Prime' --with 'warframe=Mesa Prime' \
-  --with 'melee=Ceramic Dagger' --config-for melee=0 --bounds --armor 2700
-wfcli build-stats 'Vasto Prime' --effect item/galvanized-diffusion=4
-wfcli build-stats 'Vasto Prime' --unmodded --format json
-wfcli build-stats Hek --config 0 --bounds --armor 2700
-wfcli build-stats 'Vasto Prime' --with 'warframe=Mesa Prime' --effect warframe/nourish=1
-wfcli build-stats 'Mesa Prime' --with melee='Ceramic Dagger' --config-for melee=0
-wfcli build-stats Nova --unmodded
+retinue warframe build-stats "Vasto Prime"
+retinue warframe build-stats "Vasto Prime" --config 0 --with "suit=Mesa Prime" --config-for suit=1
+retinue warframe build-stats "Vasto Prime" --unmodded --bounds --armor 300
 ```
 
-Names match exactly, ignoring case. Use instance IDs for duplicate owned items. Configuration
-indices start at `0` (Config A); omitted indices use the cached active configuration. `--with`
-adds a contextual slot, `--config-for SLOT=INDEX` selects its configuration. Only selected slots
-contribute. `--unmodded` uses a catalog item without requiring ownership; frames use rank 30.
-The default target slot is `item`; `--target` names a different slot. Buildsets describe
-one player's equipment, not multiple squad members.
+An owned copy needs one distinct configuration among its active loadouts.
+Otherwise select it explicitly (A is 0). For duplicate copies, use the
+instance ID from the error or the [instances query](query.md#expressions).
+`--unmodded` uses the catalog without checking ownership. Unmodded Warframes
+are rank 30. The official definitions must be available to calculate metrics.
 
-## Warframes
+## Compare a buildset
 
-Frame targets return health, shields, armor, energy, sprint speed, overshield capacity
-and ability multipliers instead of DPS. Rank additions precede mod multipliers.
-Overshield capacity does not imply any overshields have been generated. Mesa's flat
-health passive applies when the buildset has no melee; include one when equipped.
+Give the members names of your choice. The target defaults to `item`.
+The other slots supply context, such as a Warframe passive.
 
-Reviewed abilities have typed, per-state outputs under `abilities`. Molecular Prime
-reports both slow/speed variants, durations, wave radius, explosion damage/radius and
-damage vulnerability. Its wave radius scales with duration, not range. These are PvE
-cast previews, not damage applied to an enemy. Other abilities remain explicit gaps.
-Ability efficiency is a stat multiplier, not a calculated cast or channel cost.
-
-## States
-
-Output lists available effect IDs and caps. `--effect ID=COUNT` holds a condition at the given
-count; earned buffs otherwise default to zero. Conditions requiring missing equipment stay
-disabled. `--bounds` adds three snapshots:
-
-- **Inactive:** permanent equipped bonuses, no earned buffs.
-- **Lower:** Outburst active from the recovered initial combo floor; other earned buffs inactive.
-- **Upper:** enabled conditions at their caps, melee at maximum combo.
-
-`--effect melee/combo=COUNT` sets combo at buff activation, including zero before recovery.
-Omitting it uses the selected melee's recovered initial combo.
-
-Bounds cover reviewed effects, not a simulated mission. Buildup, activation sequences, buff
-expiry and uptime are not modeled. Full ammo saving removes reload losses while active;
-magazine damage is then unbounded, but DPS remains finite. Normal ammunition and Incarnon
-charges are distinct; transformed Incarnon attacks are not yet evaluated.
-
-Nourish is available when the selected frame configuration has that Helminth override.
-It uses the frame's calculated ability strength and duration. Rank-30 equipment supplies
-max ability rank; otherwise provide an explicit rank as described below. The buff starts
-inactive and is included at its maximum in the upper snapshot. Viral status effects,
-retaliation, healing and energy gain are not simulated.
-
-## Buildset Files
-
-Use `--buildset FILE --target SLOT` for saved inputs. Each slot contains either an owned item
-selector or an inline normalized build independent of ownership:
-
-```json
+```bash
+retinue --json warframe build-stats --buildset - --target sidearm --bounds <<'JSON'
 {
-  "secondary": {"item": "Vasto Prime", "config": 0},
-  "warframe": {"item": "Mesa Prime"},
-  "melee": {"item": "Ceramic Dagger", "config": 0}
+  "sidearm": {"item":"Vasto Prime","unmodded":true},
+  "suit": {"item":"Mesa Prime","unmodded":true}
 }
+JSON
 ```
 
-An inline member uses `{"build": {...}}` with `definition_id`, `class`, and
-`config.upgrade_slots`. Upgrades use normalized `topology_slot` IDs, `item_type` and `rank`;
-optional `topology`, `skill_tree` and `shard_slots` use the daemon's normalized equipment format.
-Do not pass raw game or Overframe slot indices. The native request uses
-`{"op":"build_stats","options":{"target":"secondary","buildset":{...},"bounds":true}}`.
+An owned entry can instead use `{"item":"Vasto Prime","config":0}`.
+An inline `build` accepts a definition ID, class and configuration, for example
+`{"build":{"definition_id":"/Lotus/Powersuits/Cowgirl/MesaPrime","class":"warframe","rank":30,"config":{"upgrade_slots":[]}}}`.
+Each upgrade identifies its `topology_slot`, `item_type` and rank. A custom
+`topology.regions[].slots[].id` sequence sets the visual order for elemental
+pairing; the order of the upgrade records does not.
 
-For inline frame builds, `config.ability_override` uses `{"Ability":"/Lotus/...","Index":0}`
-and `config.ability_ranks` maps ability paths to ranks `0` through `3`. A missing rank is
-reported as unsupported unless the equipment XP establishes max rank.
-An inline frame's `rank` (`0` through `30`) sets its stat rank; rank 30 also establishes
-max ability rank. Owned frames below max XP require explicit rank inputs because
-Forma and mastery-dependent ability floors are not inferred.
+For a replacement ability, set `config.ability_override` to an object with
+`Ability` (the definition path) and `Index` (0 through 3). The replaced native
+ability no longer contributes. Use `config.ability_ranks` to map definition
+paths to ranks 0 through 3. An explicit rank takes precedence over the usual
+maximum rank on a rank-30 frame.
+
+Check `bindings` for the actual selections. Use the keys and limits in
+`conditions` to set stacks with `--effect`, for example
+`--effect sidearm/galvanized-diffusion=4` on a sidearm with that mod.
+An `automatic` effect follows the equipment, not a stack count. For example,
+Lone Gun requires an empty primary slot. Omit automatic effects from
+`--effect`, even when the displayed count is zero.
+
+To explain a change between modes, inspect each state's `sources`. Each
+source lists its contributions before the final formulas and rounding.
+Follow `depends_on` from Secondary Outburst to the melee combo and then to
+the upgrades and evolutions that set the starting combo. Setting
+`--effect melee/combo=0` consumes the current combo without changing
+`initial_combo`.
+
+## Reproduce a typed request
+
+For a specific saved revision or inventory cursor, pass a ReadStats JSON
+file directly. A dash reads from standard input.
+
+```bash
+retinue --json warframe build-stats - <<'JSON'
+{
+  "selections": [
+    {"role":"FRAME","loadout":{
+      "definition":"/Lotus/Powersuits/Cowgirl/MesaPrime", "rank":30
+    }}
+  ]
+}
+JSON
+```
+
+For an inline loadout use the internal definition from the item catalog, not its localized display
+name. Look it up with an exact [name filter](query.md#expressions):
+
+```bash
+retinue warframe query items 'name="Mesa Prime"' --fields id,name
+```
+
+A selection can also refer to saved equipment. Check the fields in
+`src/protocol/warframe/stats.proto` before constructing a request with upgrades.
 
 ## Interpretation
 
-Weapon results include expected damage per trigger and magazine, burst DPS and ideal reload-adjusted
-DPS, plus per-projectile critical tiers, their probabilities and health damage.
-Health damage is rounded for each outcome before averaging. Raw packet damage
-precedes target mitigation and final health rounding; nominal elemental damage
-precedes packet quantization. These values need not agree even at zero armor.
+Read the `excluded` list as well as the modes and metrics in `states`.
+Omitting the Warframe rank yields a reason rather than guessed stats.
+Selected effects describe the state
+you chose, not a measurement of an encounter. A conditional effect can change
+the range even when it is currently inactive. Missing rank, unsupported effects
+and assumptions matter: read the accompanying notes before comparing two builds.
+An invalid combination of roles, duplicate assignments or effect counts should
+be corrected at the input.
 
-`--armor` is resolved integer armor for a neutral target, not an enemy or level.
-Armor applies per channel: damage at or below 1 is unchanged, larger damage has a floor of 1.
-All projectiles hit the body
-without falloff. Status damage over time, shields, overguard, faction vulnerabilities and
-attenuation remain outside this estimate.
-Status chance is per projectile. Base-status additions apply before percentage bonuses;
-extra multishot does not reduce it.
-Multi-projectile totals sum separate packet expectations and remain partial
-until native grouping is verified; they are not a whole-shot outcome distribution.
-
-Unsupported mechanics appear under **Not included** and mark results **partial**. Missing base
-stats or unreviewed attack profiles produce errors. JSON includes the contribution graph,
-dependency edges, endpoint effects, input fingerprints and player snapshot age. Live damage
-parity is not yet verified.
-
-Catalog data follows the [source update policy](data-sources.md); reviewed rules ship with the app.
-JSON provenance identifies the mechanic IDs and property roots used. Their shared
-dependencies are maintained in the [game-update tracker](wfinspect.md#track-game-updates).
-An observed executable differing from the researched build marks the result partial.
+The [Forma planner](forma-plan.md) answers a different question: whether the
+configurations fit the same slots at the requested capacity.

@@ -5,7 +5,12 @@ import { repositoryRoot } from "./shared/paths.mjs";
 import { compareLayout } from "./gui-layout.mjs";
 
 const pages = (process.env.GUI_PREVIEW_PAGES || "foundry mastery inventory relics market builds settings").split(/\s+/);
-const scales = (process.env.GUI_PREVIEW_SCALES || "100 125 200").split(/\s+/).map(Number);
+const scales = (process.env.GUI_PREVIEW_SCALES || "100 120 200").split(/\s+/).map(Number);
+const binary = path.join(process.env.PREVIEW_BIN_DIR || path.join(repositoryRoot, "dev/bin"), "wfgui");
+const sets = (process.env.PREVIEW_SETS || "companion reference").trim().split(/\s+/);
+if (!sets.includes("companion") || sets.some(s => !["companion", "reference"].includes(s))) {
+  throw new Error("GUI previews require the companion set for center-rail measurements");
+}
 const resolutions = (process.env.GUI_PREVIEW_RESOLUTIONS || "2560x1440").split(/\s+/);
 const supported = ["foundry", "mastery", "inventory", "relics", "market", "builds", "settings"];
 if (pages.some(p => !supported.includes(p)) || scales.some(s => !Number.isInteger(s) || s < 75 || s > 200) || resolutions.some(r => !/^\d+x\d+$/.test(r))) throw new Error("Invalid GUI preview selection");
@@ -24,23 +29,26 @@ for (const size of resolutions) for (const scale of scales) {
     const pair = path.join(root, "side-by-side", page);
     await rm(`${pair}.png`, { force: true });
     await rm(`${pair}.json`, { force: true });
-    const ok = run(`${size}/${scale}/${page}`, path.join(repositoryRoot, "dev/bin/wfgui"), [
-      "--page", page, "--size", size, "--ui-scale", `${scale}`, "--screenshot", `${native}.png`,
-      "--capture-target", "center-rail", "--report", `${native}.json`,
-      ...(process.env.GUI_PREVIEW_LIVE === "1" ? [] : ["--fixture"]),
+    const layout = path.join(root, "layout", `${page}.json`);
+    await rm(layout, { force: true });
+    const ok = run(`${size}/${scale}/${page}`, binary, [
+      "--page", page, "--size", size, "--scale", `${scale}`, "--preview", `${native}.png`,
+      "--target", "center-rail", "--report", `${native}.json`,
+      ...(process.env.GUI_PREVIEW_LIVE === "1" ? ["--live"] : []),
     ]);
     if (!ok) continue;
     const nativeReport = JSON.parse(await readFile(`${native}.json`, "utf8"));
     let referenceReport;
-    if (["foundry", "mastery", "inventory", "relics"].includes(page)) {
-    const { center_size: [width, height] } = nativeReport;
-    if (run(`${size}/${scale}/${page}/reference`, process.execPath, ["tools/ui-reference/render.mjs", "alecaframe", "desktop",
-      "--page", page, "--width", `${width}`, "--height", `${height}`, "--scale", `${scale / 100}`, "--output", reference])) {
-      run(`${size}/${scale}/${page}/comparison`, process.execPath, ["tools/ui-reference/compare.mjs", "--reference", `${reference}.png`, "--companion", `${native}.png`, "--output", pair]);
-      referenceReport = JSON.parse(await readFile(`${reference}.json`, "utf8"));
+    if (sets.includes("reference") && ["foundry", "mastery", "inventory", "relics"].includes(page)) {
+      const { width, height } = nativeReport.crop;
+      if (run(`${size}/${scale}/${page}/reference`, process.execPath, ["tools/ui-reference/render.mjs", "alecaframe", "desktop",
+        "--page", page, "--width", `${width}`, "--height", `${height}`, "--scale", `${nativeReport.scale}`, "--output", reference])) {
+        run(`${size}/${scale}/${page}/comparison`, process.execPath, ["tools/ui-reference/compare.mjs",
+          "--reference", `${reference}.png`, "--companion", `${native}.png`, "--output", pair]);
+        referenceReport = JSON.parse(await readFile(`${reference}.json`, "utf8"));
+      }
     }
-    }
-    await writeFile(path.join(root,"layout",`${page}.json`), JSON.stringify(compareLayout(page,nativeReport,referenceReport),null,2)+"\n");
+    await writeFile(layout, JSON.stringify(compareLayout(page, nativeReport, referenceReport), null, 2) + "\n");
   }
 }
 if (failures.length) { console.error(`GUI preview failures:\n${failures.join("\n")}`); process.exitCode = 1; }

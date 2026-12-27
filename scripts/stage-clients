@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+case "${1:-}" in
+    dev) preset=debug ;;
+    prod) preset=release ;;
+    *) printf 'usage: %s dev|prod [clients|wfcompanion|wfgui|poe2companion|arccompanion|inspect|service]\n' "$0" >&2; exit 2 ;;
+esac
+mode=$1
+target=${2:-clients}
+archive=''
+if [[ "$target" == package ]]; then
+    if [[ "$mode" != prod || ! ${3:-} =~ ^retinue-[[:alnum:]_.+-]+$ ]]; then
+        printf 'usage: %s prod package retinue-<version>-<platform>\n' "$0" >&2
+        exit 2
+    fi
+    archive=$3
+    target=clients
+fi
+component=(--component "$target")
+case "$target" in
+    clients) component=() ;;
+    wfcompanion|wfgui|poe2companion|arccompanion|inspect|service) ;;
+    *) printf 'unknown component: %s\n' "$target" >&2; exit 2 ;;
+esac
+
+source "$root/scripts/lib/staging.sh"
+if [[ -n "$archive" ]]; then
+    # Local installs deliberately retain unrelated files. Never redistribute them.
+    mkdir -p "$root/releases"
+    work="$(mktemp -d "$root/releases/.package.XXXXXX")"
+    trap 'rm -rf -- "$work"' EXIT
+    stage="$work/prefix"
+else
+    stage_begin "$root/$mode"
+    if [[ "$target" == clients ]]; then
+        # Retire previous clients' assets only on a complete upgrade.
+        rm -rf -- "$stage/share/licenses/"{oozextract,retinue-overlay,poe2companion,wfcompanion} \
+            "$stage/share/retinue/games/warframe/icons"
+    fi
+fi
+cmake --install "$root/_build/cxx/$preset" --prefix "$stage" "${component[@]}"
+
+# Only retire known files belonging to the component being upgraded.
+art="$stage/share/retinue"
+if [[ "$target" == clients || "$target" == wfcompanion ]]; then
+    rm -f -- "$art/warframe/"{barrel,blueprint,chassis,neuroptics,receiver,systems}.png
+fi
+retire_rasters() {
+    while IFS=$'\t' read -r key path; do
+        if [[ "$path" == *.svg ]]; then rm -f -- "$art/${path%.svg}.png"; fi
+    done < "$1"
+}
+if [[ "$target" == clients || "$target" == wfgui ]]; then
+    rm -f -- "$art/wfgui/"{ui/mastery_relics,categories/all,activity/resurgence,assets/triangle-alert}.png
+    retire_rasters "$art/wfgui/icons.txt"
+fi
+if [[ "$target" == clients || "$target" == poe2companion ]]; then
+    retire_rasters "$art/poe2/frames/icons.txt"
+fi
+
+if [[ "$target" == clients || "$target" == service ]]; then
+    "$stage/bin/retinue" --version >/dev/null
+    "$stage/bin/retinue-daemon" --version >/dev/null
+    rm -rf -- "$stage/libexec/"{retinue,retinue_daemon,wfdaemon,wfcli}
+    completions="$stage/share/bash-completion/completions"
+    if [[ "$mode" == prod ]]; then rm -f -- "$completions/retinued.bash"; fi
+    rm -f -- "$stage/bin/"{arccli,poe2cli,wfcli,wfdaemon} "$completions/"{arccli,poe2cli,wfcli}{,d}.bash \
+        "$stage/BUILD_ID" "$stage/BUILD_FLAVOR"
+fi
+if [[ "$target" == clients || "$target" == poe2companion ]]; then
+    "$stage/bin/poe2companion" preview image results /dev/null >/dev/null
+fi
+if [[ "$target" == clients || "$target" == wfgui ]]; then
+    "$stage/bin/wfgui" --preview /dev/null
+fi
+if [[ "$target" == clients || "$target" == wfcompanion || "$target" == inspect ]]; then
+    test -x "$stage/libexec/wfcompanion-debug-output.exe"
+fi
+if [[ "$target" == clients || "$target" == wfcompanion ]]; then
+    # Exercise install-relative fonts and icons before publishing the new tree.
+    WFCOMPANION_PREVIEW_SIZE=1280x720 "$stage/bin/wfcompanion" preview image relic-suggestions /dev/null >/dev/null
+fi
+if [[ "$target" == clients || "$target" == inspect ]]; then
+    test -x "$stage/bin/wf-luau-decompiler"
+    test -x "$stage/libexec/unoodle"
+    "$stage/bin/wfinspect" --help >/dev/null
+fi
+if [[ "$target" == clients || "$target" == arccompanion ]]; then
+    "$stage/bin/arccompanion" --version >/dev/null
+fi
+if [[ -n "$archive" ]]; then
+    tar -C "$stage" -czf "$work/$archive.tar.gz" .
+    (cd "$stage" && zip -qry "$work/$archive.zip" .)
+    mv -fT "$work/$archive.tar.gz" "$root/releases/$archive.tar.gz"
+    mv -fT "$work/$archive.zip" "$root/releases/$archive.zip"
+    exit 0
+fi
+stage_commit
+case "$target" in
+    clients) stage_links "$mode" wfcompanion wfgui poe2companion arccompanion retinue-inspect wfinspect wf-luau-decompiler retinue retinue-daemon ;;
+    service) stage_links "$mode" retinue retinue-daemon ;;
+    inspect) stage_links "$mode" retinue-inspect wfinspect wf-luau-decompiler ;;
+    *) stage_links "$mode" "$target" ;;
+esac
+if [[ "$target" == clients || "$target" == service ]]; then
+    suffix=''
+    if [[ "$mode" == dev ]]; then suffix=d; fi
+    for old in wfcli arccli poe2cli; do
+        link="$root/$old$suffix"
+        if [[ -L "$link" && "$(readlink -- "$link")" == "$mode/bin/$old" ]]; then unlink "$link"; fi
+    done
+fi

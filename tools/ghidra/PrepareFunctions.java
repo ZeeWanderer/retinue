@@ -1,5 +1,5 @@
 // Define explicitly selected function entries without whole-program analysis.
-//@category wfcli
+//@category retinue
 
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.cmd.function.CreateFunctionCmd;

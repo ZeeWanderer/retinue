@@ -1,62 +1,91 @@
-# State And Bindings
+# State and bindings
 
-[api:ViewProperties]: derive@retinue_ui_macros::ViewProperties
+[api:Binding]: retinue::ui::Binding
 
-Use [`State<T>`](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui/state/struct.State/)
-for a single observable value and
-[observable](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui_macros/attr.observable/) for related
-fields. The model is a shared handle; it does not need an environment or view
-tree to exist.
+Read an `Observable` in the body that actually needs its value. Passing a
+handle down the tree does not require a parent to read the value. A write
+marks the subscribed body and the path needed to reach it. The next evaluation
+can establish a different set of dependencies.
 
-```rust
-use retinue_ui::prelude::*;
+## Bindings
 
-#[observable]
-struct Equipment {
-    name: String,
-    rank: u32,
-    #[observation(ignore)]
-    request_generation: u64,
-}
+A `Binding` gives a child read and write access to an existing source. For a
+string observable named `query`, use:
 
-let equipment = Equipment::new("Karak".into(), 0, 0);
-let same_equipment = equipment.clone();
-equipment.rank.set(1);
-assert_eq!(same_equipment.rank.get(), 1);
-let rank_editor = equipment.rank.binding();
+```cpp
+TextField(query.binding(), {.size = 14})
 ```
 
-`get()` clones the value; `read()` borrows it. `set()` suppresses equal changes.
-`replace()` and `update()` support values without equality. `binding()` exposes
-an editable source without duplicating its value. Merely creating a binding
-does not subscribe; reading it does. Ignored fields do not notify observers.
+Project the property that the child needs. Reading an entire profile inside
+the body subscribes it to the entire profile. Reading a projection subscribes
+it to the final member. Both paths below follow the latest profile:
 
-## Own Models Deliberately
+```cpp
+auto title = profile.project<&Profile::details, &Details::title>();
+auto enabled = profile.binding<&Profile::details, &Details::enabled>();
+```
 
-The application may create a model and pass it into a view. A view may instead
-retain one through `context.owned`, or use `ViewProperties` for typed fields.
-Use [environment](environment.md) for a dependency shared through a subtree.
-None of these changes the field-observation rules.
+Use `Text(title())` to display the read-only value. Use `Toggle("Enabled", enabled)`
+for a direct edit. An edit changes only that member; it does not restore the
+rest of the profile from an older copy. You can also project from a binding
+received from a parent.
 
-Keep async work, request cancellation and persistence with the owning service or
-model/controller. Views describe state; actions initiate changes. Publish worker
-results on the UI thread. Model data should not be a second copy of the daemon's
-canonical computation.
+For a setting that can be rejected, give the toggle a read-only projection
+and a request action. It then reflects the owner's decision. Compare
+[Forma options](../../src/wfgui/builds/build_options_p.view.cppm) with
+[overlay preferences](../../src/poe2companion/views/preferences_p.view.cppm).
+The [binding hook](../../src/ui/observation.cppm) `onChange` runs for changed
+writes through that handle, not for independent writes to its owner.
 
-## Track Only What Is Read
+## Mutually exclusive choices
 
-Observation follows actual field reads, including reads inside computed methods.
-Changing one field invalidates its readers, not every consumer of the model.
-`Items<T>` additionally separates row state from collection order: editing a row
-does not invalidate unrelated rows or order consumers.
+Use a picker inside a stack or flow. Each label supplies a value of the
+selection type. The surrounding layout decides how to arrange the options.
 
-Outside a view, retain
-[Observation](https://zeewanderer.github.io/retinue/reference/rust/retinue_ui/state/struct.Observation/)
-and evaluate through `track`. Its
-callback schedules reevaluation; it must not render synchronously. Each successful
-evaluation replaces dependencies. Dropping the observer unsubscribes it. Tracking
-does not extend through `await` or arbitrary threads.
+```cpp
+HStack({.spacing = 6})
+{
+    Picker(scenario.binding())
+    {
+        Text("Inactive").tag(1u);
+        Text("Lower").tag(2u);
+        Text("Upper").tag(3u);
+    }
+    .pickerStyle(Pill{94});
+};
+```
 
-Animation transactions attach presentation intent to mutations. They are not
-database transactions and provide no rollback. See [animation](animation.md) and
-the [observation contract](../developer/ui-contracts.md#observation-contract).
+The [comparison control](../../src/wfgui/builds/build_statistics_p.view.cppm)
+writes a local value. The [planner tabs](../../src/wfgui/builds/planner_p.view.cppm)
+use `Picker(tab.project(), request)` instead: a rejected request leaves the
+previous tab selected. The style receives the label, selected flag and
+button state. A tag doesn't replace the [collection key](views.md#collections).
+
+## Empty Fields
+
+Attach a prompt directly to a single-line editor:
+`TextField(value).prompt(Text("Min").font(12))`. The hint does not count
+toward the measured text width. Marked input hides the hint while you
+compose; cancelling an empty edit restores it without committing a value.
+
+## Disabled Controls
+
+Use `.disabled(saving)` on a control or a group of controls. Descendants
+can disable themselves but cannot override a disabled parent. Button styles
+receive `state.isEnabled`; a custom body can read `isEnabled()`.
+
+A disabled control loses keyboard focus and blocks clicks on its footprint.
+Use `.allowsHitTesting(false)` instead for decoration that should let input
+through. See [Storage settings](../../src/wfgui/shell/storage_p.view.cppm).
+
+## Lifetime
+
+Keep state that belongs to a mounted instance in its state storage. Keep data
+used by several pages in a longer-lived model and pass it through the
+[environment](environment.md). Capture handles by value for actions that
+outlive the body. A reference to a stack local becomes invalid after the
+body returns.
+
+The event owner runs actions. A worker can read a published immutable input
+but cannot take an editable control or its callback to a different thread.
+See [input](input.md) for the distinction between display text and committed text.

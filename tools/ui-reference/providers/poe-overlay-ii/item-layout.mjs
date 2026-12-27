@@ -60,7 +60,7 @@ export default async function exercise(page) {
   assert.equal(result.errorIcon.viewBox, "0 0 16 16");
   assert.equal(result.errorIcon.bounds.width, 16);
   assert.equal(result.errorIcon.color, "rgb(232, 13, 13)");
-  const asset = await readFile(new URL("../../../../apps/poe2companion/assets/frames/search-error.svg", import.meta.url), "utf8");
+  const asset = await readFile(new URL("../../../../assets/poe2/overlay/frames/search-error.svg", import.meta.url), "utf8");
   assert.ok(result.errorIcon.paths.every(path => asset.includes(`d="${path}"`)));
   return result;
 }
