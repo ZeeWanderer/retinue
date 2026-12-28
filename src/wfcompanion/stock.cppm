@@ -59,7 +59,7 @@ namespace retinue::wf
 			std::size_t left = service::max_frame - 64;
 			if (!part_ && account_)
 			{
-				packet.has_instances = baseline != acknowledged && account_->complete;
+				packet.has_instances = baseline != acknowledged && account_->gear_status == GearStatus::complete;
 				packet.has_upgrades = baseline != acknowledged && account_->upgrades.has_value();
 				auto profile = account_->profile;
 				if (!late_name_.empty()) profile.name = late_name_;

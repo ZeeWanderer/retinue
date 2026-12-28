@@ -29,13 +29,21 @@ export namespace retinue::wf
 	};
 	using Equipment = std::map<std::string, EquipmentEvidence, std::less<>>;
 
+	enum class GearStatus
+	{
+		unobserved,
+		complete,
+		invalid_collection,
+		invalid_instance
+	};
+
 	struct Account
 	{
 		Equipment equipment;
 		service::PlayerProfile profile;
 		std::vector<service::GearInstance> gear;
 		std::vector<std::size_t> sizes;
-		bool complete{};
+		GearStatus gear_status{};
 		std::optional<std::vector<service::ObserveStock::Upgrade>> upgrades;
 	};
 

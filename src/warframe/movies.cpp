@@ -16,6 +16,7 @@ module;
 #include <vector>
 
 module retinue.warframe.layout;
+import retinue.warframe.controls_p;
 import retinue.warframe.resources;
 
 namespace retinue::warframe::layout
@@ -208,7 +209,7 @@ namespace retinue::warframe::layout
 				return movie;
 			}
 
-			Status require(Movie const* library, std::initializer_list<char const*> path, bool editable) const
+			Status require(Movie const* library, controls::Path path, bool editable) const
 			{
 				auto movie = this;
 				unsigned id = 0;
@@ -295,25 +296,24 @@ namespace retinue::warframe::layout
 			return &**m;
 		};
 		auto library = read(shared);
-		auto control = [&](Id id, std::initializer_list<char const*> path, bool text) -> Status
+		auto control = [&](Id id, controls::Path path, bool text) -> Status
 		{
 			auto file = read(id);
 			if (!file) return std::unexpected(file.error());
 			return (*file)->require(library.value_or(nullptr), path, text);
 		};
 		checks.record("shared", "Shared UI", {}, evidence(library), "shared movie parsed", State::unknown);
-		checks.record("relic_selection", "Relic selection", {"display"},
-			control(selection, {"Upgrader", "Main", "EquipBtn"}, false), "selection movie and equip control",
-			State::unknown);
-		checks.record("relic_rewards", "Relic rewards", {"names", "shared"},
-			control(reward, {"RewardList", "Item", "ItemName"}, true), "reward item name text", State::unknown);
+		checks.record("relic_selection", "Relic selection", {"display"}, control(selection, controls::equip, false),
+			"selection movie and equip control", State::unknown);
+		checks.record("relic_rewards", "Relic rewards", {"names", "shared"}, control(reward, controls::reward, true),
+			"reward item name text", State::unknown);
 		auto kiosk = evidence(read(inventory));
-		if (kiosk) kiosk = control(squad, {"TitleBar", "Title", "Label"}, true);
+		if (kiosk) kiosk = control(squad, controls::kiosk, true);
 		checks.record("ducat_kiosk", "Ducat kiosk", {"geometry", "shared"}, kiosk, "inventory movie and title label",
 			State::unknown);
-		auto tooltip = control(popup, {"Popup", "Title"}, true);
-		if (tooltip) tooltip = control(popup, {"Popup", "TitleBg"}, false);
-		if (tooltip) tooltip = control(popup, {"Popup", "TagContainer", "Tag1", "Label"}, true);
+		auto tooltip = control(popup, controls::item, true);
+		if (tooltip) tooltip = control(popup, controls::panel, false);
+		if (tooltip) tooltip = control(popup, controls::price, true);
 		checks.record("ducat_tooltip", "Ducat tooltip", {"ducat_kiosk"}, tooltip, "title, background and price label",
 			State::unknown);
 	}

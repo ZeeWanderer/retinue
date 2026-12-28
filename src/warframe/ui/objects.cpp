@@ -15,6 +15,7 @@ module;
 #include <utf8_range.h>
 
 module retinue.warframe.ui;
+import retinue.warframe.controls_p;
 
 namespace retinue::warframe::ui
 {
@@ -120,13 +121,19 @@ namespace retinue::warframe::ui
 		return fail(Errc::decode, "invalid instance name");
 	}
 
-	std::optional<Address> text_address(std::span<char const> data)
+	Result<LabelSource> label_source(Display const& layout, std::span<char const> data)
 	{
-		if (data.size() < 0x198) return {};
-		auto a = load<unsigned>(data, 0x100), b = load<unsigned>(data, 0x140);
-		if (!(a || b) || a > 16384 || b > 16384 || a != load<unsigned>(data, 0x104) || b != load<unsigned>(data, 0x144))
-			return {};
-		return load(data, 0x190);
+		if (data.size() < layout.text_size()) return fail(Errc::decode, "incomplete display text storage");
+		auto field = data.subspan(layout.label);
+		if (!layout.tagged) return LabelSource{load(field, 0), {}};
+		auto tag = static_cast<unsigned char>(field[15]);
+		if (tag == 255 && load(field, 0)) return LabelSource{load(field, 0), {}};
+		if (tag > 15) return fail(Errc::decode, "invalid display text storage");
+		// The final byte counts unused inline bytes and doubles as the
+		// terminator for a full 15-byte string.
+		std::string_view local(field.data(), 15 - tag);
+		if (field[local.size()] || local.contains('\0')) return fail(Errc::decode, "invalid inline display text");
+		return LabelSource{0, local};
 	}
 
 	Result<Objects> text_objects(
@@ -146,18 +153,18 @@ namespace retinue::warframe::ui
 		scan.bytes = 0xb0 + list->size() * 8;
 		std::unordered_set<Address> visited;
 		std::vector<Address> children;
-		auto length = std::max<unsigned>(0x198, binding.name.value_or(0) + 16);
+		auto length = std::max<unsigned>(binding.text_size(), binding.name.value_or(0) + 16);
+		std::vector<char> header(binding.children + sizeof(Vector));
 		std::vector<char> data(length);
 		unsigned total = 0;
 		for (auto object : *list)
 		{
-			if (!object || !heap(m, object, 0x140)) continue;
-			auto header = m.field<std::array<char, 0x140>>(object);
-			if (!header) return std::unexpected(header.error());
-			scan.bytes += header->size();
-			if (!matches(*header, reader.base, binding.container)) continue;
+			if (!object || !heap(m, object, header.size())) continue;
+			if (auto ok = m.read(object, header); !ok) return std::unexpected(ok.error());
+			scan.bytes += header.size();
+			if (!matches(header, reader.base, binding.container)) continue;
 			++scan.containers;
-			auto vector = load<Vector>(*header, 0x130);
+			auto vector = load<Vector>(header, binding.children);
 			if (!valid(m, vector, 16384)) continue;
 			total += vector.used / 8;
 			if (total > 262144) return fail(Errc::decode, "movie child limit exceeded");
@@ -183,21 +190,37 @@ namespace retinue::warframe::ui
 				std::string instance;
 				if (query != Query::labels)
 				{
-					instance = name(m, data, *binding.name).value_or("");
-					if (query == Query::rewards && instance != "ItemName") continue;
+					auto id = name(m, data, *binding.name);
+					if (!id && query == Query::rewards) return std::unexpected(id.error());
+					if (id) instance = std::move(*id);
+					if (query == Query::rewards && instance != controls::reward.back()) continue;
 					repair_utf8(instance);
 				}
-				auto at = text_address(data).value_or(0);
-				auto value = prefix(m, at, text_limit);
+				auto source = label_source(binding, data);
+				if (!source) return std::unexpected(source.error());
+				auto at = source->external;
+				std::optional<std::string> value;
 				bool terminated = false;
-				if (value)
+				if (auto local = source->local)
 				{
-					scan.bytes += value->size();
-					auto end = value->find('\0');
-					terminated = end != value->npos;
-					if (terminated) value->resize(end);
-					repair_utf8(*value);
+					at = child + binding.label;
+					value = local->substr(0, text_limit);
+					terminated = local->size() < text_limit;
 				}
+				else if (at)
+				{
+					value = prefix(m, at, text_limit);
+					if (value)
+					{
+						scan.bytes += value->size();
+						auto end = value->find('\0');
+						terminated = end != value->npos;
+						if (terminated) value->resize(end);
+					}
+				}
+				if (value && query == Query::objects) repair_utf8(*value);
+				else if (value && terminated && !utf8_range_IsValid(value->data(), value->size()))
+					return fail(Errc::decode, "invalid display text");
 				if (query == Query::labels && (!value || value->empty())) continue;
 				out.items.push_back({child, at, std::move(instance), std::move(value), terminated});
 			}

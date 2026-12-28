@@ -93,9 +93,10 @@ namespace retinue::warframe::ui
 			return text;
 		}
 
-		Status children(Observation& memory, std::span<char const> header, std::vector<Address>& out)
+		Status children(Reader const& reader, std::span<char const> header, std::vector<Address>& out)
 		{
-			auto list = load<Vector>(header, 0x130);
+			auto& memory = reader.memory;
+			auto list = load<Vector>(header, reader.layout.children);
 			out.clear();
 			if (!list.used) return {};
 			if (!valid(memory, list, max_nodes)) return fail(Errc::decode, "invalid display child vector");
@@ -142,7 +143,8 @@ namespace retinue::warframe::ui
 			auto& n = s.node;
 			n.address = target;
 			n.kind = container ? "container" : text ? "text" : "leaf";
-			s.header.resize(std::max<unsigned>({g.flags + 1, container ? 0x140u : *field + 8, text ? 0x198u : 0u}));
+			s.header.resize(std::max<unsigned>(
+				{g.flags + 1, container ? r.layout.children + 16 : *field + 8, text ? r.layout.text_size() : 0u}));
 			if (auto ok = memory.read(target, s.header); !ok) return std::unexpected(ok.error());
 			if (!std::ranges::equal(*tables, std::span(s.header).first(24)))
 				return fail(Errc::decode, "display type changed during observation");
@@ -160,7 +162,7 @@ namespace retinue::warframe::ui
 			if (!finite(s.matrix) || !finite(s.opacity)) return fail(Errc::decode, "non-finite display geometry");
 			if (container)
 			{
-				if (auto ok = children(memory, s.header, n.children); !ok) return std::unexpected(ok.error());
+				if (auto ok = children(r, s.header, n.children); !ok) return std::unexpected(ok.error());
 			}
 			else
 			{
@@ -170,18 +172,30 @@ namespace retinue::warframe::ui
 			}
 			if (text)
 			{
-				s.text = load(s.header, 0x190);
-				auto value = label(memory, s.text);
-				if (!value) return std::unexpected(value.error());
-				n.text = std::move(*value);
+				auto source = label_source(r.layout, s.header);
+				if (!source) return std::unexpected(source.error());
+				if (auto local = source->local)
+				{
+					if (!utf8_range_IsValid(local->data(), local->size()))
+						return fail(Errc::decode, "invalid inline display text");
+					n.text = *local;
+				}
+				else
+				{
+					s.text = source->external;
+					auto value = label(memory, s.text);
+					if (!value) return std::unexpected(value.error());
+					n.text = std::move(*value);
+				}
 			}
 			return s;
 		}
 
 		// Replay has immutable bytes. Live reads must still agree after the last
 		// child is sampled, including strings and child arrays outside the header.
-		Result<bool> consistent(Observation& memory, Geometry const& g, std::map<Address, Sample> const& samples)
+		Result<bool> consistent(Reader const& reader, Geometry const& g, std::map<Address, Sample> const& samples)
 		{
+			auto& memory = reader.memory;
 			if (!memory.is_live()) return true;
 			std::vector<char> buffer;
 			std::vector<Address> items;
@@ -195,7 +209,7 @@ namespace retinue::warframe::ui
 				if (*active != s.parent_alive) return false;
 				if (s.node.kind == "container")
 				{
-					if (auto ok = children(memory, buffer, items); !ok) return std::unexpected(ok.error());
+					if (auto ok = children(reader, buffer, items); !ok) return std::unexpected(ok.error());
 					if (items != s.node.children) return false;
 				}
 				if (s.text)
@@ -306,7 +320,7 @@ namespace retinue::warframe::ui
 				return fail(Errc::decode, "selected display root is no longer registered");
 			samples.emplace(address, std::move(**value));
 		}
-		auto stable = consistent(memory, geometry, samples);
+		auto stable = consistent(*this, geometry, samples);
 		if (!stable) return std::unexpected(stable.error());
 		result.consistent = *stable;
 		for (auto& [parent, s] : samples)

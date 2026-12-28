@@ -38,10 +38,11 @@ export namespace retinue::wf
 	struct Checks
 	{
 		std::uint64_t revision{};
-		Evidence bindings, account, http, native;
+		Evidence bindings, account, http, native, gear;
 
 		void profile_absent(Clock::time_point now);
 		void inventory_result(Result<Change> const& result);
+		void gear_result(GearStatus status);
 	};
 
 	struct Report

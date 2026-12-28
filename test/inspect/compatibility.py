@@ -9,11 +9,13 @@ import sys
 import tempfile
 import unittest
 
+from pe_fixture import image as mapped_image
+
 hexbytes = bytes.fromhex
 
 
 def image(code=0x1000, data=0x3000, *, zone=0xb8, duplicate=False, conflict=False,
-          near=False, writable=True, rid=0x2234, tile=True, tree=0x710):
+          near=False, writable=True, rid=0x2234, tile=True, tree=0x710, local=0x5b0):
     raw = bytearray(0x1000)
     raw[:2] = b"MZ"
     pack_into("<I", raw, 0x3c, 0x80)
@@ -49,6 +51,17 @@ def image(code=0x1000, data=0x3000, *, zone=0xb8, duplicate=False, conflict=Fals
     raw[0xc00:0xc07] = b"Player\0"
     emit(0x300, "84 db 74 30 49 8b 87 a8 05 00 00 4c 8d 4d 20 4c 89 4d 28 "
          "48 8d 4d 30 48 89 4d 38 48 8d 55 40 48 89 55 48 48 8b 70 50 48 8b 58 48")
+    # A separate method walks local entities and looks up their Player component.
+    pack_into("<I", raw, 0x98+108, 4)
+    pack_into("<II", raw, 0x98+136, data+0x400, 12)
+    pack_into("<III", raw, 0xe00, code+0x340, code+0x380, data+0x300)
+    raw[0xd00] = 1
+    emit(0x340, "4c 8b a7", pack("<I", local+8), "48 8b b7", pack("<I", local),
+         "49 3b f4 0f 84", code+0x37f, "4c 8d 2d", data+0x200,
+         "48 8b 2e 48 8b 4d 08 4c 89 6c 24 60 48 8b 45 10 4c 8b 34 c8 "
+         "48 83 c6 08 49 3b f4 0f 85", code+0x35e, "c3")
+    emit(0x3a0, "81 79 08 fb d6 a0 dd 75 0f 48 8b 9a b0 01 00 00 8b 8b d8 3c 00 00 eb 08 "
+         "c7 44 24 30 00 00 00 00 c3")
     if conflict:
         emit(0x400, "48 c1 e9 20 49 d3 e0 49 03 d0 48 f7 da f0 48 01 15 00 00 00 00 "
              "4d 2b c8 49 8b c9 e8 00 00 00 00 84 db 0f 84 44 00 00 00 49 8b 87 b8 05 00 00")
@@ -106,6 +119,20 @@ class Compatibility(unittest.TestCase):
         self.exe.write_bytes(image(tree=0x738))
         self.assertIn("Err", self.invoke("poe2", "adapter", "--exe", self.exe)["entities"])
 
+    def test_entity_evidence_ignores_only_padding(self):
+        for padding, expected in [(b"\x90\x90", "Ok"), (b"\x31\xdb", "Err")]:
+            raw = image()
+            at = 0x400 + 0x480 + 19
+            self.assertEqual(raw[at:at+2], b"\x66\x90")
+            raw[at:at+2] = padding
+            self.exe.write_bytes(raw)
+            self.assertIn(expected, self.invoke("poe2", "adapter", "--exe", self.exe)["entities"])
+        raw = image()
+        # The second test uses a different pointer despite matching field offsets.
+        raw[at+2+4+1] = 0x82
+        self.exe.write_bytes(raw)
+        self.assertIn("Err", self.invoke("poe2", "adapter", "--exe", self.exe)["entities"])
+
     def test_ambiguous_or_missing_root(self):
         for raw in [image(duplicate=True), image(zone=0xd0), image(writable=False),
                     image(rid=0x1100), image()[:-1], b"MZ", image(data=0x1100)]:
@@ -126,7 +153,7 @@ class Compatibility(unittest.TestCase):
             self.assertEqual(rows["root"], "verified")
             self.assertEqual(rows["area"], "verified" if conflict else "failed")
             self.assertEqual(rows["server"], "failed" if conflict else "verified")
-            self.assertEqual(rows["local"], "blocked" if conflict else "verified")
+            self.assertEqual(rows["local"], "verified")
             self.assertEqual(rows["experience"], "blocked")
         self.assertFalse((self.home / "cache").exists())
 
@@ -185,6 +212,34 @@ class Compatibility(unittest.TestCase):
         self.assertEqual(rows["geometry"], "blocked")
         self.assertEqual(rows["resources"], "unknown")
 
+    def test_warframe_registry_search_in_chained_fragment(self):
+        data = mapped_image((0x1200, 0x1208), (0x1208, 0x1240))
+        pack_into("<32s", data, 0x2000, b"Setting gGameRules\n")
+        pack_into("<I", data, 0x2e08, 0x2d00)
+        pack_into("<I", data, 0x2e14, 0x2d10)
+        pack_into("<I", data, 0x2d00, 1)
+        pack_into("<IIII", data, 0x2d10, 0x21, 0x1200, 0x1208, 0x2d00)
+        setting = hexbytes("48 8d 15") + pack("<i", 0x2000-0x1007)
+        setting += hexbytes("48 8b c8 e8 00 00 00 00 e8") + pack("<i", 0x1100-0x1014)
+        setting += hexbytes("41 b8 34 12 00 00 48 8b c8 e8") + pack("<i", 0x1200-0x1022)
+        data[0x1000:0x1000+len(setting)] = setting
+        data[0x1100:0x110c] = hexbytes("48 8d 05") + pack("<i", 0x3000-0x1107) + hexbytes("48 83 c4 28 c3")
+        search = hexbytes("48 8b d9 85 d2 75 01 c3 4c 8d b3 58 01 00 00 4d 8b 16 90 45 8b 46 08 "
+                          "49 8b da 4f 8d 0c 10 49 c1 e8 04 4d 85 c0 74 01 90 49 3b d9 74 02 3b 3b c3")
+        data[0x1200:0x1240] = search.ljust(64, b"\x90")
+
+        def reason():
+            self.exe.write_bytes(data)
+            return self.invoke("warframe", "adapter", "--exe", self.exe)["account"]["reason"]
+
+        # A valid registry lets account resolution proceed to the next independent check.
+        self.assertIn("missing profile selector", reason())
+        data[0x2d10] = 1  # Adjacent routine, not part of the lookup.
+        self.assertIn("missing registry vector", reason())
+        data[0x2d10] = 0x21
+        data[0x1200 + search.index(hexbytes("49 c1 e8")) + 3] = 3
+        self.assertIn("missing registry vector", reason())
+
     def test_warframe_http_field_ownership(self):
         data = image()
         # Function directory and one response handler in the code section.
@@ -200,7 +255,9 @@ class Compatibility(unittest.TestCase):
                         "49 8d 41 ff 49 89 85 b8 00 00 00 48 85 c0 75 05 45 33 c0 eb 03 49 ff c0 "
                         "48 8b cb 4d 89 85 b0 00 00 00 e8 01 00 00 00 49 8d 8d 40 00 00 00 e8 "
                         "40 00 00 00 4c 8d 67 20")
+        data[0x500:0x600] = b"\x90"*256
         data[0x500:0x500+len(code)] = code
+        pack_into("<i", data, 0x517, 0x11d0-0x111b)  # Empty queue skips the callback.
         callback = hexbytes("49 8b 44 24 58 4d 8d 44 24 40 41 0f b6 54 24 08 49 8d 4c 24 58 ff 50 10")
         data[0x5b0:0x5b0+len(callback)] = callback
 
@@ -209,11 +266,60 @@ class Compatibility(unittest.TestCase):
             return self.invoke("warframe", "adapter", "--exe", self.exe)["http"]
 
         self.assertEqual(check()["bindings"]["response"], dict(queue_table=160, item_base=32, body=64))
+        # An unrelated second manager call is not evidence for a second handler.
+        data[0x430:0x430+len(manager)] = manager
+        self.assertEqual(check()["status"], "available")
+        data[0x430:0x430+len(manager)] = bytes(len(manager))
+        # Change the block register without changing the queue schema.
+        moved = (code.replace(hexbytes("49 8b bd"), hexbytes("49 8b b5"))
+                 .replace(hexbytes("48 8b 3c cf 48 8b 3c c7"), hexbytes("48 8b 34 ce 48 8b 34 c6"))
+                 .replace(hexbytes("4c 8d 67"), hexbytes("4c 8d 66")))
+        data[0x500:0x500+len(moved)] = moved
+        pack_into("<i", data, 0x517, 0x11d0-0x111b)
+        self.assertEqual(check()["status"], "available")
+        data[0x590:0x593] = hexbytes("45 31 e4")  # r12d no longer denotes the item.
+        self.assertEqual(check()["status"], "unavailable")
+        data[0x590:0x593] = b"\x90"*3
+        data[0x5b0+8] = 0x25  # The payload address uses a different receiver.
+        self.assertEqual(check()["status"], "unavailable")
+        data[0x5b0:0x5b0+len(callback)] = callback
+        # A valid instruction boundary is not enough: empty must bypass the callback.
+        pack_into("<i", data, 0x517, 0x11b0-0x111b)
+        self.assertEqual(check()["status"], "unavailable")
+        pack_into("<i", data, 0x517, 0x11b1-0x111b)
+        self.assertEqual(check()["status"], "unavailable")
+        padded = moved.replace(hexbytes("48 d1 e9"), hexbytes("90 48 d1 e9"))
+        data[0x500:0x500+len(padded)] = padded
+        data[0x5b0:0x5b0+len(callback)+1] = callback[:5] + b"\x90" + callback[5:]
+        pack_into("<i", data, 0x517, 0x11d0-0x111b)
+        self.assertEqual(check()["status"], "available")
         data[0x50e] = 0xb0
         self.assertEqual(check()["status"], "unavailable")
         data[0x50e] = 0xb8
         pack_into("<I", data, 0xe04, 0x11b0)
         self.assertEqual(check()["status"], "unavailable")
+
+    def test_local_vector_and_gold_have_independent_consumers(self):
+        def layout(raw):
+            self.exe.write_bytes(raw)
+            return self.invoke("poe2", "adapter", "--exe", self.exe)
+
+        moved = layout(image(local=0x650))
+        self.assertEqual(moved["local_entities_offset"], {"Ok": 0x650})
+        self.assertEqual(moved["gold"]["Ok"], dict(server_offset=0x5a8, data_offset=0x1b0, value_offset=0x3cd8))
+        self.assertIn("Err", layout(image(local=0x5a8))["local_entities_offset"])
+        for at, wrong in [(0xc00, ord("X")), (0x740+53,16), (0x740+45,24), (0x740+39,0x64)]:
+            raw = image()
+            raw[at] = wrong
+            answer = layout(raw)
+            self.assertIn("Err", answer["local_entities_offset"])
+            self.assertIn("Ok", answer["gold"])
+        for at, wrong in [(8,0x0e), (17,0x88)]:
+            raw = image()
+            raw[0x7a0+at] = wrong
+            answer = layout(raw)
+            self.assertIn("Err", answer["gold"])
+            self.assertIn("Ok", answer["local_entities_offset"])
 
     def test_package_changes_without_executable_update(self):
         exe = self.home / "Warframe.x64.exe"

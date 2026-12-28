@@ -1,5 +1,6 @@
 module;
 
+#include <Zydis/Zydis.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -8,12 +9,13 @@ module;
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 
 module retinue.poe2.layout;
-import retinue.pattern;
+import retinue.image.evidence;
 
 namespace retinue::poe2
 {
@@ -25,7 +27,7 @@ namespace retinue::poe2
 		constexpr Pattern root_slot("57 48 83 ec 40 48 8b f1 33 ed 48 39 2d rel "
 									"0f 85 ? 01 00 00 b9 48 01 00 00 e8 ???? 48 8b f8");
 		constexpr Pattern old_state("48 8b 8e u4 ba 27 05 00 00 48 81 c1 ? 01 00 00 e8 ???? 85 c0 0f 85 ?? 00 00");
-		constexpr Pattern query("48 8b u1 u4 ba u4 48 81 c1 u4 e8 rel 85 c0 0f 85 ???? 48 8b u1 u4 48 8b 88 u4");
+		constexpr Pattern query("? 8b u1 u4 ba u4 48 81 c1 u4 e8 rel 85 c0 0f 85 ???? ? 8b u1 u4 48 8b 88 u4");
 		constexpr Pattern town("48 8b 88 u4 48 8b 81 u4 48 85 c0 jz 80 78 14 00 75 ? 80 b8 ???? 00");
 		constexpr Pattern tile("48 8d 15 rel 48 8d 8c 24 ???? e8 ???? 8b 93 u4 48 8b c8 e8 ????");
 		constexpr Pattern tile_short("48 8d 15 rel 48 8d 4c 24 ? e8 ???? 8b 93 u4 48 8b c8 e8 ????");
@@ -33,36 +35,114 @@ namespace retinue::poe2
 									  "4d 2b c8 49 8b c9 e8 ???? 84 db 0f 84 ?? 00 00 49 8b 87 u4");
 		constexpr Pattern collection("84 db jz 49 8b 87 u4 4c 8d 4d ? 4c 89 4d ? 48 8d 4d ? 48 89 4d ? "
 									 "48 8d 55 ? 48 89 55 ? 48 8b 70 50 48 8b 58 48");
-		constexpr Pattern gold_store("81 79 08 fb d6 a0 dd 75 ? 48 8b 82 u4 8b 88 u4 eb ? c7 44 24 ? 00 00 00 00");
-		constexpr Pattern gold_short("81 79 08 fb d6 a0 dd 75 ? 48 8b 82 u4 8b 88 u4 eb ? c7 42 ? 00 00 00 00");
+		constexpr Pattern gold_type("81 79 08 fb d6 a0 dd");
 		constexpr Pattern social_load("48 8b 81 u4 48 8b a9 u4 48 89 84 24 88 00 00 00 "
 									  "48 3b e8 0f 84 ? 00 00 00 48 83 7d 58 07");
 		constexpr Pattern social_loop("48 8b b1 u4 48 8b 99 u4 48 3b de 74 ? "
 									  "48 83 7b 50 00 74 ? 80 bb u4 00 74 rel8 48 8d 53 40");
 		constexpr Pattern advance("48 81 c3 u4 48 3b de 75 rel8");
 		constexpr Pattern activity("48 83 7b 50 00");
-		constexpr Pattern party("49 8b 88 u4 49 8b 90 u4 48 3b d1 74 ? 48 8b c2 "
-								"83 38 00 74 ? 48 83 c0 50 48 3b c1 75 ?");
-		constexpr Pattern padded_party("49 8b 88 u4 49 8b 90 u4 48 3b d1 74 ? 48 8b c2 0f 1f 80 00 00 00 00 "
-									   "83 38 00 74 ? 48 83 c0 50 48 3b c1 75 ?");
-		constexpr Pattern tree_a("48 8b 86 u4 48 8b 18 48 3b d8 0f 84 ???? 66 90 "
-								 "48 8b 7b 28 f6 87 u4 01 75 ? 81 bf u4 00 00 00 40 73 ? f6 87 ???? 04");
-		constexpr Pattern tree_b("48 8b 86 u4 48 8b 18 48 3b d8 0f 84 ???? 66 90 "
-								 "48 8b 53 28 f6 82 u4 01 75 ? 81 ba u4 00 00 00 40 73 ? f6 82 ???? 04");
-		constexpr Pattern confirm_tree("48 8b 87 u4 48 8b 18 48 3b d8 0f 84 ???? 0f 1f 80 00 00 00 00 "
-									   "48 8b 73 28 f6 86 u4 01 75 ? 48 8b ce e8 ???? 84 c0");
+		constexpr Pattern party("49 8b 88 u4 49 8b 90 u4 48 3b d1 jz 48 8b c2");
+		constexpr Pattern tree_walk("? 8b ? u4 48 8b 18 48 3b d8 jz");
 		constexpr Pattern ui_root("83 3d ???? ff 75 ? 48 8d 05 ???? 48 89 05 ???? 48 8d 0d ???? "
 								  "33 c0 48 89 05 ???? 48 89 05 ???? e8 ???? 48 8d 0d ???? e8 ???? "
 								  "48 8d 05 rel 48 83 c4 28 c3");
 		constexpr Pattern visibility("66 0f 6e c0 8b 82 u4 0f 5b c0 c1 e8 07 f3 0f 59 c1 a8 01 74 09");
 		constexpr Pattern getter("48 8d 05 rel c3");
 
-		Result<Site> either(Section const& text, Pattern const& a, Pattern const& b, Bytes missing)
+		bool component_lookup(Instructions loop, Register entity, Register key)
 		{
-			UniqueSite sites;
-			sites.scan(text, a);
-			sites.scan(text, b);
-			return sites.require(missing);
+			bool named = false, type = false;
+			Register values = none;
+			for (auto const& i : loop)
+			{
+				if (!named && i.writes(key)) return false;
+				if (i.is(ZYDIS_MNEMONIC_MOV) && i.reg(1) == key &&
+					(i.base(0) == ZYDIS_REGISTER_RSP || i.base(0) == ZYDIS_REGISTER_RBP))
+					named = true;
+				if (i.load(entity, 8, 64)) type = true;
+				if (i.load(entity, 16, 64)) values = i.reg(0);
+				else if (values != none)
+				{
+					if (i.is(ZYDIS_MNEMONIC_MOV) && i.reg(0) != none && i.args[1].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+						i.args[1].size == 64 && i.args[1].mem.base == values && i.args[1].mem.index != none &&
+						i.args[1].mem.scale == 8 && !i.args[1].mem.disp.value)
+						return named && type;
+					if (i.writes(values) || i.is(ZYDIS_MNEMONIC_CALL)) values = none;
+				}
+				if (i.writes(entity)) return false;
+			}
+			return false;
+		}
+
+		// The Player name must feed a component lookup on an entity taken
+		// from this vector. A nearby reference to the same string is common.
+		Result<Offset> local_entities(Image const& image)
+		{
+			constexpr Pattern pair("? 8b ? u4 ? 8b ? u4 ? 3b ? jz");
+			constexpr Pattern reference("? 8d ? rel");
+			auto player = [&](Rva at)
+			{
+				return image.tail(at).starts_with(Bytes("Player\0", 7));
+			};
+			auto adjacent = [](Offset a, Offset b)
+			{
+				return field(a, 8) && field(b, 8) && std::max(a, b) - std::min(a, b) == 8;
+			};
+			auto nominate = [&](Site site)
+			{
+				if (!adjacent(site[0], site[1])) return false;
+				bool found{};
+				reference.each(image.text().window(site.end, 64),
+					[&](Site s)
+					{
+						found = player(s[0]);
+						return !found;
+					});
+				return found;
+			};
+			auto prove = [&](Instructions code, std::size_t pos) -> std::optional<Offset>
+			{
+				auto h = code.subspan(pos);
+				if (h.size() < 10 || !h[0].is(ZYDIS_MNEMONIC_MOV) || !h[2].is(ZYDIS_MNEMONIC_CMP)) return {};
+				auto owner = h[0].base(1);
+				auto a = h[0].displacement(1), b = h[1].displacement(1);
+				if (!a || !b || !preserved(owner) || !adjacent(*a, *b) || !h[0].load(owner, *a, 64) ||
+					!h[1].load(owner, *b, 64))
+					return {};
+				auto begin = h[0].reg(0), end = h[1].reg(0);
+				if (*a > *b) std::swap(begin, end);
+				if (!preserved(begin) || !preserved(end) || begin == end || owner == begin || owner == end ||
+					h[2].reg(0) != begin || h[2].reg(1) != end)
+					return {};
+				auto exit =
+					h[3].branch(ZYDIS_MNEMONIC_JZ).and_then([&](Rva address) { return instruction_at(h, address); });
+				if (!exit || *exit < 10 || *exit > 160) return {};
+				Register key = none, entity = none;
+				std::size_t entry{};
+				for (std::size_t i = 4; i + 2 < *exit; ++i)
+				{
+					auto const& ins = h[i];
+					if (ins.is(ZYDIS_MNEMONIC_ADD) && ins.reg(0) == begin && ins.immediate(1, 8))
+					{
+						if (!entry || !h[i + 1].is(ZYDIS_MNEMONIC_CMP) || h[i + 1].reg(0) != begin ||
+							h[i + 1].reg(1) != end || h[i + 2].branch(ZYDIS_MNEMONIC_JNZ) != h[entry].address ||
+							!component_lookup(h.subspan(entry + 1, i - entry - 1), entity, key))
+							return {};
+						return std::min(*a, *b);
+					}
+					if (ins.writes(begin) || ins.writes(end)) return {};
+					if (entry) continue;
+					if (auto ref = ins.reference(); ref && player(*ref)) key = ins.reg(0);
+					else if (ins.writes(key)) return {};
+					if (!ins.load(begin, 0, 64)) continue;
+					entity = ins.reg(0);
+					if (!preserved(key) || !preserved(entity) || entity == key) return {};
+					entry = i;
+				}
+				return {};
+			};
+			return unique_proof<Offset>(image, pair, "missing local Player component loop", nominate, prove);
 		}
 
 		struct Agreement
@@ -100,11 +180,17 @@ namespace retinue::poe2
 			query.each(code,
 				[&](Site s)
 				{
+					std::array<Instruction, 8> ops;
+					if (!sequence(code, s.start, ops)) return true;
+					auto owner = ops[0].base(1);
+					if (!preserved(owner) || !ops[0].load(owner, s[1], 64) || ops[0].reg(0) != ZYDIS_REGISTER_RCX ||
+						ops[3].call() != s[4] || !ops[6].load(owner, s[6], 64) || ops[6].reg(0) != ZYDIS_REGISTER_RAX ||
+						!ops[7].load(ZYDIS_REGISTER_RAX, s[7], 64))
+						return true;
 					if (!first) first = s;
 					auto const& a = *first;
-					mismatch = (s[0] & 0xf8) != 0x88 || (s[0] & 7) == 4 || s[5] != s[0] - 8 || s[1] != s[6] ||
-					           !code.contains(s[4]) || s[1] != a[1] || s[3] != a[3] || s[4] != a[4] || s[7] != a[7] ||
-					           (*legacy && (**legacy)[0] != s[1]);
+					mismatch = s[1] != s[6] || !code.contains(s[4]) || s[1] != a[1] || s[3] != a[3] || s[4] != a[4] ||
+					           s[7] != a[7] || (*legacy && (**legacy)[0] != s[1]);
 					corroborated |= s[2] != a[2];
 					return !mismatch;
 				});
@@ -158,7 +244,22 @@ namespace retinue::poe2
 			if (!server) return std::unexpected(server.error());
 			auto records = optional(code, social_load);
 			if (!records) return std::unexpected(records.error());
-			auto team = either(code, party, padded_party, "PoE2 party signature not found");
+			UniqueSite teams;
+			party.each(code,
+				[&](Site s)
+				{
+					std::array<Instruction, 5> ops;
+					if (!sequence(code, s.end, ops)) return true;
+					constexpr auto cursor = ZYDIS_REGISTER_RAX;
+					if (!ops[0].is(ZYDIS_MNEMONIC_CMP) || !ops[0].field(0, cursor, 0, 32) || !ops[0].immediate(1, 0) ||
+						!ops[1].branch(ZYDIS_MNEMONIC_JZ) || !ops[2].is(ZYDIS_MNEMONIC_ADD) ||
+						ops[2].reg(0) != cursor || !ops[2].immediate(1, 0x50) || !ops[3].is(ZYDIS_MNEMONIC_CMP) ||
+						ops[3].reg(0) != cursor || ops[3].reg(1) != ZYDIS_REGISTER_RCX ||
+						ops[4].branch(ZYDIS_MNEMONIC_JNZ) != ops[0].address)
+						return true;
+					return teams.add(s);
+				});
+			auto team = teams.require("PoE2 party signature not found");
 			if (!team) return std::unexpected(team.error());
 			UniqueSite loop;
 			social_loop.each(code,
@@ -182,9 +283,36 @@ namespace retinue::poe2
 
 		Result<Entities> find_entities(Section const& code)
 		{
-			auto tree = either(code, tree_a, tree_b, "PoE2 entity tree signature not found");
+			UniqueSite ids, lookups;
+			tree_walk.each(code,
+				[&](Site s)
+				{
+					std::array<Instruction, 10> ops;
+					if (!sequence(code, s.start, ops)) return true;
+					auto owner = ops[0].base(1), node = ops[4].reg(0);
+					auto flag = ops[5].displacement(0);
+					if (!preserved(owner) || !ops[0].load(owner, s[0], 64) || ops[0].reg(0) != ZYDIS_REGISTER_RAX ||
+						!ops[4].load(ZYDIS_REGISTER_RBX, 0x28, 64) || !flag || !ops[5].is(ZYDIS_MNEMONIC_TEST) ||
+						!ops[5].field(0, node, *flag, 8) || !ops[5].immediate(1, 1) ||
+						!ops[6].branch(ZYDIS_MNEMONIC_JNZ))
+						return true;
+					s.operands[1] = *flag;
+					if (ops[7].is(ZYDIS_MNEMONIC_MOV) && ops[7].reg(0) == ZYDIS_REGISTER_RCX && ops[7].reg(1) == node &&
+						ops[8].call() && ops[9].is(ZYDIS_MNEMONIC_TEST) && ops[9].reg(0) == ZYDIS_REGISTER_AL &&
+						ops[9].reg(1) == ZYDIS_REGISTER_AL)
+						return lookups.add(s);
+					auto id = ops[7].displacement(0);
+					if (!id || !ops[7].is(ZYDIS_MNEMONIC_CMP) || !ops[7].field(0, node, *id, 32) ||
+						!ops[7].immediate(1, 0x40000000) || !ops[8].branch(ZYDIS_MNEMONIC_JNB) ||
+						!ops[9].is(ZYDIS_MNEMONIC_TEST) || ops[9].base(0) != node || ops[9].args[0].size != 8 ||
+						!ops[9].immediate(1, 4))
+						return true;
+					s.operands[2] = *id;
+					return ids.add(s);
+				});
+			auto tree = ids.require("PoE2 entity tree signature not found");
 			if (!tree) return std::unexpected(tree.error());
-			auto confirm = unique(code, confirm_tree, "PoE2 entity tree confirmation not found");
+			auto confirm = lookups.require("PoE2 entity tree confirmation not found");
 			if (!confirm) return std::unexpected(confirm.error());
 			auto const& s = *tree;
 			if (s[0] != (*confirm)[0] || s[1] != (*confirm)[1] || s[1] != s[2] + 4 || !field(s[0], 8) ||
@@ -196,9 +324,27 @@ namespace retinue::poe2
 		Result<Gold> find_gold(Section const& code, Result<Offset> server)
 		{
 			if (!server) return std::unexpected(server.error());
-			auto site = either(code, gold_store, gold_short, "PoE2 gold signature not found");
+			UniqueSite valid;
+			gold_type.each(code,
+				[&](Site site)
+				{
+					std::array<Instruction, 5> ops;
+					if (!sequence(code, site.end, ops)) return true;
+					auto data = ops[1].displacement(1), amount = ops[2].displacement(1);
+					auto skip = ops[3].branch(ZYDIS_MNEMONIC_JMP);
+					if (!data || !amount || !field(*data, 8) || !field(*amount, 4) ||
+						ops[0].branch(ZYDIS_MNEMONIC_JNZ) != ops[4].address ||
+						!ops[1].load(ZYDIS_REGISTER_RDX, *data, 64) || !ops[2].load(ops[1].reg(0), *amount, 32) ||
+						!skip || *skip <= ops[4].address || !code.contains(*skip) || !ops[4].is(ZYDIS_MNEMONIC_MOV) ||
+						(ops[4].base(0) != ZYDIS_REGISTER_RSP && ops[4].base(0) != ZYDIS_REGISTER_RDX) ||
+						ops[4].args[0].size != 32 || !ops[4].immediate(1, 0))
+						return true;
+					site.operands[0] = *data;
+					site.operands[1] = *amount;
+					return valid.add(site);
+				});
+			auto site = valid.require("PoE2 gold fields not found");
 			if (!site) return std::unexpected(site.error());
-			if (!field((*site)[0], 8) || !field((*site)[1], 4)) return fail(Errc::decode, "invalid PoE2 gold fields");
 			return Gold{*server, (*site)[0], (*site)[1]};
 		}
 
@@ -247,9 +393,9 @@ namespace retinue::poe2
 		auto getters = collect_getters(image);
 		if (!getters) return std::unexpected(getters.error());
 		auto data = server(code);
-		// The local-player vector immediately follows the corroborated server pointer.
-		auto local = data.transform([](Offset offset) { return offset + 8; });
-		if (local && !field(*local, 8)) local = fail(Errc::decode, "invalid local entity vector");
+		auto local = local_entities(image);
+		if (local && data && *data >= *local && *data < *local + 16)
+			local = fail(Errc::decode, "local entity vector overlaps server data");
 		Layout result{(*root)[0], state->state, find_area(image, state->zone), data, local,
 			detail::player(image, *getters), find_gold(code, data), find_panels(image), find_social(code, data),
 			find_entities(code), std::move(*getters), image.size, std::move(hash)};
@@ -327,12 +473,12 @@ namespace retinue::poe2
 		out.record("panels", "Panels", {}, l.panels ? l.panels->complete() : evidence(l.panels),
 			"root, visibility and panel types");
 		out.record("server", "Server data", {}, evidence(l.server), "in-game server pointer");
-		out.record("local", "Local entities", {"server"}, evidence(l.local), "local entity vector");
+		out.record("local", "Local entities", {}, evidence(l.local), "Player component loop");
 		out.record("player", "Character", {"local"}, require(evidence(l.player), {"Stats", "Player"}),
 			"Stats and Player getters, name and level");
 		out.record("experience", "Experience", {"player"},
 			l.player ? evidence(l.player->experience) : evidence(l.player), "labeled Player experience field");
-		out.record("gold", "Gold", {"player"}, evidence(l.gold), "gold fields");
+		out.record("gold", "Gold", {"player", "server"}, evidence(l.gold), "gold fields");
 		out.record("social", "Social", {"server"}, evidence(l.social), "social and party vectors");
 		out.record("entities", "Entities", {"area", "player"},
 			require(evidence(l.entities), {"NPC", "Monster", "Life", "Render", "ObjectMagicProperties", "Positioned"}),

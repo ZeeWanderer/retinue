@@ -30,12 +30,19 @@ def executable(shift, delta, fault):
             at += len(part)
 
     put(0x2000, "64s32s32s", b"AddAttachedUpgradesToWeapon: ", b"LotusWeapon", b"/Lotus/Types/Game/")
+    if fault != "unowned":
+        put(0x2e08, "I", 0x2d00)
+        put(0x2d00, "I", 1)  # Version 1 unwind metadata, no chained parent.
     slot = 0x80+shift//8
+    code(0x1000, bytes([0x90])*0x100)
     code(0x1000, "48 8d 15", 0x2000)
-    code(0x1020, "49 8b 07 49 8b cf ff 90", pack("<I", slot), "48 85 c0 74 4e 90",
-         "49 8b 07 48 8b d3 49 8b cf ff 90", pack("<I", slot+16),
-         "90 49 8b 07 49 8b cf 48 ff c3 ff 90", pack("<I", slot+(8 if fault == "slot" else 0)),
-         "48 3b d8 72 b6")
+    table, receiver = ("49 8b 06", "49 8b ce") if fault == "renamed" else ("49 8b 07", "49 8b cf")
+    code(0x1020, table, receiver, "ff 90", pack("<I", slot), "48 85 c0 74 25 90",
+         table, "48 8b d3", "49 8b ce" if fault == "receiver" else receiver, "ff 90", pack("<I", slot+16),
+         "90", table, receiver, "48 ff c3 ff 90", pack("<I", slot+(8 if fault == "slot" else 0)),
+         "48 3b d8 72", "df" if fault == "back-edge" else "dc")
+    if fault == "duplicate-loop":
+        code(0x1080, data[0x1020+shift:0x1056+shift])
     vector = 0x180+delta
     count = b"\x8b\x81"+pack("<I", vector+8)+b"\x48\xc1\xe8"+bytes([5 if delta else 4])
     code(0x1200, count, "c3")
@@ -46,6 +53,9 @@ def executable(shift, delta, fault):
     code(0x1400, "48 8d 15", 0x2040, "48 8d 4c 24 50 e8 00 00 00 00 48 8d 15", 0x2060,
          "48 8d 4c 24 58 8b 18 e8 00 00 00 00 44 8b c3 8b 10 48 8d 0d", 0x3100+shift,
          "c6 44 24 20 00 e8", 0x1600+shift)
+    if fault in ("frame", "alias"):
+        data[0x140b+shift] = 0x60
+        data[0x141c+shift] = 0x60 if fault == "alias" else 0x68
     code(0x1600, "33 d2 89 47 2c 48 8d 05 00 00 00 00 89 57 0c 48 89 57 10 89 57 24 48 89 77 18 48 8b 74 24 48 c3")
     code(0x1700, "33 d2 48 8d 05 00 00 00 00 48 89 01 48 8d 05", 0x3c00,
          "48 89 41 10 48 8b c1 48 89 51 08 ff 05", 0x3c08,
@@ -53,6 +63,13 @@ def executable(shift, delta, fault):
     code(0x1800, "48 8b 41 10 48 85 c0 74 0e 8b 00 89 02 8b 41 2c 89 42 04 48 8b c2 c3 89 02 8b 41 2c 89 42 04 48 8b c2 c3")
     for offset in [0x1604, 0x1612, 0x1619, 0x1716, 0x171d, 0x1803, 0x180f, 0x181b]:
         data[offset+shift] += delta
+    if fault == "name-branch":
+        data[0x1808+shift] += 2  # Skip the prefix write in the no-prefix arm.
+    if fault == "name-padding":
+        split = 0x1817+shift
+        data[split+1:split+13] = data[split:split+12]
+        data[split] = 0x90
+        data[0x1808+shift] += 1
     return data
 
 
@@ -153,6 +170,19 @@ class Weapon(unittest.TestCase):
                 self.assertIn(reason, self.live(fault=fault, status=1))
                 self.assertFalse(self.saved.exists())
         self.assertEqual(self.live(fault="empty")["attached_upgrades"], [])
+
+    def test_file_slots_are_not_live_method_validation(self):
+        for fault, expected in [("renamed", "verified"), ("offset", "verified"), ("receiver", "failed"),
+                                ("frame", "verified"), ("alias", "failed"),
+                                ("name-padding", "verified"), ("name-branch", "failed"),
+                                ("slot", "failed"), ("back-edge", "failed"), ("unowned", "failed"),
+                                ("duplicate-loop", "failed")]:
+            with self.subTest(fault=fault):
+                self.exe.write_bytes(executable(0x100, 8, fault))
+                raw = subprocess.check_output([binary, "compatibility", "warframe", "--exe", self.exe], timeout=6)
+                rows = {r["id"]: r["state"] for r in json.loads(raw)["checks"]}
+                self.assertEqual(rows["weapon"], expected)
+                self.assertEqual(rows["combat"], "failed")
 
     def test_usage(self):
         for args in [[], ["--weapon", "3"], ["--weapon", "0x1000", "--pid", "5", "--capture", self.home]]:

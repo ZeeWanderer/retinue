@@ -328,6 +328,68 @@ namespace
 		CHECK_FALSE(configs[3].replaced_slot.has_value());
 	}
 
+	TEST_CASE("Empty special weapon configurations preserve unrelated gear and config slots after reload")
+	{
+		Session game;
+		auto stream = InventoryStream::start(game.process, 1);
+		REQUIRE(bool(stream));
+		auto sample = game.response(R"({
+        "LastInventorySync":"sync","MiscItems":[],"Recipes":[],
+        "LongGuns":[{"ItemId":"karak","ItemType":"/rifle","Configs":[{},{"Upgrades":["/damage"]}]}],
+        "SpecialItems":[{"ItemId":"blade","ItemType":"/blade","Configs":[[],null,{"Name":"Third"}]}]
+    })");
+		REQUIRE(stream->accept(sample, "Pilot") == Change::published);
+		auto saved = stream->latest().checkpoint();
+		REQUIRE(bool(saved));
+		auto resumed = InventoryStream::start(game.process, 2, *saved);
+		REQUIRE(bool(resumed));
+		for (auto const& pair : {stream->latest(), resumed->latest()})
+		{
+			auto update = StockPublisher{}.next(pair);
+			REQUIRE(bool(update));
+			auto& stock = std::get<service::ObserveStock>(*update);
+			REQUIRE(stock.has_instances);
+			auto restored = service::decode_inventory(service::encode_inventory({1, std::move(stock)}));
+			REQUIRE(bool(restored));
+			auto& gear = restored->stock.instances;
+			REQUIRE(gear.size() == 2);
+			REQUIRE(gear[0].configs.size() == 2);
+			REQUIRE(gear[0].configs[1].upgrades.size() == 1);
+			CHECK(gear[0].configs[1].upgrades[0].item == "/damage");
+			REQUIRE(gear[1].configs.size() == 2);
+			CHECK(gear[1].configs[0].index == 0);
+			CHECK(gear[1].configs[0].upgrades.empty());
+			CHECK(gear[1].configs[1].index == 2);
+			CHECK(gear[1].configs[1].name == "Third");
+		}
+	}
+
+	TEST_CASE("Missing, empty and invalid equipment are distinct observations")
+	{
+		Session game;
+		auto stream = InventoryStream::start(game.process, 1);
+		REQUIRE(bool(stream));
+		auto read = [&](std::string fields)
+		{
+			std::string body = R"({"LastInventorySync":"sync","MiscItems":[],"Recipes":[])";
+			REQUIRE(stream->accept(game.response(body + fields + "}"), "Pilot") == Change::published);
+			auto pair = stream->latest();
+			REQUIRE(bool(pair.baseline));
+			REQUIRE(bool(pair.account));
+			CHECK(pair.account->gear.empty());
+			return pair.account->gear_status;
+		};
+		CHECK(read("") == GearStatus::unobserved);
+		CHECK(read(R"(,"LongGuns":[])") == GearStatus::complete);
+		CHECK(read(R"(,"LongGuns":{})") == GearStatus::invalid_collection);
+		for (auto bad : {R"([[{}]])", R"([false])", R"({})"})
+		{
+			std::string fields = R"(,"LongGuns":[{"ItemId":"a","ItemType":"/rifle","Configs":[{}]}],
+                "SpecialItems":[{"ItemId":"b","ItemType":"/blade","Configs":)";
+			CHECK(read(fields + bad + "}]") == GearStatus::invalid_instance);
+		}
+	}
+
 	TEST_CASE("An invalid ability replacement withholds the gear projection, not the source")
 	{
 		Session game;
@@ -345,7 +407,7 @@ namespace
 			auto pair = stream->latest();
 			REQUIRE(bool(pair.baseline));
 			REQUIRE(bool(pair.account));
-			CHECK_FALSE(pair.account->complete);
+			CHECK(pair.account->gear_status == GearStatus::invalid_instance);
 			CHECK(pair.account->gear.empty());
 			CHECK(pair.account->equipment.contains("/frame"));
 		}

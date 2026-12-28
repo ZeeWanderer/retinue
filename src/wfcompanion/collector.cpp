@@ -109,6 +109,21 @@ namespace retinue::wf
 		else native.observe(result.error(), revision);
 	}
 
+	void Checks::gear_result(GearStatus status)
+	{
+		switch (status)
+		{
+		case GearStatus::unobserved: break;
+		case GearStatus::complete: gear.observe({}, revision); break;
+		case GearStatus::invalid_collection:
+			gear.observe(Error{Errc::decode, "Invalid equipment collection in inventory"}, revision);
+			break;
+		case GearStatus::invalid_instance:
+			gear.observe(Error{Errc::decode, "Invalid equipment instance or configuration in inventory"}, revision);
+			break;
+		}
+	}
+
 	Result<std::string> describe(session::Running const& state)
 	{
 		json::Document doc;
@@ -155,7 +170,13 @@ namespace retinue::wf
 		void publish()
 		{
 			if (feed) report.stats = feed->statistics();
-			if (stream) report.inventory = stream->latest();
+			if (stream)
+			{
+				auto pair = stream->latest();
+				if (pair.account && pair.account != report.inventory.account)
+					report.checks.gear_result(pair.account->gear_status);
+				report.inventory = std::move(pair);
+			}
 			reports.push(report, sizeof(Report));
 		}
 

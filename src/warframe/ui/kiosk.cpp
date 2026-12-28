@@ -6,7 +6,6 @@ module;
 #include <chrono>
 #include <cstdint>
 #include <expected>
-#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -16,6 +15,7 @@ module;
 #include <vector>
 
 module retinue.warframe.ui;
+import retinue.warframe.controls_p;
 
 namespace retinue::warframe::ui
 {
@@ -39,7 +39,7 @@ namespace retinue::warframe::ui
 		}
 
 		// Unnamed wrappers and additional containers can appear between named roles.
-		bool path(Tree const& tree, Node const& n, std::initializer_list<std::string_view> roles)
+		bool path(Tree const& tree, Node const& n, controls::Path roles)
 		{
 			auto need = roles.end();
 			auto current = &n;
@@ -54,60 +54,15 @@ namespace retinue::warframe::ui
 
 		bool gate_label(Tree const& tree, Node const& n)
 		{
-			return n.name == "Label" && path(tree, n, {"TitleBar", "Title", "Label"});
+			return n.name == controls::kiosk.back() && path(tree, n, controls::kiosk);
 		}
 
 		bool item_title(Tree const& tree, Node const& n)
 		{
-			return n.name == "Title" && path(tree, n, {"Popup", "Title"});
+			return n.name == controls::item.back() && path(tree, n, controls::item);
 		}
 
-		std::string plain(std::optional<std::string> const& html)
-		{
-			if (!html) return {};
-			constexpr std::pair<std::string_view, char> entities[] = {
-				{"&nbsp;", ' '}, {"&apos;", '\''}, {"&quot;", '"'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&amp;", '&'}};
-			std::string_view rest = *html;
-			std::string text;
-			bool gap = false;
-			while (!rest.empty())
-			{
-				if (rest.front() == '<')
-				{
-					auto end = rest.find('>');
-					if (end == rest.npos) return {};
-					rest.remove_prefix(end + 1);
-					continue;
-				}
-				char c = rest.front();
-				unsigned size = 1;
-				if (c == '&')
-				{
-					for (auto [code, value] : entities)
-						if (rest.starts_with(code))
-						{
-							c = value;
-							size = code.size();
-							break;
-						}
-				}
-				else if (rest.starts_with("\xc2\xa0"))
-				{
-					c = ' ';
-					size = 2;
-				}
-				rest.remove_prefix(size);
-				if (" \t\r\n\f\v"sv.contains(c))
-				{
-					gap = !text.empty();
-					continue;
-				}
-				if (gap) text += ' ';
-				gap = false;
-				text += c;
-			}
-			return text;
-		}
+		using controls::plain;
 
 		std::optional<unsigned> price(std::string_view label)
 		{
@@ -163,12 +118,14 @@ namespace retinue::warframe::ui
 			for (auto& n : tree.nodes)
 			{
 				if (!n.visible) continue;
-				if (n.bounds && path(tree, n, {"Popup", "TitleBg"}))
+				// TitleBg can name the rectangle itself or a container whose
+				// unnamed child supplies the projected bounds.
+				if (n.bounds && path(tree, n, controls::panel))
 				{
 					if (panel || !n.unavailable.empty()) return fail(Errc::decode, "ambiguous tooltip panel");
 					panel = n.bounds;
 				}
-				if (n.name != "Label" || !path(tree, n, {"Popup", "TagContainer", "Label"})) continue;
+				if (n.name != controls::live_price.back() || !path(tree, n, controls::live_price)) continue;
 				auto value = price(plain(n.text));
 				if (!value) continue;
 				if (label || !n.bounds || !n.unavailable.empty() || !*value || *value > 1000)
@@ -205,8 +162,7 @@ namespace retinue::warframe::ui
 		std::unordered_set<Address> seen;
 		for (auto& n : tree->nodes)
 		{
-			if (tooltip ? !(item_title(*tree, n) || path(*tree, n, {"Popup", "TitleBg"}) ||
-							  path(*tree, n, {"Popup", "TagContainer"})) :
+			if (tooltip ? !(item_title(*tree, n) || path(*tree, n, controls::panel) || path(*tree, n, controls::tags)) :
 						  !gate_label(*tree, n))
 				continue;
 			targets.push_back(n.address);

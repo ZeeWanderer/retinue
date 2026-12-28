@@ -23,6 +23,9 @@ namespace retinue::warframe::ui
 	{
 		if (d.name && (*d.name < 0x18 || *d.name > 0x1000 || *d.name % 8))
 			return fail(Errc::invalid, "invalid display name offset");
+		if (d.children < 32 || d.children > 0x1000 || d.children % 8 || d.label < d.children + 8 || d.label > 0x1000 ||
+			d.label % 8 || (d.name && *d.name + 16 > d.children))
+			return fail(Errc::invalid, "invalid display storage offsets");
 		for (auto value : {d.registry, d.descriptor, d.vtable, d.root.primary, d.root.secondary, d.container.primary,
 				 d.container.secondary, d.text.primary, d.text.secondary})
 			if (value < 0x1000 || value >= 0xffffff00 || value % 8)

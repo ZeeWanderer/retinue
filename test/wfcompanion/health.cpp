@@ -227,6 +227,31 @@ namespace
 		CHECK(find("ducat_match").detail == "ambiguous tooltip");
 	}
 
+	TEST_CASE("Equipment decoding has its own health and needs a valid projection to recover")
+	{
+		Report report;
+		auto& checks = report.checks;
+		checks.http.observe({}, checks.revision);
+		auto outcome = [&](char const* name)
+		{
+			auto page = Snapshot{report, {}, {}, {}, {}}.health(true, false);
+			auto it = std::ranges::find(page.checks, name, &service::Check::name);
+			REQUIRE(it != page.checks.end());
+			return *it;
+		};
+		CHECK_FALSE(outcome("equipment_instances").passed.has_value());
+		checks.gear_result(GearStatus::invalid_instance);
+		auto failed = checks.revision;
+		CHECK(outcome("equipment_instances").passed == false);
+		CHECK(outcome("equipment_instances").detail.contains("configuration"));
+		CHECK(outcome("http_inventory").passed == true);
+		checks.gear_result(GearStatus::unobserved);
+		CHECK(checks.revision == failed);
+		checks.gear_result(GearStatus::complete);
+		CHECK(checks.revision > failed);
+		CHECK(outcome("equipment_instances").passed == true);
+	}
+
 	TEST_CASE("bridge readiness is not evidence of data on the current event stream")
 	{
 		EventStatus events;

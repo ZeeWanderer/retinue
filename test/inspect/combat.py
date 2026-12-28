@@ -15,6 +15,46 @@ owner = heap + 0x1000
 base = 0x180000000
 
 
+def consumer(case):
+    """One bounded function. The exit is a real instruction, not padding."""
+    code = bytearray.fromhex("48 8b 9e a8 03 00 00 90 8b be b0 03 00 00")
+    if case == "different-owner":
+        code[9] = 0xbf
+    if case == "cursor-write":
+        code.extend(bytes.fromhex("31 db"))
+    code.extend(bytes.fromhex("48 8b 0b 4c 8b 31" if case == "scratch" else "48 8b 03 4c 8b 30"))
+    if case == "wrong-chain":
+        code[-1] = 0x31
+
+    def branch(zero, target):
+        if case == "short":
+            code.extend(pack("<Bb", 0x74 if zero else 0x75, target - len(code) - 2))
+        else:
+            code.extend(pack("<BBi", 0x0f, 0x84 if zero else 0x85, target - len(code) - 6))
+
+    exit_at = {"middle": 0x71, "outside": 0x210, "early": 0x34}.get(case, 0x70)
+    if case != "legacy":
+        code.extend(bytes.fromhex({"narrow": "45 85 f6", "different-test": "4d 85 ee"}.get(case, "4d 85 f6")))
+        branch(case != "reversed", 0x74 if case == "divergent" else exit_at)
+    code.extend(bytes.fromhex("41 80 be 6e 01 00 00 00"))
+    branch(False, exit_at)
+    code.extend(bytes.fromhex("45 0f 2f 56 1c"))
+    if case == "unreachable":
+        code.extend(bytes.fromhex("eb 13"))
+    code.extend(bytes.fromhex("41 80 7e 3f ff 4d 8d 46 30 48 8b 46 30 48 8b 08 48 8b 01"))
+    if case == "record-write":
+        code.extend(bytes.fromhex("45 31 f6"))
+    code.extend(bytes.fromhex("41 8b 47 40" if case == "other-color" else "41 8b 46 40"))
+    code.extend(bytes.fromhex("41 8b 56 4c 49 8d 4e 60"))
+    if case == "renamed":
+        # r14 -> r15, including the operands in the null guard.
+        for old, new in [("4c 8b 30", "4c 8b 38"), ("4d 85 f6", "4d 85 ff"),
+                         ("80 be", "80 bf"), ("2f 56", "2f 57"), ("80 7e", "80 7f"),
+                         ("8d 46", "8d 47"), ("41 8b 46", "41 8b 47"), ("8b 56", "8b 57"), ("8d 4e", "8d 4f")]:
+            code = code.replace(bytes.fromhex(old), bytes.fromhex(new))
+    return code.ljust(0x70, b"\x90") + bytes.fromhex("48 83 c3 08 c3")
+
+
 def image(shift, fault):
     """Synthetic PE, including a chained function enclosing the display initializer."""
     raw = bytearray(0xc000)
@@ -92,9 +132,14 @@ def image(shift, fault):
     emit(0x5200, "48 8b 05", 0xa008 if fault == "mode" else 0xa000, "4c 8b fa 48 ff c8 4c 8b e9 48 a9 fd ff ff ff "
          "41 0f b7 85 d8 02 00 00 66 89 86 6c 01 00 00 b8 d3 4d 62 10 41 0f b7 8d d8 02 00 00 "
          "ff c1 f7 e1 c1 ea 06 69 c2 e8 03 00 00 2b c8 66 41 89 8d d8 02 00 00")
-    emit(0x5600, "48 8b 03 4c 8b 30 41 80 be 6e 01 00 00 00 0f 85 00 00 00 00 45 0f 2f 56 1c "
-         "48 8b 9e a8 03 00 00 90 8b be b0 03 00 00 41 80 7e 3f ff 4d 8d 46 30 48 8b 46 30 48 8b 08 48 8b 01 "
-         "41 8b 46 40 41 8b 56 4c 49 8d 4e 60")
+    emit(0x5600, bytes([0x90])*0x200)
+    emit(0x5600, consumer(fault or "legacy"))
+    if fault == "second-site":
+        emit(0x5700, consumer("short"))
+    if fault in ("second-owner", "decoy"):
+        emit(0x5000, bytes([0x90])*0x200)
+        emit(0x5000, "4c 8b 81 30 0c 00 00 4c 8d 4c 24 40 8b 89 38 0c 00 00")
+        emit(0x5100, consumer("wrong-chain" if fault == "decoy" else "legacy"))
     emit(0x5a00, "80 7d 63 00 74 01 48 8b 85 60 01 00 00 48 8b 10 48 85 d2 "
          "49 8b 9e 30 0c 00 00 41 8b be 38 0c 00 00 48 8b 05", 0xa000,
          "48 89 b4 24 50 01 00 00 40 32 f6 48 ff c8 4c 89 bc 24 40 01 00 00 0f 29 b4 24 30 01 00 00 48 a9 fd ff ff ff")
@@ -193,6 +238,29 @@ class Combat(unittest.TestCase):
                 capture(self.root, fault=fault)
                 self.assertIn(reason, self.invoke("probe", "--capture", self.root, status=1))
         self.invoke("probe", "--owner", hex(owner), "--capture", self.root)
+
+    def test_display_evidence(self):
+        for case in ("legacy", "guarded", "short", "scratch", "renamed", "decoy"):
+            with self.subTest(case=case):
+                capture(self.root, 0x100, case)
+                result = self.invoke("probe", "--capture", self.root)
+                self.assertEqual(result["layout"]["evidence"]["consumer"], 0x5700)
+        for case in ("narrow", "different-test", "divergent", "reversed", "middle", "early", "outside",
+                     "wrong-chain", "record-write", "cursor-write", "different-owner", "other-color",
+                     "unreachable", "second-site", "second-owner"):
+            with self.subTest(case=case):
+                capture(self.root, fault=case)
+                expected = b"ambiguous" if case.startswith("second") else b"missing damage consumer"
+                self.assertIn(expected, self.invoke("probe", "--capture", self.root, status=1))
+
+    def test_file_evidence_is_independent(self):
+        exe = self.root/"Warframe.x64.exe"
+        for fault, expected in [("guarded", "verified"), ("wrong-chain", "failed")]:
+            exe.write_bytes(image(0, fault))
+            raw = subprocess.check_output([binary, "compatibility", "warframe", "--exe", exe], timeout=6)
+            rows = {r["id"]: r["state"] for r in json.loads(raw)["checks"]}
+            self.assertEqual(rows["combat"], expected)
+            self.assertEqual(rows["weapon"], "failed")
 
     def test_replay(self):
         first = self.start()

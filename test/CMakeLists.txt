@@ -20,6 +20,7 @@ endfunction()
 
 unit_suite(protocol retinue_protocol builds_protocol.cpp lifetime_protocol.cpp)
 unit_suite(compute retinue_compute compute/compute.cpp)
+unit_suite(image retinue_image image/evidence.cpp)
 unit_suite(paint retinue_paint paint/raster.cpp paint/text.cpp)
 unit_suite(ui retinue_ui ui/edit.cpp)
 retinue_views(unit-ui
@@ -30,7 +31,7 @@ unit_suite(session retinue_artwork session/pump.cpp session/inbox.cpp session/pi
 target_link_libraries(unit-session PRIVATE WebP::webp retinue_companion retinue_launch)
 target_compile_definitions(unit-session PRIVATE TEST_ICON_DIGEST="${test_digest}")
 retinue_views(unit-session session/controls.view.cpp)
-unit_suite(warframe retinue_warframe warframe/player.cpp)
+unit_suite(warframe retinue_warframe warframe/player.cpp warframe/serializer.cpp)
 unit_suite(wfgui wfgui_presentation wfgui/navigation.cpp wfgui/preferences.cpp wfgui/session.cpp
   wfgui/catalog.cpp wfgui/workbench.cpp)
 target_compile_definitions(unit-wfgui PRIVATE TEST_ICON_DIGEST="${test_digest}")

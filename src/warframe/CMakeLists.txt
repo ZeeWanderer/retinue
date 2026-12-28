@@ -10,9 +10,9 @@ configure_file(data.inc.in warframe_data.inc @ONLY)
 add_library(retinue_warframe STATIC)
 target_sources(retinue_warframe PUBLIC FILE_SET CXX_MODULES FILES
   builds.cppm process.cppm resources.cppm decoder.cppm scripts.cppm
-  events.cppm layout.cppm ui/state.cppm ui/recording.cppm
+  events.cppm layout.cppm controls_p.cppm serializer_p.cppm ui/state.cppm ui/recording.cppm
   player/state.cppm player/reports.cppm combat/state.cppm responses/state.cppm
-  PRIVATE player/account.cpp responses/reader.cpp responses/sampler.cpp
+  PRIVATE player/account.cpp responses/reader.cpp responses/sampler.cpp responses/layout.cpp
   PRIVATE damage.cpp combat/pool.cpp combat/tracker.cpp
   PRIVATE player/records.cpp player/stacks.cpp player/pools.cpp player/weapon.cpp
   PRIVATE ui/registry.cpp ui/objects.cpp ui/relics.cpp

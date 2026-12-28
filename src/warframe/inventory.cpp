@@ -7,20 +7,19 @@ module;
 #include <expected>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 module retinue.warframe.layout;
-import retinue.pattern;
-import retinue.x64;
+import retinue.image.evidence;
 
 namespace retinue::warframe::layout::detail
 {
 	namespace
 	{
-		constexpr Pattern profiles("48 8b 99 u4 48 8b f2 8b 81 u4 48 8b f9 48 03 c3 48 3b d8 74 ? "
-								   "~16 48 8b 03 48 8b 08 48 85 c9 74 ? 48 8b 01 ff 50 u1 "
-								   "48 3b c6 74 ? 8b 87 u4 48 83 c3 08 48 03 87 u4 48 3b d8 75 ?");
+		constexpr Pattern profiles("48 8b 99 u4 48 8b f2 8b 81 u4 48 8b f9 48 03 c3 48 3b d8 jz");
 		constexpr Pattern text_ids("0f b6 91 u4 80 fa ff 75 ? 8b 81 u4 48 a9 ff ff ff 0f b8 00 00 00 00 eb ? "
 								   "33 c0 80 fa 0f 0f 95 c0 4c 8d 81 u4 48 c1 e0 u1 ba 0f 00 00 00 4c 03 c0 "
 								   "4d 0f be 48 0f 49 2b d1 41 80 f9 ff 75 ? 41 8b 40 08 25 ff ff ff 0f eb ? "
@@ -32,46 +31,17 @@ namespace retinue::warframe::layout::detail
 			"41 c1 e0 08 84 c0 0f 45 ca 0f b6 04 19 41 0b c0");
 		constexpr Pattern empty_id("8b 41 08 0b 41 04 0b 01 0f 94 c0 c3");
 
-		constexpr Pattern manager("48 8b d9 48 8b 0d rel 48 85 c9 74 ? 48 8b d3 e8 rel");
-		constexpr Pattern response("4c 8b e9 ~128 4d 8b 8d u4 4d 85 c9 0f 84 ???? 4d 8b 85 u4 49 8b 85 u4 49 8b c8 "
-								   "49 8b bd u4 48 ff c8 48 d1 e9 48 23 c8 49 8b c0 83 e0 01 48 8b 3c cf 48 8b 3c c7 "
-								   "49 8d 41 ff 49 89 85 u4 48 85 c0 75 05 45 33 c0 eb 03 49 ff c0 "
-								   "48 8b cb 4d 89 85 u4 e8 ???? 49 8d 8d u4 e8 ???? 4c 8d 67 u1");
-		constexpr Pattern callback("49 8b 44 24 u1 4d 8d 44 24 u1 41 0f b6 54 24 u1 49 8d 4c 24 u1 ff 50 u1");
-
 		constexpr Pattern stack("48 8d 96 u4 40 88 7c 24 20 45 0f b6 ce 4c 8d 05 rel 48 8b cb e8 rel");
 		constexpr Pattern pending("4c 8b c6 48 8d 15 rel e8 rel");
 		constexpr Pattern sync("48 8b ce e8 ???? 48 8b 06 48 8b ce ff 50 60 ~64 48 8d 15 rel");
 		constexpr Pattern embedded("48 8b ce e8 rel");
 		constexpr Pattern serializer("48 8b c2 45 33 c9 48 8b d1 45 33 c0 48 8b c8 e9 rel");
 
-		struct Argument
+		std::optional<MemberAddress> argument(MemberArguments const& args, Register destination)
 		{
-			Register owner;
-			Offset field;
-		};
-		std::optional<Argument> argument(Section body, Rva at, Register destination)
-		{
-			constexpr std::array saved{ZYDIS_REGISTER_RBX, ZYDIS_REGISTER_RBP, ZYDIS_REGISTER_RSI, ZYDIS_REGISTER_RDI,
-				ZYDIS_REGISTER_R12, ZYDIS_REGISTER_R13, ZYDIS_REGISTER_R14, ZYDIS_REGISTER_R15};
-			for (unsigned length : {8, 7})
-			{
-				if (at < body.start + length) continue;
-				auto code = body.window(at - length, length);
-				if (!(code.bytes.starts_with("\x48\x8d") || code.bytes.starts_with("\x49\x8d"))) continue;
-				std::optional<Argument> result;
-				decode(code.start, code.bytes,
-					[&](Instruction const& i, std::size_t)
-					{
-						auto offset = i.displacement(1);
-						if (i.op.length == length && i.is(ZYDIS_MNEMONIC_LEA) && i.reg(0) == destination && offset &&
-							*offset >= 24 && *offset < 0x100000 && std::ranges::contains(saved, i.base(1)))
-							result = Argument{i.base(1), *offset};
-						return false;
-					});
-				if (result) return result;
-			}
-			return {};
+			auto member = args.get(destination);
+			if (!member || member->field < 24 || member->field >= 0x100000) return {};
+			return member;
 		}
 
 		Result<Quantity> quantity(Image const& pe, Rva entry)
@@ -130,11 +100,35 @@ namespace retinue::warframe::layout::detail
 		{
 			return v >= 24 && v < 65536 && !(v % 8);
 		};
-		auto selector = unique(code, profiles, "missing profile selector");
+		UniqueSite selectors;
+		profiles.each(code,
+			[&](Site p)
+			{
+				if (!field(p[0]) || p[1] != p[0] + 8) return true;
+				std::array<Instruction, 13> loop;
+				if (!sequence(pe.routine(p.start), p.end, loop)) return true;
+				constexpr auto cursor = ZYDIS_REGISTER_RBX, self = ZYDIS_REGISTER_RCX, value = ZYDIS_REGISTER_RAX;
+				constexpr auto owner = ZYDIS_REGISTER_RDI;
+				auto slot = loop[5].displacement(0);
+				if (!loop[0].load(cursor, 0, 64) || loop[0].reg(0) != value || !loop[1].load(value, 0, 64) ||
+					loop[1].reg(0) != self || !loop[2].is(ZYDIS_MNEMONIC_TEST) || loop[2].reg(0) != self ||
+					loop[2].reg(1) != self || loop[3].branch(ZYDIS_MNEMONIC_JZ) != loop[8].address ||
+					!loop[4].load(self, 0, 64) || loop[4].reg(0) != value || !slot || *slot >= 512 || *slot % 8 ||
+					!loop[5].is(ZYDIS_MNEMONIC_CALL) || !loop[5].field(0, value, *slot, 64) ||
+					!loop[6].is(ZYDIS_MNEMONIC_CMP) || loop[6].reg(0) != value ||
+					loop[6].reg(1) != ZYDIS_REGISTER_RSI || !loop[7].branch(ZYDIS_MNEMONIC_JZ) ||
+					!loop[8].load(owner, p[1], 32) || loop[8].reg(0) != ZYDIS_REGISTER_EAX ||
+					!loop[9].is(ZYDIS_MNEMONIC_ADD) || loop[9].reg(0) != cursor || !loop[9].immediate(1, 8) ||
+					!loop[10].is(ZYDIS_MNEMONIC_ADD) || !loop[10].field(1, owner, p[0], 64) ||
+					loop[10].reg(0) != value || !loop[11].is(ZYDIS_MNEMONIC_CMP) || loop[11].reg(0) != cursor ||
+					loop[11].reg(1) != value || loop[12].branch(ZYDIS_MNEMONIC_JNZ) != loop[0].address)
+					return true;
+				p.operands[2] = *slot;
+				return selectors.add(p);
+			});
+		auto selector = selectors.require("missing profile selector");
 		if (!selector) return std::unexpected(selector.error());
 		auto& p = *selector;
-		if (!field(p[0]) || p[1] != p[0] + 8 || p[2] >= 512 || p[2] % 8 || p[3] != p[1] || p[4] != p[0])
-			return fail(Errc::decode, "inconsistent profile vector");
 		auto text = optional(code, text_ids), packed = optional(code, packed_ids);
 		if (!text || !packed || bool(*text) == bool(*packed))
 			return fail(Errc::decode, "missing or ambiguous account getter");
@@ -161,29 +155,6 @@ namespace retinue::warframe::layout::detail
 		}
 		return Account{*index.registry, owner->start, getter->start, code.start, pe.code_end, p[0], p[2], bool(*packed),
 			preferred, alternate};
-	}
-
-	Result<Http> http(Image const& pe)
-	{
-		auto address = match(pe.text(), manager, "missing HTTP manager");
-		if (!address) return std::unexpected(address.error());
-		auto handler = pe.routine((*address)[1]);
-		if (!pe.data((*address)[0], 8, true) || (*address)[0] % 8 || handler.start != (*address)[1])
-			return fail(Errc::decode, "invalid HTTP manager or handler");
-		auto queue = match(handler, response, "missing HTTP queue");
-		auto call = match(handler, callback, "missing HTTP callback");
-		if (!queue) return std::unexpected(queue.error());
-		if (!call) return std::unexpected(call.error());
-		auto& q = *queue;
-		auto& c = *call;
-		Offset table = q[3];
-		if (table < 32 || table >= 4096 || table % 8 || q[0] != table + 24 || q[1] != table + 16 || q[2] != table + 8 ||
-			q[4] != q[0] || q[5] != q[1] || q[6] >= table || q[6] % 8)
-			return fail(Errc::decode, "inconsistent HTTP queue");
-		for (Offset item : {q[7], c[0], c[1], c[3], c[4]})
-			if (!item || item >= 128 || item % 8) return fail(Errc::decode, "invalid HTTP field");
-		if (c[0] != c[3] || c[1] + 16 > c[0] || c[2] >= c[1]) return fail(Errc::decode, "invalid HTTP body layout");
-		return Http{(*address)[0], table, q[7], c[1]};
 	}
 
 	Result<Inventory> inventory(Index const& index)
@@ -214,22 +185,34 @@ namespace retinue::warframe::layout::detail
 		auto refresh = match(body, sync, "missing inventory sync",
 			[&](Site s) { return named(pe, s[0], "Processing *FULL* Inventory JSON\n"); });
 		if (!refresh) return std::unexpected(refresh.error());
-		auto source = argument(body, jobs->start, ZYDIS_REGISTER_RCX);
-		auto sync_field = argument(body, refresh->start, ZYDIS_REGISTER_RDX);
-		if (!source || !sync_field || source->owner != sync_field->owner)
+		MemberArguments args;
+		std::optional<MemberAddress> source, sync_field;
+		std::vector<MemberAddress> candidates;
+		auto valid = decode(body.start, body.bytes,
+			[&](Instruction const& ins, std::size_t)
+			{
+				if (ins.address == jobs->start) source = argument(args, ZYDIS_REGISTER_RCX);
+				if (ins.address == refresh->start) sync_field = argument(args, ZYDIS_REGISTER_RDX);
+				if (ins.is(ZYDIS_MNEMONIC_MOV) && ins.reg(0) == ZYDIS_REGISTER_RCX)
+				{
+					auto member = argument(args, ZYDIS_REGISTER_RDX);
+					auto call = embedded.at(body, ins.address);
+					if (member && call)
+					{
+						auto helper = serializer.at(code, (*call)[0]);
+						if (helper && (*helper)[0] == *owner) candidates.push_back(*member);
+					}
+				}
+				args.observe(ins);
+			});
+		if (!valid || !source || !sync_field || source->object != sync_field->object)
 			return fail(Errc::decode, "different profile objects own inventory fields");
 
 		// A stack temporary can use this same serializer. Require the field
 		// of the very object that owns pending recipes and synchronization.
 		Agreement<Offset> inventory;
-		embedded.each(body,
-			[&](Site s)
-			{
-				auto helper = serializer.at(code, s[0]);
-				if (!helper || (*helper)[0] != *owner) return true;
-				auto member = argument(body, s.start, ZYDIS_REGISTER_RDX);
-				return !member || member->owner != source->owner || inventory.add(member->field);
-			});
+		for (auto const& member : candidates)
+			if (member.object == source->object) inventory.add(member.field);
 		auto base = inventory.require("missing embedded inventory");
 		if (!base) return std::unexpected(base.error());
 		if ((*misc)[0] >= 0x100000 || (*recipes)[0] >= 0x100000) return fail(Errc::decode, "invalid inventory field");

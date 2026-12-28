@@ -1,13 +1,15 @@
 module;
 
-#include <array>
+#include <Zydis/Zydis.h>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string_view>
 
 module retinue.warframe.layout;
-import retinue.pattern;
+import retinue.image.evidence;
 
 namespace retinue::warframe::layout
 {
@@ -46,22 +48,91 @@ namespace retinue::warframe::layout
 		constexpr Pattern counter("41 0f b7 85 d8 02 00 00 66 89 86 6c 01 00 00 b8 d3 4d 62 10 "
 								  "41 0f b7 8d d8 02 00 00 ff c1 f7 e1 c1 ea 06 69 c2 e8 03 00 00 "
 								  "2b c8 66 41 89 8d d8 02 00 00");
-		constexpr Pattern consume("48 8b 03 4c 8b 30 41 80 be 6e 01 00 00 00 0f 85 ???? 45 0f 2f 56 1c");
+		constexpr Pattern flag_zero("6e 01 00 00 00");
 		constexpr Pattern update("80 7d 63 00 74 ? 48 8b 85 60 01 00 00 48 8b 10 48 85 d2");
 
-		Section body(Image const& pe, Rva at)
+		// The cursor's reaching definition must be the pool, not merely some
+		// load in a routine that also happens to reference the pool.
+		Register pool_owner(Instructions prefix, Register cursor)
 		{
-			auto f = pe.containing(at);
-			auto owner = f ? pe.owner(*f) : std::nullopt;
-			auto code = owner ? pe.fragments(*owner) : Section{};
-			return code.contains(at) ? code : Section{};
+			for (auto i = prefix.size(); i-- > 0;)
+			{
+				auto const& load = prefix[i];
+				if (load.is(ZYDIS_MNEMONIC_RET) || load.is(ZYDIS_MNEMONIC_JMP)) return none;
+				if (!load.writes(cursor)) continue;
+				auto owner = load.base(1);
+				if (owner == cursor || !preserved(owner) || !load.load(owner, 0x3a8, 64)) return none;
+				bool length{};
+				for (auto const& ins : prefix.subspan(i + 1))
+				{
+					if (ins.writes(owner)) return none;
+					if (ins.load(owner, 0x3b0, 32)) length = true;
+				}
+				return length ? owner : none;
+			}
+			return none;
+		}
+
+		bool display_fields(Instructions code, std::size_t first, std::size_t end, Register record, Register owner)
+		{
+			bool text{}, color{}, tier{};
+			auto valid = visit_region(code, first, end,
+				[&](std::size_t at)
+				{
+					auto const& ins = code[at];
+					if (ins.writes(record) || ins.writes(owner)) return false;
+					if (ins.load(record, 0x40, 32)) color = true;
+					if (at + 1 < end && ins.load(record, 0x4c, 32) && code[at + 1].is(ZYDIS_MNEMONIC_LEA) &&
+						code[at + 1].field(1, record, 0x60, 64))
+						tier = true;
+					if (at + 4 < end && ins.is(ZYDIS_MNEMONIC_CMP) && ins.field(0, record, 0x3f, 8) &&
+						(ins.immediate(1, UINT64_MAX) || ins.immediate(1, 0xff)) &&
+						code[at + 1].is(ZYDIS_MNEMONIC_LEA) && code[at + 1].field(1, record, 0x30, 64) &&
+						code[at + 2].load(owner, 0x30, 64) && code[at + 3].load(code[at + 2].reg(0), 0, 64) &&
+						code[at + 4].load(code[at + 3].reg(0), 0, 64))
+						text = true;
+					return true;
+				});
+			return valid && text && color && tier;
+		}
+
+		bool consumes_record(Instructions code, std::size_t at)
+		{
+			auto const& flag = code[at];
+			auto record = flag.base(0);
+			if (at < 2 || at + 2 >= code.size() || !flag.is(ZYDIS_MNEMONIC_CMP) || !preserved(record) ||
+				!flag.field(0, record, 0x16e, 8) || !flag.immediate(1, 0))
+				return false;
+			auto skip = code[at + 1].branch(ZYDIS_MNEMONIC_JNZ);
+			auto const& age = code[at + 2];
+			if (!skip || !age.is(ZYDIS_MNEMONIC_COMISS) || !age.field(1, record, 0x1c, 32)) return false;
+			auto end = instruction_at(code, *skip);
+			if (!end || *end <= at + 2) return false;
+
+			// Some builds also guard a null record. Both guards skip this same slot.
+			auto chain = at - 2;
+			if (code[chain].is(ZYDIS_MNEMONIC_TEST))
+			{
+				if (chain < 2 || code[chain].reg(0) != record || code[chain].reg(1) != record ||
+					code[chain + 1].branch(ZYDIS_MNEMONIC_JZ) != skip)
+					return false;
+				chain -= 2;
+			}
+			auto cursor = code[chain].base(1);
+			auto scratch = code[chain].reg(0);
+			if (!preserved(cursor) || cursor == record || cursor == scratch || !code[chain].load(cursor, 0, 64) ||
+				!code[chain + 1].load(scratch, 0, 64) || code[chain + 1].reg(0) != record)
+				return false;
+			auto owner = pool_owner(code.first(chain), cursor);
+			return owner != none && owner != record && owner != scratch &&
+			       display_fields(code, at + 2, *end, record, owner);
 		}
 
 		Result<Section> routine(Image const& pe, Pattern const& anchor, Bytes absent)
 		{
 			auto site = unique(pe.text(), anchor, absent);
 			if (!site) return std::unexpected(site.error());
-			auto code = body(pe, site->start);
+			auto code = function_body(pe, site->start);
 			if (!code.contains(site->start, site->end - site->start))
 				return fail(Errc::decode, "invalid HUD function boundaries");
 			return code;
@@ -79,7 +150,11 @@ namespace retinue::warframe::layout
 
 	Result<Damage> damage(image::Image const& pe)
 	{
-		auto classes = detail::registrations(pe);
+		return detail::damage(pe, detail::registrations(pe));
+	}
+
+	Result<Damage> detail::damage(image::Image const& pe, Descriptors const& classes)
+	{
 		auto hud = constructor(pe, classes, detail::hud);
 		if (!hud) return std::unexpected(hud.error());
 		auto native = constructor(pe, classes, detail::hud_status);
@@ -106,25 +181,28 @@ namespace retinue::warframe::layout
 			.each(pe.text(), [&](Site s) { return !detail::named(pe, s[0], "TargetHit") || hit.add(s); });
 		auto at = hit.require("missing TargetHit initializer");
 		if (!at) return std::unexpected(at.error());
-		auto init = body(pe, at->start);
+		auto init = function_body(pe, at->start);
 		auto source = unique(init, mode, "missing damage display mode");
 		if (!source) return std::unexpected(source.error());
 		auto suffix = unique(init, label, "missing slot label");
 		if (!suffix || !detail::named(pe, (*suffix)[0], ".Label") || !unique(init, copy, "pool") ||
-			!unique(body(pe, (*source)[1]), Pattern("4c 8b 81 30 0c 00 00 4c 8d 4c 24 40 8b 89 38 0c 00 00"), "getter"))
+			!unique(function_body(pe, (*source)[1]), Pattern("4c 8b 81 30 0c 00 00 4c 8d 4c 24 40 8b 89 38 0c 00 00"),
+				"getter"))
 			return fail(Errc::decode, "unsupported HUD pool copy or slot labels");
 
 		auto writer = routine(pe, counter, "missing damage counter writer");
 		if (!writer) return std::unexpected(writer.error());
-		auto consumer = routine(pe, consume, "missing damage consumer");
+		auto consumer = unique_proof<Rva>(
+			pe, flag_zero, "missing damage consumer", [](Site) { return true; },
+			[](Instructions code, std::size_t at) -> std::optional<Rva>
+			{
+				if (!consumes_record(code, at)) return {};
+				return code.front().address;
+			});
 		if (!consumer) return std::unexpected(consumer.error());
 		auto updater = routine(pe, update, "missing damage anchor updater");
 		if (!updater) return std::unexpected(updater.error());
-		if (!unique(*consumer, Pattern("48 8b 9e a8 03 00 00 ~32 8b be b0 03 00 00"), "pool") ||
-			!unique(*consumer, Pattern("41 80 7e 3f ff 4d 8d 46 30 48 8b 46 30 48 8b 08 48 8b 01"), "text") ||
-			!unique(*consumer, Pattern("41 8b 46 40"), "color") ||
-			!unique(*consumer, Pattern("41 8b 56 4c 49 8d 4e 60"), "tier") ||
-			!unique(*updater, Pattern("49 8b 9e 30 0c 00 00 41 8b be 38 0c 00 00"), "pool"))
+		if (!unique(*updater, Pattern("49 8b 9e 30 0c 00 00 41 8b be 38 0c 00 00"), "pool"))
 			return fail(Errc::decode, "unsupported damage display consumer");
 		auto w = unique(*writer, Pattern("48 8b 05 rel 4c 8b fa 48 ff c8 4c 8b e9 48 a9 fd ff ff ff"), "writer mode");
 		auto u = unique(*updater,
@@ -134,6 +212,6 @@ namespace retinue::warframe::layout
 		if (!w || !u || (*w)[0] != (*source)[0] || (*u)[0] != (*source)[0] || !pe.data((*source)[0], 8, true))
 			return fail(Errc::decode, "damage display mode references disagree");
 		return Damage{(*h)[0], (*n)[0], *flash, (*source)[0], hud->start, native->start, init.start, (*source)[1],
-			writer->start, consumer->start, updater->start};
+			writer->start, *consumer, updater->start};
 	}
 } // namespace retinue::warframe::layout

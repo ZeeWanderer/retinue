@@ -72,7 +72,7 @@ class Display(unittest.TestCase):
             put(obj+0x190,"Q",instance+obj+0x200)
             put(obj+0x200,"256s",text)
 
-    def kiosk(self,duplicate=False):
+    def kiosk(self,duplicate=False,wrapped=False):
         fields = dict(matrix=128,parent=200,parent_control=192,name=208,alpha=248,flags=295,
                       leaf_definitions={"5888":304},definition_rects={"6400":16})
         self.binding = self.root/"display-bindings.json"
@@ -105,7 +105,11 @@ class Display(unittest.TestCase):
         node(0x2400,b"Label",0x2000,text="<b>INVENTORY/DUCAT KIOSK</b>")
         node(0x7600,b"Popup",0,[0x8000,0x8400,0x8800])
         node(0x8000,b"Title",0x7600,text="Braton&nbsp;Prime &amp; Parts")
-        node(0x8400,b"TitleBg",0x7600,rect=(0,480,0,360))
+        if wrapped:
+            node(0x8400,b"TitleBg",0x7600,[0x9400])
+            node(0x9400,b"",0x8400,rect=(0,480,0,360))
+        else:
+            node(0x8400,b"TitleBg",0x7600,rect=(0,480,0,360))
         node(0x8800,b"TagContainer",0x7600,[0x8c00,0x9000] if duplicate else [0x8c00])
         node(0x8c00,b"Label",0x8800,text="\ue162 45")
         if duplicate:
@@ -153,6 +157,33 @@ class Display(unittest.TestCase):
         self.binding.write_text(json.dumps(meta))
         self.invoke("tree","ItemInfo",code=1)
 
+    def test_named_background_can_delegate_its_bounds(self):
+        self.kiosk(wrapped=True)
+        hover = self.invoke("ducats")["state"]["value"]["hover"]
+        # The extra parent contributes one more (10, 20) translation.
+        self.assertEqual(hover["panel"], [30,60,510,420])
+        self.assertEqual(hover["ducats"], 45)
+
+    def inline(self, obj, value):
+        self.assertLessEqual(len(value), 15)
+        pack_into("<15sB", self.data, obj+0x1a8, value, 15-len(value))
+
+    def test_kiosk_uses_recorded_label_storage(self):
+        self.kiosk()
+        meta = json.loads(self.binding.read_text())
+        meta["display"].update(children_offset=0x130, label_string_offset=0x1a8)
+        self.binding.write_text(json.dumps(meta))
+        for slot in (0x2400, 0x8000):
+            pack_into("<Q7xB", self.data, slot+0x1a8, heap+slot+0x200, 255)
+        self.inline(0x8400, b"")
+        self.inline(0x8c00, "\ue162 65".encode())
+        result = self.invoke("ducats", "--save", self.root/"typed")["state"]["value"]
+        self.assertEqual(result["hover"]["ducats"], 65)
+        saved = json.loads((self.root/"typed"/"display-bindings.json").read_text())
+        self.assertEqual(saved["display"]["label_string_offset"], 0x1a8)
+        self.data[0x8c00+0x1a8+15] = 42
+        self.assertEqual(self.invoke("ducats")["state"]["status"], "unavailable")
+
     def selection(self,*eras):
         self.movie(0,b"ThemedProjectionManager",[(b"Header",b"EQUIP FOR MISSION")]+[(b"Era",e) for e in eras])
 
@@ -185,6 +216,42 @@ class Display(unittest.TestCase):
         self.assertFalse(fields["objects"][0]["terminated"])
         self.assertEqual(fields["objects"][0]["text"]," Pa")
         self.invoke("objects","missing",code=1)
+
+    def test_semantic_labels_preserve_raw_diagnostics(self):
+        self.movie(0,b"ThemedProjectionManager",[(b"Header",b"<b>Equip&nbsp;for Mission</b>"),
+                                                (b"Era",b"  Meso\xc2\xa0 Era (2) "), (b"Hint",b"AXI ERASER")])
+        self.movie(1,b"ProjectionRewardChoice",[(b"ItemName",b"<i>Paris&nbsp; Prime</i>")])
+        result = self.invoke("relic")
+        self.assertEqual(result["selection"]["value"]["era"],"meso")
+        self.assertEqual(result["rewards"]["value"]["names"],["Paris Prime"])
+        raw = self.invoke("objects","Reward")["movies"][0]["objects"]["value"]["objects"]
+        self.assertEqual(raw[0]["text"],"<i>Paris&nbsp; Prime</i>")
+        self.selection(b"LITH ERASER")
+        self.assertEqual(self.invoke("relic")["selection"]["status"],"unavailable")
+        self.movie(1,b"ProjectionRewardChoice",[(b"ItemName",b"<b>Loading...</b>")])
+        self.assertEqual(self.invoke("relic")["rewards"]["status"],"unavailable")
+
+    def test_derived_storage_short_and_external_labels(self):
+        self.selection(b"AXI ERA")
+        self.movie(1, b"ProjectionRewardChoice", [(b"ItemName", b"Old"), (b"ItemName", b"Other")])
+        self.header["scaleform"].update(children_offset=0x148, label_string_offset=0x1a8)
+        for segment in (0x1000, 0x7000):
+            pack_into("<QII", self.data, segment+0x748, heap+segment+0x800, 16, 16)
+            pack_into("<16x", self.data, segment+0x730)
+        pack_into("<Q7xB", self.data, 0x21a8, heap+0x2200, 255)
+        self.inline(0x2400, b"MESO ERA")
+        self.inline(0x8000, b"Fang Prime")
+        self.inline(0x8400, b"Paris Prime Set")
+        actual = self.invoke("relic")
+        self.assertEqual(actual["selection"]["value"]["era"], "meso")
+        self.assertEqual(actual["rewards"]["value"]["names"], ["Fang Prime", "Paris Prime Set"])
+        row = self.invoke("objects", "Reward", "--text-bytes", "3")["movies"][0]["objects"]["value"]["objects"][0]
+        self.assertEqual(row["text"], "Fan")
+        self.assertFalse(row["terminated"])
+        self.data[0x85a8+15] = 30
+        self.assertEqual(self.invoke("relic")["rewards"]["status"], "unavailable")
+        del self.header["scaleform"]["children_offset"]
+        self.assertEqual(self.invoke("state")["adapter"]["status"], "unsupported")
 
     def test_ambiguous_or_not_ready(self):
         self.selection(b"LITH ERA",b"AXI ERA")

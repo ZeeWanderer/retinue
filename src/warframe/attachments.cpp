@@ -2,51 +2,78 @@ module;
 
 #include <Zydis/Zydis.h>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string_view>
 
 module retinue.warframe.layout;
-import retinue.x64;
-import retinue.pattern;
+import retinue.image.evidence;
 
 namespace retinue::warframe::layout
 {
 	using namespace image;
 
-	Result<Weapon> detail::attachments(Index const& index)
-	{
-		auto type = index.descriptors.get(Type::weapon);
-		if (!type) return std::unexpected(type.error());
-		auto resource = index.resources(*type);
-		if (!resource) return std::unexpected(resource.error());
-
-		constexpr Pattern anchor("48 8d 15 rel");
-		constexpr Pattern loop("49 8b 07 49 8b cf ff 90 u4 48 85 c0 74 ? ~16 "
-							   "49 8b 07 48 8b d3 49 8b cf ff 90 u4 ~128 "
-							   "49 8b 07 49 8b cf 48 ff c3 ff 90 u4 48 3b d8 72 ?");
-		Agreement<Rva> caller;
-		anchor.each(index.pe.text(),
-			[&](Site site)
-			{
-				if (!named(index.pe, site[0], "AddAttachedUpgradesToWeapon: ")) return true;
-				auto f = index.pe.containing(site.start);
-				return !f || caller.add(f->start);
-			});
-		auto routine = caller.require("missing attached upgrade caller");
-		if (!routine) return std::unexpected(routine.error());
-		auto slots = match(index.pe.routine(*routine), loop, "missing attached upgrade accessors");
-		if (!slots) return std::unexpected(slots.error());
-		auto count = (*slots)[0], at = (*slots)[1];
-		if (count != (*slots)[2] || count == at || !count || !at || count >= 0x4000 || at >= 0x4000 || count % 8 ||
-			at % 8)
-			return fail(Errc::decode, "attached upgrade slots disagree");
-		return Weapon{*resource, type->address, *routine, count, at};
-	}
-
 	namespace
 	{
+		bool pair(Instruction const& op, ZydisMnemonic kind, Register a, Register b)
+		{
+			return op.is(kind) && op.reg(0) == a && op.reg(1) == b;
+		}
+
+		std::optional<Offset> dispatch(Instruction const& table, Instruction const& call, Register object)
+		{
+			auto slot = call.displacement(0);
+			if (!table.load(object, 0, 64) || table.reg(0) == object || table.reg(0) == ZYDIS_REGISTER_RCX ||
+				!call.is(ZYDIS_MNEMONIC_CALL) || !slot || !*slot || *slot >= 0x4000 || *slot % 8 ||
+				!call.field(0, table.reg(0), *slot, 64))
+				return {};
+			return *slot;
+		}
+
+		struct Slots
+		{
+			Rva caller;
+			Offset count, index;
+		};
+
+		std::optional<Slots> upgrade_loop(Instructions code, std::size_t at)
+		{
+			constexpr auto self = ZYDIS_REGISTER_RCX, arg = ZYDIS_REGISTER_RDX, result = ZYDIS_REGISTER_RAX;
+			auto object = code[at].base(1);
+			if (!preserved(object) || at + 4 >= code.size() || !pair(code[at + 1], ZYDIS_MNEMONIC_MOV, self, object) ||
+				!pair(code[at + 3], ZYDIS_MNEMONIC_TEST, result, result))
+				return {};
+			auto count = dispatch(code[at], code[at + 2], object);
+			auto exit = code[at + 4].branch(ZYDIS_MNEMONIC_JZ);
+			auto end = exit ? instruction_at(code, *exit) : std::nullopt;
+			if (!count || !end) return {};
+
+			// A zero count skips the entire loop. The back edge returns to the
+			// indexed call, using the same receiver and the incremented argument.
+			auto begin = at + 5;
+			while (begin < *end && code[begin].is(ZYDIS_MNEMONIC_NOP)) ++begin;
+			if (*end < begin + 10) return {};
+			auto tail = *end - 6;
+			auto index = code[begin + 1].reg(1);
+			auto get = dispatch(code[begin], code[begin + 3], object);
+			if (!get || *get == *count || !preserved(index) || index == object || code[begin].reg(0) == arg ||
+				code[begin].reg(0) == index || !pair(code[begin + 1], ZYDIS_MNEMONIC_MOV, arg, index) ||
+				!pair(code[begin + 2], ZYDIS_MNEMONIC_MOV, self, object))
+				return {};
+			for (auto const& ins : code.subspan(begin + 4, tail - (begin + 4)))
+				if (ins.writes(object) || ins.writes(index) || ins.is(ZYDIS_MNEMONIC_RET)) return {};
+			if (code[tail].reg(0) == index || !pair(code[tail + 1], ZYDIS_MNEMONIC_MOV, self, object) ||
+				!code[tail + 2].is(ZYDIS_MNEMONIC_INC) || code[tail + 2].reg(0) != index ||
+				dispatch(code[tail], code[tail + 3], object) != count ||
+				!pair(code[tail + 4], ZYDIS_MNEMONIC_CMP, index, result) ||
+				code[tail + 5].branch(ZYDIS_MNEMONIC_JB) != code[begin].address)
+				return {};
+			return Slots{code.front().address, *count, *get};
+		}
+
 		template <std::size_t N>
 		bool instructions(Image const& pe, Rva entry, std::array<Instruction, N>& code, unsigned& length)
 		{
@@ -65,11 +92,6 @@ namespace retinue::warframe::layout
 					return used != N;
 				});
 			return valid && used == N && code.back().op.opcode == 0xc3 && code.back().is(ZYDIS_MNEMONIC_RET);
-		}
-
-		bool pair(Instruction const& op, ZydisMnemonic kind, Register a, Register b)
-		{
-			return op.is(kind) && op.reg(0) == a && op.reg(1) == b;
 		}
 
 		bool count_prefix(Instruction const& load, Instruction const& shift)
@@ -94,6 +116,20 @@ namespace retinue::warframe::layout
 		}
 	} // namespace
 
+	Result<Weapon> detail::attachments(Index const& index)
+	{
+		auto type = index.descriptors.get(Type::weapon);
+		if (!type) return std::unexpected(type.error());
+		auto resource = index.resources(*type);
+		if (!resource) return std::unexpected(resource.error());
+		constexpr Pattern anchor("48 8d 15 rel");
+		auto slots = unique_proof<Slots>(
+			index.pe, anchor, "attached upgrade caller missing or slots disagree",
+			[&](Site site) { return named(index.pe, site[0], "AddAttachedUpgradesToWeapon: "); }, upgrade_loop);
+		if (!slots) return std::unexpected(slots.error());
+		return Weapon{*resource, type->address, slots->caller, slots->count, slots->index};
+	}
+
 	Result<Accessors> accessors(Image const& pe, Rva count, Rva index)
 	{
 		std::array<Instruction, 3> size;
@@ -106,9 +142,8 @@ namespace retinue::warframe::layout
 		if (!instructions(pe, count, size, out.count_bytes) || !instructions(pe, index, get, out.index_bytes) ||
 			!count_prefix(size[0], size[1]) || !count_prefix(get[0], get[1]) ||
 			size[0].displacement(1) != get[0].displacement(1) || !get[1].immediate(1, size[1].args[1].imm.value.u) ||
-			!pair(get[2], ZYDIS_MNEMONIC_CMP, d, a) || !get[3].is(ZYDIS_MNEMONIC_JB) ||
-			get[3].target(0) != get[6].address || !pair(get[4], ZYDIS_MNEMONIC_XOR, zero, zero) ||
-			!get[5].is(ZYDIS_MNEMONIC_RET) || get[5].op.opcode != 0xc3)
+			!pair(get[2], ZYDIS_MNEMONIC_CMP, d, a) || get[3].branch(ZYDIS_MNEMONIC_JB) != get[6].address ||
+			!pair(get[4], ZYDIS_MNEMONIC_XOR, zero, zero) || !get[5].is(ZYDIS_MNEMONIC_RET) || get[5].op.opcode != 0xc3)
 			return fail(Errc::decode, "unrecognized upgrade count or bounds check");
 
 		auto start = load_offset(get[6], c);

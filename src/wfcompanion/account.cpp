@@ -107,6 +107,10 @@ namespace retinue::wf
 
 		bool configuration(Gear::Config& row, Json src, Mods const& mods)
 		{
+			// Some special weapons encode an empty config as [] instead of {}.
+			// It still owns its slot. A populated array has no known config schema.
+			if (yyjson_is_arr(src)) return yyjson_arr_size(src) == 0;
+			if (!yyjson_is_obj(src)) return false;
 			row.name = field(src, "Name");
 			auto slots = yyjson_arr_iter_with(yyjson_obj_get(src, "Upgrades"));
 			while (auto* entry = yyjson_arr_iter_next(&slots))
@@ -167,11 +171,13 @@ namespace retinue::wf
 				if (!index || *index >= 64) return false;
 				gear.overrides.emplace_back(unsigned(*index), std::string(field(p, "Value")));
 			}
-			auto rows = yyjson_arr_iter_with(yyjson_obj_get(row, "Configs"));
+			auto* configs = yyjson_obj_get(row, "Configs");
+			if (configs && !yyjson_is_null(configs) && (!yyjson_is_arr(configs) || yyjson_arr_size(configs) > 32))
+				return false;
+			auto rows = yyjson_arr_iter_with(configs);
 			while (auto* config = yyjson_arr_iter_next(&rows))
 			{
 				if (yyjson_is_null(config)) continue;
-				if (!yyjson_is_obj(config)) return false;
 				auto& target = gear.configs.emplace_back();
 				target.index = unsigned(rows.idx - 1);
 				if (!configuration(target, config, mods)) return false;
@@ -241,7 +247,7 @@ namespace retinue::wf
 			out->equipment.clear();
 			out->gear.clear();
 			out->sizes.clear();
-			out->complete = false;
+			out->gear_status = GearStatus::invalid_collection;
 			return out;
 		};
 		for (auto key : {"Suits", "LongGuns", "Pistols", "Melee", "Sentinels", "SentinelWeapons", "SpaceSuits",
@@ -250,11 +256,11 @@ namespace retinue::wf
 			if (!collect(yyjson_obj_get(raw, key), key)) return without_gear();
 		auto* foundry = yyjson_obj_get(raw, "InfestedFoundry");
 		if (!collect(yyjson_obj_get(raw, "XPInfo"), nullptr) || (foundry && !yyjson_is_obj(foundry)) ||
-			!collect(yyjson_obj_get(foundry, "ConsumedSuits"), nullptr, true) || out->equipment.empty())
+			!collect(yyjson_obj_get(foundry, "ConsumedSuits"), nullptr, true))
 			return without_gear();
 		// One malformed instance must not publish a partial planner inventory.
-		out->complete = observed && valid;
-		if (!out->complete)
+		if (observed) out->gear_status = valid ? GearStatus::complete : GearStatus::invalid_instance;
+		if (!valid)
 		{
 			out->gear.clear();
 			out->sizes.clear();

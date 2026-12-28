@@ -40,7 +40,14 @@ namespace retinue::inspect::screens
 		Display d{field("registry_vector_rva"), field("flash_instance_type_rva"), field("flash_instance_vtable_rva"),
 			{field("root_vtable_rva"), field("root_secondary_vtable_rva")},
 			{field("container_vtable_rva"), field("container_secondary_vtable_rva")},
-			{field("text_vtable_rva"), field("text_secondary_vtable_rva")}, {}};
+			{field("text_vtable_rva"), field("text_secondary_vtable_rva")}, {}, 0x130, 0x190, false};
+		// Older sparse recordings end at the pointer, before the string tag.
+		if (yyjson_obj_get(object, "children_offset") || yyjson_obj_get(object, "label_string_offset"))
+		{
+			d.children = field("children_offset");
+			d.label = field("label_string_offset");
+			d.tagged = true;
+		}
 		if (!instance) d.name = 0xc8;
 		else if (!yyjson_is_null(instance)) d.name = field("instance_name_offset");
 		if (auto ok = validate(d); !ok) return std::unexpected(ok.error());
@@ -67,7 +74,7 @@ namespace retinue::inspect::screens
 				auto sha = files::string(yyjson_obj_get(exe, "sha256"));
 				if (sha.size() == 64 && warframe::resolve(sha))
 					return Display{0x028a5410, 0x0294e130, 0x022200f8, {0x022244b8, 0x02224580},
-						{0x02225588, 0x02225878}, {0x022277d8, 0x02227ac0}, 0xc8};
+						{0x02225588, 0x02225878}, {0x022277d8, 0x02227ac0}, 0xc8, 0x130, 0x190, false};
 				return fail(Errc::invalid, "capture has no recorded display bindings for this image");
 			}
 			auto result = live_layout(source);

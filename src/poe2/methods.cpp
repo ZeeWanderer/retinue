@@ -14,8 +14,7 @@ module;
 #include <vector>
 
 module retinue.poe2.layout;
-import retinue.pattern;
-import retinue.x64;
+import retinue.image.evidence;
 
 namespace retinue::poe2::detail
 {
@@ -30,8 +29,7 @@ namespace retinue::poe2::detail
 		Character printer(Image const& image, Rva start, Bytes bytes)
 		{
 			Character fields;
-			Register owner = none;
-			bool prologue = true;
+			RegisterOrigins origins;
 			enum class Label
 			{
 				name,
@@ -43,13 +41,8 @@ namespace retinue::poe2::detail
 			auto valid = decode(start, bytes,
 				[&](Instruction const& i, std::size_t)
 				{
-					constexpr std::array saved{ZYDIS_REGISTER_RBX, ZYDIS_REGISTER_RSI, ZYDIS_REGISTER_RDI,
-						ZYDIS_REGISTER_RBP, ZYDIS_REGISTER_R12, ZYDIS_REGISTER_R13, ZYDIS_REGISTER_R14,
-						ZYDIS_REGISTER_R15};
-					if (prologue && i.is(ZYDIS_MNEMONIC_MOV) && i.reg(1) == ZYDIS_REGISTER_RCX &&
-						std::ranges::contains(saved, i.reg(0)))
-						owner = i.reg(0);
-					if (i.is(ZYDIS_MNEMONIC_CALL)) prologue = false;
+					auto owner = origins.get(i.base(1));
+					origins.observe(i);
 					if (auto at = i.reference())
 					{
 						auto named = [&](Bytes name)
@@ -68,7 +61,7 @@ namespace retinue::poe2::detail
 					}
 					if (!remaining) return;
 					--remaining;
-					if (owner == none || i.base(1) != owner) return;
+					if (owner != Origin::first) return;
 					auto displacement = i.args[1].mem.disp.value;
 					if (displacement < 0 || displacement > UINT32_MAX) return;
 					auto dest = i.args[0].size;

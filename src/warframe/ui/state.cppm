@@ -177,7 +177,12 @@ namespace retinue::warframe::ui
 	bool valid(Observation&, Vector, unsigned limit);
 	Status pointers(Observation&, Vector, std::vector<Address>&);
 	Result<std::string> name(Observation&, std::span<char const> object, unsigned offset);
-	std::optional<Address> text_address(std::span<char const>);
+	struct LabelSource
+	{
+		Address external{};
+		std::optional<std::string_view> local;
+	};
+	Result<LabelSource> label_source(Display const&, std::span<char const>);
 	enum class Query
 	{
 		objects,

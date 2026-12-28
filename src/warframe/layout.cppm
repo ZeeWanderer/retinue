@@ -110,6 +110,12 @@ export namespace retinue::warframe::layout
 		Rva registry, descriptor, vtable;
 		Tables root, container, text;
 		std::optional<Offset> name;
+		Offset children, label;
+		bool tagged;
+		Offset text_size() const
+		{
+			return label + (tagged ? 16 : 8);
+		}
 	};
 	struct Geometry
 	{
@@ -126,7 +132,7 @@ export namespace retinue::warframe::layout
 		Result<Geometry> geometry;
 	};
 	Bindings discover(image::Image const& image);
-	image::Checks compatibility(Result<Bindings> const& bindings);
+	image::Checks compatibility(Result<image::Image> const& image);
 	void check_movies(std::string const& path, image::Checks& checks);
 } // namespace retinue::warframe::layout
 
@@ -226,6 +232,7 @@ namespace retinue::warframe::layout::detail
 		}
 	};
 	Descriptors registrations(Image const&);
+	Result<Damage> damage(Image const&, Descriptors const&);
 	bool class_table(Image const&, Rva, unsigned entries);
 	Result<Rva> flash_class(Image const&, Descriptors const&);
 

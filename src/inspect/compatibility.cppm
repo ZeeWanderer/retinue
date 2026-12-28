@@ -25,7 +25,6 @@ export import retinue.checks;
 import retinue.inspect.files;
 import retinue.inspect.output;
 import retinue.inspect.poe2.output;
-import retinue.inspect.warframe.output;
 import retinue.poe2.layout;
 import retinue.poe2.process;
 import retinue.warframe.layout;
@@ -202,7 +201,8 @@ namespace retinue::inspect
 		auto checks = cache.load();
 		bool cached = checks.has_value();
 		if (!cached)
-			checks = wf ? warframe::layout::compatibility(wf_layout(*file)) : poe2::compatibility(poe_layout(*file));
+			checks = wf ? warframe::layout::compatibility(image::Image::parse(file->bytes)) :
+			              poe2::compatibility(poe_layout(*file));
 		if (!file->unchanged(location.file)) return fail(Errc::invalid, "game installation changed during inspection");
 		if (!cached) cache.save(*checks);
 		if (wf)

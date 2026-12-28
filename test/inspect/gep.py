@@ -21,7 +21,7 @@ updated = b'{"LastInventorySync":"other","Suits":[]}'
 def executable(shift):
     data = image((0x1200+shift, 0x1400+shift))
     code = (bytes.fromhex("48 8b d9 48 8b 0d") + pack("<i", 0x3000-0x100a)
-            + bytes.fromhex("48 85 c9 74 00 48 8b d3 e8") + pack("<i", 0x1200-0x1017))
+            + bytes.fromhex("48 85 c9 74 08 48 8b d3 e8") + pack("<i", 0x1200-0x1017))
     data[0x1000+shift:0x1000+shift+len(code)] = code
     queue = bytes.fromhex("""
         4c 8b e9 90 4d 8b 8d 58 00 00 00 4d 85 c9 0f 84 00 00 00 00
@@ -32,7 +32,9 @@ def executable(shift):
         e8 00 00 00 00 4c 8d 67 08 49 8b 44 24 30 4d 8d 44 24 10 41 0f b6 54 24 08
         49 8d 4c 24 30 ff 50 08
     """)
-    data[0x1200+shift:0x1200+shift+len(queue)] = queue
+    data[0x1200+shift:0x1400+shift] = (queue + b"\xc3").ljust(0x200, b"\x90")
+    # The empty queue goes to the return, after the last callback.
+    pack_into("<i", data, 0x1210+shift, len(queue)-20)
     return data
 
 

@@ -260,6 +260,7 @@ namespace retinue::wf
 		entry("ui_bindings", checks.bindings);
 		entry("native_inventory", checks.native, "waiting for inventory profile");
 		entry("http_inventory", checks.http);
+		entry("equipment_instances", checks.gear);
 		entry("account", checks.account, "waiting for account profile");
 		entry("relic_selection", screen.selection);
 		entry("relic_rewards", screen.rewards);

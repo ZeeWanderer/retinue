@@ -13,6 +13,7 @@ module;
 #include <vector>
 
 module retinue.warframe.ui;
+import retinue.warframe.controls_p;
 
 namespace retinue::warframe::ui
 {
@@ -22,17 +23,26 @@ namespace retinue::warframe::ui
 		constexpr std::array<std::string_view, 4> labels{"LITH ERA", "MESO ERA", "NEO ERA", "AXI ERA"};
 		constexpr std::array<std::string_view, 4> eras{"lith", "meso", "neo", "axi"};
 
+		bool heading(std::string_view text, std::string_view name)
+		{
+			return text.starts_with(name) &&
+			       (text.size() == name.size() || std::string_view(" :(-[").contains(text[name.size()]));
+		}
+
 		Result<std::string_view> classify(Objects const& objects)
 		{
 			bool mission = false, requiem = false;
 			unsigned mask = 0;
 			for (auto& item : objects.items)
 			{
-				auto& text = *item.value;
-				mission |= text.starts_with(marker);
-				requiem |= text.starts_with("REQUIEM");
+				if (!item.terminated) continue;
+				auto text = controls::plain(item.value);
+				for (auto& c : text)
+					if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+				mission |= heading(text, marker);
+				requiem |= heading(text, "REQUIEM");
 				for (unsigned i = 0; i < labels.size(); ++i)
-					if (text.starts_with(labels[i])) mask |= 1u << i;
+					if (heading(text, labels[i])) mask |= 1u << i;
 			}
 			if (!mission) return fail(Errc::decode, "missing EQUIP FOR MISSION marker");
 			if (mask == 15) return "all";
@@ -41,12 +51,8 @@ namespace retinue::warframe::ui
 			return fail(Errc::decode, "ambiguous relic era");
 		}
 
-		bool plausible(std::string& value)
+		bool plausible(std::string const& value)
 		{
-			auto first = value.find_first_not_of(" \n\t\r");
-			if (first == value.npos) return false;
-			value.erase(value.find_last_not_of(" \n\t\r") + 1);
-			value.erase(0, first);
 			if (value.size() < 3 || value.size() > 96) return false;
 			bool letter = false;
 			std::string lower;
@@ -67,7 +73,7 @@ namespace retinue::warframe::ui
 		for (auto& movie : movies)
 		{
 			if (movie.path != selection_path) continue;
-			auto labels = text_objects(*this, movie, Query::labels, marker.size() + 1, 262144);
+			auto labels = text_objects(*this, movie, Query::labels, 256, 262144);
 			if (!labels)
 			{
 				if (!result) result = std::unexpected(labels.error());
@@ -100,8 +106,10 @@ namespace retinue::warframe::ui
 			Rewards ready{{}, movie.record, fields->scan};
 			for (auto& f : fields->items)
 			{
-				if (!f.terminated || !f.value || !plausible(*f.value)) break;
-				ready.names.push_back(std::move(*f.value));
+				if (!f.terminated) break;
+				auto name = controls::plain(f.value);
+				if (!plausible(name)) break;
+				ready.names.push_back(std::move(name));
 			}
 			if (ready.names.empty() || ready.names.size() > 4 || ready.names.size() != fields->items.size())
 			{

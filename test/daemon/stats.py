@@ -248,6 +248,50 @@ class Stats(LocalFeed, n.Harness, unittest.TestCase):
     def metrics(reply):
         return metric_values(reply["states"][0])
 
+    def test_active_karak_packet_and_neutral_target_boundary(self):
+        from player import payload
+        fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+        weapons = json.loads((fixtures / "ranged_stats_exports.json").read_bytes())
+        karak = next(row for row in weapons if row["name"] == "Karak")
+        self.feed.responses[WEAPONS][1]["ExportWeapons"] = [karak]
+        raw = {"CurrentLoadOutIds": {"NORMAL": ["preset"]},
+               "LoadOutPresets": {"NORMAL": [{"ItemId": "preset", "l": {"ItemId": "gun", "mod": 1}}]}}
+        rifle = "/Lotus/Upgrades/Mods/Rifle/"
+        with self.connect() as game:
+            self.assertIn("game_lease", attach(game))
+            receipt = self.query(f'''observe_stock {{
+                sequence:1 baseline:1 instances_observed:true
+                inventory_source:"{payload(dict(raw=raw))}"
+                equipment {{item:"{karak["uniqueName"]}" owned:1}}
+                instances {{id:"gun" item:"{karak["uniqueName"]}" collection:"LongGuns" configs {{}}
+                    configs {{index:1
+                        upgrades {{slot:0 item:"{rifle}WeaponDamageAmountMod" rank:8}}
+                        upgrades {{slot:7 item:"{rifle}WeaponStatusChanceSPMod" rank:8}}
+                    }} }}
+            }}''', game)
+            self.assertIn("published: true", receipt)
+            result = self.named("Karak", "--armor", "616")
+        self.assertEqual(result["bindings"][0]["config"], 1)
+        self.assertIn("Galvanized per-status damage is excluded", result["excluded"])
+        outcomes = {r["tier"]: r for r in result["states"][0]["outcomes"]}
+        self.assertEqual({k: v["health"] for k, v in outcomes.items()}, {0: 39, 1: 58})
+
+        # The older native packet and target captures supply independent inputs,
+        # not a correction to bake into neutral damage. All channels here exceed 1.
+        profiles = json.loads((fixtures / "native_profile_packets.json").read_bytes())["cases"]
+        profile = next(p for p in profiles if p["definition_id"] == karak["uniqueName"])
+        hits = json.loads((fixtures / "native_health_hit.json").read_bytes())["cases"]
+        hit = next(h for h in hits if h["packet"]["quantization"] == "quantized"
+                   and h["packet"]["scalar"] == outcomes[0]["raw"])
+        target = hit["target"]
+        self.assertEqual(self.metrics(result)["armor_reduction"], target["armor_reduction"])
+        self.assertEqual(self.metrics(result)["critical_multiplier"], profile["hit_critical_multiplier"])
+        weight = sum(w * target["multipliers"].get(channel, 1) for channel, w in profile["hit_weights"].items())
+        # Level 10 Tusk Heavy Gunner, chest shots on 889fb646affd: 47, 71, 47, 47, 71.
+        projected = {tier: round(row["raw"] * weight * (1 - target["armor_reduction"]))
+                     for tier, row in outcomes.items()}
+        self.assertEqual(projected, {0: 47, 1: 71})
+
     def test_exact_owned_loadout_reopens_as_first_read_after_restart(self):
         import os
         from unittest.mock import patch

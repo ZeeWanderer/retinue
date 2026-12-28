@@ -383,11 +383,11 @@ model {
       description 'Only after a requested reward opening settles. Keep window capture, typed game reads, encoding and private writes off the reactor. Preserve partial evidence. Cancel on event loss or retirement.'
     }
     inventory = component 'Inventory observation stream' {
-      metadata { source 'src/wfcompanion/inventory.cppm' decoding 'src/wfcompanion/inventory.cpp' tests 'test/wfcompanion/inventory.cpp' }
+      metadata { source 'src/wfcompanion/inventory.cppm' decoding 'src/wfcompanion/inventory.cpp' equipment 'src/wfcompanion/account.cpp' tests 'test/wfcompanion/inventory.cpp' }
       description 'One producer per game lifetime. Decode full responses away from the sampler. Keep a native update only for the current validated baseline and sync. A late login name revises that same account without impersonating a native sample or duplicating gear. Publish an immutable pair; coalescing the latest state never loses the prerequisite.'
     }
     stock = component 'Service inventory publisher' {
-      metadata { source 'src/wfcompanion/stock.cppm' wire 'src/protocol/connection.cppm' codec 'src/wfcompanion/account.cpp' tests 'test/daemon/producer.py' }
+      metadata { source 'src/wfcompanion/stock.cppm' wire 'src/protocol/connection.cppm' codec 'src/protocol/warframe/gear.cpp' tests 'test/daemon/producer.py' }
       description 'Publish compressed credential-filtered sources alongside typed stacks, profile, XP, ownership and equipment instances. Gear projection failure does not destroy the source. Pin one sequence while a part is outstanding. On reconnect send the complete evidence again. Collector status and account rotation travel independently on the reporting channel.'
     }
     continuity = component 'Sealed companion handoff' {
@@ -491,9 +491,13 @@ model {
       metadata { source 'src/image/pe.cppm' }
       description 'Borrow bounded section ranges and validated function limits from one immutable file version. No loaded process required.'
     }
-    patterns = component 'Instruction evidence' {
-      metadata { source 'src/image/pattern.cppm' decoder 'src/image/x64.cppm' }
-      description 'Compile constant byte patterns and operand locations. Separate candidate sites from corroboration, uniqueness and field validation in each reader.'
+    patterns = component 'Candidate sites' {
+      metadata { source 'src/image/pattern.cppm' }
+      description 'Compile constant byte patterns and operand locations. A byte match alone does not establish the meaning of a field.'
+    }
+    evidence = component 'Bounded instruction evidence' {
+      metadata { source 'src/image/evidence.cppm' decoder 'src/image/x64.cppm' tests 'test/image/evidence.cpp' }
+      description 'Decode bounded functions or short instruction sequences during discovery. Track local Win64 argument origins, alias writes, boundaries and direct branches. Readers choose unique proof or agreement across witnesses. No decoder or image is retained for polling.'
     }
     checks = component 'File check dependencies' {
       metadata { source 'src/image/checks.cppm' }
@@ -503,27 +507,35 @@ model {
   wfBindings = library 'Warframe game layout' {
     resources = component 'Registry and resource constructors' {
       metadata { source 'src/warframe/layout.cpp' interface 'src/warframe/layout.cppm' }
-      description 'Resolve shared resource metadata once. Constructor-local fields require independent evidence from the descriptor each feature uses.'
+      description 'Resolve shared resource metadata once. Follow only lookup fragments with the same unwind owner. Check the registry byte count, entry stride and end comparison against one header. Require both resource name branches to agree and corroborate constructor fields with each feature descriptor.'
     }
     inventory = component 'Account and inventory bindings' {
       metadata { source 'src/warframe/inventory.cpp' }
-      description 'Verify account, HTTP and native inventory independently. Bind fields to the profile that owns the named inventory, never to an unrelated local copy.'
+      description 'Bind sync, pending recipes and embedded inventory to one definition of a profile object, never to a stack copy or a reused register.'
+    }
+    http = component 'Inventory response bindings' {
+      metadata { source 'src/warframe/responses/layout.cpp' }
+      description 'Prove the queue owner, indexed loads, count and head updates, then tie the selected item to the callback receiver and its body argument. Publish only the agreed fields.'
+    }
+    controls = component 'Scaleform control roles' {
+      metadata { source 'src/warframe/controls_p.cppm' }
+      description 'Share named control roles between packaged and live movies. Normalize presentation markup only for typed observations; keep raw diagnostic strings unchanged.'
     }
     equipment = component 'Equipment bindings' {
-      metadata { source 'src/warframe/equipment.cpp' }
-      description 'Cross-check serializer labels, accessors and vector strides. Require the adjacent unwind fragments to belong to the same helper.'
+      metadata { source 'src/warframe/equipment.cpp' properties 'src/warframe/serializer_p.cppm' tests 'test/warframe/serializer.cpp' }
+      description 'Bind each named property to its own call signature, serializer and receiving object. Corroborate dates and flags with accessors, manifest stride with count and entry operations. Require adjacent unwind fragments to belong to the same helper.'
     }
     damage = component 'Combat display schema' {
       metadata { source 'src/warframe/damage.cpp' }
-      description 'Require agreement between the constructor, initializer, writer and consumers before accepting a damage record layout. Resolve the Flash class independently of the rest of the movie hierarchy.'
+      description 'Corroborate constructor, initializer and writer with a single record path from the HUD pool through guards to display fields. File evidence does not establish a live HUD owner.'
     }
     attachments = component 'Weapon upgrade accessors' {
       metadata { source 'src/warframe/attachments.cpp' }
-      description 'Find the named weapon registration and the paired count and index slots independently of the store. Verify both accessors describe one bounded collection.'
+      description 'Find the named registration and paired count and index slots from the file. Only a selected instance can supply the actual methods to verify against one bounded collection.'
     }
     display = component 'Display and geometry bindings' {
       metadata { source 'src/warframe/display.cpp' }
-      description 'Prove movie ownership through the manager, constructor and table targets. Resolve instance names independently of optional bounds data.'
+      description 'Prove movie ownership through the manager, constructor and table targets. Follow constructor object, parent and zero stores by value origin. Resolve container children and tagged label storage once per image, independently of control names and optional bounds. Cross-check geometry against the text definition accessor.'
     }
     movies = component 'Packaged control evidence' {
       metadata { source 'src/warframe/movies.cpp' }
@@ -581,11 +593,11 @@ model {
   }
   wfRecording = component 'Replayable UI recordings' {
     metadata { source 'src/warframe/ui/recording.cppm' files 'src/session/recording.cppm' tests 'test/inspect/game_ui.py' }
-    description 'Share typed acquisition and bounded recording format between Inspect and the companion. Only explicit Inspect commands may fall back to broad discovery.'
+    description 'Record the discovered display fields with each typed capture. Replay sparse historical pointer-only recordings without requesting missing string tags. Only explicit Inspect commands may fall back to broad discovery.'
   }
   wfInterface = component 'Warframe UI observations' {
     metadata { source 'src/warframe/ui/state.cppm' registry 'src/warframe/ui/registry.cpp' text 'src/warframe/ui/objects.cpp' relics 'src/warframe/ui/relics.cpp' }
-    description 'Identify movies using validated registry entries. Check the owner, registered containers and text object types before interpreting labels. A missing or ambiguous screen is not an empty selection.'
+    description 'Check movie owner, registered containers and text object types. Both relic and projection readers resolve inline or external label storage using the image evidence. Normalize only semantic text; keep the original for inspection. A missing or ambiguous screen is not an empty selection.'
   }
   wfDisplay = component 'Warframe display projections' {
     metadata { source 'src/warframe/ui/geometry.cpp' interface 'src/warframe/ui/state.cppm' }
@@ -605,7 +617,7 @@ model {
   }
   poeBindings = component 'PoE2 game layout' {
     metadata { source 'src/poe2/layout.cppm' discovery 'src/poe2/layout.cpp' methods 'src/poe2/methods.cpp' }
-    description 'Resolve independently verifiable features from one image. Decode only selected routines with Zydis to establish panel and player field identity. Runtime consumers use owned values, never references into a discarded file.'
+    description 'Resolve independently verifiable features from one image. Decode selected routines to establish panel and player field identity. Prove the local entity vector from the Player lookup loop independently of server state. Gold needs both player and server data; social records need only the server. Polls consume owned fields, not the file or decoder.'
   }
   wfEvents = library 'Warframe debug events' {
     feed = component 'Prefix feed' {
@@ -774,13 +786,14 @@ model {
   inspector.commands -> inspector.player 'Inspect live adapters, inventory or game metadata'
   inspector.commands -> inspector.responses 'Report retained responses or watch changes'
   inspector.responses -> inspector.ranges 'Bind the identified game'
-  inspector.responses -> wfBindings.inventory 'Resolve HTTP and profile layouts independently'
+  inspector.responses -> wfBindings.http 'Resolve HTTP independently of the native profile'
   inspector.responses -> wfPlayer.account 'Report the rotation seed or probe failure'
   inspector.responses -> wfResponses.reader 'Read current payloads'
   inspector.responses -> wfResponses.sampler 'Subscribe to changes after a baseline'
   wfResponses.sampler -> wfResponses.reader 'Poll at a bounded cadence'
   wfResponses.sampler -> session.inbox 'Queue immutable changes without blocking the sampling clock'
   wfResponses.reader -> session.observation 'Read a bounded body and recheck queue ownership'
+  wfResponses.reader -> wfBindings.http 'Use checked queue, item and body offsets; no decoding in polls'
   wfPlayer.account -> wfBindings.inventory 'Use verified profile fields'
   wfPlayer.account -> wfPlayer.resources 'Verify registry and profile vectors'
   inspector.commands -> inspector.combat 'Probe, record or replay damage displays'
@@ -791,6 +804,8 @@ model {
   inspector.combat -> wfBindings.damage 'Check the identified file before sampling'
   wfBindings.damage -> wfBindings.resources 'Resolve the registered constructors'
   wfBindings.damage -> wfBindings.display 'Confirm the Flash class'
+  wfBindings.damage -> images.evidence 'Prove that the guarded display fields come from the pool record'
+  wfBindings.attachments -> images.evidence 'Tie the index and both count calls to one weapon and loop'
   wfCombat.pool -> session.observation 'Read covered fields only'
   wfCombat.pool -> wfBindings.damage 'Use validated layout and display mode'
   inspector.commands -> inspector.weapon 'Inspect one weapon'
@@ -818,6 +833,8 @@ model {
   observerWF -> wfInterface 'Request game-specific UI state'
   wfInterface -> session.observation 'Read bounded fields from one observation'
   wfInterface -> wfBindings.display 'Use verified display classes and name fields'
+  wfInterface -> wfBindings.controls 'Read complete mission headings and reward names'
+  wfKiosk -> wfBindings.controls 'Match named ancestors and normalize markup before interpreting the label'
   wfDisplay -> wfInterface 'Verify the owner and registered root objects'
   wfDisplay -> wfBindings.display 'Use validated transform fields and definition bounds'
   wfDisplay -> session.observation 'Observe coherent display data'
@@ -843,18 +860,30 @@ model {
   inspector.compatibility -> wfBindings.movies 'Recheck packages independently of executable cache hits'
   wfBindings.resources -> images.file 'Read sections and verify function ownership'
   wfBindings.resources -> images.patterns 'Select and corroborate fields'
+  wfBindings.resources -> images.evidence 'Confirm the paired registration slots and constructor transfer'
+  wfBindings.equipment -> images.evidence 'Bind named serializer fields to one object'
+  wfBindings.display -> images.evidence 'Follow constructor arguments through register changes'
   wfBindings.resources -> wfBindings.inventory 'Supply shared registry and named profile descriptor'
+  wfBindings.inventory -> images.evidence 'Check member arguments at instruction boundaries; separate saved-register definitions'
+  wfBindings.resources -> wfBindings.http 'Resolve response fields even if the account is unavailable'
+  wfBindings.http -> images.evidence 'Decode candidate handlers, reject conflicting receivers'
   wfBindings.resources -> wfBindings.equipment 'Supply named equipment descriptors'
+  wfBindings.resources -> wfBindings.attachments 'Check weapon registration and caller slots for installed compatibility'
+  wfBindings.resources -> wfBindings.damage 'Share registrations with the installed combat check only'
   wfBindings.resources -> wfBindings.display 'Supply the registered Flash constructor'
   wfBindings.resources -> images.checks 'Require independent inventory and equipment evidence before checking agreement'
   wfBindings.movies -> wfCache.package 'Read only requested interface resources'
+  wfBindings.movies -> wfBindings.controls 'Verify named placements and editable text roles'
   wfBindings.movies -> images.checks 'Require the corresponding executable evidence'
   observerWF -> wfBindings.resources 'Resolve live observation inputs from the selected image'
   inspector.compatibility -> images.checks 'Serialize the file-only report'
   poeBindings -> images.file 'Read code, data and function ranges'
   poeBindings -> images.patterns 'Select candidates from executable sections'
+  poeBindings -> images.evidence 'Check state, player, social and entity operands and object origins'
   poeBindings -> images.checks 'Declare feature dependencies'
   images.patterns -> images.file 'Bound every match to file-backed bytes'
+  images.evidence -> images.patterns 'Nominate candidates without assuming register allocation'
+  images.evidence -> images.file 'Restrict decoding to file-backed function fragments'
   observerPOE -> poeBindings 'Select game bindings by executable identity'
   inspector.diagnostics -> wfProcess 'Identify a Warframe session'
   inspector.diagnostics -> poeProcess 'Identify a PoE2 session'
@@ -1056,11 +1085,15 @@ views {
     inspector.compatibility -> wfBindings.resources 'On a cache miss, index registry and resource constructors'
     wfBindings.resources -> images.file 'Restrict discovery to validated sections and functions'
     wfBindings.resources -> wfBindings.display 'Resolve display classes, names and optional geometry'
-    wfBindings.resources -> wfBindings.inventory 'Check account, HTTP and profile fields'
+    wfBindings.resources -> wfBindings.inventory 'Check account and profile fields'
+    wfBindings.resources -> wfBindings.http 'Corroborate queue and callback fields independently'
     wfBindings.resources -> wfBindings.equipment 'Corroborate equipment accessors'
+    wfBindings.resources -> wfBindings.attachments 'Check weapon class and accessor slots without an instance'
+    wfBindings.resources -> wfBindings.damage 'Check the HUD schema independently of live data'
     wfBindings.resources -> images.checks 'Require field agreement; cache only complete executable checks'
     inspector.compatibility -> wfBindings.movies 'Read the current movies, even on a cache hit'
     wfBindings.movies -> wfCache.package 'Request selected movie paths'
+    wfBindings.movies -> wfBindings.controls 'Use the same control vocabulary as the live reader'
     wfBindings.movies -> images.checks 'Check placements against the shared library'
     inspector.compatibility -> session.identity 'Reject a replaced executable'
     inspector.compatibility -> images.checks 'Publish individual file checks'
@@ -1073,16 +1106,26 @@ views {
     inspector.compatibility -> session.identity 'Hash the exact bytes; reuse also requires the mapped analyzer ID'
     inspector.compatibility -> poeBindings 'On a miss or a direct dump, discover the typed layout'
     poeBindings -> images.file 'Borrow the image sections and method boundaries'
-    poeBindings -> images.patterns 'Corroborate operands and reject conflicting evidence'
+    poeBindings -> images.patterns 'Nominate candidate sites'
+    poeBindings -> images.evidence 'Verify receivers, Player component lookup, loop stride and branch targets'
     poeBindings -> images.checks 'For a report, evaluate prerequisites per feature'
     inspector.compatibility -> session.identity 'Reject a replaced installation before publishing'
     inspector.compatibility -> images.checks 'Return file verification results, not live reader state'
+  }
+  dynamic view bindingEvidence {
+    title 'Warframe damage consumer discovery'
+    wfBindings.damage -> images.evidence 'Supply a field seed and a record proof'
+    images.evidence -> images.patterns 'Find possible sites, including unrelated uses'
+    images.evidence -> images.file 'Group sites by owner and bound the decode'
+    images.evidence -> wfBindings.damage 'Check the pool source, record identity, skip targets and field uses'
+    wfBindings.damage -> wfBindings.display 'Corroborate a unique proof against the Flash class'
   }
   dynamic view combatRecording {
     title 'Damage display acquisition, recording and offline replay'
     inspector.commands -> inspector.combat 'Choose a live source or memory capture'
     inspector.combat -> inspector.ranges 'Verify its executable and image mapping'
-    inspector.combat -> wfBindings.damage 'Validate the record schema against the executable'
+    inspector.combat -> wfBindings.damage 'Resolve the schema once before observing live state'
+    wfBindings.damage -> images.evidence 'Require one corroborated consumer'
     inspector.combat -> inspector.ranges 'Unless an owner was supplied, search the selected ranges once'
     inspector.combat -> wfCombat.pool 'Require exactly one valid owner and a stable baseline'
     inspector.combat -> inspector.journal 'Write the baseline before reporting readiness'
@@ -1305,8 +1348,12 @@ views {
   }
   dynamic view inventoryPublication {
     title 'Preserve inventory dependencies through coalescing and reconnect'
+    wfBindings.resources -> wfBindings.http 'At discovery, bind the queue independently of profile readiness'
+    wfBindings.http -> images.evidence 'Corroborate the manager, queue and item-to-body relationship'
+    wfResponses.sampler -> wfResponses.reader 'Poll only the resolved fields; recheck the owner on change'
     wfResponses.sampler -> observerWF.inventory 'Read a candidate independently of socket I/O'
     observerWF.inventory -> observerWF.inventory 'Validate and filter before handoff or publication; compress the source once per observation'
+    observerWF.collector -> observerWF.health 'Report equipment instance decoding separately from HTTP acquisition, including when reconstructing a handed-off baseline'
     wfPlayer.stacks -> observerWF.inventory 'A native collection read may finish after its baseline has changed'
     observerWF.inventory -> observerWF.stock 'Accept a sample only for the matching sync after the baseline'
     observerWF.stock -> session.service 'Offer the latest immutable pair; omit gear only on an acknowledged baseline'

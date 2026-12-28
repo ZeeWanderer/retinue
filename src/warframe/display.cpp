@@ -14,8 +14,7 @@ module;
 #include <vector>
 
 module retinue.warframe.layout;
-import retinue.x64;
-import retinue.pattern;
+import retinue.image.evidence;
 
 namespace retinue::warframe::layout::detail
 {
@@ -31,9 +30,8 @@ namespace retinue::warframe::layout::detail
 		constexpr Pattern root(
 			"45 33 ff 48 8d 05 rel 48 89 01 48 8d 05 rel 48 89 41 10 49 8b f0 44 89 79 08 48 8b da "
 			"4c 89 79 18 48 8b f9 44 89 79 20 4c 89 79 28 4c 89 79 30 4c 89 79 38 ~192 4c 89 bf a0 00 00 00");
-		constexpr Pattern container(
-			"e8 rel 48 8d 05 rel 45 33 f6 48 89 03 48 8d 05 rel 48 89 43 10 4c 89 b3 28 01 00 00 "
-			"~96 4c 89 b3 30 01 00 00 ~8 4c 89 b3 38 01 00 00");
+		constexpr Pattern container("e8 rel 48 8d 05 rel 45 33 f6 48 89 03 48 8d 05 rel 48 89 43 10 4c 89 b3 u4 "
+									"~96 4c 89 b3 u4 ~8 4c 89 b3 u4");
 
 		Result<Rva> registry(Image const& pe, Rva type)
 		{
@@ -71,18 +69,27 @@ namespace retinue::warframe::layout::detail
 
 	namespace
 	{
+		struct TextClass
+		{
+			Tables tables;
+			Offset label;
+			bool operator==(TextClass const&) const = default;
+		};
+
 		// Follow register values only through the straight-line initializer. Stop
 		// at unknown effects rather than carrying a fact across a clobber.
-		std::optional<Tables> initialized(Rva address, Bytes bytes)
+		std::optional<TextClass> initialized(Section body, Offset definition)
 		{
 			Register object = none;
+			Register zero = none;
 			std::map<Register, Rva> values;
 			Tables tables{};
-			bool flag = false, definition = false;
-			std::optional<Tables> result;
-			decode(address, bytes,
+			bool flag = false;
+			Rva tail = 0;
+			decode(body.start, body.bytes.substr(0, 96),
 				[&](Instruction const& i, std::size_t)
 				{
+					if (i.is(ZYDIS_MNEMONIC_NOP)) return true;
 					if (auto value = i.reference())
 					{
 						auto reg = i.reg(0);
@@ -92,7 +99,7 @@ namespace retinue::warframe::layout::detail
 					else if (i.is(ZYDIS_MNEMONIC_XOR) && i.reg(0) != none && i.reg(0) == i.reg(1) &&
 							 i.args[0].size == 32)
 					{
-						auto reg = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, i.reg(0));
+						auto reg = enclosing(i.reg(0));
 						if (reg == object) return false;
 						values[reg] = 0;
 					}
@@ -101,28 +108,47 @@ namespace retinue::warframe::layout::detail
 						if (object == none) object = i.base(0);
 						if (object != i.base(0) || values.contains(object)) return false;
 						auto at = i.displacement(0);
-						if (at == 0x128 && i.args[0].size == 8 && i.immediate(1, 1)) flag = true;
+						if (at == definition - 8 && i.args[0].size == 8 && i.immediate(1, 1)) flag = true;
 						else
 						{
 							auto v = values.find(i.reg(1));
 							if (v == values.end() || i.args[0].size != 64) return false;
 							if (at == 0) tables.primary = v->second;
 							else if (at == 16) tables.secondary = v->second;
-							else if (at == 0x130 && v->second == 0) definition = true;
+							else if (at == definition && v->second == 0) zero = v->first;
 							else return false;
 						}
 					}
 					else return false;
-					if (flag && definition && tables.primary && tables.secondary) result = tables;
-					return !result;
+					if (flag && zero != none && tables.primary && tables.secondary) tail = i.address + i.op.length;
+					return !tail;
 				});
-			return result;
+			if (!tail || !preserved(object) || !preserved(zero)) return {};
+
+			// Both registers survive the optional definition retain. The first
+			// string initializes an empty byte and a combined capacity/flags word.
+			std::optional<Offset> empty, label;
+			decode(tail, body.window(tail, 384).bytes,
+				[&](Instruction const& i, std::size_t)
+				{
+					if (i.writes(object) || i.writes(zero) || i.is(ZYDIS_MNEMONIC_RET)) return false;
+					if (!i.is(ZYDIS_MNEMONIC_MOV) || i.base(0) != object) return true;
+					auto at = i.displacement(0);
+					if (!at || *at <= definition || *at > 0x1000) return true;
+					if (i.args[0].size == 8 && *at % 8 == 0 &&
+						(i.immediate(1, 0) || (i.reg(1) != none && enclosing(i.reg(1)) == zero)))
+						empty = *at;
+					if (empty && *at == *empty + 15 && i.args[0].size == 16 && i.immediate(1, 15)) label = empty;
+					return !label;
+				});
+			if (!label) return {};
+			return TextClass{tables, *label};
 		}
 
-		Result<Tables> text_tables(Image const& pe, Rva base)
+		Result<TextClass> text_tables(Image const& pe, Rva base, Offset definition)
 		{
 			constexpr Pattern call("e8 rel");
-			Agreement<Tables> tables;
+			Agreement<TextClass> tables;
 			auto& code = pe.text();
 			call.each(code,
 				[&](Site s)
@@ -130,7 +156,7 @@ namespace retinue::warframe::layout::detail
 					if (s[0] != base) return true;
 					auto body = pe.routine(s.start);
 					if (body.size == 0 || body.start + body.size <= s.end) return true;
-					auto pair = initialized(s.end, body.window(s.end, 96).bytes);
+					auto pair = initialized(body.window(s.end, 480), definition);
 					if (!pair) return true;
 					// An E8 in the middle of an immediate is not a call.
 					bool valid = false;
@@ -146,51 +172,70 @@ namespace retinue::warframe::layout::detail
 
 		struct Stores
 		{
-			std::set<Offset> unit, capacity, byte, flags;
-			// A later reassignment does not erase the initializer we must prove.
-			std::set<std::pair<Offset, Register>> assignments;
+			std::set<Offset> unit, capacity, zero_byte, zero_pointer, parent, flags;
 		};
 
-		std::map<Register, Stores> stores(Section body)
+		Stores stores(Section body)
 		{
-			std::map<Register, Stores> result;
+			Stores s;
+			RegisterOrigins origins;
+			Register flag_reg = none;
+			Offset flag_offset{};
 			decode(body.start, body.bytes.substr(0, 4096),
 				[&](Instruction const& i, std::size_t)
 				{
-					if (i.is(ZYDIS_MNEMONIC_MOV))
+					if (i.is(ZYDIS_MNEMONIC_RET)) return false;
+					if (flag_reg != none &&
+						(i.is(ZYDIS_MNEMONIC_CALL) ||
+							(i.writes(flag_reg) && !((i.is(ZYDIS_MNEMONIC_AND) || i.is(ZYDIS_MNEMONIC_OR)) &&
+													   i.reg(0) != none && enclosing(i.reg(0)) == flag_reg &&
+													   i.args[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE))))
+						flag_reg = none;
+					if (i.is(ZYDIS_MNEMONIC_MOV) && origins.get(i.base(0)) == Origin::first)
 					{
 						auto offset = i.displacement(0);
-						if (!offset || *offset > 0x2000) return;
-						auto& s = result[i.base(0)];
-						if (i.args[1].size == 32 && i.immediate(1, 0x3f800000)) s.unit.insert(*offset);
-						if (i.args[1].size == 8 && i.immediate(1, 15)) s.capacity.insert(*offset);
-						if (i.reg(1) != none)
+						if (offset && *offset <= 0x2000)
 						{
-							s.assignments.emplace(*offset, i.reg(1));
-							if (i.args[1].size == 8) s.byte.insert(*offset);
+							if (i.args[1].size == 32 && i.immediate(1, 0x3f800000)) s.unit.insert(*offset);
+							if (i.args[0].size == 8 && i.immediate(1, 15)) s.capacity.insert(*offset);
+							auto from = origins.get(i.reg(1));
+							if (from == Origin::zero || i.immediate(1, 0))
+							{
+								if (i.args[0].size == 8) s.zero_byte.insert(*offset);
+								if (i.args[0].size == 64) s.zero_pointer.insert(*offset);
+							}
+							if (from == Origin::third && i.args[0].size == 64) s.parent.insert(*offset);
+							if (flag_reg != none && *offset == flag_offset && i.args[0].size == 8 && i.reg(1) != none &&
+								enclosing(i.reg(1)) == flag_reg)
+								s.flags.insert(*offset);
 						}
 					}
-					else if (i.is(ZYDIS_MNEMONIC_MOVZX) && i.reg(0) == ZYDIS_REGISTER_EAX)
+					else if (i.is(ZYDIS_MNEMONIC_MOVZX) && i.args[1].size == 8 &&
+							 origins.get(i.base(1)) == Origin::first)
 					{
-						if (auto offset = i.displacement(1)) result[i.base(1)].flags.insert(*offset);
+						if (auto offset = i.displacement(1))
+						{
+							flag_reg = enclosing(i.reg(0));
+							flag_offset = *offset;
+						}
 					}
+					origins.observe(i);
+					return true;
 				});
-			return result;
+			return s;
 		}
 
 		std::optional<Offset> inline_name(Section body)
 		{
 			Agreement<Offset> names;
-			for (auto& [reg, s] : stores(body))
+			auto s = stores(body);
+			for (auto cap : s.capacity)
 			{
-				for (auto cap : s.capacity)
-				{
-					if (cap < 95 || cap > 0x100f || (cap - 15) % 8 || !s.byte.contains(cap - 15)) continue;
-					Offset matrix = cap - 95;
-					if (s.unit.contains(matrix) && s.unit.contains(matrix + 20) && s.unit.contains(matrix + 40) &&
-						s.unit.contains(matrix + 60))
-						names.add(cap - 15);
-				}
+				if (cap < 95 || cap > 0x100f || (cap - 15) % 8 || !s.zero_byte.contains(cap - 15)) continue;
+				Offset matrix = cap - 95;
+				if (s.unit.contains(matrix) && s.unit.contains(matrix + 20) && s.unit.contains(matrix + 40) &&
+					s.unit.contains(matrix + 60))
+					names.add(cap - 15);
 			}
 			auto name = names.require("missing display name");
 			return name ? std::optional(*name) : std::nullopt;
@@ -216,18 +261,24 @@ namespace retinue::warframe::layout::detail
 		auto address = registry(pe, type->address);
 		if (!address) return std::unexpected(address.error());
 		auto r = match(pe.text(), root, "missing root constructor");
-		auto c = match(pe.text(), container, "missing container constructor");
+		auto c = match(pe.text(), container, "missing container constructor",
+			[](Site site)
+			{
+				return site[3] >= 24 && site[3] <= 0xff0 && !(site[3] % 8) && site[4] == site[3] + 8 &&
+				       site[5] == site[4] + 8;
+			});
 		if (!r) return std::unexpected(r.error());
 		if (!c) return std::unexpected(c.error());
-		auto text = text_tables(pe, (*c)[0]);
+		auto children = (*c)[4];
+		auto text = text_tables(pe, (*c)[0], children);
 		if (!text) return std::unexpected(text.error());
 		std::set<Rva> seen;
-		for (auto table : {*instance, (*r)[0], (*c)[1], text->primary, (*r)[1], (*c)[2], text->secondary})
+		for (auto table : {*instance, (*r)[0], (*c)[1], text->tables.primary, (*r)[1], (*c)[2], text->tables.secondary})
 			if (!seen.insert(table).second || !class_table(pe, table, seen.size() <= 4 ? 4 : 1))
 				return fail(Errc::decode, "invalid or overlapping display class tables");
 		auto base = (*c)[0];
-		return Movie{{*address, type->address, *instance, {(*r)[0], (*r)[1]}, {(*c)[1], (*c)[2]}, *text,
-						 inline_name(pe.routine(base))},
+		return Movie{{*address, type->address, *instance, {(*r)[0], (*r)[1]}, {(*c)[1], (*c)[2]}, text->tables,
+						 inline_name(pe.routine(base)), children, text->label, true},
 			base};
 	}
 
@@ -236,31 +287,31 @@ namespace retinue::warframe::layout::detail
 		auto name = movie.tables.name;
 		if (!name) return fail(Errc::decode, "missing control name");
 		auto matrix = *name - 80;
-		auto s = stores(pe.routine(movie.constructor))[ZYDIS_REGISTER_RBX];
+		auto s = stores(pe.routine(movie.constructor));
 		if (s.unit != std::set<Offset>{matrix, matrix + 20, matrix + 40, matrix + 60, matrix + 96, matrix + 104,
 						  matrix + 112, matrix + 120} ||
-			!s.assignments.contains({matrix + 64, ZYDIS_REGISTER_RBP}) ||
-			!s.assignments.contains({matrix + 72, ZYDIS_REGISTER_RDI}) ||
-			!s.assignments.contains({*name, ZYDIS_REGISTER_BPL}) || !s.capacity.contains(*name + 15) ||
-			s.flags.size() != 1)
+			!s.zero_pointer.contains(matrix + 64) || !s.parent.contains(matrix + 72) || !s.zero_byte.contains(*name) ||
+			!s.capacity.contains(*name + 15) || s.flags.size() != 1)
 			return fail(Errc::decode, "inconsistent display matrix and parent fields");
 		auto flags = *s.flags.begin();
-		if (flags <= matrix + 128 || flags > 0x2000 || !s.assignments.contains({flags, ZYDIS_REGISTER_AL}))
-			return fail(Errc::decode, "invalid display flags");
+		if (flags <= matrix + 128 || flags > 0x2000) return fail(Errc::decode, "invalid display flags");
 		Geometry result{matrix, matrix + 72, matrix + 64, *name, matrix + 120, flags, {}, {}};
 		auto text = movie.tables.text.primary;
 		auto bounds = pe.value<std::uint64_t>(text + 0x240);
 		auto address = bounds ? pe.relative(*bounds) : std::nullopt;
 		if (!address || !pe.text().contains(*address)) return fail(Errc::decode, "missing display bounds method");
 		bool transform = false;
+		RegisterOrigins origins;
 		std::vector<Offset> calls;
 		decode(*address, pe.tail(*address).substr(0, 64),
 			[&](Instruction const& i, std::size_t)
 			{
 				if (i.is(ZYDIS_MNEMONIC_CALL) && i.base(0) != none)
 					calls.push_back(i.displacement(0).value_or(UINT32_MAX));
-				if (i.is(ZYDIS_MNEMONIC_LEA) && i.base(1) == ZYDIS_REGISTER_RBX && i.displacement(1) == matrix)
+				if (i.is(ZYDIS_MNEMONIC_LEA) && i.reg(0) == ZYDIS_REGISTER_RCX &&
+					origins.get(i.base(1)) == Origin::first && i.displacement(1) == matrix)
 					transform = true;
+				origins.observe(i);
 				return !i.is(ZYDIS_MNEMONIC_RET) && !i.is(ZYDIS_MNEMONIC_INT3);
 			});
 		if (!transform || calls != std::vector<Offset>{0x258, 0x28})
@@ -294,7 +345,8 @@ namespace retinue::warframe::layout::detail
 					return fail(Errc::decode, "excessive display definition candidates");
 			}
 		}
-		if (!result.leaves.contains(text) || result.rectangles.empty())
+		if (!result.leaves.contains(text) || result.leaves.at(text) != movie.tables.children ||
+			result.rectangles.empty())
 			return fail(Errc::decode, "missing display bounds");
 		return result;
 	}

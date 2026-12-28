@@ -39,6 +39,11 @@ export namespace retinue::warframe::recording
 		field("container_secondary_vtable_rva", d.container.secondary);
 		field("text_vtable_rva", d.text.primary);
 		field("text_secondary_vtable_rva", d.text.secondary);
+		if (d.tagged)
+		{
+			field("children_offset", d.children);
+			field("label_string_offset", d.label);
+		}
 		if (d.name) field("instance_name_offset", *d.name);
 		else yyjson_mut_obj_add_null(doc, node, "instance_name_offset");
 	}

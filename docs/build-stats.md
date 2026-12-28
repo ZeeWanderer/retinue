@@ -95,5 +95,11 @@ and assumptions matter: read the accompanying notes before comparing two builds.
 An invalid combination of roles, duplicate assignments or effect counts should
 be corrected at the input.
 
+For firearms, `--armor` models a body hit against neutral health. It does
+not select an enemy or apply that enemy's damage weaknesses. For example,
+a Tusk Heavy Gunner can take more Impact damage than the neutral estimate.
+Compare individual hits with the matching critical tier in `outcomes`, not
+the probability-weighted damage per trigger.
+
 The [Forma planner](forma-plan.md) answers a different question: whether the
 configurations fit the same slots at the requested capacity.

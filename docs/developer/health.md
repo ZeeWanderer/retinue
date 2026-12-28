@@ -19,6 +19,23 @@ can still matter when a newer session has not exercised the affected path.
 The incident time is the last recorded failure, in local time with the UTC
 offset. It is not the time of the current check.
 
+Warframe's **Weapon upgrade slots** check verifies the weapon class and the
+calls used to count and select upgrades. It takes an actual weapon to check
+its methods and read its upgrades. **Combat display** verifies that the
+executable's HUD code agrees on the damage record layout. It does not mean
+a live HUD was found, a hit was observed or a calculated damage value was
+confirmed. Both file checks run without launching Warframe.
+
+PoE2's **Local entities** check follows the game's Player lookup independently
+of **Server data**. A server check can fail while the local lookup still
+passes. **Gold** needs both, but **Social** only needs server data.
+
+**UI display** checks how Warframe stores movie objects and text.
+**UI control names** checks a separate field that identifies controls, such
+as the item name on a reward card. The packaged movie checks verify that
+the expected controls exist. None of these file checks proves that a live
+screen is open or that its labels are ready to read.
+
 Warframe can sit at the login screen without an active account or any game
 menus. The companion still checks both. It expects an account profile once
 inventory arrives, and expects the game UI after login, a panel opening or a
@@ -32,6 +49,13 @@ check reports `waiting for inventory profile`. If the profile is still absent
 on a live sample after three seconds, the check fails. Unreadable or invalid
 data still fails immediately. Only a native sample matching the active
 inventory can clear the incident, not a saved profile or a different update.
+
+**Equipment instances** (`equipment_instances`) reports whether the companion
+could read the equipment copies and configurations used by the planner and
+`build-stats`. A successful `http_inventory` check means the response was
+read, not that every configuration was valid. If a configuration is malformed,
+the inventory remains queryable but the companion withholds the incomplete
+equipment list. **Equipment pools** is a separate check for the game catalog.
 
 ## Reporting a failure
 
