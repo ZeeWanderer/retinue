@@ -3,11 +3,12 @@ views {
     title 'From typed UI to one accepted frame'
     presentation.schema -> presentation.specialization 'Compile the active vocabulary and dependencies once per structure'
     presentation.specialization -> paint.recipe 'Project ordered ink and operand slots'
+    session.pacing -> session.output 'Admit one writer; coalesce later requests without cancelling it'
+    session.output -> paint.repair 'Lease backing and snapshot accepted history'
     presentation.region -> presentation.layout 'Evaluate only demanded geometry'
     presentation.layout -> paint.fragments 'Bind changed spans after children, independently of input ownership'
     presentation.layout -> presentation.routes 'Prepare the candidate action map even on an ink hit'
     presentation.motion -> paint.fragments 'Apply current presentation values and retained exits'
-    session.output -> paint.repair 'Lease backing and snapshot accepted history'
     paint.fragments -> paint.repair 'Compute semantic damage against the displayed version'
     paint.repair -> paint.lowering 'Include missed damage for the actual target'
     paint.lowering -> paint.selection 'Reject illegal substitutions before costing them'
@@ -20,9 +21,9 @@ views {
     paint.raster -> session.loop 'Return pixels and private evidence with the presentation ticket'
     session.loop -> session.output 'Validate the complete candidate'
     session.output -> session.window 'Commit with semantic damage, not the backing repair'
-    session.output -> presentation.routes 'Publish corresponding actions'
     session.output -> paint.feedback 'Commit the matching observations'
     session.output -> paint.products 'Advance the accepted resource snapshot'
+    session.output -> presentation.routes 'Publish the visible layout and corresponding actions'
   }
   dynamic view frameStampBatch {
     title 'Prepare temporary primitives and reusable text in the same raster batch'
@@ -75,9 +76,10 @@ views {
     compute.plan -> compute.pool 'Execute the admitted work'
     compute.pool -> paint.raster 'Draw positioned glyphs directly'
     paint.raster -> session.loop 'Attach local demand evidence to this ticket'
-    session.loop -> session.output 'Validate freshness and presentation'
+    session.loop -> session.output 'Check the ticket and complete presentation'
     session.output -> paint.feedback 'Accept actual demand once after presentation'
-    paint.feedback -> paint.preparation 'Offer a bounded batch only for repeated complete repairs of unchanged ink'
+    session.pacing -> session.output 'Offer optional work only if no update or motion frame is already wanted'
+    paint.feedback -> paint.preparation 'Admit a bounded batch only for repeated complete repairs of unchanged ink'
     paint.preparation -> compute.plan 'Use an independent root with bounded inputs'
     compute.plan -> compute.pool 'Yield between labels at raster demand, without blocking the frame'
     compute.pool -> paint.raster 'Build coverage on a private target'
@@ -86,14 +88,24 @@ views {
     paint.products -> paint.selection 'Offer ready coverage on a later matching frame'
     paint.selection -> paint.schedule 'Import only with the same scene, placement and full coverage'
   }
-  dynamic view discardedPaint {
-    title 'Revoke resources and reject a stale frame'
+  dynamic view clearedPaint {
+    title 'Clear reusable products while a valid frame is in flight'
     paint.schedule -> paint.products 'Pin ready resources from one immutable snapshot'
     paint.products -> compute.storage 'Hold the versions through the target fence'
-    session.window -> paint.products 'Retire the residency epoch while reads are in flight'
+    session.window -> paint.products 'Clear residency through the current ticket without revoking the backing'
     paint.raster -> paint.preparation 'Complete an earlier optional job'
     paint.preparation -> paint.products 'Discard the obsolete result without repopulating the cache'
-    paint.raster -> session.loop 'Return the completed target after a newer intent superseded it'
-    session.loop -> session.output 'Reject the ticket, retire its lease without accepting damage, input or evidence'
+    paint.raster -> session.loop 'Return the completed image'
+    session.loop -> session.output 'Check the still-valid ticket'
+    session.output -> session.window 'Attach with semantic damage but do not republish cleared products or evidence'
+    session.output -> presentation.routes 'Accept the corresponding input map'
+  }
+  dynamic view discardedPaint {
+    title 'Revoke a surface while its writer is still in flight'
+    session.window -> session.pacing 'Stop admission and drop queued intent'
+    session.pacing -> session.output 'Revoke the backing epoch and release accepted input'
+    session.output -> paint.products 'Retire residency without freeing resources borrowed by the writer'
+    paint.raster -> session.loop 'A writer may already have finished when cancellation arrives'
+    session.loop -> session.output 'Reject a late completion without accepting damage, input or evidence'
   }
 }

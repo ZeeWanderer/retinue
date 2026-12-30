@@ -117,7 +117,7 @@ model {
     }
     schedule = component 'Ordered target plans' {
       metadata { source 'src/paint/compiler_p.cppm' graph 'src/compute/graph.cppm' }
-      description 'Reference unchanged executable spans in painter order. Patch selected ranges, placements and resource slots, not a copy of every command. Emit dependencies only for chosen producers and external reads. A writable target has one issue owner; parallelism is between independent producers and inside Blend2D. Pin inputs through the last consumer.'
+      description 'Keep the immutable scene and a sparse map of substitutions by placement, parent origin and crop. Replay traverses the original lists in painter order for each repair and consults the map at candidate placements. This is not a flattened command stream. Emit dependencies only for chosen producers and external reads. A writable target has one issue owner; parallelism is between independent producers and inside Blend2D. Pin inputs through the last consumer.'
     }
     products = component 'Versioned raster products' {
       metadata { source 'src/paint/products_p.cppm' stamps 'src/paint/stamps_p.cppm' tests 'test/paint/raster.cpp' }
@@ -346,7 +346,7 @@ model {
     }
     output = component 'Publication and backing leases' {
       metadata { source 'src/ui/surface.cppm' tests 'test/ui/surface.view.cpp' }
-      description 'Pair a pending visual generation with its input map. Supersession cancels publication, not the physical lifetime. A buffer returns on release. Input-only changes reuse ink; an older backing may still need repair. Resizing retires buffer stamps, not mounted layout. A scale change also invalidates raster samples.'
+      description 'Pair a visual generation with its input map. A pending request does not invalidate the admitted writer. A newer backing lease or revoked epoch does. Host refusal leaves the previous publication intact. Clearing reusable products alone lets an in-flight image present without repopulating the cache. A buffer returns on release. Input-only changes reuse ink; an older backing may still need repair. Resizing retires buffer stamps, not mounted layout. A scale change also invalidates raster samples.'
     }
   }
   workbench = application 'wfgui' {
@@ -1054,7 +1054,8 @@ model {
   presentation.gridWindow -> presentation.layout 'Pass ordered instances and the first absolute index, never owner callbacks'
   presentation.layout -> paint.assets 'Resolve intrinsic content'
   presentation.layout -> presentation.routes 'Bind placement, actions and grid metrics to the same candidate'
-  presentation.layout -> compute.plan 'Submit independent measurements with known inputs'
+  presentation.layout -> compute.plan 'Gather independent subtree products before running the parent solve'
+  presentation.layout -> compute.pool 'Fork leaf and grid batches inside the gather, after any subtree dependencies'
   presentation.specialization -> paint.recipe 'Compile paint slots and composition rules per structure'
   presentation.canvas -> paint.fragments 'Record procedural paint without losing group semantics'
   paint.recipe -> paint.fragments 'Bind slots and compose through visible child ranges'
@@ -1075,7 +1076,7 @@ model {
   paint.products -> compute.storage 'Keep pinned resources alive through their actual last reader'
   session.output -> paint.feedback 'Publish evidence only for the successfully presented ticket'
   session.output -> paint.products 'Publish accepted imports and retire superseded leases'
-  paint.feedback -> paint.preparation 'Offer optional future jobs within a separate time and memory budget'
+  paint.feedback -> paint.preparation 'Offer bounded optional batches after acceptance with no pending update or motion frame'
   paint.preparation -> compute.plan 'Admit a separate opportunistic graph with no path into a waiting frame'
   paint.raster -> paint.preparation 'Finish an optional standalone product without changing a submitted plan'
   paint.preparation -> paint.products 'Offer completed immutable samples for a future snapshot'
@@ -1095,7 +1096,7 @@ model {
   paint.bands -> paint.raster 'Complete disjoint horizontal writes in painter order before the batch fence'
   paint.raster -> compute.storage 'Hold referenced versions through the fence'
   paint.raster -> session.loop 'Post success or failure without accepting'
-  session.loop -> session.output 'Validate current scene, focus and surface generation'
+  session.loop -> session.output 'Check the admitted ticket and backing epoch before offering a frame to the host'
   session.output -> session.window 'Attach, damage and commit; detach revoked layers'
   session.output -> presentation.routes 'Accept matching visible actions'
 }
@@ -1225,7 +1226,9 @@ views {
     session.output -> paint.repair 'Snapshot the accepted version and backing history'
     presentation.projections -> presentation.layout 'Evaluate projected inputs'
     presentation.region -> presentation.layout 'Read only immutable versions'
-    presentation.layout -> compute.plan 'Schedule independent constrained work'
+    presentation.layout -> compute.plan 'Gather changed child subtrees, retaining unchanged placements'
+    presentation.layout -> compute.pool 'Run batched leaves and independent grid cells at the join'
+    presentation.layout -> presentation.allocation 'Resolve deferred slots at their final proposals'
     presentation.layout -> presentation.routes 'Retain local candidate hit data'
     presentation.specialization -> paint.recipe 'Compile paint and input slots in painter order'
     presentation.region -> paint.fragments 'Resolve deltas against the actual predecessor'
@@ -1238,7 +1241,7 @@ views {
     compute.plan -> compute.pool 'Dispatch ready batches'
     compute.pool -> paint.raster 'Execute on the shared team'
     paint.raster -> session.loop 'Signal completion'
-    session.loop -> session.output 'Reject stale intent or commit'
+    session.loop -> session.output 'Validate the ticket and try to commit even if another request is pending'
     session.output -> presentation.routes 'Only then change the input map'
     presentation.routes -> presentation.input 'Reconcile live interaction owners'
   }
@@ -1282,10 +1285,11 @@ views {
     session.loop -> presentation.updates 'Sample the offset'
     presentation.updates -> presentation.region 'Translate the viewport and compute the item range'
     presentation.region -> presentation.gridWindow 'Transfer surviving instances and build arriving items when the declaration is stable'
+    session.pacing -> session.output 'Admit one writer when credit and a released backing are available'
+    session.output -> paint.repair 'Lease the backing and snapshot accepted history'
     presentation.gridWindow -> presentation.layout 'Align the previous layout by first index, verify identity and reconcile other keys'
     presentation.layout -> presentation.routes 'Build local hit data for new rows'
     presentation.layout -> paint.fragments 'Keep order and move surviving spans by their parent'
-    session.output -> paint.repair 'Lease when available'
     paint.fragments -> paint.repair 'Include both clipped bounds of moved ink and changes within stationary scopes'
     paint.repair -> paint.lowering 'Locate demanded spans'
     paint.lowering -> paint.selection 'Identify required isolated groups'
@@ -1294,7 +1298,7 @@ views {
     compute.plan -> compute.pool 'Schedule the live dependency closure'
     compute.pool -> paint.raster 'Issue target work'
     paint.raster -> session.loop 'Signal raster completion'
-    session.loop -> session.output 'Check freshness'
+    session.loop -> session.output 'Check the ticket and backing epoch'
     session.output -> session.window 'Submit the buffer with logical damage'
     session.output -> presentation.routes 'Accept input and the grid metrics for this frame'
     presentation.routes -> presentation.actions 'Compute the visible range after ancestor clips and notify changed projections'
