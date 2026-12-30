@@ -7,7 +7,6 @@ module;
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,7 +46,6 @@ namespace retinue::wfgui::views
 	struct CategoryTabs : View
 	{
 		TabStyle layout;
-		bool operator==(CategoryTabs const&) const = default;
 		auto body() const
 		{
 			auto w = app();
@@ -96,9 +94,9 @@ namespace retinue::wfgui::views
 				}
 				.buttonStyle(Tint{tile, s.height() / 2}).inspectionID<"page.category">().help(std::string(cat.name));
 			};
-			return HStack({.spacing = layout.gap()})
+			HStack({.spacing = layout.gap()})
 			{
-				ForEach(std::views::iota(0u, unsigned(all.size())), [](unsigned i) { return i; }, tab);
+				ForEach(all.size(), tab);
 			}
 			.animation({std::chrono::milliseconds(200), Curve::ease_in_out}, selected);
 		}

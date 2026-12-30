@@ -31,24 +31,28 @@ namespace retinue::poe2::companion::views
 			}
 			return ids.size() == 1 ? label : "(" + std::to_string(ids.size()) + ") " + label;
 		}
-		auto body() const
+		[[retinue::ViewBuilder]]
+		static auto groupBySeller(bool ungrouped)
 		{
-			auto& m = windowState();
-			auto& t = m.trade_view;
-			auto& d = t.draft;
-			auto group = Button(perform(&Model::group_by_seller))
+			Button(perform(&Model::group_by_seller))
 			{
 				HStack({.spacing = 5})
 				{
 					RoundedRectangle{.cornerRadius = 2}
-						.fill(d.ungrouped ? stone : pale)
+						.fill(ungrouped ? stone : pale)
 						.frame({.width = 12, .height = 12})
 						.border(edge, {.cornerRadius = 2});
 					caption("Group by seller", ink);
 				};
 			};
-			auto status = dropdown(option_label(t, Picker::status), Picker::status, 196);
-			return VStack({.spacing = 8})
+		}
+
+		auto body() const
+		{
+			auto& m = windowState();
+			auto& t = m.trade_view;
+			auto& d = t.draft;
+			VStack({.spacing = 8})
 			{
 				if (t.exchange)
 				{
@@ -77,8 +81,8 @@ namespace retinue::poe2::companion::views
 						.width(400);
 						HStack({.spacing = 8})
 						{
-							std::move(status);
-							std::move(group).width(196);
+							dropdown(option_label(t, Picker::status), Picker::status, 196);
+							groupBySeller(d.ungrouped).width(196);
 						};
 						HStack({.spacing = 8})
 						{
@@ -105,7 +109,7 @@ namespace retinue::poe2::companion::views
 									selected ? 210 : 400, pale);
 								if (selected)
 								{
-									std::move(group).width(190);
+									groupBySeller(d.ungrouped).width(190);
 								}
 							};
 							finder_input(400, name, "Search items").scrollTarget(query);
@@ -125,7 +129,7 @@ namespace retinue::poe2::companion::views
 						};
 						HStack({.spacing = 8})
 						{
-							std::move(status);
+							dropdown(option_label(t, Picker::status), Picker::status, 196);
 							dropdown(option_label(t, Picker::indexed), Picker::indexed, 196);
 						};
 						if (selected)

@@ -22,7 +22,7 @@ namespace retinue::wf::views
 
 		auto body() const
 		{
-			return ZStack(Alignment::topLeading)
+			ZStack(Alignment::topLeading)
 			{
 				if (background)
 				{

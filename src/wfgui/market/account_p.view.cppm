@@ -27,6 +27,16 @@ namespace retinue::wfgui::views
 	struct Account : View
 	{
 		Size size;
+
+		static std::string account_notice(Workbench* w)
+		{
+			std::string notice = w->market_error();
+			if (notice.empty()) notice = w->orders.progress();
+			if (notice.empty() && !w->order_items->error.empty()) notice = "Item details unavailable";
+			if (notice.empty() && !w->presence->error.empty()) notice = w->presence->error;
+			return notice;
+		}
+
 		auto body() const
 		{
 			auto w = app();
@@ -47,10 +57,7 @@ namespace retinue::wfgui::views
 			auto width = size.width - 24;
 			auto cards = w->orders.cards();
 			bool review = info && !info->unresolved.empty();
-			std::string notice = w->market_error();
-			if (notice.empty()) notice = w->orders.progress();
-			if (notice.empty() && !w->order_items->error.empty()) notice = "Item details unavailable";
-			if (notice.empty() && !w->presence->error.empty()) notice = w->presence->error;
+			auto notice = account_notice(w);
 			auto status = w->presence->value;
 			auto previous = status && info && !info->account.empty() && status->account == info->account &&
 			                        w->presence->error.empty() ?
@@ -77,7 +84,7 @@ namespace retinue::wfgui::views
 					for (auto i = range->first; i < range->end; ++i) ids.push_back((*cards)[i].row.id);
 					w->desktop.visible_orders(std::move(ids));
 				});
-			return VStack()
+			VStack()
 			{
 				if (!info || !feed.error.empty() || info->account.empty())
 				{
@@ -198,7 +205,7 @@ namespace retinue::wfgui::views
 					}
 					ZStack()
 					{
-						LazyVGrid(grid, scroll, cards, &OrderCard::key,
+						LazyVGrid(grid, scroll, cards, \.key,
 							[w, items, enabled = !review && !busy](OrderCard const& card, Size cell)
 							{
 								auto picture = ui::ImageResource{};

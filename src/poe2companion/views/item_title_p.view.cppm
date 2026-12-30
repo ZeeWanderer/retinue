@@ -1,6 +1,5 @@
 module;
 #include <cmath>
-#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -23,19 +22,23 @@ namespace retinue::poe2::companion::views
 			static const trade::Item placeholder{};
 			bool pending = !listing && !t.item;
 			auto& item = pending ? placeholder : shown_item(t, listing);
-			auto [name, color] = style(item.rarity);
+			auto [frame, color] = style(item.rarity);
 			auto& title = listing ? item.name : t.item_name();
 			bool two =
 				(!listing || item.rarity == "Unique") && !title.empty() && !item.base.empty() && title != item.base;
-			if (two && (name == "rare" || name == "unique")) name += "-double";
+			auto name = two && (frame == "rare" || frame == "unique") ? frame + "-double" : frame;
 			double h = two ? 54. : 34.;
 			double w = two ? 44. : 29.;
-			auto count = unsigned(std::ceil(400 / w)) | 1u;
-			return ZStack()
+			ZStack()
 			{
 				HStack()
 				{
-					ForEach(indices(count), std::identity{}, [&](unsigned) { return sprite(name + "-center", w, h); });
+					auto count = unsigned(std::ceil(400 / w)) | 1u;
+					ForEach(count)
+					{
+						(unsigned) in
+						sprite(name + "-center", w, h);
+					};
 				}
 				.frame({.width = 400, .height = h}).clipped();
 				HStack()
@@ -49,19 +52,20 @@ namespace retinue::poe2::companion::views
 				{
 					if (two)
 					{
-						caption(title, color, 18, 1).minimumScaleFactor(.72).height(22);
+						caption(title, color, 18, fonts::smallCaps).minimumScaleFactor(.72).height(22);
 					}
 					if (pending)
 					{
-						caption(
-							windowState().panel == Panel::inspect ? "Item inspection" : "Item evaluation", color, 18, 1)
+						caption(windowState().panel == Panel::inspect ? "Item inspection" : "Item evaluation", color,
+							18, fonts::smallCaps)
 							.height(22);
 					}
 					else
 					{
 						Button(perform(&Model::toggle_base))
 						{
-							caption(item.base.empty() ? title : item.base, color, 18, 1).minimumScaleFactor(.72);
+							caption(item.base.empty() ? title : item.base, color, 18, fonts::smallCaps)
+								.minimumScaleFactor(.72);
 						}
 						.buttonStyle(
 							ItemChoice{!listing && windowState().evaluation() && !t.draft.omit_base, 400 - 2 * w, 22})

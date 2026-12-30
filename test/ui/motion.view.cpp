@@ -20,6 +20,34 @@ namespace
 
 	constexpr Animation linear{100ms, Curve::linear};
 
+	TEST_CASE("mount transitions are implicit by default and compare by resolved value")
+	{
+		static_assert(sizeof(ir::Mount) < sizeof(Transition));
+		ir::Mount plain{3, 2};
+		plain.set_transition({});
+		ir::resolve(plain, 2);
+		CHECK_FALSE(plain.custom);
+		CHECK(plain.transition() == Transition{});
+		CHECK(ir::changed(plain, ir::Mount{3, 1}) == ir::uses<ir::Mount>());
+
+		Transition effect{.insertion = {.offset = {4, -2}}, .removal = {.offset = {-8, 6}, .fade = false}};
+		auto authored = plain;
+		authored.set_transition(effect);
+		CHECK(ir::changed(plain, authored) == ir::behavior);
+		auto scaled = authored;
+		CHECK(scaled.custom == authored.custom);
+		ir::resolve(scaled, 1.5);
+		CHECK(authored.transition() == effect);
+		CHECK(scaled != authored);
+		auto equivalent = plain;
+		equivalent.set_transition({.insertion = {.offset = {6, -3}}, .removal = {.offset = {-12, 9}, .fade = false}});
+		CHECK(scaled == equivalent);
+		CHECK(ir::changed(scaled, equivalent) == 0);
+		scaled.set_transition({});
+		CHECK_FALSE(scaled.custom);
+		CHECK(scaled == plain);
+	}
+
 	struct Player
 	{
 		Executor pool{3};
@@ -123,10 +151,13 @@ namespace
 		Player player(panel(show, &builds).mount());
 		player.at(0ms);
 		auto& surface = player.surface;
-		auto& in = surface.input();
-		in.press({20, 25});
+		auto& in
+		= surface.input();
+		in
+		.press({20, 25});
 		REQUIRE(in.captured().control);
-		auto key = in.captured().control->target;
+		auto key = in
+		.captured().control->target;
 		show.set(false);
 		player.at(10ms, linear);
 		REQUIRE(surface.moving());
@@ -269,11 +300,43 @@ namespace
 		auto child = player.surface.accepted()->children[0];
 		alpha.set(1.);
 		player.at(1ms, linear);
+		auto metrics = player.surface.accepted()->metrics;
 		auto frame = player.at(51ms);
 		CHECK((frame.buffer().pixels()[0] >> 24) == 128);
+		CHECK(player.surface.accepted()->metrics == metrics);
 		CHECK(player.surface.accepted()->children[0] == child);
 		CHECK(player.surface.accepted()->hit({2, 2}) == (Action{1, 1}));
 		player.at(101ms);
+		CHECK_FALSE(player.surface.moving());
+	}
+
+	TEST_CASE("stationary parents preserve fixed opacity and only the active child's deadline on reuse")
+	{
+		struct Rows : View
+		{
+			Observable<double> alpha;
+			Observable<unsigned> other;
+			auto body() const
+			{
+				return VStack()
+				{
+					Card(other()).opacity(.5);
+					Card(2u).opacity(alpha()).animation({40ms, Curve::linear}, alpha());
+				};
+			}
+		};
+		Observable alpha(0.);
+		Observable other(1u);
+		Player player(Rows{.alpha = alpha, .other = other}.mount());
+		player.at(0ms);
+		alpha.set(1.);
+		player.at(10ms, linear);
+		other.set(3u);
+		auto mid = player.at(30ms);
+		CHECK((mid.buffer().pixels()[0] >> 24) == 128);
+		CHECK((mid.buffer().pixels()[2500] >> 24) == 128);
+		CHECK(player.surface.accepted()->hit({2, 2}) == (Action{1, 3}));
+		player.at(50ms);
 		CHECK_FALSE(player.surface.moving());
 	}
 

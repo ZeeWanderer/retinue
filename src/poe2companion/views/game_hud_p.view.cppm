@@ -19,7 +19,7 @@ namespace retinue::poe2::companion::views
 		{
 			auto& hud = host().banner();
 			Animation fade{.duration = std::chrono::milliseconds(150), .initial = returning};
-			return ZStack(Alignment::topLeading)
+			ZStack(Alignment::topLeading)
 			{
 				Group()
 				{
@@ -54,7 +54,7 @@ namespace retinue::poe2::companion::views
 				{
 					if (!hud.experience.empty())
 					{
-						caption(hud.experience, {0xffeddab5}, 12, 0)
+						caption(hud.experience, {0xffeddab5}, 12, fonts::semibold)
 							.padding(Edge::horizontal, 8)
 							.height(21)
 							.background({0xb90c0b08}, {.cornerRadius = 3})

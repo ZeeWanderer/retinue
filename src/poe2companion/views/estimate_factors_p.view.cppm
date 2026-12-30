@@ -28,25 +28,25 @@ namespace retinue::poe2::companion::views
 			auto& price = t.estimates.front();
 			auto group = [&](auto& ids, bool positive)
 			{
-				return rows(ids,
-					[&](auto& id, unsigned)
+				return ForEach(ids, byPosition)
+				{
+					id in
+					auto& mods = t.item->modifiers;
+					auto it = std::ranges::find(mods, id, &trade::Modifier::id);
+					Group()
 					{
-						auto& mods = t.item->modifiers;
-						auto it = std::ranges::find(mods, id, &trade::Modifier::id);
-						return Group()
+						if (it != mods.end())
 						{
-							if (it != mods.end())
-							{
-								caption((positive ? "+  " : "-  ") + it->text,
-									positive ? Color{0xff79c174} : Color{0xffe3836d}, 11)
-									.minimumScaleFactor(.8)
-									.frame({.width = 384, .height = 16})
-									.clipped();
-							}
-						};
-					});
+							caption((positive ? "+  " : "-  ") + it->text,
+								positive ? Color{0xff79c174} : Color{0xffe3836d}, 11)
+								.minimumScaleFactor(.8)
+								.frame({.width = 384, .height = 16})
+								.clipped();
+						}
+					};
+				};
 			};
-			return VStack()
+			VStack()
 			{
 				if (t.busy(Interest::factors))
 				{
@@ -82,7 +82,7 @@ namespace retinue::poe2::companion::views
 						Button(perform(&Model::apply_suggestions))
 						{
 							Text("Apply suggested filters")
-								.font({.size = 12, .family = 3})
+								.font(fonts::regular(12))
 								.frame({.width = 384, .height = 26});
 						}
 						.buttonStyle(TextAction{ink});

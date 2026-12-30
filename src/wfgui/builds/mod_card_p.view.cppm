@@ -204,13 +204,13 @@ namespace retinue::wfgui::views
 
 	struct ModCard : View
 	{
+		[[retinue::State]] Scroll scroll;
 		CardTarget target;
 		double amount, available;
 
 		auto body() const
 		{
-			auto scroll = ui::state<"card">([] { return Scroll{}; })();
-			return ZStack()
+			ZStack()
 			{
 				if (available > 0)
 				{

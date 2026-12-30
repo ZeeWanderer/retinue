@@ -36,7 +36,7 @@ namespace retinue::wfgui::views
 			auto width = size.width - 40;
 			auto span = std::min(138., (size.width - 32) / 3);
 			auto area = Size{size.width, std::max(1., size.height - 50)};
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
 				HStack({.spacing = 6})
 				{

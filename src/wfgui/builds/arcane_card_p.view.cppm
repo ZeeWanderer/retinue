@@ -24,19 +24,18 @@ namespace retinue::wfgui::views
 
 	struct ArcaneCard : View
 	{
+		[[retinue::State]] Scroll scroll;
 		CardTarget target;
 		double amount, available;
 		auto body() const
 		{
 			auto& mod = target.mod;
-			auto level = lowercase(mod.rarity);
-			if (level != "legendary" && level != "rare" && level != "uncommon") level = "common";
-			auto scroll = ui::state<"effects">([] { return Scroll{}; })();
-			auto stats = ScrollLayout{.limit = {168, std::max(36., available - 150)}, .track = 4};
-			return VStack()
+			VStack()
 			{
 				ZStack(Alignment::bottom)
 				{
+					auto rarity = lowercase(mod.rarity);
+					auto level = rarity == "legendary" || rarity == "rare" || rarity == "uncommon" ? rarity : "common";
 					texture("arcane-frames/" + level)
 						.resizable()
 						.frame({.width = 180, .height = 180})
@@ -58,6 +57,7 @@ namespace retinue::wfgui::views
 						}
 						if (!mod.effects.empty())
 						{
+							auto stats = ScrollLayout{.limit = {168, std::max(36., available - 150)}, .track = 4};
 							ScrollView(stats, scroll)
 							{
 								Text(mod.effects).font(13).foregroundStyle(ink).multiline().width(162);

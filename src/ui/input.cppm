@@ -38,7 +38,7 @@ export namespace retinue::ui
 		}
 		[[nodiscard]] bool pressed() const
 		{
-			return button_ == PointerButton::primary && captured_.control && hover_.control &&
+			return !dragged_ && button_ == PointerButton::primary && captured_.control && hover_.control &&
 			       captured_.control->target == hover_.control->target;
 		}
 		[[nodiscard]] std::optional<Control> const& focus() const
@@ -52,8 +52,17 @@ export namespace retinue::ui
 
 		Pick const& move(Point point)
 		{
-			point_ = point;
-			hover_ = layout_ ? layout_->pick(point) : Pick{};
+			updateHover(point);
+			if (!dragged_ && captured_.control && button_ == PointerButton::primary)
+			{
+				auto& handler = captured_.control->target.handler;
+				if (handler.dragDistance >= 0)
+				{
+					auto s = handler.scale;
+					DragValue value{{}, {start_.x / s, start_.y / s}, {point.x / s, point.y / s}};
+					dragged_ = value.location != value.startLocation && value.reached(handler.dragDistance);
+				}
+			}
 			return captured_.control ? captured_ : hover_;
 		}
 
@@ -65,9 +74,11 @@ export namespace retinue::ui
 
 		Pick const& press(Point point, PointerButton button = PointerButton::primary)
 		{
-			move(point);
+			updateHover(point);
 			if (captured_.control) return captured_;
 			button_ = button;
+			start_ = point;
+			dragged_ = false;
 			captured_ = button == PointerButton::secondary && layout_ ? layout_->contextAt(point) : hover_;
 			if (button == PointerButton::primary)
 			{
@@ -81,11 +92,15 @@ export namespace retinue::ui
 
 		[[nodiscard]] std::optional<Action> release(Point point, PointerButton button = PointerButton::primary)
 		{
+			if (button != button_ || !captured_.control)
+			{
+				updateHover(point);
+				return {};
+			}
 			move(point);
-			if (button != button_ || !captured_.control) return {};
 			auto target = captured_.control->target;
 			cancel();
-			if (target.handler.role == Role::thumb) return {};
+			if (dragged_ || target.handler.role == Role::thumb) return {};
 			if (button == PointerButton::secondary && layout_)
 			{
 				auto hit = layout_->contextAt(point);
@@ -151,6 +166,12 @@ export namespace retinue::ui
 
 	private:
 		friend class Surface;
+		void updateHover(Point point)
+		{
+			point_ = point;
+			hover_ = layout_ ? layout_->pick(point) : Pick{};
+		}
+
 		void publish(Layout next)
 		{
 			if (next == layout_) return;
@@ -164,6 +185,8 @@ export namespace retinue::ui
 		Layout layout_;
 		Pick hover_, captured_;
 		std::optional<Point> point_;
+		Point start_{};
+		bool dragged_{};
 		std::optional<Control> focus_;
 		PointerButton button_{};
 		bool keyboard_{};

@@ -107,9 +107,10 @@ namespace retinue::poe2::companion::views
 		return fields;
 	}
 
-	inline auto column(std::string title, double width, Color color = dim, unsigned family = 3, bool leading = false)
+	inline auto column(
+		std::string title, double width, Color color = dim, Font::Role role = fonts::regular, bool leading = false)
 	{
-		return caption(title, color, 12, family)
+		return caption(title, color, 12, role)
 		    .minimumScaleFactor(.85)
 		    .frame({.width = width, .height = 31, .alignment = leading ? Alignment::leading : Alignment::center})
 		    .clipped();
@@ -258,96 +259,96 @@ namespace retinue::poe2::companion::views
 				}
 			};
 			auto& l = entries[index];
-			return VStack()
+			VStack()
 			{
 				HStack()
 				{
-					ForEach(
-						*fields, [](Column c) { return unsigned(c.kind); },
-						[&](Column c)
+					ForEach(*fields, \.kind)
+					{
+						c in
+						switch (c.kind)
 						{
-							return Group()
+						case Cell::account:
+						{
+							Button(act(&Model::copy_whisper))
 							{
-								if (c.kind == Cell::account)
+								column(l.account, c.width, l.online ? dim : Color{0xff7f7f7f}, fonts::regular, true);
+							}
+							.disabled(l.whisper.empty() || t.exchange)
+								.help(l.whisper.empty() || t.exchange ? "" : "Copy whisper");
+						}
+						case Cell::stock:
+						{
+							column(std::to_string(l.offers[offer].stock), c.width);
+						}
+						case Cell::listed:
+						{
+							listed(l.indexed_ms, c.width);
+						}
+						case Cell::method:
+						{
+							method_icon(l.method)
+								.frame({.width = c.width, .height = 31})
+								.help(l.method == "secure"  ? "Instant Buyout" :
+									  l.method == "whisper" ? "In Person Trade" :
+															  "");
+						}
+						case Cell::stats:
+						{
+							Button(act(&Model::add_listing_stats))
+							{
+								caption("+", ink, 17, fonts::bold)
+									.frame({.width = 21, .height = 21})
+									.border(edge, {.cornerRadius = 3});
+							}
+							.buttonStyle(RowButton{})
+								.opacity(l.stat_ids.empty() ? 0. : 1.)
+								.disabled(l.stat_ids.empty() || t.results->stale || t.fetching() ||
+										  t.busy(Interest::listing_stats))
+								.frame({.width = c.width, .height = 31})
+								.help(l.stat_ids.empty() ? "" : "Add this item's stats as a group");
+						}
+						case Cell::copy:
+						{
+							Button(act(&Model::copy_price, offer))
+							{
+								ZStack()
 								{
-									Button(act(&Model::copy_whisper))
-									{
-										column(l.account, c.width, l.online ? dim : Color{0xff7f7f7f}, 3, true);
-									}
-									.disabled(l.whisper.empty() || t.exchange)
-										.help(l.whisper.empty() || t.exchange ? "" : "Copy whisper");
+									Rectangle{}
+										.fill(stone)
+										.frame({.width = 7, .height = 10})
+										.border(dim)
+										.offset({-2, -2});
+									Rectangle{}
+										.fill(stone)
+										.frame({.width = 7, .height = 10})
+										.border(ink)
+										.offset({2, 2});
 								}
-								else if (c.kind == Cell::stock)
-								{
-									column(std::to_string(l.offers[offer].stock), c.width);
-								}
-								else if (c.kind == Cell::listed)
-								{
-									listed(l.indexed_ms, c.width);
-								}
-								else if (c.kind == Cell::method)
-								{
-									method_icon(l.method)
-										.frame({.width = c.width, .height = 31})
-										.help(l.method == "secure"  ? "Instant Buyout" :
-											  l.method == "whisper" ? "In Person Trade" :
-																	  "");
-								}
-								else if (c.kind == Cell::stats)
-								{
-									Button(act(&Model::add_listing_stats))
-									{
-										caption("+", ink, 17, 2)
-											.frame({.width = 21, .height = 21})
-											.border(edge, {.cornerRadius = 3});
-									}
-									.buttonStyle(RowButton{})
-										.opacity(l.stat_ids.empty() ? 0. : 1.)
-										.disabled(l.stat_ids.empty() || t.results->stale || t.fetching() ||
-												  t.busy(Interest::listing_stats))
-										.frame({.width = c.width, .height = 31})
-										.help(l.stat_ids.empty() ? "" : "Add this item's stats as a group");
-								}
-								else if (c.kind == Cell::copy)
-								{
-									Button(act(&Model::copy_price, offer))
-									{
-										ZStack()
-										{
-											Rectangle{}
-												.fill(stone)
-												.frame({.width = 7, .height = 10})
-												.border(dim)
-												.offset({-2, -2});
-											Rectangle{}
-												.fill(stone)
-												.frame({.width = 7, .height = 10})
-												.border(ink)
-												.offset({2, 2});
-										}
-										.frame({.width = 21, .height = 21}).border(edge, {.cornerRadius = 3});
-									}
-									.buttonStyle(RowButton{})
-										.frame({.width = c.width, .height = 31})
-										.help("Copy price note");
-								}
-								else if (c.kind == Cell::price && !windowState().item())
-								{
-									Button(act(&Model::show_listing))
-									{
-										price_cell(c, t, index, offer);
-									};
-								}
-								else if (c.kind == Cell::price)
+								.frame({.width = 21, .height = 21}).border(edge, {.cornerRadius = 3});
+							}
+							.buttonStyle(RowButton{}).frame({.width = c.width, .height = 31}).help("Copy price note");
+						}
+						case Cell::price:
+						{
+							if (!windowState().item())
+							{
+								Button(act(&Model::show_listing))
 								{
 									price_cell(c, t, index, offer);
-								}
-								else
-								{
-									column(value(c.kind, l), c.width);
-								}
-							};
-						});
+								};
+							}
+							else
+							{
+								price_cell(c, t, index, offer);
+							}
+						}
+						default:
+						{
+							column(value(c.kind, l), c.width);
+						}
+						}
+					};
 				};
 				Rectangle{}.fill({0xff23221d}).frame({.width = listing_width, .height = 1});
 			}

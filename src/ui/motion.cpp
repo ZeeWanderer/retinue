@@ -8,6 +8,7 @@ module;
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -21,24 +22,46 @@ namespace retinue::ui
 	// previous interval is linked into a new interval.
 	struct Tracks
 	{
+		template <class T>
 		struct Start
 		{
-			Point origin;
-			double alpha;
-			std::shared_ptr<Tracks const> nested;
+			std::size_t index;
+			T from;
+		};
+		struct Opacity
+		{
+			std::size_t instruction;
+			double from, to;
+		};
+		struct Child
+		{
+			std::size_t index;
+			std::shared_ptr<Tracks const> flight;
 		};
 		Animation timing;
 		Time start, deadline;
-		std::shared_ptr<Metrics const> from;
-		std::vector<Start> live;
+		std::vector<Start<Size>> sizes;
+		std::vector<Start<Point>> origins, offsets, shifts;
+		std::vector<Start<double>> alpha;
+		std::vector<Opacity> opacity;
+		std::vector<Child> children;
 		std::vector<Exit> exits;
-		std::vector<double> opacity;
-		struct Shift
+
+		bool geometry() const
 		{
-			std::size_t instruction;
-			Point correction;
-		};
-		std::vector<Shift> shifts;
+			return !sizes.empty() || !origins.empty() || !offsets.empty() || !shifts.empty();
+		}
+		std::shared_ptr<Tracks const> nested(std::size_t index) const
+		{
+			auto it = std::ranges::lower_bound(children, index, {}, &Child::index);
+			return it != children.end() && it->index == index ? it->flight : nullptr;
+		}
+		void attach(std::size_t index, std::shared_ptr<Tracks const> flight)
+		{
+			if (!flight) return;
+			deadline = std::max(deadline, flight->deadline);
+			children.push_back({index, std::move(flight)});
+		}
 	};
 
 	namespace
@@ -49,8 +72,7 @@ namespace retinue::ui
 			return {std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t)};
 		}
 
-		template <class M>
-		auto& position(M& metrics, std::size_t site, ir::Mount range, std::size_t child)
+		Point position(Metrics const& metrics, std::size_t site, ir::Mount const& range, std::size_t child)
 		{
 			return range.count == 1 ? metrics.boxes[site].offset : metrics.offsets[child];
 		}
@@ -86,7 +108,7 @@ namespace retinue::ui
 			auto& before = *previous.program->body;
 			auto& after = *to.program->body;
 			if (&before == &after) return true;
-			for (std::size_t i = 0; i < after.size(); ++i)
+			for (auto i : after.motion_sites())
 			{
 				auto op = after[i].op;
 				if (auto range = op.get<ir::Mount>(); range && *range != *before[i].op.get<ir::Mount>()) return false;
@@ -126,13 +148,15 @@ namespace retinue::ui
 			// Reuse starts and absolute deadlines even on a run of consecutive writes.
 			if (playing && !to.program->sampled_layout && same_target(previous, to))
 			{
+				if (previous.children == to.children) return now < playing->deadline ? playing : nullptr;
 				auto next = std::make_shared<Tracks>(*playing);
 				next->deadline = next->start + next->timing.duration;
-				for (std::size_t j = 0; j < next->live.size(); ++j)
+				next->children.clear();
+				// A previously idle child can acquire its own animation on this write.
+				for (std::size_t j = 0; j < to.children.size(); ++j)
 				{
-					auto& child = next->live[j].nested;
-					child = plan(*old.children[j], *to.children[j], scope, child, *previous.children[j], now);
-					if (child) next->deadline = std::max(next->deadline, child->deadline);
+					next->attach(j,
+						plan(*old.children[j], *to.children[j], scope, playing->nested(j), *previous.children[j], now));
 				}
 				return now < next->deadline ? next : nullptr;
 			}
@@ -145,19 +169,35 @@ namespace retinue::ui
 			if (!scope && playing && playing->start + playing->timing.duration > now)
 				tracks->timing = {
 					std::chrono::ceil<Millis>(playing->start + playing->timing.duration - now), playing->timing.curve};
-			tracks->from = old.metrics;
-			tracks->live.resize(to.children.size());
 			bool moving = false;
-			for (std::size_t i = 0; i < after.size(); ++i)
+			// Mount origins follow visual keys, not instruction or child order.
+			// Mount sizes ride along with motion but do not start a clock by themselves.
+			if (old.metrics != to.metrics)
 			{
-				if (auto opacity = after[i].op.get<ir::Opacity>())
+				for (std::size_t i = 0; i < after.size(); ++i)
 				{
-					if (tracks->opacity.empty()) tracks->opacity.resize(after.size());
-					auto from = old.effects ? old.effects->opacity[i] : before[i].op.get<ir::Opacity>()->value;
-					tracks->opacity[i] = from;
-					moving |= from != opacity->value;
+					auto& a = old.metrics->boxes[i];
+					auto& b = to.metrics->boxes[i];
+					bool resized = a.size != b.size;
+					if (resized) tracks->sizes.push_back({i, a.size});
+					if (!resized && a.offset == b.offset) continue;
+					if (after.code[i].opcode == ir::kind<ir::Mount>()) continue;
+					if (a.offset != b.offset) tracks->origins.push_back({i, a.offset});
+					moving = true;
 				}
-				if (auto shift = after[i].op.get<ir::Offset>())
+			}
+			for (auto i : after.motion_sites())
+			{
+				auto op = after[i].op;
+				if (auto opacity = op.get<ir::Opacity>())
+				{
+					auto from = old.effects ? old.effects->opacity[i] : before[i].op.get<ir::Opacity>()->value;
+					// Effects is indexed by instruction, including stationary opacity scopes.
+					tracks->opacity.push_back({i, from, opacity->value});
+					moving |= from != opacity->value;
+					continue;
+				}
+				if (auto shift = op.get<ir::Offset>())
 				{
 					auto start = before[i].op.get<ir::Offset>()->delta;
 					auto end = shift->delta;
@@ -166,40 +206,68 @@ namespace retinue::ui
 						tracks->shifts.push_back({i, {start.x - end.x, start.y - end.y}});
 						moving = true;
 					}
-				}
-				auto next = after[i].op.get<ir::Mount>();
-				if (!next)
-				{
-					auto& a = old.metrics->boxes[i];
-					auto& b = to.metrics->boxes[i];
-					moving |= a.size != b.size || a.offset != b.offset;
 					continue;
 				}
+				auto next = op.get<ir::Mount>();
 				auto prior = before[i].op.get<ir::Mount>();
-				auto const& insertion = next->transition.insertion;
+				auto start = [&](std::size_t j, Point origin, double alpha)
+				{
+					if (origin != position(*to.metrics, i, *next, j))
+					{
+						if (next->count == 1) tracks->origins.push_back({i, origin});
+						else tracks->offsets.push_back({j, origin});
+						moving = true;
+					}
+					if (alpha != 1)
+					{
+						tracks->alpha.push_back({j, alpha});
+						moving = true;
+					}
+				};
+				auto enter = [&](std::size_t j)
+				{
+					auto& effect = next->transition().insertion;
+					start(j, position(*to.metrics, i, *next, j) + effect.offset, effect.fade ? 0 : 1);
+				};
 				// A new surface has no previous keys. Only explicitly animated
 				// boundaries enter; ancestors carry the destination geometry unchanged.
 				if (initial)
 				{
 					for (auto j = next->index; j < next->index + next->count; ++j)
 					{
-						auto& start = tracks->live[j];
-						start.origin = position(*to.metrics, i, *next, j);
-						start.alpha = 1;
-						if (scope)
-						{
-							start.origin = start.origin + insertion.offset;
-							start.alpha = insertion.fade ? 0 : 1;
-							moving |= start.alpha != 1 || insertion.offset != Point{};
-						}
+						if (scope) enter(j);
 						else
 						{
 							auto& child = *to.children[j];
-							start.nested = plan(child, child, {}, {}, child, now, true);
-							if (start.nested) tracks->deadline = std::max(tracks->deadline, start.nested->deadline);
+							tracks->attach(j, plan(child, child, {}, {}, child, now, true));
 						}
 					}
 					continue;
+				}
+				auto match = [&](std::size_t j, std::size_t index)
+				{
+					start(j, position(*old.metrics, i, *prior, index), old.effects ? old.effects->alpha[index] : 1.);
+					auto& child = *to.children[j];
+					auto nested = plan(*old.children[index], child, scope, playing ? playing->nested(index) : nullptr,
+						*previous.children[index], now);
+					if (!nested) return;
+					auto end = nested->start + nested->timing.duration;
+					if (!scope && old.children[index]->size != child.size && end > now + tracks->timing.duration)
+						tracks->timing = {std::chrono::ceil<Millis>(end - now), nested->timing.curve};
+					tracks->attach(j, std::move(nested));
+				};
+				// Stable ranges, especially single mounts, need no key table.
+				if (prior->count == next->count && (!old.effects || old.effects->exits.empty()))
+				{
+					std::size_t k = 0;
+					while (k < next->count &&
+						   old.children[prior->index + k]->program->key == to.children[next->index + k]->program->key)
+						++k;
+					if (k == next->count)
+					{
+						for (k = 0; k < next->count; ++k) match(next->index + k, prior->index + k);
+						continue;
+					}
 				}
 				std::unordered_map<ir::VisualKey, Previous, KeyHash> slots;
 				for (auto j = prior->index; j < prior->index + prior->count; ++j)
@@ -214,43 +282,20 @@ namespace retinue::ui
 				}
 				for (auto j = next->index; j < next->index + next->count; ++j)
 				{
-					auto& start = tracks->live[j];
-					auto target = position(*to.metrics, i, *next, j);
-					auto& child = *to.children[j];
-					auto match = slots.find(child.program->key);
-					if (match == slots.end())
+					auto found = slots.find(to.children[j]->program->key);
+					if (found == slots.end())
 					{
-						start.origin = target + insertion.offset;
-						start.alpha = insertion.fade ? 0 : 1;
+						enter(j);
+						continue;
 					}
-					else
+					auto [index, leaving] = found->second;
+					slots.erase(found);
+					if (leaving)
 					{
-						auto [index, leaving] = match->second;
-						slots.erase(match);
-						if (leaving)
-						{
-							auto& exit = old.effects->exits[index];
-							start.origin = exit.origin;
-							start.alpha = exit.alpha;
-						}
-						else
-						{
-							start.origin = position(*old.metrics, i, *prior, index);
-							start.alpha = old.effects ? old.effects->alpha[index] : 1;
-							auto active = playing ? playing->live[index].nested : nullptr;
-							start.nested =
-								plan(*old.children[index], child, scope, active, *previous.children[index], now);
-							if (start.nested)
-							{
-								tracks->deadline = std::max(tracks->deadline, start.nested->deadline);
-								auto end = start.nested->start + start.nested->timing.duration;
-								if (!scope && old.children[index]->size != child.size &&
-									end > now + tracks->timing.duration)
-									tracks->timing = {std::chrono::ceil<Millis>(end - now), start.nested->timing.curve};
-							}
-						}
+						auto& exit = old.effects->exits[index];
+						start(j, exit.origin, exit.alpha);
 					}
-					moving |= start.origin != target || start.alpha != 1 || bool(start.nested);
+					else match(j, index);
 				}
 				// Preserve painter order, never hash-table iteration order.
 				if (old.effects)
@@ -266,11 +311,17 @@ namespace retinue::ui
 					double alpha = old.effects ? old.effects->alpha[j] : 1.;
 					if (!alpha || child.ink->bounds().empty()) continue;
 					auto origin = position(*old.metrics, i, *prior, j);
-					auto const& removal = prior->transition.removal;
+					auto const& removal = prior->transition().removal;
 					tracks->exits.push_back({i, key, child.ink, origin, origin + removal.offset, alpha, removal.fade});
 				}
 			}
-			if (tracks->timing.duration > Millis::zero() && (moving || !tracks->exits.empty()))
+			// Custom layouts can emit mounts in a different order from their child slots.
+			if (!std::ranges::is_sorted(tracks->children, {}, &Tracks::Child::index))
+				std::ranges::sort(tracks->children, {}, &Tracks::Child::index);
+			// Nested tracks already contributed their own deadlines. A stationary
+			// parent must not extend a shorter scoped animation, even on reuse.
+			if (!moving && tracks->exits.empty()) tracks->timing.duration = Millis::zero();
+			if (tracks->timing.duration > Millis::zero())
 				tracks->deadline = std::max(tracks->deadline, now + tracks->timing.duration);
 			else tracks->exits.clear();
 			if (tracks->deadline <= now) return {};
@@ -287,53 +338,54 @@ namespace retinue::ui
 			now->fonts = to.fonts;
 			now->proposal = to.proposal;
 			now->children = to.children;
-			auto metrics = std::make_shared<Metrics>(*to.metrics);
+			if (active && tracks.geometry())
+			{
+				auto metrics = std::make_shared<Metrics>(*to.metrics);
+				for (auto& [i, from] : tracks.sizes)
+				{
+					auto& size = metrics->boxes[i].size;
+					size = {std::lerp(from.width, size.width, t), std::lerp(from.height, size.height, t)};
+				}
+				for (auto& [i, from] : tracks.origins)
+				{
+					auto& origin = metrics->boxes[i].offset;
+					origin = mix(from, origin, t);
+				}
+				for (auto& [j, from] : tracks.offsets) metrics->offsets[j] = mix(from, metrics->offsets[j], t);
+				// The destination operand already translates both products. Only its
+				// residual belongs in the visible box, including on reversal mid-flight.
+				for (auto& [i, correction] : tracks.shifts)
+				{
+					auto& origin = metrics->boxes[i].offset;
+					origin = origin + mix(correction, {}, t);
+				}
+				now->metrics = std::move(metrics);
+			}
+			else now->metrics = to.metrics;
+			now->size = now->metrics->boxes.front().size;
+
+			for (auto& [j, nested] : tracks.children)
+			{
+				if (time >= nested->deadline) continue;
+				auto child = interpolate(*nested, *to.children[j], time);
+				if (!child) return std::unexpected(child.error());
+				now->children[j] = std::move(*child);
+			}
 			auto effects = std::make_shared<Effects>();
-			effects->alpha.resize(to.children.size());
-			effects->opacity.resize(tracks.opacity.size());
-			auto& body = *to.program->body;
-			for (std::size_t i = 0; i < body.size(); ++i)
+			effects->alpha.resize(to.children.size(), 1.);
+			if (!tracks.opacity.empty()) effects->opacity.resize(to.program->body->size());
+			for (auto& [i, from, target] : tracks.opacity)
+				effects->opacity[i] = active && from != target ? std::lerp(from, target, t) : target;
+			if (active)
 			{
-				auto& a = tracks.from->boxes[i];
-				auto& b = metrics->boxes[i];
-				b.size = {std::lerp(a.size.width, b.size.width, t), std::lerp(a.size.height, b.size.height, t)};
-				if (auto alpha = body[i].op.get<ir::Opacity>())
-					effects->opacity[i] = std::lerp(tracks.opacity[i], alpha->value, t);
-				auto range = body[i].op.get<ir::Mount>();
-				if (!range)
+				for (auto& [j, from] : tracks.alpha) effects->alpha[j] = std::lerp(from, 1., t);
+				effects->exits = tracks.exits;
+				for (auto& exit : effects->exits)
 				{
-					b.offset = mix(a.offset, b.offset, t);
-					continue;
-				}
-				for (auto j = range->index; j < range->index + range->count; ++j)
-				{
-					auto& start = tracks.live[j];
-					auto& origin = position(*metrics, i, *range, j);
-					origin = mix(start.origin, origin, t);
-					effects->alpha[j] = std::lerp(start.alpha, 1., t);
-					if (start.nested && time < start.nested->deadline)
-					{
-						auto child = interpolate(*start.nested, *to.children[j], time);
-						if (!child) return std::unexpected(child.error());
-						now->children[j] = std::move(*child);
-					}
+					exit.origin = mix(exit.origin, exit.end, t);
+					if (exit.fade) exit.alpha *= 1 - t;
 				}
 			}
-			// The destination operand already translates both products. Only its
-			// residual belongs in the visible box, including on reversal mid-flight.
-			for (auto& shift : tracks.shifts)
-			{
-				auto& box = metrics->boxes[shift.instruction];
-				box.offset = box.offset + mix(shift.correction, {}, t);
-			}
-			if (active) effects->exits = tracks.exits;
-			for (auto& exit : effects->exits)
-			{
-				exit.origin = mix(exit.origin, exit.end, t);
-				if (exit.fade) exit.alpha *= 1 - t;
-			}
-			now->size = metrics->boxes.front().size;
-			now->metrics = std::move(metrics);
 			now->effects = std::move(effects);
 			if (auto result = record_products(*now, ir::ink | ir::routes); !result)
 				return std::unexpected(result.error());

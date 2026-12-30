@@ -128,7 +128,7 @@ namespace retinue::wfgui::views
 			auto regions = slot_regions(entry, slots, plan.get());
 			auto columns = std::clamp(unsigned(width / 142.), 2u, 4u);
 			auto cell_width = std::min(204., (width - 8. * (columns - 1)) / columns);
-			return VStack({.spacing = 9})
+			VStack({.spacing = 9})
 			{
 				if (titled)
 				{
@@ -142,60 +142,56 @@ namespace retinue::wfgui::views
 				{
 					label("No recorded mods", 14, muted);
 				}
-				ForEach(
-					regions, [](auto& section) { return std::hash<std::string>{}(section.title); },
-					[width = width, cell_width](SlotRegion const& section)
+				ForEach(regions, \.title)
+				{
+					section in
+					VStack({.spacing = 6})
 					{
-						return VStack({.spacing = 6})
+						label(section.title, 15, muted).frame({.width = width, .alignment = Alignment::leading});
+						HFlow({.spacing = 8, .lineSpacing = 8})
 						{
-							label(section.title, 15, muted).frame({.width = width, .alignment = Alignment::leading});
-							HFlow({.spacing = 8, .lineSpacing = 8})
+							ForEach(section.cells.size())
 							{
-								ForEach(
-									std::views::iota(0u, unsigned(section.cells.size())), [](auto i) { return i; },
-									[&section, cell_width](unsigned i)
-									{
-										auto& cell = section.cells[i];
-										return UpgradeSlot{.mod = app()->planner.decorate(cell.mod),
-											.polarity = cell.polarity,
-											.role = cell.role,
-											.width = cell_width,
-											.locked = cell.locked};
-									});
-							}
-							.width(width);
-						};
-					});
+								i in
+								auto& cell = section.cells[i];
+								UpgradeSlot{.mod = app()->planner.decorate(cell.mod),
+									.polarity = cell.polarity,
+									.role = cell.role,
+									.width = cell_width,
+									.locked = cell.locked};
+							};
+						}
+						.width(width);
+					};
+				};
 				if (!entry.shards.empty())
 				{
 					label("Archon shards", 15, muted).frame({.width = width, .alignment = Alignment::leading});
 					HFlow({.spacing = 6, .lineSpacing = 6})
 					{
-						ForEach(
-							std::views::iota(0u, unsigned(entry.shards.size())), [](auto i) { return i; },
-							[this](unsigned i)
+						ForEach(entry.shards.size())
+						{
+							i in
+							auto& path = entry.shards[i];
+							auto span = std::min(150., (width - 6 * 4) / 5);
+							VStack({.spacing = 4})
 							{
-								auto& path = entry.shards[i];
-								auto span = std::min(150., (width - 6 * 4) / 5);
-								return VStack({.spacing = 4})
-								{
-									label(std::format("Shard {}", i + 1), 13, muted);
-									label(path.empty() ? "Empty" : upgrade_name(path), 13, path.empty() ? muted : ink)
-										.multiline()
-										.width(span - 8);
-								}
-								.padding(4).background(tile, {.cornerRadius = 6}).help(path);
-							});
+								label(std::format("Shard {}", i + 1), 13, muted);
+								label(path.empty() ? "Empty" : upgrade_name(path), 13, path.empty() ? muted : ink)
+									.multiline()
+									.width(span - 8);
+							}
+							.padding(4).background(tile, {.cornerRadius = 6}).help(path);
+						};
 					}
 					.width(width);
 				}
-				ForEach(
-					std::views::iota(0u, unsigned(entry.abilities.size())), [](auto i) { return i; },
-					[this](unsigned i)
-					{
-						auto& path = entry.abilities[i];
-						return label("Ability override: " + upgrade_name(path), 14).multiline().width(width).help(path);
-					});
+				ForEach(entry.abilities.size())
+				{
+					i in
+					auto& path = entry.abilities[i];
+					label("Ability override: " + upgrade_name(path), 14).multiline().width(width).help(path);
+				};
 				if (!entry.notes.empty())
 				{
 					label("Build notes", 16, muted);
@@ -207,16 +203,15 @@ namespace retinue::wfgui::views
 					{
 						HFlow({.spacing = 6, .lineSpacing = 6})
 						{
-							ForEach(
-								links, [](auto const& link) { return std::hash<std::string>{}(link.url); },
-								[w = app()](NoteLink const& link)
+							ForEach(links, \.url)
+							{
+								[w = app()](NoteLink const& link) in
+								Button([w, url = link.url] { w->website = url; })
 								{
-									return Button([w, url = link.url] { w->website = url; })
-									{
-										label("Overframe: " + link.title, 14, gold).padding(6);
-									}
-									.buttonStyle(Tint{tile}).help(link.url).inspectionID<"build.note.link">();
-								});
+									label("Overframe: " + link.title, 14, gold).padding(6);
+								}
+								.buttonStyle(Tint{tile}).help(link.url).inspectionID<"build.note.link">();
+							};
 						}
 						.frame({.width = width, .alignment = Alignment::leading});
 					}

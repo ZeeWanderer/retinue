@@ -6,6 +6,7 @@ module;
 #include <chrono>
 #include <concepts>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -16,6 +17,7 @@ module;
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 export module retinue.ui;
@@ -38,6 +40,15 @@ namespace retinue::ui::detail
 		return Expression{[value = std::move(value)](Builder&) mutable { return ir::leaf(std::move(value)); }};
 	}
 
+	struct ShapeOperand
+	{
+		ir::Fill value;
+		auto operator()(Builder&) const
+		{
+			return ir::leaf(value);
+		}
+	};
+
 	template <class Style, Content... Children>
 	auto stack(Style style, Children... children)
 	{
@@ -57,12 +68,25 @@ export namespace retinue::ui
 	{
 		ir::Label label_;
 		bool explicit_font_{}, explicit_color_{};
+		bool explicit_scale_{}, explicit_truncation_{}, explicit_wrap_{}, explicit_alignment_{};
 
 	public:
 		explicit Text(std::string text) : label_{std::move(text), {}} {}
+		template <class... Args>
+		static Text formatted(std::format_string<Args...> format, Args&&... args)
+		{
+			return Text(std::format(format, std::forward<Args>(args)...));
+		}
 		Text appending(std::string_view suffix) &&
 		{
 			label_.text.append(suffix);
+			return std::move(*this);
+		}
+		Text appending(std::string_view suffix, Color color) &&
+		{
+			auto begin = label_.text.size();
+			label_.text.append(suffix);
+			label_.style.color.append(begin, label_.text.size(), color);
 			return std::move(*this);
 		}
 		Text font(double size) &&
@@ -79,26 +103,30 @@ export namespace retinue::ui
 		Text foregroundStyle(Color color) &&
 		{
 			explicit_color_ = true;
-			label_.style.color = color;
+			label_.style.color.argb = color.argb;
 			return std::move(*this);
 		}
 		Text minimumScaleFactor(double factor) &&
 		{
+			explicit_scale_ = true;
 			label_.style.minimum_scale = std::clamp(factor, 0., 1.);
 			return std::move(*this);
 		}
 		Text truncationMode(TruncationMode mode) &&
 		{
+			explicit_truncation_ = true;
 			label_.style.truncation = mode;
 			return std::move(*this);
 		}
 		Text multiline(bool wrap = true) &&
 		{
+			explicit_wrap_ = true;
 			label_.style.wrap = wrap;
 			return std::move(*this);
 		}
 		Text multilineTextAlignment(HorizontalAlignment alignment) &&
 		{
+			explicit_alignment_ = true;
 			label_.style.alignment = alignment;
 			return std::move(*this);
 		}
@@ -110,7 +138,11 @@ export namespace retinue::ui
 				label_.style.size = font.size;
 				label_.style.family = font.family;
 			}
-			if (!explicit_color_) label_.style.color = inherited<detail::InkDefaults>();
+			if (!explicit_color_) label_.style.color.argb = inherited<detail::InkDefaults>().argb;
+			if (!explicit_scale_) label_.style.minimum_scale = inherited<detail::MinimumScaleDefaults>();
+			if (!explicit_truncation_) label_.style.truncation = inherited<detail::TruncationDefaults>();
+			if (!explicit_wrap_) label_.style.wrap = inherited<detail::MultilineDefaults>();
+			if (!explicit_alignment_) label_.style.alignment = inherited<detail::TextAlignmentDefaults>();
 			return ir::leaf(std::move(label_));
 		}
 		void keyed(detail::Builder& b, std::size_t site, std::uint64_t key) &&
@@ -125,7 +157,8 @@ export namespace retinue::ui
 	{
 		return [fn = std::move(perform)]<detail::Content Label>(Label label) mutable
 		{
-			return detail::Interactive<Label>{{}, std::move(label), Role::button,
+			using Style = std::conditional_t<std::same_as<Label, Text>, detail::InheritedButton, std::monostate>;
+			return detail::Interactive<Label, Style>{{}, std::move(label), Role::button,
 				{.activate = [action = std::move(fn)](Rect bounds) mutable
 					{
 						if constexpr (std::invocable<Perform&>) action();
@@ -174,11 +207,18 @@ export namespace retinue::ui
 
 		auto bind(detail::Builder& out) &&
 		{
-			return Button(title + (value() ? ": on" : ": off"), std::move(change)).bind(out);
+			auto first = out.cursor();
+			std::move(*this).keyed(out, out.site(), 0);
+			return ir::leaf(ir::Mount{first});
 		}
 		void keyed(detail::Builder& out, std::size_t site, std::uint64_t key) &&
 		{
-			out.mount<detail::Inline>({site, key}, std::tuple{std::move(*this)});
+			auto const& style = inherited<detail::ControlDefaults<detail::ControlKind::toggle>>();
+			if (!style) title += value() ? ": on" : ": off";
+			auto button = Button(std::move(title), std::move(change));
+			detail::Interactive<Text> control{{}, std::move(button.label), button.role, std::move(button.callbacks)};
+			if (style) (*style)(out, site, key, std::move(control), [source = value] { return source(); });
+			else std::move(control).keyed(out, site, key);
 		}
 	};
 
@@ -212,15 +252,22 @@ export namespace retinue::ui
 			}
 		};
 
-		template <TextMode mode>
-		auto editor(Binding<std::string> text, Typeface style)
+		template <TextMode mode, class T>
+		auto editor(Binding<T> text, Typeface style)
 		{
 			static constexpr auto field = factory(
-				[](Binding<std::string> value, Typeface font, auto... prompt)
+				[](Binding<T> value, Typeface font, auto... prompt)
 				{
 					auto edit = state<"editor">([] { return TextInput{mode}; });
 					edit().sync(value);
-					return factory(FieldContent{})(edit(), font, std::move(prompt)...);
+					auto content = factory(FieldContent{})(edit(), font, std::move(prompt)...);
+					if constexpr (FieldNumber<T>)
+						return std::move(content).onSubmit(
+							[input = edit(), action = inherited<SubmitKey>()]
+							{
+								if (input.submit() && action) (*action)();
+							});
+					else return content;
 				});
 			return field(std::move(text), style);
 		}
@@ -244,6 +291,12 @@ export namespace retinue::ui
 	inline auto TextField(Binding<std::string> text, Typeface style = {})
 	{
 		return detail::PromptableField{detail::editor<TextMode::line>(std::move(text), style)};
+	}
+
+	template <detail::FieldNumber T>
+	auto TextField(Binding<T> value, Typeface style = {})
+	{
+		return detail::PromptableField{detail::editor<TextMode::line>(std::move(value), style)};
 	}
 
 	inline auto SecureField(Binding<std::string> text, Typeface style = {})
@@ -368,26 +421,26 @@ export namespace retinue::ui
 
 	struct Rectangle
 	{
-		auto fill(Color color) const
+		constexpr auto fill(Color color) const
 		{
-			return detail::leaf(ir::Fill{color, 0});
+			return detail::Expression{detail::ShapeOperand{{color, 0}}};
 		}
 	};
 
 	struct Circle
 	{
-		auto fill(Color color) const
+		constexpr auto fill(Color color) const
 		{
-			return detail::leaf(ir::Fill{color, 0, true});
+			return detail::Expression{detail::ShapeOperand{{color, 0, true}}};
 		}
 	};
 
 	struct RoundedRectangle
 	{
 		double cornerRadius;
-		auto fill(Color color) const
+		constexpr auto fill(Color color) const
 		{
-			return detail::leaf(ir::Fill{color, cornerRadius});
+			return detail::Expression{detail::ShapeOperand{{color, cornerRadius}}};
 		}
 	};
 
@@ -396,7 +449,23 @@ export namespace retinue::ui
 		ir::Picture picture_;
 		ImageResource resource_;
 
+		ir::Picture resolve(detail::Builder& out) &&
+		{
+			if (resource_)
+			{
+				auto size = picture_.sizing == ir::Picture::Sizing::intrinsic ? Size{} : out.imageProposal;
+				if (auto pixels = out.pixels(resource_, size, picture_.interpolation)) picture_.image.emplace(*pixels);
+			}
+			return std::move(picture_);
+		}
+
 	public:
+		enum class RenderingMode
+		{
+			original,
+			templateImage
+		};
+
 		explicit Image(paint::Asset image) : picture_{std::move(image)} {}
 		explicit Image(ImageResource source) : resource_(std::move(source)) {}
 		explicit Image(std::shared_ptr<paint::Image const> const& source)
@@ -427,14 +496,30 @@ export namespace retinue::ui
 			picture_.interpolation = mode;
 			return std::move(*this);
 		}
+		/// A template uses the image's alpha and either the supplied tint or the current foreground.
+		auto renderingMode(RenderingMode mode, std::optional<Color> tint = {}) &&
+		{
+			return detail::Expression{[source = std::move(*this), mode, tint](detail::Builder& out) mutable
+				{
+					// Resolve before the mask creates a new region so the outer frame selects the rendition.
+					auto picture = std::move(source).resolve(out);
+					if (mode == RenderingMode::original)
+						return detail::factory(detail::Inline{})(detail::leaf(std::move(picture))).bind(out);
+
+					// A mask takes its size from the fill, not from the image.
+					FrameOptions slot;
+					if (picture.sizing == ir::Picture::Sizing::intrinsic)
+					{
+						slot.width = picture.image ? picture.image->width() : 0;
+						slot.height = picture.image ? picture.image->height() : 0;
+					}
+					auto color = tint ? *tint : inherited<detail::InkDefaults>();
+					return Rectangle{}.fill(color).frame(slot).mask()(detail::leaf(std::move(picture))).bind(out);
+				}};
+		}
 		auto bind(detail::Builder& out) &&
 		{
-			if (resource_)
-			{
-				auto size = picture_.sizing == ir::Picture::Sizing::intrinsic ? Size{} : out.imageProposal;
-				if (auto pixels = out.pixels(resource_, size, picture_.interpolation)) picture_.image.emplace(*pixels);
-			}
-			return ir::leaf(std::move(picture_));
+			return ir::leaf(std::move(*this).resolve(out));
 		}
 		void keyed(detail::Builder& b, std::size_t site, std::uint64_t key) &&
 		{
@@ -567,6 +652,35 @@ export namespace retinue::ui
 					}};
 			});
 		return layout(std::move(policy), std::make_shared<Make const>(std::move(make)), std::move(siblings)...);
+	}
+
+	namespace detail
+	{
+		template <class Policy, class... Sibling>
+		struct MeasuredSlots
+		{
+			Policy policy;
+			std::tuple<Sibling...> slots;
+
+			template <class Make>
+			auto content([[clang::annotate("retinue", dialect::Role::retained)]] Make make) &&
+			{
+				return std::apply([&](auto&&... child)
+					{ return FittingLayout(std::move(policy), std::move(make), std::move(child)...); },
+					std::move(slots));
+			}
+		};
+	} // namespace detail
+
+	// Keep the measured children in source order. Only the content factory
+	// escapes to run when the layout has an actual proposal.
+	template <class Policy>
+	auto FittingLayout(Policy policy)
+	{
+		return [policy = std::move(policy)]<detail::Content... Sibling>(Sibling... child) mutable
+		{
+			return detail::MeasuredSlots<Policy, Sibling...>{std::move(policy), {std::move(child)...}};
+		};
 	}
 
 	struct RemainingColumn
@@ -801,16 +915,22 @@ export namespace retinue::ui
 			}
 		};
 
-		template <class A, class B>
+		template <class... Cases>
 		struct Choice : Span
 		{
-			std::optional<A> yes;
-			std::optional<B> no;
-			static constexpr auto structural_slots = slots<A>() + slots<B>();
+			// Two cases can produce the same type. The case ordinal, not the
+			// type or the selected value, determines the child's site.
+			std::variant<std::monostate, Cases...> content;
+			static constexpr auto structural_slots = (slots<Cases>() + ... + 0);
 			void expand(Builder& out, std::size_t site, std::optional<std::uint64_t> key, auto const& transform) &&
 			{
-				if (yes) emit(out, site, key, std::move(*yes), transform);
-				if (no) emit(out, site + slots<A>(), key, std::move(*no), transform);
+				[&]<std::size_t... I>(std::index_sequence<I...>)
+				{
+					((content.index() == I + 1 ? emit(out, site, key, std::move(std::get<I + 1>(content)), transform) :
+												 void(),
+						 site += slots<Cases>()),
+						...);
+				}(std::index_sequence_for<Cases...>{});
 			}
 		};
 
@@ -853,9 +973,14 @@ export namespace retinue::ui
 			ReadOnly<Value> selection;
 			Value tag;
 			Style style;
+			bool selected() const
+			{
+				return selection() == tag;
+			}
+			static constexpr bool inheritedPicker = std::same_as<Style, PlainPicker>;
 			auto body(auto label, ButtonState state) const
 			{
-				return style.body(std::move(label), selection() == tag, state);
+				return style.body(std::move(label), selected(), state);
 			}
 		};
 
@@ -912,17 +1037,38 @@ export namespace retinue::ui
 	// Compiler entry points deliberately separate from the concrete containers.
 	struct ViewBuilder
 	{
+		static auto buildOperand(auto const& make)
+		{
+			if constexpr (std::same_as<decltype(make()), detail::Expression<detail::ShapeOperand>> && requires {
+							  typename ir::LiteralFill<make().build.value>;
+							  requires make().build.value.radius == 0;
+						  })
+			{
+				using Leaf = ir::LiteralFill<make().build.value>;
+				return detail::Expression{[](detail::Builder&) { return Leaf{}; }};
+			}
+			else return make();
+		}
+
+		template <std::invocable... Make>
+		static auto buildSwitch(std::size_t selected, Make&&... cases)
+		{
+			detail::Choice<std::remove_cvref_t<std::invoke_result_t<Make>>...> result{};
+			[&]<std::size_t... I>(std::index_sequence<I...>)
+			{
+				((selected == I ? void(result.content.template emplace<I + 1>(std::invoke(std::forward<Make>(cases)))) :
+								  void()),
+					...);
+			}(std::index_sequence_for<Make...>{});
+			return result;
+		}
+
 		// Evaluate before the enclosing component returns: the factory may borrow
 		// locals. An empty site must not even evaluate its argument expressions.
 		template <std::invocable Yes, std::invocable No>
 		static auto buildEither(bool active, Yes&& yes, No&& no)
 		{
-			using A = std::remove_cvref_t<std::invoke_result_t<Yes>>;
-			using B = std::remove_cvref_t<std::invoke_result_t<No>>;
-			detail::Choice<A, B> result{};
-			if (active) result.yes.emplace(std::invoke(std::forward<Yes>(yes)));
-			else result.no.emplace(std::invoke(std::forward<No>(no)));
-			return result;
+			return buildSwitch(active ? 0 : 1, std::forward<Yes>(yes), std::forward<No>(no));
 		}
 
 		template <std::invocable Make>
@@ -946,33 +1092,149 @@ export namespace retinue::ui
 		};
 	}
 
+	namespace detail
+	{
+		template <class Cells>
+		struct TableRow : Modifiers
+		{
+			static constexpr auto structural_slots = slots<Cells>();
+			Cells cells;
+
+			void mount(Builder& out, std::size_t site, std::uint64_t key) &&
+			{
+				std::move(cells).expand(out, site, key, std::identity{});
+			}
+		};
+
+		template <class Row>
+		struct CollectRow
+		{
+			Row row;
+			ir::Table& table;
+			std::size_t start;
+			void keyed(Builder& out, std::size_t site, std::uint64_t key) &&
+			{
+				auto before = out.cursor();
+				std::move(row).mount(out, site, key);
+				if (out.cursor() != before) table.ends.push_back(out.cursor() - start);
+			}
+		};
+	} // namespace detail
+
+	inline auto GridRow()
+	{
+		return []<detail::Content... Cells>(Cells... cells)
+		{
+			using Row = detail::TableRow<detail::Siblings<Cells...>>;
+			return Row{{}, ViewBuilder::buildBlock(std::move(cells)...)};
+		};
+	}
+
+	inline auto Grid(GridOptions style = {})
+	{
+		return [style = std::move(style)]<detail::Content... Rows>(Rows... rows) mutable
+		{
+			return detail::Expression{[style = std::move(style), content = ViewBuilder::buildBlock(std::move(rows)...)](
+										  detail::Builder& out) mutable
+				{
+					auto first = out.cursor();
+					ir::Table table{std::move(style), {}};
+					std::move(content).expand(out, out.site(detail::slots<decltype(content)>()), std::nullopt,
+						[&](auto row) { return detail::CollectRow{std::move(row), table, first}; });
+					return ir::block(std::move(table), std::tuple{ir::leaf(ir::Mount{first, out.cursor() - first})});
+				}};
+		};
+	}
+
+	inline auto ViewThatFits(Axis axis = Axis::both)
+	{
+		return [axis]<detail::Content... Options>(Options... options)
+		{
+			// Give selection a region of its own. The chosen mount is shared by
+			// paint, inspection and input, including when the proposal changes.
+			static constexpr auto adaptive = detail::factory(
+				[](Axis axis, auto content) { return detail::stack(ir::Fit{axis}, std::move(content)); });
+			return adaptive(axis, ViewBuilder::buildBlock(std::move(options)...));
+		};
+	}
+
+	namespace detail
+	{
+		template <class T>
+		concept RowID = std::integral<std::remove_cvref_t<T>> || std::is_enum_v<std::remove_cvref_t<T>> ||
+		                std::convertible_to<T, std::string_view>;
+
+		// Retained addresses are local to the mount. Never keep a borrowed
+		// string or use the address of a row as its identity.
+		std::uint64_t rowKey(RowID auto const& value)
+		{
+			if constexpr (std::convertible_to<decltype(value), std::string_view>)
+				return std::hash<std::string_view>{}(value);
+			else return static_cast<std::uint64_t>(value);
+		}
+
+		inline constexpr auto rowID = [](auto const& row) -> decltype(auto)
+		{
+			if constexpr (requires { row.id(); }) return row.id();
+			else return (row.id);
+		};
+	} // namespace detail
+
+	template <class T>
+	concept Identifiable = requires(T const& row) {
+		{ row.id } -> detail::RowID;
+	} || requires(T const& row) {
+		{ row.id() } -> detail::RowID;
+	};
+
+	struct ByPosition
+	{
+	};
+	inline constexpr ByPosition byPosition{};
+
 	// Build owned child values inside the calling body's lifetime. No borrowing
 	// row factory survives the return, and no unselected branch is constructed.
 	template <class Range, class Key, class Build>
+		requires std::ranges::input_range<Range const>
 	auto ForEach(Range const& values, Key key, Build build)
 	{
-		using Child = std::remove_cvref_t<decltype(std::invoke(build, *values.begin()))>;
+		auto make = [&](auto const& row, std::size_t index)
+		{
+			if constexpr (std::invocable<Build&, decltype(row)>) return std::invoke(build, row);
+			else return std::invoke(build, row, index);
+		};
+		using Child = decltype(make(*std::ranges::begin(values), 0));
 		std::vector<std::pair<std::uint64_t, Child>> children;
-		if constexpr (requires { values.size(); }) children.reserve(values.size());
-		for (auto const& value : values) children.emplace_back(std::invoke(key, value), std::invoke(build, value));
+		if constexpr (std::ranges::sized_range<Range const>) children.reserve(std::ranges::size(values));
+		for (auto const& row : values)
+		{
+			auto index = children.size();
+			if constexpr (std::same_as<Key, ByPosition>) children.emplace_back(index, make(row, index));
+			else children.emplace_back(detail::rowKey(std::invoke(key, row)), make(row, index));
+		}
 		return detail::Repeated<Child>{{}, std::move(children)};
 	}
 
 	template <class Range, class Build>
-		requires requires(Range const& values) {
-			{ (*values.begin()).id } -> std::convertible_to<std::uint64_t>;
-		}
+		requires std::ranges::input_range<Range const> && Identifiable<std::ranges::range_value_t<Range const>>
 	auto ForEach(Range const& values, Build build)
 	{
-		return ForEach(values, [](auto const& item) { return item.id; }, std::move(build));
+		return ForEach(values, detail::rowID, std::move(build));
 	}
 
 	// Position is a valid key for fixed slots, never the implicit identity
 	// of an arbitrary collection.
-	template <class Build>
-	auto ForEachIndex(std::size_t count, Build build)
+	template <std::integral Count, class Key, class Build>
+	auto ForEach(Count count, Key key, Build build)
 	{
-		return ForEach(std::views::iota(std::size_t{}, count), std::identity{}, std::move(build));
+		auto end = count > 0 ? std::size_t(count) : 0;
+		return ForEach(std::views::iota(std::size_t{}, end), std::move(key), std::move(build));
+	}
+
+	template <std::integral Count, class Build>
+	auto ForEach(Count count, Build build)
+	{
+		return ForEach(count, byPosition, std::move(build));
 	}
 
 	// An exit keeps its last accepted value and position, not the source view.
@@ -1143,7 +1405,7 @@ export namespace retinue::ui
 						auto const& [items, identity, make] = *source;
 						auto key = [&](std::size_t i)
 						{
-							return std::invoke(identity, (*items)[i]);
+							return detail::rowKey(std::invoke(identity, (*items)[i]));
 						};
 						auto build = [&](std::size_t i)
 						{
@@ -1214,4 +1476,22 @@ export namespace retinue::ui
 			std::make_shared<Declaration const>(std::move(data), std::move(key), std::move(build)));
 	}
 
+	template <Identifiable T, class Build>
+	auto LazyVGrid(GridLayout style, Scroll offset, Collection<T> data,
+		[[clang::annotate("retinue", dialect::Role::retained)]] Build build)
+	{
+		return LazyVGrid(style, std::move(offset), std::move(data), detail::rowID, std::move(build));
+	}
+
 } // namespace retinue::ui
+
+namespace retinue::ui::detail
+{
+	// Structural, like an authored if/else: only the selected branch consumes
+	// the view, and each branch has its own stable range of child sites.
+	auto Modifiers::when(this auto self, bool active, auto transform)
+	{
+		return ViewBuilder::buildEither(
+			active, [&] { return std::invoke(transform, std::move(self)); }, [&] { return std::move(self); });
+	}
+} // namespace retinue::ui::detail

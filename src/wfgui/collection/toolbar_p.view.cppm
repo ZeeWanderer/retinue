@@ -28,7 +28,6 @@ namespace retinue::wfgui::views
 	{
 		Page page;
 		double width;
-		bool operator==(Toolbar const&) const = default;
 
 		auto sort_menu() const
 		{
@@ -149,14 +148,13 @@ namespace retinue::wfgui::views
 				HStack({.spacing = 4})
 				{
 					label("Squad", 14, muted);
-					ForEach(
-						std::views::iota(1u, 5u), [](unsigned n) { return n; },
-						[w](unsigned n)
-						{
-							return Button(std::to_string(n), [w, n] { w->squad_size.set(n); })
-							    .buttonStyle(Pill{26, w->squad_size() == n, 26})
-							    .help("Expected best reward from " + std::to_string(n) + (n == 1 ? " roll" : " rolls"));
-						});
+					ForEach(std::views::iota(1u, 5u), \.self)
+					{
+						n in
+						Button(std::to_string(n), [w, n] { w->squad_size.set(n); })
+							.buttonStyle(Pill{26, w->squad_size() == n, 26})
+							.help("Expected best reward from " + std::to_string(n) + (n == 1 ? " roll" : " rolls"));
+					};
 					Spacer();
 					sort_menu();
 					Button([m] { m->filters.set(!m->filters()); })
@@ -175,37 +173,35 @@ namespace retinue::wfgui::views
 				{
 					HStack({.spacing = 4})
 					{
-						ForEach(
-							facets(Page::relics, 0), [](Facet facet) { return unsigned(facet); },
-							[m, width = width](Facet facet)
-							{
-								auto option = m->filter->options[unsigned(facet)];
-								bool off = option == false;
-								auto name = facet == Facet::owned     ? (off ? "Not owned" : "Owned") :
-								            facet == Facet::vaulted   ? (off ? "Unvaulted" : "Vaulted") :
-								            facet == Facet::parts     ? (off ? "Need parts" : "All parts") :
-								            facet == Facet::equipment ? (off ? "Need gear" : "All gear") :
-								            facet == Facet::copies    ? (off ? "Under 10" : "10+ copies") :
-								                                        (off ? "Not favorite" : "Favorite");
-								auto help = facet == Facet::equipment ? "All items owned or mastered" :
-								            facet == Facet::parts     ? "Enough copies of each part" :
-								                                        name;
-								return Button(name, [m, facet] { m->toggle(facet); })
-								    .buttonStyle(Pill{std::min(94., (width - 20) / 6), option.has_value(), 26})
-								    .help(help);
-							});
+						ForEach(facets(Page::relics, 0), \.self)
+						{
+							facet in
+							auto option = m->filter->options[unsigned(facet)];
+							bool off = option == false;
+							auto name = facet == Facet::owned     ? (off ? "Not owned" : "Owned") :
+							            facet == Facet::vaulted   ? (off ? "Unvaulted" : "Vaulted") :
+							            facet == Facet::parts     ? (off ? "Need parts" : "All parts") :
+							            facet == Facet::equipment ? (off ? "Need gear" : "All gear") :
+							            facet == Facet::copies    ? (off ? "Under 10" : "10+ copies") :
+							                                        (off ? "Not favorite" : "Favorite");
+							auto help = facet == Facet::equipment ? "All items owned or mastered" :
+							            facet == Facet::parts     ? "Enough copies of each part" :
+							                                        name;
+							Button(name, [m, facet] { m->toggle(facet); })
+								.buttonStyle(Pill{std::min(94., (width - 20) / 6), option.has_value(), 26})
+								.help(help);
+						};
 					}
 					.frame({.width = width, .alignment = Alignment::leading});
 					HStack({.spacing = 4})
 					{
-						ForEach(
-							std::views::iota(0u, unsigned(tiers.size())), [](unsigned i) { return i; },
-							[m, chosen = f.tier, span = std::min(94., (width - 182) / 5)](unsigned i)
-							{
-								return Button(
-									std::string(tiers[i]), [m, i] { m->edit([=](Filter& f) { f.tier = i; }); })
-								    .buttonStyle(Pill{span, chosen == i, 26});
-							});
+						auto span = std::min(94., (width - 182) / 5);
+						ForEach(tiers, \.self)
+						{
+							tier, i in
+							Button(std::string(tier), [m, i] { m->edit([=](Filter& f) { f.tier = i; }); })
+								.buttonStyle(Pill{span, f.tier == i, 26});
+						};
 						Button(
 							"Faves first", [m] { m->edit([](Filter& f) { f.favorites_first = !f.favorites_first; }); })
 							.buttonStyle(Pill{90, f.favorites_first, 26});
@@ -231,17 +227,6 @@ namespace retinue::wfgui::views
 		{
 			auto w = app();
 			auto m = &w->collection(page);
-			auto search = [m, page = page](Size slot)
-			{
-				auto prompt = page == Page::foundry ? "Search Foundry" :
-				              page == Page::relics  ? "Search relics or rewards" :
-				                                      "Search items and components";
-				return SearchCapsule{.editor = m->searchEditor,
-					.query = m->filter.binding<&Filter::search>(),
-					.editing = m->editing,
-					.prompt = prompt,
-					.width = slot.width};
-			};
 			auto mode = [m](Method method, std::string text, std::string icon_name, double span)
 			{
 				return Button([m, method] { m->edit([=](Filter& f) { f.method = method; }); })
@@ -255,10 +240,25 @@ namespace retinue::wfgui::views
 				}
 				.buttonStyle(Tint{m->filter->method == method ? accent : tile, 15});
 			};
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
-				FittingLayout(AdaptiveRow{.width = width, .minimum = {132, 32}, .spacing = 10, .lineSpacing = 8},
-					search, CategoryTabs{.layout = {page}}, tools());
+				FittingLayout(AdaptiveRow{.width = width, .minimum = {132, 32}, .spacing = 10, .lineSpacing = 8})
+				{
+					CategoryTabs{.layout = {page}};
+					tools();
+				}
+				.content()
+				{
+					[ m, page = page ] slot in
+					auto prompt = page == Page::foundry ? "Search Foundry" :
+					              page == Page::relics  ? "Search relics or rewards" :
+					                                      "Search items and components";
+					SearchCapsule{.editor = m->searchEditor,
+						.query = m->filter.binding(\.search),
+						.editing = m->editing,
+						.prompt = prompt,
+						.width = slot.width};
+				};
 				if (page == Page::foundry)
 				{
 					if (auto& material = w->navigation->material(); material)

@@ -103,7 +103,7 @@ export namespace retinue::ui
 	{
 		Rect bounds;
 		std::vector<Route> entries;
-		bool hasScroll{};
+		bool needsPublication{};
 	};
 
 	struct Exit

@@ -34,7 +34,7 @@ namespace retinue::poe2::companion::views
 			{
 				return Button(std::move(label), perform(&Model::settings_screen, value)).buttonStyle(PanelButton{92});
 			};
-			return VStack({.spacing = 6})
+			VStack({.spacing = 6})
 			{
 				HStack()
 				{
@@ -43,8 +43,7 @@ namespace retinue::poe2::companion::views
 						.help("Clear incoming and outgoing offers, keeping history")
 						.disabled(m.offers.empty())
 						.id(m.sequence);
-					Toggle("Copy party command on Done",
-						settings.project<&Model::files, &Workspace::settings, &Settings::inbox, &TradeWindow::party>(),
+					Toggle("Copy party command on Done", settings.project(\.files.settings.inbox.party),
 						perform(&Model::change_window, WindowEdit::party))
 						.toggleStyle(PreferenceStyle{248});
 				};
@@ -69,7 +68,7 @@ namespace retinue::poe2::companion::views
 				}
 				HStack({.spacing = 4})
 				{
-					Toggle("Outgoing", settings.project<&Model::files, &Workspace::settings, &Settings::outgoing>(),
+					Toggle("Outgoing", settings.project(\.files.settings.outgoing),
 						perform(&Model::toggle_setting, Setting::outgoing))
 						.toggleStyle(PreferenceStyle{193});
 					Button(w.collapse ? "In combat: compact" : "In combat: full",

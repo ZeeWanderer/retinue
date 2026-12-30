@@ -18,24 +18,24 @@ namespace retinue::poe2::companion::views
 			double size = summary ? 13 : 12;
 			return VStack()
 			{
-				rows(card.rows,
-					[=](auto& row, unsigned index)
+				ForEach(card.rows, byPosition)
+				{
+					row, index in
+					HStack({.spacing = 4})
 					{
-						return HStack({.spacing = 4})
-						{
-							caption(row.first, index ? dim : gold, size)
-								.minimumScaleFactor(.82)
-								.truncationMode(TruncationMode::tail)
-								.frame({.width = column, .alignment = Alignment::leading})
-								.clipped();
-							caption(row.second, index ? ink : gold, size)
-								.minimumScaleFactor(.82)
-								.truncationMode(TruncationMode::tail)
-								.frame({.width = 203 - column, .alignment = Alignment::trailing})
-								.clipped();
-						}
-						.height(summary ? 22 : 18);
-					});
+						caption(row.first, index ? dim : gold, size)
+							.minimumScaleFactor(.82)
+							.truncationMode(TruncationMode::tail)
+							.frame({.width = column, .alignment = Alignment::leading})
+							.clipped();
+						caption(row.second, index ? ink : gold, size)
+							.minimumScaleFactor(.82)
+							.truncationMode(TruncationMode::tail)
+							.frame({.width = 203 - column, .alignment = Alignment::trailing})
+							.clipped();
+					}
+					.height(summary ? 22 : 18);
+				};
 			}
 			.padding({.top = summary ? 4. : 3.})
 				.frame({.width = 215, .height = 96, .alignment = Alignment::top})
@@ -46,15 +46,12 @@ namespace retinue::poe2::companion::views
 			auto& mini = host().banner().mini;
 			auto& m = host().model();
 			bool arranging = m.top() == Panel::settings && m.settings_page == SettingsPage::session;
-			return Group()
+			if (mini)
 			{
-				if (mini)
-				{
-					content(*mini)
-						.gesture(host().drag(Panel::mini), {.isEnabled = arranging})
-						.help(arranging ? "Drag to move Mini" : "");
-				}
-			};
+				content(*mini)
+					.gesture(host().drag(Panel::mini), {.isEnabled = arranging})
+					.help(arranging ? "Drag to move Mini" : "");
+			}
 		}
 	};
 } // namespace retinue::poe2::companion::views

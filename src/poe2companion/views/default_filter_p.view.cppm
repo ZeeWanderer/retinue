@@ -15,6 +15,14 @@ namespace retinue::poe2::companion::views
 	struct DefaultFilter : View
 	{
 		SearchOption option;
+
+		static std::string choice_label(std::span<SearchChoice const> choices, std::string const& id)
+		{
+			for (auto choice : choices)
+				if (choice.id == id) return std::string(choice.label);
+			return id == "onlineleague" ? "In Person (Online in League)" : id;
+		}
+
 		auto body() const
 		{
 			auto& m = host().model();
@@ -24,15 +32,12 @@ namespace retinue::poe2::companion::views
 			auto& value = defaults.value(option);
 			auto& id = option == SearchOption::status && value.empty() ? settings.status : value;
 			auto choices = search_choices(option);
-			std::string label = id == "onlineleague" ? "In Person (Online in League)" : id;
-			for (auto choice : choices)
-				if (choice.id == id) label = choice.label;
 			bool expanded = m.preferences.choosing_default == option;
-			if (expanded && m.preferences.committing) label = "Saving...";
+			auto label = expanded && m.preferences.committing ? "Saving..." : choice_label(choices, id);
 			auto name = option == SearchOption::price  ? "Buyout Price" :
 			            option == SearchOption::listed ? "Listed" :
 			                                             "Status";
-			return VStack({.spacing = 3})
+			VStack({.spacing = 3})
 			{
 				Button(perform(&Model::pick_default, option))
 				{
@@ -47,13 +52,13 @@ namespace retinue::poe2::companion::views
 				.buttonStyle(DropDownStyle{});
 				if (expanded)
 				{
-					rows(choices,
-						[&](SearchChoice choice, unsigned)
-						{
-							return Button(std::string(choice.label),
-								perform(&Model::choose_default, option, std::string(choice.id)))
-							    .buttonStyle(PanelButton{264, choice.id == id ? selected : ink});
-						});
+					ForEach(choices)
+					{
+						choice in
+						Button(
+							std::string(choice.label), perform(&Model::choose_default, option, std::string(choice.id)))
+							.buttonStyle(PanelButton{264, choice.id == id ? selected : ink});
+					};
 				}
 			};
 		}

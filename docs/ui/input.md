@@ -16,6 +16,18 @@ Pinning cancels the preview without committing a move. Buttons in the
 drag region remain available. In contrast, [disabling the whole control](state.md#disabled-controls)
 blocks its input.
 
+To combine a tap and a drag on one target, apply `.gesture(drag)` directly
+to a button or after `.onTapGesture(...)`. A release below the threshold
+activates the tap. Once the pointer crosses the threshold the drag owns
+that press, even if it moves back. Use `.contentShape(ContentShape::circle)`
+on a round control to leave the corners available to the view behind it.
+
+`.onAnchorChange(...)` observes the visible rectangle in logical points
+after a frame is accepted. Its callback receives a changed rectangle or
+an empty optional when a previously visible anchor becomes fully clipped.
+The observer does not add a clickable region. See the
+[input examples](../../test/ui/input.view.cpp).
+
 For movable windows, attach `position.dragGesture(...)` to the title
 using the window's [panel position](../../src/ui/composition.cppm).
 The preview follows the pointer after two logical points of movement.

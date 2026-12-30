@@ -39,8 +39,7 @@ namespace retinue::viewc
 		std::string implementation;
 	};
 
-	// Only delimiters and statement boundaries belong to the view dialect.
-	// Clang still parses and type-checks every expression, including lambdas.
+	// Lower authoring syntax only. Clang parses and type-checks the expressions.
 	class Blocks
 	{
 		std::string_view file;
@@ -62,6 +61,7 @@ namespace retinue::viewc
 			clang::LangOptions language;
 			language.CPlusPlus = language.CPlusPlus11 = language.CPlusPlus14 = language.CPlusPlus17 = true;
 			language.CPlusPlus20 = language.CPlusPlus23 = language.LineComment = true;
+			language.DollarIdents = true;
 			auto base = clang::SourceLocation::getFromRawEncoding(1);
 			auto begin = source.c_str();
 			clang::Lexer lexer(base, language, begin, begin, begin + source.size());
@@ -162,12 +162,47 @@ namespace retinue::viewc
 				error(tokens[end - 1].offset, "expected a property name");
 			auto semicolon = at(end) == "{" ? next(end) : end;
 			if (semicolon >= last || at(semicolon) != ";") error(tokens[end].offset, "expected ';' after property");
-			auto storage = name + "Source";
+			using Form = ui::dialect::Form;
+			auto projection = name + "Projection";
+			auto storage = attribute.form == Form::projected ? projection : name + "Source";
 			auto alias = name + "Value";
 			auto read = name + "Read";
 			auto write = name + "Write";
 			replace(start, "using " + alias + " = ");
 			for (auto t = start + 1; t < type; ++t) replace(t, "");
+			if (attribute.form == Form::environment)
+			{
+				if (at(end) == "{") error(tokens[end].offset, "the environment key supplies the initial value");
+				replace(end - 1, "; [[clang::" + annotation(handle) + "]] auto const& " + read + "() const { return " +
+									 ui::dialect::sdk + "inherited<" + alias + ">(); } __declspec(property(get=" +
+									 read + ")) " + ui::dialect::sdk + "EnvironmentValue<" + alias + "> " + name);
+				return semicolon;
+			}
+			if (attribute.role == ui::dialect::Role::mountedStorage)
+			{
+				auto source = std::string(ui::dialect::sdk) + (attribute.form == Form::state ? "Observable" : handle) +
+				              "<" + alias + ">";
+				auto result =
+					attribute.form == Form::state ? std::string(ui::dialect::sdk) + "Binding<" + alias + ">" : source;
+				replace(end - 1, "; [[clang::" + annotation(handle) + "]] " + source + " const& " + storage +
+									 "() const { return " + ui::dialect::sdk + "mountedProperty<\"" + name + "\", " +
+									 source + ">([&]{return " + source + "{" +
+									 (attribute.form == Form::focus ? "" : alias));
+				if (attribute.form == Form::focus)
+				{
+					if (at(end) == "{") error(tokens[end].offset, "focus starts unassigned");
+				}
+				else if (at(end) == "{") lower(end + 1, semicolon - 1);
+				else changes.back().replacement += "{}";
+				auto getter = name + "Project";
+				replace(semicolon, "};}); } " + alias + " const& " + read + "() const { return " + storage +
+									   "()(); } __declspec(property(get=" + read + ")) " + alias + " " + name + "; " +
+									   result + " " + getter + "() const { return " + storage + "()" +
+									   (attribute.form == Form::state ? ".binding()" : "") +
+									   "; } __declspec(property(get=" + getter + ")) " + result + " " + projection +
+									   ";");
+				return semicolon;
+			}
 			replace(end - 1,
 				"; [[clang::" + annotation(handle) + "]] " + ui::dialect::sdk + handle + "<" + alias + "> " + storage);
 			if (at(end) == "{") lower(end + 1, semicolon - 1);
@@ -176,7 +211,111 @@ namespace retinue::viewc
 								   write + "(" + alias + " value) const { " + storage + ".set(static_cast<" + alias +
 								   "&&>(value)); } __declspec(property(get=" + read + ",put=" + write + ")) " + alias +
 								   " " + name + ";");
+			if (attribute.form == Form::seeded)
+				changes.back().replacement += " auto " + name + "Project() const { return " + storage +
+				                              ".binding(); } __declspec(property(get=" + name + "Project)) " +
+				                              ui::dialect::sdk + "Binding<" + alias + "> " + projection + ";";
 			return semicolon;
+		}
+
+		std::optional<std::size_t> entry_body(std::size_t i, std::size_t last) const
+		{
+			if (i + 5 >= last || at(i) != "auto" || at(i + 1) != ui::dialect::entry || at(i + 2) != "(" ||
+				tokens[i + 2].mate != i + 3 || at(i + 4) != "const")
+				return {};
+			auto open = i + 5;
+			if (at(open) == "noexcept") ++open;
+			if (open >= last || at(open) != "{") return {};
+			return open;
+		}
+
+		// Explicit returns opt out. Don't mistake a callback or local function
+		// returning a value for the enclosing view's result.
+		bool has_return(std::size_t open) const
+		{
+			for (auto i = open + 1; i < tokens[open].mate; i = next(i))
+				if (at(i) == "return") return true;
+			return false;
+		}
+
+		// Resolve each name against the preceding field's type. Keep the
+		// actual member tokens in the source map for clangd.
+		std::size_t key_path(std::size_t first, std::size_t last, bool binding = false)
+		{
+			auto i = first + 1;
+			replace(first, (binding ? std::string(at(first).substr(1)) + "Projection.binding(" : "") +
+							   std::string(ui::dialect::keyPath) + "<");
+			bool member = false;
+			do
+			{
+				if (i + 1 >= last || !tokens[i + 1].identifier)
+					error(tokens[i].offset, "expected a member name in key path");
+				if (!binding && i == first + 1 && at(i + 1) == ui::dialect::identity)
+				{
+					replace(i, "");
+					replace(i + 1, "");
+				}
+				else
+				{
+					replace(i, std::string(member ? "," : "") + "[]<class __T>(){return &__T::");
+					member = true;
+					changes.push_back({tokens[i + 1].offset + at(i + 1).size(), 0, ";}"});
+				}
+				i += 2;
+			} while (i < last && at(i) == ".");
+			if (!binding && i < last && (at(i) == "(" || at(i) == "[" || at(i) == "->"))
+				error(tokens[i].offset, "use a lambda for computed keys");
+			changes.back().replacement += binding ? ">{})" : ">{}";
+			return i - 1;
+		}
+
+		// A parameter clause selects a trailing callback argument. Without
+		// one, the block still supplies children to the result of the call.
+		bool trailing_builder(std::size_t paren, std::size_t open, std::size_t close)
+		{
+			auto begin = open + 1;
+			bool captured = at(begin) == "[" && at(begin + 1) != "[";
+			auto first = captured ? next(begin) : begin;
+			auto marker = first;
+			bool typed = at(first) == "(";
+			if (typed) marker = next(first);
+			else if (at(first) != "in")
+			{
+				for (;;)
+				{
+					if (marker >= close || !tokens[marker].identifier) return false;
+					++marker;
+					if (at(marker) != ",") break;
+					++marker;
+				}
+			}
+			if (marker >= close || at(marker) != "in") return false;
+			// "in" is not reserved in C++: let declarations like "auto in = ..."
+			// and child expressions such as "in.label()" take the ordinary path.
+			auto after = at(marker + 1);
+			if (after == "=" || after == "." || after == ";" || after == "->" ||
+				(first == marker && !captured && after == "("))
+				return false;
+
+			replace(open - 1, paren + 1 == open - 1 ? "" : ",");
+			replace(open, captured ? "" : "[&]");
+			if (captured)
+			{
+				lower(begin + 1, tokens[begin].mate, Context::arguments);
+				replace(tokens[begin].mate, "]");
+			}
+			if (!typed)
+			{
+				changes.back().replacement += "(";
+				for (auto i = first; i < marker; i += 2)
+				{
+					if (i != first) replace(i - 1, ",");
+					changes.back().replacement += "auto const& ";
+				}
+			}
+			replace(marker, typed ? "{" : "){");
+			result_body(marker + 1, close, ");})", true);
+			return true;
 		}
 
 		// Nested ordinary C++ scopes (including row factories) may themselves
@@ -185,6 +324,24 @@ namespace retinue::viewc
 		{
 			for (auto i = first; i < last; i = next(i))
 			{
+				if (tokens[i].identifier && at(i).starts_with('$'))
+				{
+					if (at(i).size() == 1) error(tokens[i].offset, "expected a property after '$'");
+					if (at(i + 1) == ".") i = key_path(i, last, true);
+					else replace(i, std::string(at(i).substr(1)) + "Projection");
+					continue;
+				}
+				if (at(i) == "\\" && at(i + 1) == ".")
+				{
+					i = key_path(i, last);
+					continue;
+				}
+				if (auto open = entry_body(i, last); open && !has_return(*open))
+				{
+					result_block(*open, "{", ");}", true);
+					i = tokens[*open].mate;
+					continue;
+				}
 				auto end = tokens[i].mate;
 				if (end == i) continue;
 				if (at(i) == "[" && end == i + 6 && at(i + 1) == "[" && at(i + 2) == "retinue" && at(i + 3) == "::")
@@ -215,6 +372,11 @@ namespace retinue::viewc
 				if (at(i) != "(" || at(end + 1) != "{" || !accepts_block(first, i, context)) continue;
 				auto open = end + 1;
 				auto close = tokens[open].mate;
+				if (trailing_builder(i, open, close))
+				{
+					i = close;
+					continue;
+				}
 				auto start = changes.size();
 				replace(open, "");
 				if (auto args = statements(open + 1, close))
@@ -314,11 +476,54 @@ namespace retinue::viewc
 			return end;
 		}
 
+		// Keep the selector and labels in a C++ switch so Clang checks the
+		// cases. Only the chosen braced body is invoked, with no fallthrough.
+		std::size_t selection(std::size_t start, std::size_t last)
+		{
+			auto paren = start + 1;
+			if (at(paren) != "(") error(tokens[start].offset, "expected switch (value) { cases }");
+			auto open = next(paren);
+			if (open >= last || at(open) != "{") error(tokens[paren].offset, "expected a switch body");
+			auto close = tokens[open].mate;
+			replace(start, std::string(ui::dialect::selection) + "([&](){switch");
+			for (auto j = paren + 1; j < open - 1; j = next(j))
+				if (at(j) == ";") error(tokens[j].offset, "declare the selector before the switch");
+			lower(paren + 1, open - 1);
+			auto labels = changes.size();
+			replace(open, "{");
+			std::size_t count{};
+			for (auto i = open + 1; i < close;)
+			{
+				do
+				{
+					if (at(i) != "case" && at(i) != "default")
+						error(tokens[i].offset, "expected case or default in a view switch");
+					while (i < close && at(i) != ":")
+					{
+						changes[labels].replacement += std::string(at(i)) + " ";
+						replace(i++, "");
+					}
+					if (i == close) error(tokens[i].offset, "expected ':' after case");
+					changes[labels].replacement += ":";
+					replace(i++, "");
+				} while (at(i) == "case" || at(i) == "default");
+				if (at(i) != "{") error(tokens[i].offset, "a switch case needs a braced view body");
+				changes[labels].replacement += "return " + std::to_string(count++) + ";";
+				result_block(i, ",[&]{", ");}");
+				i = next(i);
+			}
+			if (!count) error(tokens[open].offset, "expected a view switch case");
+			changes[labels].replacement += "}return " + std::to_string(count) + ";}()";
+			replace(close, ")");
+			return close + 1;
+		}
+
 		// Preserve a declaration prefix, not a registry of types. In particular
 		// T{...} is a child, while T name{...} introduces a local for Clang.
 		bool starts_local(std::size_t i, std::size_t last) const
 		{
-			if (at(i) == "auto" || at(i) == "const" || at(i) == "constexpr") return true;
+			if (at(i) == "auto" || at(i) == "const" || at(i) == "constexpr" || at(i) == "static" || at(i) == "using")
+				return true;
 			if (at(i) == "return" || at(i) == "if") return false;
 			if (at(i) == "::") ++i;
 			if (i == last || !tokens[i].identifier) return false;
@@ -356,11 +561,14 @@ namespace retinue::viewc
 			       (at(i + 1) == "=" || at(i + 1) == "{" || (!indirect && at(i + 1) == ";"));
 		}
 
-		void result_block(std::size_t open, char const* prefix, char const* suffix)
+		void result_block(std::size_t open, char const* prefix, char const* suffix, bool transparent = false)
 		{
 			replace(open, prefix);
-			auto i = open + 1;
-			auto last = tokens[open].mate;
+			result_body(open + 1, tokens[open].mate, suffix, transparent);
+		}
+
+		void result_body(std::size_t i, std::size_t last, char const* suffix, bool transparent)
+		{
 			while (i < last && starts_local(i, last))
 			{
 				auto first = i;
@@ -370,8 +578,12 @@ namespace retinue::viewc
 				replace(i++, ";");
 			}
 			auto lead = changes.size() - 1;
-			auto result = std::string{"return "} + ui::dialect::block + "(";
-			if (auto args = statements(i, last)) replace(last, result + *args + suffix);
+			std::size_t count{};
+			auto args = statements(i, last, &count);
+			// One result stays concrete. A siblings span would change modifier
+			// dispatch (and erase control-specific APIs) even without a layout.
+			auto result = transparent && count == 1 ? "return (" : std::string{"return "} + ui::dialect::block + "(";
+			if (args) replace(last, result + *args + suffix);
 			else
 			{
 				changes[lead].replacement += result;
@@ -379,9 +591,30 @@ namespace retinue::viewc
 			}
 		}
 
+		// Offer the SDK a factory, not a guessed literal. A dynamic modifier on
+		// the right must not prevent folding a constant prefix on the left.
+		std::size_t operand(std::size_t first, std::size_t last)
+		{
+			if (first + 5 >= last || !tokens[first].identifier || at(first + 1) != "{") return first;
+			auto dot = next(first + 1);
+			if (dot + 3 >= last || at(dot) != "." || at(dot + 2) != "(" ||
+				!ui::dialect::value_prefix(at(first), at(dot + 1)))
+				return first;
+			auto end = next(dot + 2);
+			if (end < last && at(end) != ".") return first;
+			// Calls, projections and blocks need their original evaluation context.
+			for (auto i = first + 1; i < end; ++i)
+				if ((at(i) == "(" && i != dot + 2) || at(i) == "[" || at(i).starts_with('$') || at(i) == "++" ||
+					at(i) == "--")
+					return first;
+			changes.push_back({tokens[first].offset, 0, std::string(ui::dialect::operand) + "([&]{return "});
+			replace(end - 1, ");})");
+			return end;
+		}
+
 		// Most blocks are just a postfix call. A declaration between children
 		// needs a real scope and sequenced initializers, including for branches.
-		std::optional<std::string> statements(std::size_t i, std::size_t last)
+		std::optional<std::string> statements(std::size_t i, std::size_t last, std::size_t* count = nullptr)
 		{
 			struct Child
 			{
@@ -392,9 +625,9 @@ namespace retinue::viewc
 			while (i < last)
 			{
 				auto before = changes.size() - 1;
-				if (at(i) == "if")
+				if (at(i) == "if" || at(i) == "switch")
 				{
-					i = condition(i, last);
+					i = at(i) == "if" ? condition(i, last) : selection(i, last);
 					if (i < last && at(i) == ";") replace(i++, " ");
 					values.push_back({before, changes.size() - 1});
 					continue;
@@ -408,12 +641,13 @@ namespace retinue::viewc
 				if (i == last)
 					error(tokens[start].offset,
 						local ? "expected ';' after local declaration" : "expected ';' after view expression");
-				lower(start, i, local ? Context::scope : Context::expression);
+				lower(local ? start : operand(start, i), i, local ? Context::scope : Context::expression);
 				replace(i, local ? ";" : "");
 				if (local) locals = true;
 				else values.push_back({before, changes.size() - 1});
 				++i;
 			}
+			if (count) *count = values.size();
 			if (!locals)
 			{
 				for (auto [_, after] : values)
@@ -460,10 +694,21 @@ namespace retinue::viewc
 			return out.str();
 		}
 
+		bool declares_comparison(std::size_t scope) const
+		{
+			for (auto i = scope + 1; i < tokens[scope].mate; i = next(i))
+				if (at(i) == "operator" && (at(i + 1) == "==" || at(i + 1) == "<=>")) return true;
+			return false;
+		}
+
+		struct Component
+		{
+			std::size_t partition, semi, scope, name, entry, open;
+		};
+
 		// A component unit is a private partition containing one named view.
-		// Move only its entry definition. The module still owns the view type,
-		// helpers, input declarations and equality, with no generated header.
-		Unit component() const
+		// Both the split build and clangd's inline body need the same input type.
+		Component prepare_component()
 		{
 			auto end = tokens.size() - 1;
 			auto find = [&](std::size_t start, std::string_view text)
@@ -485,40 +730,56 @@ namespace retinue::viewc
 			if (preamble != ns || scope == ns + 1)
 				error(tokens[ns].offset, "expected imports followed by a named namespace");
 
-			Unit result;
+			std::optional<Component> result;
 			for (auto i = scope + 1; i < tokens[scope].mate; i = next(i))
 			{
 				if (at(i) != "struct" && at(i) != "class") continue;
-				auto name = at(i + 1);
 				auto record = i + 2;
 				while (record < tokens[scope].mate && at(record) != "{" && at(record) != ";") record = next(record);
 				if (at(record) != "{") continue;
 				for (auto j = record + 1; j < tokens[record].mate; j = next(j))
 				{
-					if (at(j) != "auto" || at(j + 1) != ui::dialect::entry || at(j + 2) != "(" ||
-						tokens[j + 2].mate != j + 3 || at(j + 4) != "const")
-						continue;
-					auto open = j + 5;
-					if (at(open) == "noexcept") ++open;
-					if (at(open) != "{") continue;
-					if (!result.interface.empty()) error(tokens[j].offset, "use one compiled view per partition");
-					auto start = tokens[open].offset;
-					auto finish = tokens[tokens[open].mate].offset + 1;
-					result.interface = line(0) + render(0, start) + "; void " + ui::dialect::projection +
-					                   "(Projection) const;" + render(finish, input.size());
+					auto entry = entry_body(j, tokens[record].mate);
+					if (!entry) continue;
+					if (result) error(tokens[j].offset, "use one compiled view per partition");
+					result = Component{partition, semi, scope, i + 1, j, *entry};
+					if (declares_comparison(record) || declares_comparison(scope)) continue;
 
-					std::ostringstream impl;
-					impl << line(0) << input.substr(0, tokens[partition].offset) << ";\nimport "
-					     << input.substr(tokens[partition].offset, tokens[semi].offset - tokens[partition].offset)
-					     << ";\n"
-					     << render(tokens[semi].offset + 1, tokens[scope].offset + 1) << '\n'
-					     << line(tokens[j].offset) << "auto " << name << "::" << render(tokens[j + 1].offset, finish)
-					     << "\nvoid " << name << "::" << ui::dialect::projection << "(Projection out) const { out("
-					     << ui::dialect::entry << "()); }\n}\n";
-					result.implementation = std::move(impl).str();
+					// Clang compares every base and field, or deletes the operator.
+					// Deletion is intentional only here: Call::bind then always rebinds.
+					auto pos = tokens[tokens[record].mate].offset;
+					auto slot = std::ranges::lower_bound(changes, pos, {}, &Edit::start);
+					changes.insert(
+						slot, Edit{pos, 0,
+								  "_Pragma(\"clang diagnostic push\") "
+								  "_Pragma(\"clang diagnostic ignored \\\"-Wdefaulted-function-deleted\\\"\") "
+								  "public: bool operator==(" +
+									  std::string(at(i + 1)) +
+									  " const&) const = default; "
+									  "_Pragma(\"clang diagnostic pop\") "});
 				}
 			}
-			if (result.interface.empty()) error(input.size(), "expected one concrete view with auto body() const");
+			if (!result) error(input.size(), "expected one concrete view with auto body() const");
+			return *result;
+		}
+
+		Unit component()
+		{
+			auto [partition, semi, scope, name, entry, open] = prepare_component();
+			auto start = tokens[open].offset;
+			auto finish = tokens[tokens[open].mate].offset + 1;
+			Unit result;
+			result.interface = line(0) + render(0, start) + "; void " + ui::dialect::projection +
+			                   "(Projection) const;" + render(finish, input.size());
+			std::ostringstream impl;
+			impl << line(0) << input.substr(0, tokens[partition].offset) << ";\nimport "
+			     << input.substr(tokens[partition].offset, tokens[semi].offset - tokens[partition].offset) << ";\n"
+			     << render(tokens[semi].offset + 1, tokens[scope].offset + 1) << '\n'
+			     << line(tokens[entry].offset) << "auto " << at(name)
+			     << "::" << render(tokens[entry + 1].offset, finish) << "\nvoid " << at(name)
+			     << "::" << ui::dialect::projection << "(Projection out) const { out(" << ui::dialect::entry
+			     << "()); }\n}\n";
+			result.implementation = std::move(impl).str();
 			return result;
 		}
 
@@ -529,20 +790,21 @@ namespace retinue::viewc
 			lower(0, tokens.size() - 1);
 		}
 
-		auto edits() &&
+		auto edits(bool split) &&
 		{
+			if (split) prepare_component();
 			return std::move(changes);
 		}
-		Unit compile(bool split) const
+		Unit compile(bool split)
 		{
 			if (split) return component();
 			return {line(0) + render(0, input.size()), {}};
 		}
 	};
 
-	export std::vector<Edit> lower(std::string_view file, std::string const& source)
+	export std::vector<Edit> lower(std::string_view file, std::string const& source, bool split)
 	{
-		return Blocks(file, source).edits();
+		return Blocks(file, source).edits(split);
 	}
 
 	export Unit compile(std::string_view file, std::string const& source, bool split)

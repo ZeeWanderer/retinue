@@ -16,17 +16,13 @@ namespace retinue::wf::views
 	{
 		Observable<std::optional<PriceTag>> price;
 		Viewport viewport;
-		bool operator==(Kiosk const&) const = default;
 
 		auto body() const
 		{
-			return Group()
+			if (auto& tag = price(); tag && fits(*tag, viewport))
 			{
-				if (auto& tag = price(); tag && fits(*tag, viewport))
-				{
-					Tooltip{.tag = *tag, .viewport = viewport};
-				}
-			};
+				Tooltip{.tag = *tag, .viewport = viewport};
+			}
 		}
 	};
 } // namespace retinue::wf::views

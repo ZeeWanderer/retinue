@@ -49,9 +49,9 @@ namespace retinue::poe2::companion::views
 				{
 					HStack()
 					{
-						caption(amount(quantity), ink, 16, 2);
+						caption(amount(quantity), ink, 16, fonts::bold);
 						exchange_mark();
-						caption(amount(quantity * price.value), ink, 16, 2);
+						caption(amount(quantity * price.value), ink, 16, fonts::bold);
 						if (icon)
 						{
 							Image(icon).scaledToFit().frame({.width = 21, .height = 21}).help(price.currency);
@@ -93,7 +93,7 @@ namespace retinue::poe2::companion::views
 		auto body() const
 		{
 			auto& t = windowState().trade_view;
-			return VStack()
+			VStack()
 			{
 				if (t.busy(Interest::prices))
 				{

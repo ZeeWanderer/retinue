@@ -7,7 +7,6 @@ module;
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,7 +43,6 @@ namespace retinue::wfgui::views
 		{
 			auto w = app();
 			auto& rows = w->rule_rows();
-			auto indices = std::views::iota(0u, unsigned(rows.size()));
 			auto extra = (width - 315) / 4;
 			auto row = [w, extra](unsigned i)
 			{
@@ -66,9 +64,9 @@ namespace retinue::wfgui::views
 					.frame({.width = 21, .height = 24});
 				};
 			};
-			return VStack({.spacing = 4})
+			VStack({.spacing = 4})
 			{
-				ForEach(indices, [](unsigned i) { return i; }, row);
+				ForEach(rows.size(), row);
 				HStack({.spacing = 6})
 				{
 					if (rows.size() < 512)

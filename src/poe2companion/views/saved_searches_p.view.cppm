@@ -98,17 +98,17 @@ namespace retinue::poe2::companion::views
 				{
 					caption("No saved searches").height(36);
 				}
-				rows(lib.entries,
-					[&](auto& entry, unsigned i)
+				ForEach(lib.entries, byPosition)
+				{
+					entry, i in
+					Group()
 					{
-						return Group()
+						if (matches(entry))
 						{
-							if (matches(entry))
-							{
-								row(entry, i, !m.folder);
-							}
-						};
-					});
+							row(entry, i, !m.folder);
+						}
+					};
+				};
 			};
 		}
 
@@ -159,25 +159,22 @@ namespace retinue::poe2::companion::views
 		auto body() const
 		{
 			auto& m = host().model();
-			return Group()
+			if (!m.library_source().trade_view.preview.empty() || m.market_page == MarketPage::links)
 			{
-				if (!m.library_source().trade_view.preview.empty() || m.market_page == MarketPage::links)
-				{
-					links(m);
-				}
-				else if (m.market_page == MarketPage::saved)
-				{
-					library(m);
-				}
-				else if (m.market_page == MarketPage::folders || m.market_page == MarketPage::folder_edit)
-				{
-					FolderPicker{};
-				}
-				else if (m.market_page == MarketPage::edit)
-				{
-					SearchEditor{};
-				}
-			};
+				links(m);
+			}
+			else if (m.market_page == MarketPage::saved)
+			{
+				library(m);
+			}
+			else if (m.market_page == MarketPage::folders || m.market_page == MarketPage::folder_edit)
+			{
+				FolderPicker{};
+			}
+			else if (m.market_page == MarketPage::edit)
+			{
+				SearchEditor{};
+			}
 		}
 	};
 } // namespace retinue::poe2::companion::views

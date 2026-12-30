@@ -16,7 +16,7 @@ namespace retinue::wfgui::views
 		{
 			auto w = app();
 			auto layers = w->layer_bytes();
-			return VStack({.alignment = HorizontalAlignment::leading})
+			VStack({.alignment = HorizontalAlignment::leading})
 			{
 				HStack({.spacing = 10})
 				{

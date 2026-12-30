@@ -29,28 +29,29 @@ namespace retinue::wfgui::views
 		double width;
 		bool editable;
 
+		std::string comparison_price(Comparisons const* quotes) const
+		{
+			if (quotes)
+			{
+				auto it = quotes->find(card.row.id);
+				if (it != quotes->end()) return it->second ? std::to_string(*it->second) : "--";
+			}
+			return card.target.slug.empty() ? "--" : "...";
+		}
+
 		auto body() const
 		{
 			auto w = app();
 			auto& row = card.row;
 			auto& target = card.target;
-			auto detail = order_detail(row);
 			auto sell = row.side == service::OrderSide::sell;
-			auto count = card.owned ? std::to_string(*card.owned) : "--";
 			auto chosen = w->orders.selected().contains(row.id);
-			auto quotes = w->orders.comparisons();
-			auto price = std::string(target.slug.empty() ? "--" : "...");
-			if (quotes && quotes->contains(row.id))
-			{
-				auto value = quotes->at(row.id);
-				price = value ? std::to_string(*value) : "--";
-			}
+			auto price = comparison_price(w->orders.comparisons().get());
 			auto list = [w, target, lot = row.per_trade.value_or(1)]
 			{
 				w->prices(target, service::OrderSide::sell, lot);
 			};
-			auto warning = card.missing();
-			return VStack()
+			VStack()
 			{
 				HStack()
 				{
@@ -76,6 +77,8 @@ namespace retinue::wfgui::views
 							.padding(6);
 					}
 					.buttonStyle(Tint{}).help(chosen ? "Deselect order" : "Select order");
+					auto count = card.owned ? std::to_string(*card.owned) : "--";
+					auto warning = card.missing();
 					label(count + " owned", 13, muted).width(warning ? 68 : 96);
 					if (warning)
 					{
@@ -102,6 +105,7 @@ namespace retinue::wfgui::views
 						{
 							counter("market/wfgui-boxes", std::to_string(row.quantity)).width(72);
 							counter("warframe/platinum", std::to_string(row.platinum)).width(72);
+							auto detail = order_detail(row);
 							label(detail, 13).width(width - 222).help(detail.empty() ? target.name : detail);
 						}
 						.height(38);

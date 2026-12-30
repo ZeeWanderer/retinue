@@ -77,7 +77,7 @@ namespace retinue::wfgui::views
 			bool cached = (calendar.value && (disconnected || calendar.loading)) ||
 			              (fissures.value && (disconnected || fissures.loading));
 			auto width = size.width;
-			return VStack({.spacing = 9})
+			VStack({.spacing = 9})
 			{
 				TimerStrip{.width = width}.inspectionID<"rail.timers">();
 				VStack()

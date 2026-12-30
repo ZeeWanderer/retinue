@@ -66,7 +66,7 @@ namespace retinue::poe2::companion::views
 					{
 						Button(perform(&Model::watch_results))
 						{
-							Text("Live").font({.size = 12, .family = 3}).width(32);
+							Text("Live").font(fonts::regular(12)).width(32);
 						}
 						.buttonStyle(TextAction{}).disabled(previous);
 					}
@@ -74,7 +74,7 @@ namespace retinue::poe2::companion::views
 					{
 						Button(perform(&Model::save_search))
 						{
-							Text("Save").font({.size = 12, .family = 3}).width(36);
+							Text("Save").font(fonts::regular(12)).width(36);
 						}
 						.buttonStyle(TextAction{});
 					}
@@ -101,28 +101,25 @@ namespace retinue::poe2::companion::views
 				{
 					HStack()
 					{
-						ForEach(
-							*fields, [](Column c) { return unsigned(c.kind); },
-							[&](Column c)
+						ForEach(*fields, \.kind)
+						{
+							c in
+							auto title = c.sort && d.sort == c.sort ?
+							                 std::string(d.descending ? "\u2193 " : "\u2191 ") + c.title :
+							                 c.title;
+							if (c.sort)
 							{
-								std::string title = c.title;
-								if (c.sort && d.sort == c.sort) title = (d.descending ? "\u2193 " : "\u2191 ") + title;
-								return Group()
+								Button(perform(&Model::sort_by, std::string(c.sort)))
 								{
-									if (c.sort)
-									{
-										Button(perform(&Model::sort_by, std::string(c.sort)))
-										{
-											column(title, c.width, ink, 2);
-										}
-										.disabled(!t.exchange && seconds);
-									}
-									else
-									{
-										column(title, c.width, ink, 2, c.kind == Cell::account);
-									}
-								};
-							});
+									column(title, c.width, ink, fonts::bold);
+								}
+								.disabled(!t.exchange && seconds);
+							}
+							else
+							{
+								column(title, c.width, ink, fonts::bold, c.kind == Cell::account);
+							}
+						};
 					}
 					.frame({.width = 400, .height = 32, .alignment = Alignment::leading})
 						.background({0xff33312b}, {.cornerRadius = 3});
@@ -140,16 +137,13 @@ namespace retinue::poe2::companion::views
 	{
 		ListingTable table;
 		double height;
-		auto body() const
+
+		static Scroll results_position(Panels& p, Model const& m, Trade const& t, unsigned count)
 		{
-			auto& p = host();
-			auto& m = p.model();
-			auto& t = windowState().trade_view;
-			unsigned count = t.results ? t.results->listings.size() : 0;
 			auto position = windowState().results;
 			if (m.top() == windowState().panel && count && t.results->next && !t.fetching() && !windowState().detail)
 			{
-				position = position.onScrollGeometryChange(
+				return position.onScrollGeometryChange(
 					[count](ScrollGeometry const& g)
 					{
 						return g.content > 0 && Trade::page_due(count, count * g.visibleEnd / g.content, g.offset > 0,
@@ -170,6 +164,16 @@ namespace retinue::poe2::companion::views
 							});
 					});
 			}
+			return position;
+		}
+
+		auto body() const
+		{
+			auto& p = host();
+			auto& m = p.model();
+			auto& t = windowState().trade_view;
+			unsigned count = t.results ? t.results->listings.size() : 0;
+			auto position = results_position(p, m, t, count);
 			auto market = !windowState().item();
 			auto fields = table.fields;
 			auto rows = t.book.rows;
@@ -180,34 +184,32 @@ namespace retinue::poe2::companion::views
 				.track = 6,
 				.thumb = dim,
 				.indicator = {.background = edge, .minimumLength = 12, .rounded = false, .jumpToClick = true}};
-			return VStack()
+			VStack()
 			{
 				if (t.exchange && rows && !rows->empty())
 				{
-					LazyVGrid(
-						grid, position, rows, [batch = t.publication](ExchangeLine line)
-						{ return (batch << 32) | (line.seller << 16) | (line.heading ? 0 : line.offer + 1); },
-						[market, fields](ExchangeLine line)
+					LazyVGrid(grid, position, rows, [batch = t.publication](ExchangeLine line)
+						{ return (batch << 32) | (line.seller << 16) | (line.heading ? 0 : line.offer + 1); })
+					{
+						[ market, fields ] line in
+						if (market)
 						{
-							return Group()
-							{
-								if (market)
-								{
-									ExchangeRow{.line = line};
-								}
-								else
-								{
-									ListingRow{.index = line.seller, .fields = fields, .offer = line.offer};
-								}
-							};
-						});
+							ExchangeRow{.line = line};
+						}
+						else
+						{
+							ListingRow{.index = line.seller, .fields = fields, .offer = line.offer};
+						}
+					};
 				}
 				else if (!t.exchange && count > 0)
 				{
-					LazyVGrid(
-						grid, position, t.listing_order(),
-						[batch = t.publication](unsigned i) { return (batch << 32) | i; },
-						[fields](unsigned i) { return ListingRow{.index = i, .fields = fields}; });
+					LazyVGrid(grid, position, t.listing_order(),
+						[batch = t.publication](unsigned i) { return (batch << 32) | i; })
+					{
+						[fields] i in
+						ListingRow{.index = i, .fields = fields};
+					};
 				}
 			}
 			.background(stone, {.cornerRadius = 3});

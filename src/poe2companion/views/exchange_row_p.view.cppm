@@ -60,7 +60,7 @@ namespace retinue::poe2::companion::views
 			auto& row = t.results->listings[line.seller];
 			auto& seller = t.book.sellers[line.seller];
 			ListingActions act{line.seller};
-			return VStack()
+			VStack()
 			{
 				if (line.heading)
 				{
@@ -75,7 +75,7 @@ namespace retinue::poe2::companion::views
 								chevron(!seller.collapsed).width(26);
 								VStack({.spacing = 2, .alignment = HorizontalAlignment::leading})
 								{
-									caption(row.account, ink, 13, 2);
+									caption(row.account, ink, 13, fonts::bold);
 									caption(total, pale)
 										.minimumScaleFactor(.8)
 										.frame({.width = 218, .alignment = Alignment::leading})

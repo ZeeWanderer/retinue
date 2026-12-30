@@ -23,7 +23,6 @@ namespace retinue::wf::views
 	{
 		Reward reward;
 		double width;
-		bool operator==(RewardCard const&) const = default;
 
 		auto parts() const
 		{
@@ -35,7 +34,11 @@ namespace retinue::wf::views
 			{
 				HStack({.spacing = 4})
 				{
-					ForEachIndex(count, [&](auto slot) { return PartSlot{.part = reward.parts[slot]}; });
+					ForEach(count)
+					{
+						slot in
+						PartSlot{.part = reward.parts[slot]};
+					};
 				}
 				.layoutScale(fit);
 				if (reward.set_price.value_or(0) > 0)
@@ -100,7 +103,7 @@ namespace retinue::wf::views
 			auto state = !reward.crafted ? "-" : *reward.crafted ? "Crafted" : "Not crafted";
 			auto fill = !reward.crafted ? Color{0xff393e4e} : *reward.crafted ? Color{0xff335242} : Color{0xff534175};
 			auto bar = (width - 12) * .8;
-			return VStack()
+			VStack()
 			{
 				Text(reward.name)
 					.font(18)

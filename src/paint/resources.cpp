@@ -1,5 +1,6 @@
 module;
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -25,6 +26,14 @@ namespace retinue::paint
 		if (auto error = data_.get_vertex_bounding_box(&box))
 			return fail(Errc::invalid, "path bounds", unsigned(error));
 		return Rect{box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0};
+	}
+
+	Image::Image(BLImage image) : image_(std::move(image))
+	{
+		// Assign once at pixel creation. An address would make cache collisions
+		// depend on the allocator and could be reused after a scene is retired.
+		static std::atomic<std::uint64_t> next{1};
+		generation_ = next.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	Result<Image> Image::open(char const* path)

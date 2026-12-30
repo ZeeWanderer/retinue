@@ -21,7 +21,7 @@ namespace retinue::poe2::companion::views
 		{
 			auto& m = windowState();
 			auto& t = m.trade_view;
-			return VStack()
+			VStack()
 			{
 				if (m.filter_at != Time{} || t.busy(Interest::catalog))
 				{
@@ -31,17 +31,17 @@ namespace retinue::poe2::companion::views
 						{
 							return VStack()
 							{
-								ForEach(indices(count), std::identity{},
-									[bars](unsigned i)
+								ForEach(count)
+								{
+									i in
+									HStack()
 									{
-										return HStack()
-										{
-											bars.line(128 + 28 * (i % 3), 16)
-												.frame({.width = 232, .alignment = Alignment::leading});
-											bars.line(64, 14).frame({.width = 152, .alignment = Alignment::leading});
-										}
-										.frame({.width = 392, .height = 28});
-									});
+										bars.line(128 + 28 * (i % 3), 16)
+											.frame({.width = 232, .alignment = Alignment::leading});
+										bars.line(64, 14).frame({.width = 152, .alignment = Alignment::leading});
+									}
+									.frame({.width = 392, .height = 28});
+								};
 							};
 						});
 				}
@@ -59,47 +59,41 @@ namespace retinue::poe2::companion::views
 						{
 							section("No matches", 388);
 						}
-						ForEach(indices(table.choices.size()), key,
-							[&](unsigned i)
+						ForEach(table.choices.size(), key)
+						{
+							i in
+							auto& choice = table.choices[i];
+							bool base = t.picker == Picker::base;
+							bool named = base && !choice.label.empty() && choice.label != choice.id;
+							bool chosen = t.currency_side() && std::ranges::contains(t.side(t.picker), choice.id);
+							bool opposite = t.opposite_currency(choice.id);
+							auto subtitle = base     ? (named ? choice.id : "Base") :
+							                chosen   ? "Selected" :
+							                opposite ? (t.picker == Picker::have ? "In Want" : "In Have") :
+							                           choice.group;
+							HStack()
 							{
-								auto& choice = table.choices[i];
-								bool base = t.picker == Picker::base;
-								bool named = base && !choice.label.empty() && choice.label != choice.id;
-								bool chosen = t.currency_side() && std::ranges::contains(t.side(t.picker), choice.id);
-								bool opposite = t.opposite_currency(choice.id);
-								auto subtitle = base     ? (named ? choice.id : "Base") :
-								                chosen   ? "Selected" :
-								                opposite ? (t.picker == Picker::have ? "In Want" : "In Have") :
-								                           choice.group;
-								auto row = HStack()
-								{
-									section(choice.label.empty() ? choice.id : choice.label, 232,
-										opposite ? dim :
-										named    ? gold :
-												   ink);
-									section(subtitle, 152, chosen ? pale : dim, 11);
-								}
-								.frame({.width = 392, .height = 28});
-								return Group()
-								{
-									if (opposite)
+								section(choice.label.empty() ? choice.id : choice.label, 232,
+									opposite ? dim :
+									named    ? gold :
+											   ink);
+								section(subtitle, 152, chosen ? pale : dim, 11);
+							}
+							.frame({.width = 392, .height = 28})
+								.when(!opposite,
+									[&](auto label)
 									{
-										std::move(row);
-									}
-									else
-									{
-										Button(perform(&Model::choose_row, table.revision, i))
+										return Button(perform(&Model::choose_row, table.revision, i))
 										{
-											std::move(row);
+											std::move(label);
 										}
 										.buttonStyle(RowButton{cursor == i ? Color{0xff494438} :
 															   chosen      ? Color{0xff303127} :
 															   i % 2       ? stone :
 																			 Color{0xff1a1915}})
 											.scrollTarget(key(i));
-									}
-								};
-							});
+									});
+						};
 						if (bool(table.next))
 						{
 							auto i = unsigned(table.choices.size());

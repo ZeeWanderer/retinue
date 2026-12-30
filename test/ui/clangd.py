@@ -78,9 +78,13 @@ struct Settings {
 };
 struct RelicCard""").replace("Suggestion item;", """Suggestion item;
     [[retinue::Binding]] bool active;
+    struct Options { bool foo; bool operator==(Options const&) const = default; };
+    [[retinue::State]] Options settings;
     [[retinue::ViewBuilder]]
     auto labels() const {
         if (active) { Text(item.name); strip() { Text("№"); auto name = item.name; Text(name); }; }
+        ForEach(2u) { slot in Text(slot ? item.name : "other"); };
+        Toggle("Test", $settings.foo);
     }""")
         assert "auto name = item.name;" in augmented
         assert not (errors:=change(5,[{"text":augmented}])), errors
@@ -89,6 +93,22 @@ struct RelicCard""").replace("Suggestion item;", """Suggestion item;
         col = broken.splitlines()[line].index("missing")
         errors = change(6,[{"text":broken}])
         assert errors and errors[0]["range"]["start"]=={"line":line,"character":col}, errors
+        broken = augmented.replace("slot ? item.name", "slot ? item.missing")
+        line = next(i for i,s in enumerate(broken.splitlines()) if "item.missing" in s)
+        col = broken.splitlines()[line].index("missing")
+        errors = change(7,[{"text":broken}])
+        assert errors and errors[0]["range"]["start"]=={"line":line,"character":col}, errors
+        broken = augmented.replace("$settings.foo", "$settings.missing")
+        line = next(i for i,s in enumerate(broken.splitlines()) if "$settings.missing" in s)
+        col = broken.splitlines()[line].index("missing")
+        errors = change(8,[{"text":broken}])
+        assert any(e["range"]["start"]=={"line":line,"character":col} for e in errors), errors
+        compared = source.replace(
+            "\n\t};", "\n\t};\n\tinline bool same(RelicCard const& a, RelicCard const& b) { return a == b; }")
+        assert "return a == b;" in compared and "operator==" not in compared
+        assert not (errors:=change(9,[{"text":compared}])), errors
+        custom = compared.replace("Suggestion item;", "Suggestion item; bool operator==(RelicCard const&) const { return false; }")
+        assert not (errors:=change(10,[{"text":custom}])), errors
         send("shutdown",None,3)
         get(3)
         send("exit",None)

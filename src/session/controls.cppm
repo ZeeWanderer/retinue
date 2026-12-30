@@ -1,5 +1,6 @@
 module;
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -197,7 +198,7 @@ export namespace retinue::session
 			if (!scroll || !scroll->moving()) moving_.reset();
 		}
 		// A focus request is meaningful only against the accepted geometry.
-		void presented(ui::Interaction& input)
+		void presented(ui::Interaction& input, ui::Time now = ui::Time::clock::now())
 		{
 			if (tree_)
 			{
@@ -218,9 +219,9 @@ export namespace retinue::session
 					input.requestFocus({});
 				}
 			}
-			reconcile(input);
+			reconcile(input, now);
 		}
-		void reconcile(ui::Interaction const& input)
+		void reconcile(ui::Interaction const& input, ui::Time now = ui::Time::clock::now())
 		{
 			auto& focus = input.focus();
 			std::optional<ui::Action> destination;
@@ -255,7 +256,7 @@ export namespace retinue::session
 			}
 			std::optional<ui::Action> hovered;
 			if (auto& hit = input.hover().control) hovered = hit->target.handler.action;
-			if (tree_) tree_->pointer(hovered, input.pressed(), input.hover().regions, input.hover().anchor);
+			if (tree_) tree_->pointer(hovered, input.pressed(), input.hover().regions, input.hover().anchor, now);
 		}
 
 		Status deliver(ui::Interaction& input, Event const& event, ui::Time now)
@@ -269,7 +270,7 @@ export namespace retinue::session
 				if (button->phase == Pointer::Phase::release && button->button == ui::PointerButton::secondary &&
 					input.captured().control)
 					menu_bounds = input.captured().control->visible;
-				activation = pointer(input, *button);
+				activation = pointer(input, *button, now);
 				handled = activation.has_value() || input.captured().control.has_value();
 			}
 			else if (auto axis = std::get_if<Wheel>(&event))
@@ -380,7 +381,7 @@ export namespace retinue::session
 				retry_focus_ = false;
 				input.blur();
 			}
-			reconcile(input);
+			reconcile(input, now);
 			if (activation && tree_)
 			{
 				auto& hit = std::holds_alternative<Key>(event) ? input.focus() : input.hover().control;
@@ -451,7 +452,7 @@ export namespace retinue::session
 			drag_.reset();
 		}
 
-		std::optional<ui::Action> pointer(ui::Interaction& input, Pointer event)
+		std::optional<ui::Action> pointer(ui::Interaction& input, Pointer event, ui::Time now)
 		{
 			using enum Pointer::Phase;
 			switch (event.phase)
@@ -462,7 +463,7 @@ export namespace retinue::session
 				auto& hit = input.press(event.position, event.button);
 				if (event.button == ui::PointerButton::primary && hit.raise.command && tree_)
 					tree_->activate(hit.raise);
-				reconcile(input);
+				reconcile(input, now);
 				if (event.button == ui::PointerButton::primary && hit.control)
 				{
 					if (tree_ && !gesture_)

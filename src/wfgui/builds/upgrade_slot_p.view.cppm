@@ -30,35 +30,34 @@ namespace retinue::wfgui::views
 		double width;
 		bool locked;
 
+		static std::string slot_title(std::string title)
+		{
+			if (title.empty()) return title;
+			title.front() = char(std::toupper(static_cast<unsigned char>(title.front())));
+			std::ranges::replace(title, '-', ' ');
+			return title;
+		}
+
 		auto body() const
 		{
 			auto w = app();
 			auto art = w->image(mod.image);
 			auto span = std::min(200., std::max(1., width - 4));
 			CardTarget card{mod, art, span, polarity};
-			auto title = mod.slot;
-			if (!title.empty())
-			{
-				title.front() = char(std::toupper(static_cast<unsigned char>(title.front())));
-				std::ranges::replace(title, '-', ' ');
-			}
-			auto symbol = lowercase(polarity);
-			auto shape = role == "arcane" ? "arcane-frames/empty" : "mod-slots/empty";
 			bool empty = mod.name.empty();
-			bool special = role == "aura" || role == "exilus" || role == "stance";
-			auto rank = mod.rank ? std::format("Rank {}", *mod.rank) : "";
-			return VStack({.spacing = 2})
+			VStack({.spacing = 2})
 			{
 				HStack({.spacing = 5})
 				{
-					label(title, 12, muted);
+					label(slot_title(mod.slot), 12, muted);
+					auto symbol = lowercase(polarity);
 					if (!symbol.empty() && symbol != "none")
 					{
 						icon(polarity_icon(symbol), 13).help(polarity);
 					}
-					if (!empty && !rank.empty())
+					if (!empty && mod.rank)
 					{
-						label(rank, 12, gold);
+						label(std::format("Rank {}", *mod.rank), 12, gold);
 					}
 				}
 				.frame({.width = width, .height = 17}).clipped();
@@ -66,7 +65,8 @@ namespace retinue::wfgui::views
 				{
 					ZStack()
 					{
-						texture(shape).scaledToFit();
+						texture(role == "arcane" ? "arcane-frames/empty" : "mod-slots/empty").scaledToFit();
+						bool special = role == "aura" || role == "exilus" || role == "stance";
 						if (special && !locked)
 						{
 							icon("mod-slots/" + role, 22);

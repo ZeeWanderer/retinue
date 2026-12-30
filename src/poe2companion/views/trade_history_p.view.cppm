@@ -24,7 +24,7 @@ namespace retinue::poe2::companion::views
 			auto recent = m.session_trades();
 			auto entries = session_only ? recent : std::span<InboxEntry const>(m.completed);
 			auto earlier = entries.first(entries.size() - recent.size());
-			return VStack({.spacing = 4})
+			VStack({.spacing = 4})
 			{
 				HStack()
 				{
@@ -34,41 +34,48 @@ namespace retinue::poe2::companion::views
 				};
 				if (ledger.valued)
 				{
-					caption(std::format("Sales {:.2f}     Purchases {:.2f}     Net {:+.2f}", ledger.earned,
-								ledger.spent, ledger.earned - ledger.spent),
-						ink, 13);
+					auto net = ledger.earned - ledger.spent;
+					Text::formatted("Sales {:.2f}     Purchases {:.2f}     Net ", ledger.earned, ledger.spent)
+						.appending(std::format("{:+.2f}", net), net < 0 ? warning :
+																net > 0 ? selected :
+																		  ink)
+						.font(fonts::regular(13))
+						.foregroundStyle(ink);
 				}
 				if (!ledger.league.empty())
 				{
 					caption(ledger.league, dim);
 				}
-				ForEach(entries | std::views::reverse,
-					[&](InboxEntry const& entry)
+				ForEach(entries | std::views::reverse)
+				{
+					entry in
+					VStack()
 					{
-						return VStack()
+						if (!earlier.empty() && entry.id == earlier.back().id)
 						{
-							if (!earlier.empty() && entry.id == earlier.back().id)
-							{
-								section("Earlier trades", 380, dim);
-							};
-							HStack({.spacing = 8})
-							{
-								VStack()
-								{
-									section(entry.offer.item, 298, ink, 13);
-									section((entry.outgoing() ? "Buy   " : "Sale   ") + entry.offer.price + "   " +
-												entry.offer.player,
-										298, entry.outgoing() ? pale : selected);
-								};
-								Button(entry.outgoing() ? "Leave" : "Kick", perform(&Model::copy_party, entry.id))
-									.buttonStyle(PanelButton{80});
-							};
+							section("Earlier trades", 380, dim);
 						};
-					});
+						HStack({.spacing = 8})
+						{
+							VStack()
+							{
+								section(entry.offer.item, 298, ink, 13);
+								section((entry.outgoing() ? "Buy   " : "Sale   ") + entry.offer.price + "   " +
+											entry.offer.player,
+									298, entry.outgoing() ? pale : selected);
+							};
+							Button(entry.outgoing() ? "Leave" : "Kick", perform(&Model::copy_party, entry.id))
+								.buttonStyle(PanelButton{80});
+						};
+					};
+				};
 				if (!session_only && (!entries.empty() || !m.dismissed.empty()))
 				{
-					ForEach(m.dismissed, [](auto& row)
-						{ return section("Dismissed: " + row.offer.player + "   " + row.offer.item, 380); });
+					ForEach(m.dismissed)
+					{
+						row in
+						section("Dismissed: " + row.offer.player + "   " + row.offer.item, 380);
+					};
 					Button("Clear history", perform(&Model::clear_history)).buttonStyle(PanelButton{128});
 				}
 			};

@@ -38,7 +38,6 @@ namespace retinue::poe2::companion::views
 
 	struct Usage : View
 	{
-		[[retinue::ViewBuilder]]
 		auto body() const
 		{
 			auto& q = host().quota();

@@ -21,33 +21,32 @@ namespace retinue::poe2::companion::views
 		std::optional<unsigned> draftIndex{};
 		std::string details{};
 		bool matched{};
-		auto body() const
+
+		std::pair<bool, Settings::Limit> rule(Model const& m) const
 		{
-			auto& m = host().model();
 			auto& rules = m.files.settings.warnings;
-			bool active = false;
-			Settings::Limit limit;
 			if (draftIndex)
 			{
 				auto& row = m.preferences.warnings->rows[*draftIndex];
-				active = row.enabled;
-				limit = row.limit;
+				return {row.enabled, row.limit};
 			}
-			else if (auto found = rules.find(family); found != rules.end())
-			{
-				active = true;
-				limit = found->second;
-			}
+			if (auto found = rules.find(family); found != rules.end()) return {true, found->second};
+			return {};
+		}
+
+		auto body() const
+		{
+			auto& m = host().model();
+			auto [active, limit] = rule(m);
 			auto threshold = limit.minimum ? limit.minimum : limit.maximum;
 			std::string bound = !active       ? "Off" :
 			                    limit.minimum ? ">= " + amount(threshold) :
 			                    limit.maximum ? "<= " + amount(threshold) :
 			                                    "Any";
 			bool expanded = index ? m.inspection && m.inspection->row == *index : m.preferences.family == family;
-			auto hint = details + "Warning: " + bound;
 			bool unchecked = index && active && threshold && !roll;
-			if (unchecked) hint += "  /  Roll unavailable";
-			return VStack({.spacing = 4})
+			auto hint = details + "Warning: " + bound + (unchecked ? "  /  Roll unavailable" : "");
+			VStack({.spacing = 4})
 			{
 				if (index)
 				{
@@ -57,7 +56,7 @@ namespace retinue::poe2::companion::views
 						{
 							HStack()
 							{
-								caption(label, matched ? warning : blue, 14.4, 1)
+								caption(label, matched ? warning : blue, 14.4, fonts::smallCaps)
 									.multiline()
 									.width(unchecked ? 276 : 356);
 								if (unchecked)

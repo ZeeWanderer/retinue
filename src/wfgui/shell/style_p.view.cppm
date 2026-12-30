@@ -33,22 +33,12 @@ namespace retinue::wfgui::views
 		auto& icons = app()->resources.icons;
 		auto entry = icons.find(name);
 		auto image = entry == icons.end() ? Image(session::Picture{}) : Image(entry->second);
-		auto picture = std::move(image).scaledToFit().frame({.width = size, .height = size});
 		bool tint = name == "ui/panel-left" || name == "ui/panel-right" || name == "ui/zoomin" || name == "ui/zoomout";
-		return ZStack()
-		{
-			if (tint)
-			{
-				Rectangle{}.fill(ink).frame({.width = size, .height = size}).mask()
-				{
-					picture;
-				};
-			}
-			else
-			{
-				picture;
-			}
-		};
+		using Mode = Image::RenderingMode;
+		return std::move(image)
+		    .scaledToFit()
+		    .renderingMode(tint ? Mode::templateImage : Mode::original, ink)
+		    .frame({.width = size, .height = size});
 	}
 	inline auto label(std::string text, double size = 14, Color tone = ink)
 	{

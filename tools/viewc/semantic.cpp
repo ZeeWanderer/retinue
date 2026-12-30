@@ -2,9 +2,11 @@
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/ExprCXX.h>
+#include <clang/Basic/Builtins.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendPluginRegistry.h>
+#include <llvm/ADT/SmallPtrSet.h>
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -53,23 +55,110 @@ namespace
 			diagnostics.Report(at, diagnostics.getCustomDiagID(DiagnosticsEngine::Error, "%0")) << reason;
 		}
 
-		// Only callbacks retained by the SDK escape evaluation. Row factories,
-		// conditional branches and ordinary C++ algorithms can borrow their inputs.
+		// Follow only value-preserving casts, not arbitrary calls that may
+		// consume a closure immediately and return a different one.
+		static const Expr* source(const Expr* expr)
+		{
+			for (;;)
+			{
+				expr = expr->IgnoreUnlessSpelledInSource();
+				if (auto* cast = dyn_cast<CastExpr>(expr); cast && cast->getCastKind() == CK_NoOp)
+				{
+					expr = cast->getSubExpr();
+					continue;
+				}
+				auto* call = dyn_cast<CallExpr>(expr);
+				if (!call || call->getNumArgs() != 1) return expr;
+				switch (call->getBuiltinCallee())
+				{
+				case Builtin::BImove:
+				case Builtin::BImove_if_noexcept:
+				case Builtin::BIforward:
+				case Builtin::BIforward_like:
+				case Builtin::BIas_const: expr = call->getArg(0); break;
+				default: return expr;
+				}
+			}
+		}
+
+		// A reference to a host returned by reference need not borrow the
+		// stack. Follow aliases to known storage, including init-captures.
+		void checkBorrow(const Expr* expr, SourceLocation at, bool view) const
+		{
+			llvm::SmallPtrSet<const Expr*, 8> seen;
+			while (expr && seen.insert(expr).second)
+			{
+				expr = source(expr);
+				if (view && isa<CXXThisExpr>(expr))
+					return error(at, "retained action borrows a temporary view; capture its model by value");
+				if (expr->isPRValue() && !expr->isTypeDependent())
+					return error(at, "retained action borrows a local temporary; capture it by value");
+				if (auto* member = dyn_cast<MemberExpr>(expr))
+				{
+					if (member->isArrow() && !isa<CXXThisExpr>(source(member->getBase()))) return;
+					expr = member->getBase();
+					continue;
+				}
+				auto* ref = dyn_cast<DeclRefExpr>(expr);
+				if (!ref) return;
+				auto* decl = ref->getDecl();
+				if (auto* binding = dyn_cast<BindingDecl>(decl)) decl = binding->getDecomposedDecl();
+				auto* local = dyn_cast<VarDecl>(decl);
+				if (!local || !local->hasLocalStorage()) return;
+				if (!local->getType()->isReferenceType())
+					return error(at, "retained action borrows a local variable; capture it by value");
+				expr = local->getInit();
+			}
+		}
+
+		// Only follow values flowing into a retained parameter. Borrowing in
+		// an immediate builder or an unrelated initializer remains legal.
 		void checkCallback(const Expr* argument, bool view) const
 		{
-			auto* expr = argument->IgnoreUnlessSpelledInSource();
-			auto* lambda = dyn_cast<LambdaExpr>(expr);
-			if (!lambda) return;
-			for (const auto& capture : lambda->captures())
+			llvm::SmallPtrSet<const Expr*, 16> seen;
+			std::vector<const Expr*> pending{argument};
+			while (!pending.empty())
 			{
-				if (view && capture.getCaptureKind() == LCK_This)
-					error(
-						capture.getLocation(), "retained action borrows a temporary view; capture its model by value");
-				if (capture.getCaptureKind() != LCK_ByRef || !capture.capturesVariable()) continue;
-				auto* local = dyn_cast<VarDecl>(capture.getCapturedVar());
-				if (local && local->hasLocalStorage() && !local->getType()->isReferenceType() &&
-					!local->isInitCapture())
-					error(capture.getLocation(), "retained action borrows a local variable; capture it by value");
+				auto* expr = source(pending.back());
+				pending.pop_back();
+				if (!seen.insert(expr).second) continue;
+				if (auto* ref = dyn_cast<DeclRefExpr>(expr))
+				{
+					auto* var = dyn_cast<VarDecl>(ref->getDecl());
+					if (var && var->hasLocalStorage() && var->hasInit()) pending.push_back(var->getInit());
+				}
+				else if (auto* choice = dyn_cast<ConditionalOperator>(expr))
+				{
+					pending.push_back(choice->getTrueExpr());
+					pending.push_back(choice->getFalseExpr());
+				}
+				else if (auto* wrapper = dyn_cast<CXXConstructExpr>(expr); wrapper && wrapper->getNumArgs() == 1)
+					pending.push_back(wrapper->getArg(0));
+				else if (auto* lambda = dyn_cast<LambdaExpr>(expr))
+				{
+					auto init = lambda->capture_init_begin();
+					for (const auto& capture : lambda->captures())
+					{
+						auto* value = *init++;
+						if (view && capture.getCaptureKind() == LCK_This)
+							error(capture.getLocation(),
+								"retained action borrows a temporary view; capture its model by value");
+						if (!capture.capturesVariable()) continue;
+						if (capture.getCaptureKind() == LCK_ByRef)
+						{
+							auto* var = dyn_cast<VarDecl>(capture.getCapturedVar());
+							if (var && var->hasLocalStorage() && !var->getType()->isReferenceType())
+								error(capture.getLocation(),
+									"retained action borrows a local variable; capture it by value");
+							else if (value) checkBorrow(value, capture.getLocation(), view);
+						}
+						else if (value) pending.push_back(value);
+					}
+				}
+				else if (view && isa<CXXThisExpr>(expr))
+					error(expr->getExprLoc(), "retained action borrows a temporary view; capture its model by value");
+				else if (auto* op = dyn_cast<UnaryOperator>(expr); op && op->getOpcode() == UO_AddrOf)
+					checkBorrow(op->getSubExpr(), op->getExprLoc(), view);
 			}
 		}
 
@@ -110,6 +199,8 @@ namespace
 				if (!function->doesThisDeclarationHaveABody() || function->isInvalidDecl()) return;
 				auto* method = dyn_cast<CXXMethodDecl>(function);
 				if (method && !view) view = conforms(method->getParent(), Role::view);
+				if (!view && marked(function, Role::mountedStorage))
+					error(function->getLocation(), "mounted properties require a View");
 				bool body = view && function->getIdentifier() && function->getName() == retinue::ui::dialect::entry &&
 				            function->getNumParams() == 0;
 				if (body && (!method || !method->isConst()))

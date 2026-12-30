@@ -46,7 +46,7 @@ namespace retinue::wfgui::views
 				if (w->menu()) return w->dismiss_menu();
 				w->navigate([](Navigation& n) { n.outside_press(); });
 			};
-			return ZStack(Alignment::topLeading)
+			ZStack(Alignment::topLeading)
 			{
 				ZStack(Alignment::topLeading)
 				{

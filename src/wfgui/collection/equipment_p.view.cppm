@@ -19,7 +19,16 @@ namespace retinue::wfgui::views
 	{
 		Card card;
 		ui::ImageResource picture;
-		bool operator==(Equipment const&) const = default;
+
+		static std::string equipment_hint(service::Arsenal::Item const& item, bool mastered)
+		{
+			auto hint = item.name;
+			if (mastered) hint += " | Mastered";
+			if (item.prime && item.vaulted) hint += *item.vaulted ? " | Vaulted" : " | Unvaulted";
+			if (item.subsumed) hint += " | Subsumed";
+			if (item.pending) hint += " | In progress";
+			return hint;
+		}
 
 		auto body() const
 		{
@@ -30,12 +39,8 @@ namespace retinue::wfgui::views
 			constexpr double partsWidth = 133, gap = 7;
 			bool owned = card.quantity.value_or(0) > 0;
 			bool mastered = card.quantity && item.rank_limit && item.rank >= item.rank_limit;
-			auto hint = item.name;
-			if (mastered) hint += " | Mastered";
-			if (item.prime && item.vaulted) hint += *item.vaulted ? " | Vaulted" : " | Unvaulted";
-			if (item.subsumed) hint += " | Subsumed";
-			if (item.pending) hint += " | In progress";
-			return ZStack()
+			auto hint = equipment_hint(item, mastered);
+			ZStack()
 			{
 				RoundedRectangle{12}.fill(owned ? Color{0xff283e3a} : tile);
 				VStack({.spacing = 4})

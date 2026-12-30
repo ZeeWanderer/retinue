@@ -21,33 +21,33 @@ namespace retinue::poe2::companion::views
 			auto& m = windowState();
 			auto& item = *m.trade_view.item;
 			auto count = unsigned(item.variants.size());
-			return ScrollView({.limit = {400, available}, .track = 2, .thumb = dim, .fit = ScrollFit::proposal}, m.rows)
+			ScrollView({.limit = {400, available}, .track = 2, .thumb = dim, .fit = ScrollFit::proposal}, m.rows)
 			{
 				VStack({.spacing = 8})
 				{
-					ForEach(indices((count + 2) / 3), std::identity{},
-						[&](unsigned row)
+					ForEach((count + 2) / 3)
+					{
+						(unsigned row) in
+						HStack({.spacing = 8})
 						{
-							return HStack({.spacing = 8})
+							ForEach(std::min(3u, count - row * 3))
 							{
-								ForEach(indices(std::min(3u, count - row * 3)), std::identity{},
-									[&](unsigned column)
+								column in
+								auto index = row * 3 + column;
+								auto& name = item.variants[index];
+								Button(perform(&Model::choose_variant, index))
+								{
+									VStack({.spacing = 2})
 									{
-										auto index = row * 3 + column;
-										auto& name = item.variants[index];
-										return Button(perform(&Model::choose_variant, index))
-										{
-											VStack({.spacing = 2})
-											{
-												caption(name, ink).minimumScaleFactor(.8).multiline().width(110);
-												caption(item.base, dim).minimumScaleFactor(.8).width(110);
-											}
-											.frame({.width = 118, .height = 58}).clipped();
-										}
-										.buttonStyle(DropDownStyle{}).help(name);
-									});
+										caption(name, ink).minimumScaleFactor(.8).multiline().width(110);
+										caption(item.base, dim).minimumScaleFactor(.8).width(110);
+									}
+									.frame({.width = 118, .height = 58}).clipped();
+								}
+								.buttonStyle(DropDownStyle{}).help(name);
 							};
-						});
+						};
+					};
 				}
 				.width(398);
 			};

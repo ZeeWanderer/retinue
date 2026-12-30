@@ -7,7 +7,6 @@ module;
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -87,7 +86,7 @@ namespace retinue::wfgui::views
 				.frame({.width = 244, .height = FilterSheet::row, .alignment = Alignment::top})
 					.scrollTarget(FilterSheet::choice(index, true));
 			};
-			return VStack()
+			VStack()
 			{
 				HStack()
 				{
@@ -106,7 +105,7 @@ namespace retinue::wfgui::views
 				{
 					VStack()
 					{
-						ForEach(std::views::iota(0u, unsigned(rows.size())), [](unsigned i) { return i; }, row);
+						ForEach(rows.size(), row);
 					};
 				}
 				.padding({.trailing = 8, .leading = 12});

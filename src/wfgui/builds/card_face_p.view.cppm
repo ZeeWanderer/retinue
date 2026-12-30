@@ -30,7 +30,7 @@ namespace retinue::wfgui::views
 		auto body() const
 		{
 			auto extent = available * 200 / width;
-			return ZStack()
+			ZStack()
 			{
 				if (target.mod.arcane)
 				{

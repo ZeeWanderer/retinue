@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <variant>
@@ -33,6 +34,225 @@ namespace
 			return take(test::run(pool, std::move(g), layout).second.get());
 		}
 	};
+
+	TEST_CASE("baseline alignment follows actual text through padding and fixed-size mounts")
+	{
+		Harness h;
+		Observable<double> guide{5};
+		struct Mark : View
+		{
+			Observable<double> guide;
+			auto body() const
+			{
+				Rectangle{}
+					.fill({0xffffffff})
+					.frame({.width = 10, .height = 30})
+					.alignmentGuide(VerticalAlignment::firstTextBaseline, guide())
+					.inspectionID<"mark">();
+			}
+		};
+		struct Row : View
+		{
+			Observable<double> guide;
+			auto body() const
+			{
+				HStack({.alignment = VerticalAlignment::firstTextBaseline})
+				{
+					Text("First\nLast").font(22).multiline().inspectionID<"label">().padding(3);
+					Mark{.guide = guide};
+				};
+			}
+		};
+		auto tree = Row{.guide = guide}.mount();
+		auto initial = h.solve(tree);
+		auto text = initial->metrics->labels.at(0).text;
+		REQUIRE(text->lines.size() == 2);
+		auto baseline = text->lines.front().baseline + 3;
+		auto first = initial->inspect();
+		REQUIRE(first.size() == 2);
+		CHECK(first[1].bounds.y + 5 == doctest::Approx(baseline));
+		CHECK(initial->metrics->baselines.first == doctest::Approx(baseline));
+		CHECK(initial->metrics->baselines.last == doctest::Approx(text->lines.back().baseline + 3));
+		guide.set(9);
+		auto next = h.solve(tree, initial);
+		auto moved = next->inspect();
+		REQUIRE(moved.size() == 2);
+		CHECK(moved[1].bounds.y + 9 == doctest::Approx(baseline));
+		CHECK(next->metrics->labels.at(0).text == text);
+
+		struct LastLine : View
+		{
+			auto body() const
+			{
+				HStack({.alignment = VerticalAlignment::lastTextBaseline})
+				{
+					Text("First\nLast").font(22).multiline().padding(3);
+					Text("Value").font(12).inspectionID<"value">();
+				};
+			}
+		};
+		auto last = LastLine{}.mount();
+		auto row = h.solve(last);
+		auto values = row->inspect();
+		REQUIRE(values.size() == 1);
+		CHECK(values.front().bounds.y + row->metrics->labels.at(1).text->lines.front().baseline ==
+			  doctest::Approx(text->lines.back().baseline + 3));
+	}
+
+	TEST_CASE("baseline demand follows alignment changes without replacing the mounted view")
+	{
+		struct Mark : View
+		{
+			Observable<double> guide;
+			bool operator==(Mark const&) const = default;
+			auto body() const
+			{
+				Rectangle{}
+					.fill({0xffffffff})
+					.frame({.width = 10, .height = 20})
+					.alignmentGuide(VerticalAlignment::firstTextBaseline, guide())
+					.alignmentGuide(VerticalAlignment::lastTextBaseline, 14)
+					.inspectionID<"mark">();
+			}
+		};
+		struct Row : View
+		{
+			Observable<VerticalAlignment> alignment;
+			Observable<double> guide;
+			auto body() const
+			{
+				HStack({.alignment = alignment()})
+				{
+					Mark{.guide = guide};
+					Rectangle{}.fill({0xffffffff}).frame({.width = 10, .height = 20});
+				};
+			}
+		};
+		Harness h;
+		Observable alignment(VerticalAlignment::center);
+		Observable guide(5.);
+		auto tree = Row{.alignment = alignment, .guide = guide}.mount();
+		auto plain = h.solve(tree);
+		REQUIRE(plain->children.size() == 1);
+		CHECK(plain->metrics->baselines == Metrics::Baselines{});
+		CHECK(plain->children[0]->metrics->baselines == Metrics::Baselines{});
+
+		alignment.set(VerticalAlignment::firstTextBaseline);
+		auto first = h.solve(tree, plain);
+		CHECK(first->children[0]->program == plain->children[0]->program);
+		CHECK(first->children[0]->ink == plain->children[0]->ink);
+		CHECK(first->inspect().at(0).bounds.y == 15);
+		alignment.set(VerticalAlignment::lastTextBaseline);
+		auto last = h.solve(tree, first);
+		CHECK(last->children[0] == first->children[0]);
+		CHECK(last->inspect().at(0).bounds.y == 6);
+
+		alignment.set(VerticalAlignment::center);
+		auto removed = h.solve(tree, last);
+		CHECK(removed->children[0]->program == last->children[0]->program);
+		CHECK(removed->children[0]->metrics->baselines == Metrics::Baselines{});
+		guide.set(9);
+		auto ignored = h.solve(tree, removed);
+		CHECK(ignored->metrics == removed->metrics);
+		alignment.set(VerticalAlignment::firstTextBaseline);
+		CHECK(h.solve(tree, ignored)->inspect().at(0).bounds.y == 11);
+
+		struct Parent : View
+		{
+			Row row;
+			auto body() const
+			{
+				return row;
+			}
+		};
+		alignment.set(VerticalAlignment::lastTextBaseline);
+		auto outer = Parent{.row = Row{.alignment = alignment, .guide = guide}}.mount();
+		auto before = h.solve(outer);
+		guide.set(3);
+		auto after = h.solve(outer, before);
+		CHECK(before->children[0]->metrics->baselines.first == 15);
+		CHECK(after->children[0]->metrics->baselines.first == 9);
+		CHECK(after->metrics == before->metrics);
+	}
+
+	TEST_CASE("baseline grids align intrinsic and deferred cells after a new width proposal")
+	{
+		struct Table : View
+		{
+			auto body() const
+			{
+				Grid({.alignment = VerticalAlignment::lastTextBaseline, .flexibleColumn = 0})
+				{
+					GridRow()
+					{
+						Rectangle{}
+							.fill({0xffffffff})
+							.height(20)
+							.alignmentGuide(VerticalAlignment::lastTextBaseline, 4)
+							.inspectionID<"flex">();
+						Rectangle{}
+							.fill({0xffffffff})
+							.frame({.width = 20, .height = 20})
+							.alignmentGuide(VerticalAlignment::lastTextBaseline, 13);
+					};
+				};
+			}
+		};
+		Harness h;
+		auto tree = Table{}.mount();
+		auto wide = h.solve(tree);
+		CHECK(wide->inspect().at(0).bounds.y == 9);
+		auto narrow = h.solve(tree, wide, {80, 100});
+		CHECK(narrow->children[1] == wide->children[1]);
+		CHECK(narrow->children[0]->size.width == 60);
+		CHECK(narrow->inspect().at(0).bounds.y == 9);
+		CHECK(narrow->metrics->baselines.last == 13);
+	}
+
+	TEST_CASE("a fitting prefix projects requested baselines through its negotiated flexible slot")
+	{
+		struct Mark : View
+		{
+			auto body() const
+			{
+				Rectangle{}.fill({0xffffffff}).height(12).alignmentGuide(VerticalAlignment::firstTextBaseline, 7);
+			}
+		};
+		struct Header : View
+		{
+			auto body() const
+			{
+				HStack()
+				{
+					Mark{}.flexible();
+				};
+			}
+		};
+		struct Row : View
+		{
+			auto body() const
+			{
+				HStack({.alignment = VerticalAlignment::firstTextBaseline})
+				{
+					FittingLayout(
+						RemainingColumn{.size = {60, 30}}, [](Size) { return Rectangle{}.fill({0xffffffff}); },
+						Header{})
+						.inspectionID<"fitted">();
+					Rectangle{}.fill({0xffffffff}).frame({.width = 10, .height = 20});
+				};
+			}
+		};
+		Harness h;
+		auto tree = Row{}.mount();
+		auto row = h.solve(tree);
+		auto& fitted = row->children.at(0);
+		auto plan = (*fitted->program->body)[0].op.get<ir::Arrangement>();
+		REQUIRE(plan);
+		CHECK(plan->measured[0]->metrics->baselines == Metrics::Baselines{});
+		CHECK(fitted->children[0]->children[0]->proposal.width == 60);
+		CHECK(fitted->metrics->baselines.first == 7);
+		CHECK(row->inspect().at(0).bounds.y == 13);
+	}
 
 	TEST_CASE("toggle activation writes a binding but waits for the owner of a saved preference")
 	{
@@ -744,6 +964,45 @@ namespace
 		CHECK(initial->ink->bounds() == ready->ink->bounds());
 	}
 
+	TEST_CASE("patching backdrop and text preserves the old list and refreshes renderer evidence")
+	{
+		struct Caption : View
+		{
+			Observable<Color> background, tint;
+			auto body() const
+			{
+				Text("Status").foregroundStyle(tint()).padding(12).background(background());
+			}
+		};
+		Harness h;
+		Observable background(Color{0xff203040}), tint(Color{0xffeeeeee});
+		auto tree = Caption{.background = background, .tint = tint}.mount();
+		auto first = h.solve(tree);
+		REQUIRE(first->ink->facts().opaque_base);
+		REQUIRE(first->ink->ops().size() == 2);
+		background.set({0x80203040});
+		tint.set({0xffff8800});
+		auto second = h.solve(tree, first);
+		CHECK(first->ink->facts().opaque_base);
+		CHECK_FALSE(second->ink->facts().opaque_base);
+		CHECK(second->metrics == first->metrics);
+		CHECK(second->ink->facts().local.glyphs == first->ink->facts().local.glyphs);
+		REQUIRE(second->ink->ops().size() == 2);
+		auto& old = std::get<retinue::paint::Label>(first->ink->ops()[1]);
+		auto& current = std::get<retinue::paint::Label>(second->ink->ops()[1]);
+		CHECK(old.content == current.content);
+		CHECK(old.color.argb == 0xffeeeeee);
+		CHECK(current.color.argb == 0xffff8800);
+		tint.set({0});
+		auto empty = h.solve(tree, second);
+		CHECK(empty->ink->ops().size() == 1);
+		background.set({0xff203040});
+		tint.set({0xffeeeeee});
+		auto restored = h.solve(tree, empty);
+		CHECK(restored->ink->facts().opaque_base);
+		CHECK(restored->ink->ops().size() == 2);
+	}
+
 	TEST_CASE("a composite mask consumes the primary size and affects ink once, never input")
 	{
 		struct Stencil : View
@@ -928,10 +1187,13 @@ namespace
 		REQUIRE(masked_layout->children.size() == 1);
 		auto ops = masked_layout->children[0]->ink->ops();
 		REQUIRE(ops.size() == 1);
-		auto picture = std::get_if<retinue::paint::Picture>(&ops.front());
-		REQUIRE(picture);
-		CHECK(picture->rect == (Rect{0, 18, 48, 12}));
-		CHECK(picture->radius == 24);
+		auto group = std::get_if<retinue::paint::Placement>(&ops.front());
+		REQUIRE(group);
+		auto mask = group->child->mask();
+		REQUIRE(mask);
+		REQUIRE(mask->circle);
+		CHECK(mask->circle->rect == (Rect{0, 18, 48, 12}));
+		CHECK(mask->circle->radius == 24);
 		source.set(nullptr);
 		auto removed = h.solve(root, wide);
 		CHECK(removed->metrics == empty->metrics);
@@ -978,6 +1240,158 @@ namespace
 			.padding(4).background({0xff102030});
 		}
 	};
+
+	TEST_CASE("view transactions scope withAnimation across independently invalidated readers")
+	{
+		using namespace std::chrono_literals;
+		struct Dot : View
+		{
+			Observable<double> x;
+			auto body() const
+			{
+				return Rectangle{}
+				    .fill({0xffffffff})
+				    .frame({.width = 8, .height = 10})
+				    .wrap(Handler{{1}})
+				    .offset({x(), 0})
+				    .frame({.width = 100, .height = 10, .alignment = Alignment::topLeading});
+			}
+		};
+		struct Rows : View
+		{
+			Observable<double> x;
+			int* builds;
+			auto body() const
+			{
+				++*builds;
+				return VStack({.spacing = 0})
+				{
+					Dot{.x = x}.transaction([](ViewTransaction& tx) { tx.animation.reset(); });
+					Dot{.x = x}
+						.transaction(
+							[](auto& tx)
+							{
+								if (tx.animation) tx.animation->duration *= 2;
+							})
+						.transaction(
+							[](auto& tx)
+							{
+								if (tx.animation) tx.animation->duration += 50ms;
+							});
+					Dot{.x = x};
+				};
+			}
+		};
+		Harness h;
+		Observable x(0.);
+		int builds{};
+		auto tree = Rows{.x = x, .builds = &builds}.mount();
+		auto first = take(sample({}, h.solve(tree), {Time{}, {}}));
+		withAnimation({100ms, Curve::linear}, [&] { x.set(60.); });
+		auto start = take(sample(first, h.solve(tree, first.destination), {Time{}, {}}));
+		REQUIRE(start.interval);
+		CHECK(start.interval->duration == 300ms);
+		auto mid = take(sample(start, start.destination, {Time{} + 50ms, {}}));
+		CHECK(mid.visible->hit({61, 5}));
+		CHECK(mid.visible->hit({11, 15}));
+		CHECK(mid.visible->hit({31, 25}));
+		CHECK(builds == 1);
+		CHECK_FALSE(tree.pending());
+		auto end = take(sample(mid, mid.destination, {Time{} + 300ms, {}}));
+		x.set(0.);
+		auto reset = take(sample(end, h.solve(tree, end.destination), {Time{} + 310ms, {}}));
+		CHECK_FALSE(reset.interval);
+		CHECK(reset.visible->hit({1, 15}));
+	}
+
+	TEST_CASE("view transactions shorten the presentation deadline without keeping an idle parent alive")
+	{
+		using namespace std::chrono_literals;
+		struct Fade : View
+		{
+			Observable<double> alpha;
+			auto body() const
+			{
+				return Rectangle{}
+				    .fill({0xffffffff})
+				    .opacity(alpha())
+				    .transaction(
+						[](auto& tx)
+						{
+							if (tx.animation) tx.animation->duration /= 4;
+						})
+				    .animation({400ms, Curve::linear}, alpha());
+			}
+		};
+		Harness h;
+		Observable alpha(0.);
+		auto tree = Fade{.alpha = alpha}.mount();
+		auto first = take(sample({}, h.solve(tree), {Time{}, {}}));
+		alpha.set(1.);
+		auto next = take(sample(first, h.solve(tree, first.destination), {Time{}, {}}));
+		REQUIRE(next.interval);
+		CHECK(next.interval->duration == 100ms);
+		CHECK_FALSE(take(sample(next, next.destination, {Time{} + 100ms, {}})).interval);
+	}
+
+	TEST_CASE("view transactions resolve before animatable inputs and can disable inner value animations")
+	{
+		using namespace std::chrono_literals;
+		struct Bar : View
+		{
+			double width;
+			double* seen;
+			auto animatableData()
+			{
+				return std::tie(width);
+			}
+			auto body() const
+			{
+				*seen = width;
+				return Rectangle{}.fill({0xffffffff}).frame({.width = width, .height = 10});
+			}
+		};
+		struct Bars : View
+		{
+			Observable<double> width;
+			double *snap, *slow;
+			auto body() const
+			{
+				return VStack()
+				{
+					Bar{.width = width(), .seen = snap}
+						.animation({100ms, Curve::linear}, width())
+						.transaction(
+							[](auto& tx)
+							{
+								tx.animation.reset();
+								tx.disablesAnimations = true;
+							});
+					Bar{.width = width(), .seen = slow}.transaction(
+						[](auto& tx) { tx.animation = Animation{200ms, Curve::linear}; });
+				}
+				.animation({100ms, Curve::linear}, width());
+			}
+		};
+		Observable width(20.);
+		double snap{}, slow{};
+		auto tree = Bars{.width = width, .snap = &snap, .slow = &slow}.mount();
+		(void)take(tree.update(Time{}));
+		width.set(80.);
+		(void)take(tree.update(Time{} + 10ms));
+		CHECK(snap == 80.);
+		CHECK(slow == 20.);
+		REQUIRE(tree.animating());
+		(void)take(tree.update(Time{} + 110ms));
+		CHECK(slow == 50.);
+		(void)take(tree.update(Time{} + 210ms));
+		CHECK(slow == 80.);
+		CHECK_FALSE(tree.animating());
+		width.set(20.);
+		(void)take(tree.update(Time{} + 220ms, true));
+		CHECK(slow == 20.);
+		CHECK_FALSE(tree.animating());
+	}
 
 	TEST_CASE("changing one observed slot leaves the parent body, sibling ink and hit placement alone")
 	{
@@ -1166,12 +1580,86 @@ namespace
 		bool operator==(Rows const&) const = default;
 		auto body() const
 		{
-			return VStack({.spacing = 1})
+			VStack({.spacing = 1})
 			{
-				ForEach(order(), [](int id) { return id; }, [&](int id) { return Row(id, runs); });
+				ForEach(order(), \.self)
+				{
+					id in
+					Row(id, runs);
+				};
 			};
 		}
 	};
+
+	TEST_CASE("relative key paths and Identifiable keep row state independent of the current index")
+	{
+		struct Record
+		{
+			std::string id;
+			int value;
+			bool operator==(Record const&) const = default;
+		};
+		struct Item
+		{
+			Record owner;
+			std::string const& id() const
+			{
+				return owner.id;
+			}
+			bool operator==(Item const&) const = default;
+		};
+		static_assert(Identifiable<Record> && Identifiable<Item> && !Identifiable<int>);
+		struct List : View
+		{
+			Observable<std::vector<Item>> items;
+			int* runs;
+			bool automatic;
+			auto body() const
+			{
+				auto make = [&](Item const& item, unsigned index)
+				{
+					CHECK(items()[index] == item);
+					return Row(item.owner.value, runs);
+				};
+				VStack()
+				{
+					if (automatic)
+					{
+						ForEach(items())
+						{
+							item, index in
+							make(item, index);
+						};
+					}
+					else
+					{
+						ForEach(items(), \.owner.id)
+						{
+							item, index in
+							make(item, index);
+						};
+					}
+				};
+			}
+		};
+		Harness h;
+		Item a{{"first", 1}}, b{{"second", 2}}, c{{"third", 3}};
+		for (bool automatic : {true, false})
+		{
+			Observable items(std::vector{a, b});
+			int runs{};
+			auto root = List{.items = items, .runs = &runs, .automatic = automatic}.mount();
+			auto first = h.solve(root);
+			items.set({b, c, a});
+			auto moved = h.solve(root, first);
+			CHECK(runs == 3);
+			CHECK(first->children[0] == moved->children[2]);
+			CHECK(first->children[1] == moved->children[0]);
+			CHECK(moved->hit({8, 5}) == (Action{2, 2}));
+			items.set({a, Item{{"first", 4}}});
+			CHECK_FALSE(root.update().has_value());
+		}
+	}
 
 	TEST_CASE("a keyed reorder changes placement, not component identity or accepted actions")
 	{
@@ -1649,8 +2137,7 @@ namespace
 		for (unsigned i = 0; i < 4; ++i) values->emplace_back(i);
 		Collection<unsigned> data = std::make_shared<std::vector<unsigned>>(std::vector{0u, 1u, 2u, 3u});
 		Scroll y;
-		auto tree = LazyVGrid(
-			GridLayout{{108, 60}, {100, 30}}, y, data, [](unsigned i) { return i; },
+		auto tree = LazyVGrid(GridLayout{{108, 60}, {100, 30}}, y, data, \.self,
 			[values, count = &builds, out = &result](unsigned i)
 			{
 				++*count;
@@ -1730,8 +2217,7 @@ namespace
 			Scroll scroll;
 			auto body() const
 			{
-				return LazyVGrid(
-					GridLayout{{108, 90}, {100, 30}}, scroll, data(), &Item::id, [](Item i) { return Cell(i); });
+				LazyVGrid(GridLayout{{108, 90}, {100, 30}}, scroll, data(), [](Item i) { return Cell(i); });
 			}
 		};
 		int runs = 0;
@@ -1769,7 +2255,7 @@ namespace
 		auto data = std::make_shared<std::vector<Item>>();
 		for (auto i : {0u, 1u, 1u, 2u}) data->push_back({i, &runs});
 		Scroll y;
-		auto tree = LazyVGrid(GridLayout{{108, 60}, {100, 30}}, y, Collection<Item>(data), &Item::id,
+		auto tree = LazyVGrid(GridLayout{{108, 60}, {100, 30}}, y, Collection<Item>(data), \.id,
 			[](Item i)
 			{
 				return Cell(i);
@@ -1909,7 +2395,7 @@ namespace
 			Observable<double> height;
 			auto body() const
 			{
-				return Rectangle{}.fill({0xffffffff}).height(height()).wrap(Handler{{2}});
+				Rectangle{}.fill({0xffffffff}).height(height()).wrap(Handler{{2}});
 			}
 		};
 		auto grid = [data, calls = &builders, y = Scroll{}](Size slot)
@@ -1918,13 +2404,15 @@ namespace
 			return LazyVGrid({.viewport = slot, .minimum_cell = {100, 16}, .track = 4}, y, Collection<Item>(data),
 				&Item::id, [](auto item) { return Cell(item); });
 		};
-		auto top = ScrollView({.limit = {104, 96}, .track = 4, .fit = ScrollFit::overflow}, {})
+		auto tree = FittingLayout(CappedColumn{})
 		{
-			Text("Measured").frame({.width = 100, .height = 48}).wrap(Handler{{1}});
-		};
-		auto tree = FittingLayout(CappedColumn{}, grid, std::move(top), Footer{.height = footer})
-		                .environment<FontFamilies>(h.fonts)
-		                .mount();
+			ScrollView({.limit = {104, 96}, .track = 4, .fit = ScrollFit::overflow}, {})
+			{
+				Text("Measured").frame({.width = 100, .height = 48}).wrap(Handler{{1}});
+			};
+			Footer{.height = footer};
+		}
+		.content(grid).environment<FontFamilies>(h.fonts).mount();
 		auto first = h.solve(tree);
 		REQUIRE(first->scroll_at({5, 39}));
 		CHECK(first->scroll_at({5, 39})->maximum == 8);

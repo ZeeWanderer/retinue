@@ -35,7 +35,7 @@ namespace retinue::poe2::companion::views
 			auto key = host().model->files.settings.keys[unsigned(prompt.key)];
 			auto cap = [](std::string label)
 			{
-				return caption(std::move(label), ink, 12, 2)
+				return caption(std::move(label), ink, 12, fonts::bold)
 				    .height(24)
 				    .padding(Edge::horizontal, 7)
 				    .background({0xff24221d}, {.cornerRadius = 3})
@@ -52,7 +52,7 @@ namespace retinue::poe2::companion::views
 			auto y = tip == Tip::market ? height / 12.272 : 0.;
 			auto region = inventory ? height / 1.862 : height - y;
 			auto alignment = inventory ? Alignment::bottom : tip == Tip::market ? Alignment::top : Alignment::center;
-			return VStack()
+			VStack()
 			{
 				HStack()
 				{

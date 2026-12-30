@@ -22,7 +22,6 @@ namespace retinue::wfgui::views
 	struct RightRail : View
 	{
 		Size size;
-		bool operator==(RightRail const&) const = default;
 		auto tab(Rail rail, std::string text, std::string image) const
 		{
 			auto w = app();
@@ -53,7 +52,7 @@ namespace retinue::wfgui::views
 		{
 			auto w = app();
 			bool events = w->navigation->rail() == Rail::activity;
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
 				HStack()
 				{

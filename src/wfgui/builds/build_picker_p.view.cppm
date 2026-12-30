@@ -26,12 +26,9 @@ namespace retinue::wfgui::views
 	{
 		PlannerTab tab;
 		Size size;
-		auto body() const
+
+		static auto choices(service::Arsenal const* catalog, PlannerBrowse const& browse)
 		{
-			auto w = app();
-			auto m = &w->planner;
-			auto b = tab == PlannerTab::equipment ? &m->equipment : &m->discover;
-			auto catalog = w->arsenal->value;
 			auto items = std::make_shared<std::vector<unsigned>>();
 			std::vector<std::string> categories{""};
 			auto fold = [](unsigned char a, unsigned char b)
@@ -45,12 +42,23 @@ namespace retinue::wfgui::views
 					if (row.category.empty()) continue;
 					if (std::ranges::find(categories, row.category) == categories.end())
 						categories.push_back(row.category);
-					if (!b->category().empty() && row.category != b->category()) continue;
-					if (!b->filter().empty() && std::ranges::search(row.name, b->filter(), fold).empty()) continue;
+					if (!browse.category().empty() && row.category != browse.category()) continue;
+					if (!browse.filter().empty() && std::ranges::search(row.name, browse.filter(), fold).empty())
+						continue;
 					items->push_back(i);
 				}
 			std::ranges::sort(categories);
 			std::ranges::sort(*items, {}, [&](unsigned i) -> auto const& { return catalog->items[i].name; });
+			return std::pair{std::move(items), std::move(categories)};
+		}
+
+		auto body() const
+		{
+			auto w = app();
+			auto m = &w->planner;
+			auto b = tab == PlannerTab::equipment ? &m->equipment : &m->discover;
+			auto catalog = w->arsenal->value;
+			auto [items, categories] = choices(catalog.get(), *b);
 			double width = size.width - 32;
 			auto columns = std::max(1u, unsigned((width + 5) / 110));
 			auto rows = (categories.size() + (tab == PlannerTab::discover) + columns - 1) / columns;
@@ -62,7 +70,7 @@ namespace retinue::wfgui::views
 				.inset = {.trailing = 6, .bottom = 14, .leading = 10},
 				.track = 5,
 				.thumb = {0x70ffffff}};
-			return VStack({.spacing = 10})
+			VStack({.spacing = 10})
 			{
 				VStack({.spacing = 8})
 				{
@@ -80,18 +88,17 @@ namespace retinue::wfgui::views
 								.buttonStyle(Pill{cell, false, 26})
 								.inspectionID<"build.account">();
 						}
-						ForEach(
-							categories, [](auto const& id) { return std::hash<std::string>{}(id); },
-							[b, cell](std::string const& key)
-							{
-								return Button(key.empty() ? "All" : key,
-									[b, key]
-									{
-										b->category.set(key);
-										b->list.set(0);
-									})
-								    .buttonStyle(Pill{cell, b->category() == key, 26});
-							});
+						ForEach(categories, \.self)
+						{
+							key in
+							Button(key.empty() ? "All" : key,
+								[b, key]
+								{
+									b->category.set(key);
+									b->list.set(0);
+								})
+								.buttonStyle(Pill{cell, b->category() == key, 26});
+						};
 					}
 					.width(width);
 				}
@@ -109,17 +116,16 @@ namespace retinue::wfgui::views
 					}
 					else
 					{
-						LazyVGrid(
-							grid, b->list, Collection<unsigned>(items),
-							[catalog](unsigned i) { return std::hash<std::string>{}(catalog->items[i].id); },
-							[w, tab = tab, catalog](unsigned i, Size proposal)
-							{
-								auto& row = catalog->items[i];
-								return BuildItemCard{.tab = tab,
-									.item = {row.id, row.name, row.category, row.owned},
-									.picture = w->image(row.image),
-									.width = proposal.width};
-							});
+						LazyVGrid(grid, b->list, Collection<unsigned>(items),
+							[catalog](unsigned i) { return std::hash<std::string>{}(catalog->items[i].id); })
+						{
+							[ w, tab = tab, catalog ] i, proposal in
+							auto& row = catalog->items[i];
+							BuildItemCard{.tab = tab,
+								.item = {row.id, row.name, row.category, row.owned},
+								.picture = w->image(row.image),
+								.width = proposal.width};
+						};
 					}
 				}
 				.frame({.width = grid.viewport.width, .height = grid.viewport.height});

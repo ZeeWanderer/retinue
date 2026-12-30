@@ -14,7 +14,6 @@ namespace retinue::wf::views
 	struct Pulse : View
 	{
 		double seconds;
-		bool operator==(Pulse const&) const = default;
 		auto body() const
 		{
 			auto ring = [&](double offset, unsigned rgb)
@@ -27,7 +26,7 @@ namespace retinue::wf::views
 				    .frame({.width = diameter, .height = diameter})
 				    .border({(a << 24) | rgb}, {.width = 6, .cornerRadius = diameter / 2});
 			};
-			return ZStack()
+			ZStack()
 			{
 				ring(0, 0x93dbe9);
 				ring(.5, 0x689cc5);

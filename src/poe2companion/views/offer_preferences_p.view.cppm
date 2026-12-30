@@ -33,9 +33,9 @@ namespace retinue::poe2::companion::views
 					Button("+", perform(&Model::change_window, more)).buttonStyle(PanelButton{34});
 				};
 			};
-			return VStack({.spacing = 6})
+			VStack({.spacing = 6})
 			{
-				caption("Trade window", pale, 17, 1).height(42);
+				caption("Trade window", pale, 17, fonts::smallCaps).height(42);
 				option("Show window",
 					w.visibility == "with_offers" ? "With offers" :
 					w.visibility == "always"      ? "Always" :

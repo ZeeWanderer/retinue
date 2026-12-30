@@ -114,6 +114,7 @@ export namespace retinue::session
 			bool attached = surface_.present(*frame, [&](auto const& buffer, auto const& damage) noexcept
 				{ return commit(buffer, damage, *frame->layout()); });
 			if (!attached && latest_) dirty_ = true;
+			if (attached && !wanted()) surface_.prepare_optional(pool_);
 			return Returned{std::move(*frame).release(), attached};
 		}
 

@@ -33,7 +33,7 @@ namespace retinue::wfgui::views
 			auto gear = m->gear();
 			auto item = m->equipment.item();
 			auto list = w->groups->value;
-			return VStack({.spacing = 10})
+			VStack({.spacing = 10})
 			{
 				HStack({.spacing = 8})
 				{
@@ -109,29 +109,28 @@ namespace retinue::wfgui::views
 								}
 							};
 						}
-						ForEach(
-							data->rows, [](Config const& c)
-							{ return std::hash<std::string>{}(c.key.instance) ^ c.key.snapshot.value_or(32); },
-							[m, width = width](Config const& c)
+						ForEach(data->rows, [](Config const& c)
+							{ return std::hash<std::string>{}(c.key.instance) ^ c.key.snapshot.value_or(32); })
+						{
+							c in
+							Button([m, c] { m->load_gear(c); })
 							{
-								return Button([m, c] { m->load_gear(c); })
+								HStack({.spacing = 6})
 								{
-									HStack({.spacing = 6})
+									VStack({.spacing = 4})
 									{
-										VStack({.spacing = 4})
-										{
-											label(copy_label(c.key.instance, c.custom_name), 13, muted)
-												.multiline()
-												.width(width - 108);
-											label(c.name, 15).width(width - 108);
-										};
-										label(c.key.snapshot ? std::format("{} mods", c.mods) : "Baseline", 13, muted)
-											.width(72);
-									}
-									.frame({.width = width}).padding({.top = 8, .bottom = 8});
+										label(copy_label(c.key.instance, c.custom_name), 13, muted)
+											.multiline()
+											.width(width - 108);
+										label(c.name, 15).width(width - 108);
+									};
+									label(c.key.snapshot ? std::format("{} mods", c.mods) : "Baseline", 13, muted)
+										.width(72);
 								}
-								.buttonStyle(Tint{tile}).help(c.key.instance);
-							});
+								.frame({.width = width}).padding({.top = 8, .bottom = 8});
+							}
+							.buttonStyle(Tint{tile}).help(c.key.instance);
+						};
 					}
 					if (item.owned && !m->busy())
 					{

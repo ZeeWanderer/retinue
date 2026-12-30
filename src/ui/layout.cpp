@@ -2,6 +2,7 @@ module;
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -110,12 +111,13 @@ namespace retinue::ui
 					inspect_region(child, world + area->translation, limits, result);
 					return;
 				}
-				if (auto mount = op.get<ir::Mount>())
+				if (auto mounts = op.get<ir::Mount>())
 				{
-					for (auto j = mount->index; j < mount->index + mount->count; ++j)
+					auto range = mounts->visible(*out.metrics);
+					for (auto j = range.index; j < range.index + range.count; ++j)
 					{
 						if (out.effects && !out.effects->alpha[j]) continue;
-						auto delta = mount->count == 1 ? Point{} : out.metrics->offsets[j];
+						auto delta = range.count == 1 ? Point{} : out.metrics->offsets[j];
 						inspect_region(*out.children[j], world + delta, limits, result);
 					}
 					return;
@@ -127,9 +129,61 @@ namespace retinue::ui
 			if (!body.empty()) visit(0, origin, clip);
 		}
 
+		paint::Scene recolor(Placed const& prior, ir::Body const& body, std::uint64_t sites)
+		{
+			auto& plan = body.paint();
+			auto& old = *prior.program->body;
+			// A transparent or empty command can be absent from the accepted
+			// list. Require every producer, and no simultaneous translation.
+			if ((sites & ~plan.colors) || prior.effects || body.code.data() != old.code.data() ||
+				prior.ink->ops().size() != std::size_t(std::popcount(plan.colors)))
+				return {};
+			auto edit = paint::Recorder::editing(*prior.ink);
+			std::size_t next{};
+			for (auto step : plan.steps)
+			{
+				if (step.kind != ir::PaintStep::Kind::draw) continue;
+				auto index = next++;
+				auto i = step.instruction;
+				auto bit = std::uint64_t{1} << i;
+				if (!(sites & bit)) continue;
+				auto op = body[i].op;
+				if (auto fill = op.get<ir::Fill>())
+				{
+					auto previous = old[i].op.get<ir::Fill>();
+					if (previous->radius != fill->radius || previous->circle != fill->circle ||
+						!edit.recolor(index, fill->color))
+						return {};
+				}
+				else if (auto background = op.get<ir::Backdrop>())
+				{
+					auto previous = old[i].op.get<ir::Backdrop>();
+					if (previous->radius != background->radius || previous->inset != background->inset ||
+						!edit.recolor(index, background->color))
+						return {};
+				}
+				else if (auto border = op.get<ir::Border>())
+				{
+					auto previous = old[i].op.get<ir::Border>();
+					if (previous->radius != border->radius || previous->width != border->width ||
+						!edit.recolor(index, border->color))
+						return {};
+				}
+				else if (auto label = op.get<ir::Label>())
+				{
+					// Changes to text metrics require measurement, not a paint delta.
+					if (!edit.recolor(index, label->style.color)) return {};
+				}
+				else return {};
+				sites &= ~bit;
+				if (!sites) break;
+			}
+			return std::move(edit).finish().value_or(nullptr);
+		}
+
 		struct Record
 		{
-			Placed const& out;
+			Placed& out;
 			ir::Body const& body;
 			std::uint8_t demand;
 			Routes actions;
@@ -143,25 +197,170 @@ namespace retinue::ui
 				if (auto slot = std::get_if<ChildRoute>(&route.target))
 				{
 					auto& child = out.children[slot->index]->routes;
-					actions.hasScroll |= child && child->hasScroll;
+					actions.needsPublication |= child && child->needsPublication;
 				}
-				else if (std::holds_alternative<ScrollRoute>(route.target)) actions.hasScroll = true;
+				else if (std::holds_alternative<ScrollRoute>(route.target)) actions.needsPublication = true;
+				else if (auto target = std::get_if<Target>(&route.target);
+					target && target->handler.role == Role::geometry)
+					actions.needsPublication = true;
 				actions.entries.push_back(route);
 			}
 
-			Status record(std::size_t i, paint::Recorder& canvas, Point origin, Point world, Limits clip)
+			Point advance(Point start, std::size_t first, std::size_t end) const
 			{
-				if (!(body[i].reads & demand)) return {};
+				for (auto i = first; i < end; ++i) start = start + out.metrics->boxes[i].offset;
+				return start;
+			}
+
+			void draw(std::size_t i, paint::Recorder& canvas, Point origin) const
+			{
+				auto site = paint::DrawSite::mounted(out.program->identity, std::uint32_t(i));
 				auto op = body[i].op;
-				auto const& box = out.metrics->boxes[i];
-				if (out.effects && (demand & ir::ink) && op.get<ir::Mount>())
+				auto size = out.metrics->boxes[i].size;
+				Rect local{origin.x, origin.y, size.width, size.height};
+				if (auto label = op.get<ir::Label>())
 				{
+					auto& text = out.metrics->labels[body.code[i].label].text;
+					canvas.draw(paint::Label{text, origin, label->style.color});
+				}
+				else if (auto drawing = op.get<ir::Drawing>())
+				{
+					canvas.place(drawing->scene, origin, local);
+				}
+				else if (auto picture = op.get<ir::Picture>())
+				{
+					if (!picture->image || local.empty()) return;
+					auto& image = *picture->image;
+					if (picture->sizing == ir::Picture::Sizing::fit)
+					{
+						auto scale = std::min(local.width / image.width(), local.height / image.height());
+						auto w = image.width() * scale, h = image.height() * scale;
+						local = {local.x + (local.width - w) * .5, local.y + (local.height - h) * .5, w, h};
+					}
+					canvas.draw(paint::Picture{image, local, 0, picture->interpolation, site});
+				}
+				else if (auto vector = op.get<ir::Vector>())
+				{
+					canvas.vector(vector->path, origin, vector->color, vector->stroke);
+				}
+				else if (auto fill = op.get<ir::Fill>())
+				{
+					auto r = fill->radius;
+					if (fill->circle)
+					{
+						r = std::min(local.width, local.height) / 2;
+						local = {local.x + local.width / 2 - r, local.y + local.height / 2 - r, 2 * r, 2 * r};
+					}
+					canvas.draw(paint::Shape{local, fill->color, r, 0, site});
+				}
+				else if (auto background = op.get<ir::Backdrop>())
+				{
+					auto [top, right, bottom, left] = background->inset;
+					Rect fill{local.x + left, local.y + top, local.width - left - right, local.height - top - bottom};
+					if (!fill.empty()) canvas.draw(paint::Shape{fill, background->color, background->radius, 0, site});
+				}
+				else if (auto shadow = op.get<ir::InnerShadow>())
+					canvas.inner_shadow({local, shadow->color, shadow->blur, shadow->spread, shadow->radius, site});
+				else if (auto border = op.get<ir::Border>(); border && !local.empty())
+				{
+					auto w = std::min({border->width, local.width, local.height});
+					if (w > 0)
+					{
+						auto r = std::min({border->radius, local.width / 2, local.height / 2});
+						if (w == local.width || w == local.height)
+							canvas.draw(paint::Shape{local, border->color, r, 0, site});
+						else
+							canvas.draw(
+								paint::Shape{local.expand(-w / 2), border->color, std::max(0., r - w / 2), w, site});
+					}
+				}
+			}
+
+			void mount(std::size_t i, paint::Recorder& canvas, Point origin, Point world, Limits clip)
+			{
+				// Exits retain the old child position, relative to the current parent.
+				if (out.effects && (demand & ir::ink))
 					for (auto& exit : out.effects->exits)
 						if (exit.instruction == i) canvas.place(exit.ink, origin + exit.origin, {}, exit.alpha);
-				}
-				auto delta = position(box, op);
+				auto range = body[i].op.get<ir::Mount>()->visible(*out.metrics);
+				auto delta = out.metrics->boxes[i].offset;
 				origin = origin + delta;
 				world = world + delta;
+				if ((demand & ir::ink) && body.paint().forwards && !out.effects && origin == Point{} &&
+					out.children.size() == 1 && range.count == 1 && !range.index)
+				{
+					auto& child = out.children.front()->ink;
+					if (!child->facts().isolation)
+					{
+						out.ink = child;
+						demand &= ~ir::ink;
+						if (!(demand & ir::routes)) return;
+					}
+				}
+				for (auto j = range.index; j < range.index + range.count; ++j)
+				{
+					auto offset = range.count == 1 ? Point{} : out.metrics->offsets[j];
+					auto& placed = out.children[j];
+					auto alpha = out.effects ? out.effects->alpha[j] : 1.;
+					if (!alpha) continue;
+					if (demand & ir::ink) canvas.place(placed->ink, origin + offset, {}, alpha);
+					if (demand & ir::routes)
+						route({placed->hit_bounds().offset(world + offset), j, world + offset}, clip);
+				}
+			}
+
+			Status input(std::size_t cursor, ir::PaintStep step, paint::Recorder& canvas, Point origin, Point parent,
+				Limits clip)
+			{
+				std::size_t i = step.instruction;
+				auto op = body[i].op;
+				auto world = advance(parent, step.first, i + 1);
+				auto size = out.metrics->boxes[i].size;
+				Rect bounds{world.x, world.y, size.width, size.height};
+				if (auto target = op.get<ir::ScrollTarget>())
+				{
+					route({bounds, *target, world}, clip);
+				}
+				else if (auto handler = op.get<Handler>())
+				{
+					if (!handler->passive() && handler->role != Role::context)
+						route({bounds, Target{out.program->identity, i, *handler}, world}, clip);
+				}
+				else if (auto hits = op.get<ir::HitTesting>(); hits && hits->mode != ir::HitTesting::Mode::normal)
+				{
+					if (hits->action.command || hits->mode == ir::HitTesting::Mode::disabled ||
+						ir::HitTesting::section(hits->mode))
+					{
+						// The scope is a single mount. Keep its exact hit regions,
+						// including protrusions and holes between controls.
+						auto index = body[i + 1].op.get<ir::Mount>()->index;
+						Target gate{out.program->identity, i, {hits->action, Role::pointer}};
+						route({out.children[index]->hit_bounds().offset(world), ChildRoute{index, gate, hits->mode},
+								  world},
+							clip);
+					}
+					clip.restrict_to({}, Edge::all);
+				}
+				// Input scopes do not own a paint transform. Their children's
+				// offset ranges include this box even when routes aren't requested.
+				auto first = actions.entries.size();
+				if (auto status = record(cursor, step.end, canvas, origin, parent, clip); !status) return status;
+				// Reverse picking encounters the region before any nested button.
+				if (auto handler = op.get<Handler>(); handler && handler->action.command)
+				{
+					Target target{out.program->identity, i, *handler};
+					if (handler->role == Role::context) route({bounds, ContextRoute{target, first}, world}, clip);
+					else if (handler->passive()) route({bounds, target, world}, clip);
+				}
+				return {};
+			}
+
+			Status group(
+				std::size_t cursor, ir::PaintStep step, paint::Recorder& canvas, Point origin, Point world, Limits clip)
+			{
+				std::size_t i = step.instruction;
+				auto op = body[i].op;
+				auto const& box = out.metrics->boxes[i];
 				Rect local{origin.x, origin.y, box.size.width, box.size.height};
 				Rect bounds{world.x, world.y, box.size.width, box.size.height};
 				if (auto layer = op.get<ir::Decoration>())
@@ -175,9 +374,9 @@ namespace retinue::ui
 					}
 					auto first = layer->kind == DecorationKind::background ? i + 2 : i + 1;
 					auto second = first == i + 1 ? i + 2 : i + 1;
-					auto status = record(first, canvas, origin, world, clip);
-					if (!status) return status;
-					return record(second, canvas, origin, world, clip);
+					mount(first, canvas, origin, world, clip);
+					mount(second, canvas, origin, world, clip);
+					return {};
 				}
 				if (auto port = op.get<ir::Viewport>())
 				{
@@ -233,157 +432,83 @@ namespace retinue::ui
 					}
 					return {};
 				}
-				else if (auto label = op.get<ir::Label>())
-				{
-					auto& text = out.metrics->labels[body.code[i].label].text;
-					canvas.draw(paint::Label{text, origin, label->style.color});
-				}
-				else if (auto drawing = op.get<ir::Drawing>())
-				{
-					canvas.place(drawing->scene, origin, local);
-				}
-				else if (auto picture = op.get<ir::Picture>())
-				{
-					if (!picture->image || local.empty()) return {};
-					auto& image = *picture->image;
-					if (picture->sizing == ir::Picture::Sizing::fit)
-					{
-						auto scale = std::min(local.width / image.width(), local.height / image.height());
-						auto w = image.width() * scale, h = image.height() * scale;
-						local = {local.x + (local.width - w) * .5, local.y + (local.height - h) * .5, w, h};
-					}
-					canvas.draw(paint::Picture{image, local, 0, picture->interpolation});
-				}
-				else if (auto vector = op.get<ir::Vector>())
-				{
-					canvas.vector(vector->path, origin, vector->color, vector->stroke);
-				}
-				else if (auto fill = op.get<ir::Fill>())
-				{
-					auto r = fill->radius;
-					if (fill->circle)
-					{
-						r = std::min(local.width, local.height) / 2;
-						local = {local.x + local.width / 2 - r, local.y + local.height / 2 - r, 2 * r, 2 * r};
-					}
-					canvas.draw(paint::Shape{local, fill->color, r});
-				}
-				else if (auto background = op.get<ir::Backdrop>())
-				{
-					auto [top, right, bottom, left] = background->inset;
-					Rect fill{local.x + left, local.y + top, local.width - left - right, local.height - top - bottom};
-					if ((demand & ir::ink) && !fill.empty())
-						canvas.draw(paint::Shape{fill, background->color, background->radius});
-				}
-				else if (auto target = op.get<ir::ScrollTarget>())
-				{
-					route({bounds, *target, world}, clip);
-				}
-				else if (auto handler = op.get<Handler>())
-				{
-					if (!handler->passive() && handler->role != Role::context)
-						route({bounds, Target{out.program->identity, i, *handler}, world}, clip);
-				}
-				else if (auto hits = op.get<ir::HitTesting>(); hits && hits->mode != ir::HitTesting::Mode::normal)
-				{
-					if (hits->action.command || hits->mode == ir::HitTesting::Mode::disabled ||
-						ir::HitTesting::section(hits->mode))
-					{
-						// The scope is a single mount. Keep its exact hit regions,
-						// including protrusions and holes between controls.
-						auto index = body[i + 1].op.get<ir::Mount>()->index;
-						Target gate{out.program->identity, i, {hits->action, Role::pointer}};
-						route({out.children[index]->hit_bounds().offset(world), ChildRoute{index, gate, hits->mode},
-								  world},
-							clip);
-					}
-					clip.restrict_to({}, Edge::all);
-				}
-				else if (auto range = op.get<ir::Mount>())
-				{
-					for (auto j = range->index; j < range->index + range->count; ++j)
-					{
-						auto offset = range->count == 1 ? Point{} : out.metrics->offsets[j];
-						auto& placed = out.children[j];
-						auto alpha = out.effects ? out.effects->alpha[j] : 1.;
-						if (!alpha) continue;
-						if (demand & ir::ink) canvas.place(placed->ink, origin + offset, {}, alpha);
-						route({placed->hit_bounds().offset(world + offset), j, world + offset}, clip);
-					}
-				}
 				auto opacity = op.get<ir::Opacity>();
 				auto alpha = opacity ? (out.effects ? out.effects->opacity[i] : opacity->value) : 1.;
 				auto clips = op.get<ir::Clip>();
-				if (clips || opacity)
+				if (alpha == 0) return {};
+				if (clips) clip.restrict_to(bounds, clips->edges);
+				auto place = [&](auto ink)
 				{
-					if (alpha == 0) return {};
-					if (clips) clip.restrict_to(bounds, clips->edges);
-					auto place = [&](auto ink)
+					std::optional<Rect> mask;
+					if (clips)
 					{
-						std::optional<Rect> mask;
-						if (clips)
+						if (clips->edges == Edge::all) mask = local;
+						else
 						{
-							if (clips->edges == Edge::all) mask = local;
-							else
-							{
-								Limits limit;
-								limit.restrict_to(local, clips->edges);
-								mask = limit.apply(ink->bounds().offset(origin));
-							}
-						}
-						canvas.place(std::move(ink), origin, mask, alpha);
-					};
-					if (!out.effects && body[i].end == i + 2)
-					{
-						if (auto mount = body[i + 1].op.get<ir::Mount>(); mount && mount->count == 1)
-						{
-							auto& child = out.children[mount->index];
-							if (demand & ir::ink) place(child->ink);
-							route({child->hit_bounds().offset(world), mount->index, world}, clip);
-							return {};
+							Limits limit;
+							limit.restrict_to(local, clips->edges);
+							mask = limit.apply(ink->bounds().offset(origin));
 						}
 					}
-					paint::Recorder nested;
-					for (auto j = i + 1; j < body[i].end; j = body[j].end)
+					canvas.place(std::move(ink), origin, mask, alpha);
+				};
+				if (!out.effects && body.code[i].end == i + 2 && out.metrics->boxes[i + 1].offset == Point{})
+				{
+					if (auto mount = body[i + 1].op.get<ir::Mount>(); mount && mount->count == 1)
 					{
-						auto status = record(j, nested, {}, world, clip);
-						if (!status) return status;
+						auto& child = out.children[mount->index];
+						if (demand & ir::ink) place(child->ink);
+						route({child->hit_bounds().offset(world), mount->index, world}, clip);
+						return {};
 					}
-					if (!(demand & ir::ink)) return {};
-					auto group = std::move(nested).finish();
-					if (!group) return std::unexpected(group.error());
-					place(std::move(*group));
 				}
-				else
+				paint::Recorder nested;
+				if (auto status = record(cursor, step.end, nested, {}, world, clip); !status) return status;
+				if (!(demand & ir::ink)) return {};
+				auto group = std::move(nested).finish();
+				if (!group) return std::unexpected(group.error());
+				place(std::move(*group));
+				return {};
+			}
+
+			Status record(
+				std::size_t cursor, std::size_t end, paint::Recorder& canvas, Point origin, Point world, Limits clip)
+			{
+				using Kind = ir::PaintStep::Kind;
+				auto steps = body.paint().steps;
+				while (cursor < end)
 				{
-					auto first = actions.entries.size();
-					for (auto j = i + 1; j < body[i].end; j = body[j].end)
+					auto step = steps[cursor++];
+					if (!(step.products & demand))
 					{
-						auto status = record(j, canvas, origin, world, clip);
-						if (!status) return status;
+						if (step.kind != Kind::input) cursor = step.end;
+						continue;
 					}
-					// Reverse picking encounters the region before any nested button.
-					if (auto handler = op.get<Handler>(); handler && handler->action.command)
+					std::size_t i = step.instruction;
+					if (step.kind == Kind::draw)
 					{
-						Target target{out.program->identity, i, *handler};
-						if (handler->role == Role::context) route({bounds, ContextRoute{target, first}, world}, clip);
-						else if (handler->passive()) route({bounds, target, world}, clip);
+						draw(i, canvas, advance(origin, step.first, i + 1));
+						continue;
 					}
-					if (auto shadow = op.get<ir::InnerShadow>(); shadow && (demand & ir::ink))
-						canvas.inner_shadow({local, shadow->color, shadow->blur, shadow->spread, shadow->radius});
-					if (auto border = op.get<ir::Border>(); border && (demand & ir::ink) && !local.empty())
+					if (step.kind == Kind::input)
 					{
-						auto w = std::min({border->width, local.width, local.height});
-						if (w > 0)
-						{
-							auto r = std::min({border->radius, local.width / 2, local.height / 2});
-							if (w == local.width || w == local.height)
-								canvas.draw(paint::Shape{local, border->color, r});
-							else
-								canvas.draw(
-									paint::Shape{local.expand(-w / 2), border->color, std::max(0., r - w / 2), w});
-						}
+						if (auto status = input(cursor, step, canvas, origin, world, clip); !status) return status;
+						cursor = step.end;
+						continue;
 					}
+					auto local = advance(origin, step.first, i);
+					auto parent = advance(world, step.first, i);
+					if (step.kind == Kind::mount)
+					{
+						mount(i, canvas, local, parent, clip);
+						continue;
+					}
+					auto delta = position(out.metrics->boxes[i], body[i].op);
+					auto status = step.kind == Kind::translate ?
+					                  record(cursor, step.end, canvas, local + delta, parent + delta, clip) :
+					                  group(cursor, step, canvas, local + delta, parent + delta, clip);
+					if (!status) return status;
+					cursor = step.end;
 				}
 				return {};
 			}
@@ -408,7 +533,25 @@ namespace retinue::ui
 			bool current() const
 			{
 				return prior && prior->program == program && prior->fonts == fonts &&
+				       prior->proposal.baselines == proposal.baselines &&
 				       program->reads.accepts(prior->proposal, proposal);
+			}
+
+			std::vector<bool> proposals(std::span<Proposal> slots) const
+			{
+				auto deferred = detail::proposals(*program->body, proposal, slots);
+				if (measured && !deferred.empty())
+				{
+					// The prefix negotiated the axes before the parent requested guides.
+					for (std::size_t i = 0; i < slots.size(); ++i)
+						if (deferred[i])
+						{
+							auto& fixed = measured->children[i]->proposal;
+							slots[i] = {fixed.width, fixed.height, slots[i].baselines};
+						}
+					deferred.clear();
+				}
+				return deferred;
 			}
 
 			struct Matches
@@ -473,71 +616,87 @@ namespace retinue::ui
 				std::vector<Proposal> extra;
 				if (count > local.size()) extra.resize(count);
 				auto slots = extra.empty() ? std::span(local).first(count) : std::span(extra);
-				if (decoration) slots[0] = proposal;
-				else detail::proposals(body, proposal, slots);
+				auto deferred = proposals(slots);
 				Matches matches(body[0].op.get<ir::Matrix>(), prior);
 				std::vector<Layout> children(count);
 				for (std::size_t i = 0; i < count; ++i)
 				{
+					if (!deferred.empty() && deferred[i]) continue;
 					if (decoration && i == 1) slots[i] = {children[0]->size.width, children[0]->size.height};
 					Input child{program->children[i], slots[i], fonts, match(i, matches), prepared(i)};
 					auto placed = child.resolveCell(team);
 					if (!placed) return std::unexpected(placed.error());
 					children[i] = std::move(*placed);
 				}
-				return solve(std::move(children));
+				return solve(std::move(children), deferred.empty() ? nullptr : &team);
 			}
 
-			std::uint8_t changes(std::vector<Layout> const& children) const
+			ir::Delta changes(std::vector<Layout> const& children) const
 			{
+				constexpr ir::Delta remeasure{.mask = ir::measure};
 				if (!prior || !program->reads.accepts(prior->proposal, proposal) ||
 					prior->children.size() != children.size() || (program->body->label_count && prior->fonts != fonts))
-					return ir::measure;
-				auto mask = program->body->changes(*prior->program->body) & ~ir::behavior;
-				if (mask & (ir::measure | ir::place)) return ir::measure;
-				// A parent forwards a slot's hit envelope and scroll traversal flag,
+					return remeasure;
+				auto diff = program->difference(*prior->program);
+				diff.mask &= ~ir::behavior;
+				if (diff.mask & (ir::measure | ir::place)) return remeasure;
+				// A parent forwards a slot's hit envelope and publication flag,
 				// never the individual controls within it.
 				for (std::size_t i = 0; i < children.size(); ++i)
 				{
 					auto& child = children[i];
 					auto& old = prior->children[i];
 					if (old == child) continue;
-					if (child->size != old->size) return ir::measure;
-					if (child->ink != old->ink) mask |= ir::ink;
+					if (!detail::same_measurement(*child, *old)) return remeasure;
+					if (child->ink != old->ink) diff.mask |= ir::ink;
 					if (child->hit_bounds() != old->hit_bounds() ||
-						(child->routes && child->routes->hasScroll) != (old->routes && old->routes->hasScroll))
-						mask |= ir::routes;
+						(child->routes && child->routes->needsPublication) !=
+							(old->routes && old->routes->needsPublication))
+						diff.mask |= ir::routes;
 				}
-				return mask;
+				return diff;
 			}
 
-			Result<Layout> solve(std::vector<Layout> children) const
+			Result<Layout> solve(std::vector<Layout> children, compute::Team* deferred = nullptr) const
 			{
-				auto mask = changes(children);
+				auto diff = deferred ? ir::Delta{.mask = ir::measure} : changes(children);
+				auto mask = diff.mask;
 				auto placed = std::make_shared<Placed>();
 				placed->program = program;
 				placed->fonts = fonts;
 				placed->proposal = proposal;
 				placed->children = std::move(children);
+				auto mounted = [&](std::size_t i) -> ir::Dimensions const&
+				{
+					return *placed->children[i];
+				};
 				if (mask & ir::measure)
 				{
-					if (measured)
+					if (deferred)
 					{
-						placed->size = measured->size;
-						placed->metrics = measured->metrics;
+						// Fixed siblings have joined. Resolve only the omitted mounts
+						// on this lane, with the final proposal from the stack.
+						Matches matches(nullptr, prior);
+						auto status = detail::measure_node(*placed, prior.get(), mounted,
+							[&](std::size_t i, Proposal p) -> Status
+							{
+								if (placed->children[i]) return {};
+								Input child{program->children[i], p, fonts, match(i, matches), prepared(i)};
+								auto result = child.resolveCell(*deferred);
+								if (!result) return std::unexpected(result.error());
+								placed->children[i] = std::move(*result);
+								return {};
+							});
+						if (!status) return std::unexpected(status.error());
 					}
-					else if (auto status = detail::measure_node(*placed, prior.get(),
-								 [&](std::size_t index) { return placed->children[index]->size; });
-						!status)
+					else if (measured) detail::reuse_measurement(*placed, *measured, mounted);
+					else if (auto status = detail::measure_node(*placed, prior.get(), mounted); !status)
 						return std::unexpected(status.error());
 					mask = ir::ink | ir::routes;
 				}
-				else
-				{
-					placed->size = prior->size;
-					placed->metrics = prior->metrics;
-				}
+				else detail::reuse_measurement(*placed, *prior, mounted);
 				if (!(mask & ir::ink)) placed->ink = prior->ink;
+				else if (diff.sites && (placed->ink = recolor(*prior, *program->body, diff.sites))) mask &= ~ir::ink;
 				if (!(mask & ir::routes)) placed->routes = prior->routes;
 				if (mask)
 				{
@@ -591,7 +750,7 @@ namespace retinue::ui
 				return graph.produce([root = std::move(root)](compute::Team&) { return root.solve({}); });
 			}
 			std::vector<Proposal> slots(count);
-			detail::proposals(*region.body, root.proposal, slots);
+			auto deferred = root.proposals(slots);
 			std::vector<Layout> children(count);
 			std::vector<Product> dependencies;
 			std::vector<std::size_t> indices;
@@ -600,6 +759,7 @@ namespace retinue::ui
 			Input::Matches matches(matrix, root.prior);
 			for (std::size_t i = 0; i < count; ++i)
 			{
+				if (!deferred.empty() && deferred[i]) continue;
 				Input child{region.children[i], slots[i], root.fonts, root.match(i, matches), root.prepared(i)};
 				if (child.current()) children[i] = std::move(child.prior);
 				else if (child.program->children.empty() ||
@@ -613,7 +773,7 @@ namespace retinue::ui
 			}
 			return graph.gather<Layout>(dependencies,
 				[root = std::move(root), children = std::move(children), indices = std::move(indices),
-					lanes = std::move(lanes)](
+					lanes = std::move(lanes), late = !deferred.empty()](
 					compute::Team& team, compute::Reads<Layout> ready) mutable -> Result<Layout>
 				{
 					for (std::size_t i = 0; i < ready.size(); ++i) children[indices[i]] = ready[i];
@@ -628,7 +788,7 @@ namespace retinue::ui
 						});
 					for (auto& status : statuses)
 						if (!status) return std::unexpected(status.error());
-					return root.solve(std::move(children));
+					return root.solve(std::move(children), late ? &team : nullptr);
 				});
 		}
 
@@ -643,10 +803,11 @@ namespace retinue::ui
 
 	Status record_products(Placed& out, std::uint8_t demand)
 	{
-		Record record{out, *out.program->body, demand, {}};
+		auto& body = *out.program->body;
+		Record record{out, body, demand, {}};
 		paint::Recorder canvas;
-		if (auto status = record.record(0, canvas, {}, {}, {}); !status) return status;
-		if (demand & ir::ink)
+		if (auto status = record.record(0, body.paint().steps.size(), canvas, {}, {}, {}); !status) return status;
+		if (record.demand & ir::ink)
 		{
 			auto ink = std::move(canvas).finish();
 			if (!ink) return std::unexpected(ink.error());

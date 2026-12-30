@@ -13,11 +13,10 @@ namespace retinue::wf::views
 	struct RelicCard : View
 	{
 		Suggestion item;
-		bool operator==(RelicCard const&) const = default;
 
 		auto body() const
 		{
-			return VStack({.spacing = 5})
+			VStack({.spacing = 5})
 			{
 				HStack({.spacing = 8})
 				{

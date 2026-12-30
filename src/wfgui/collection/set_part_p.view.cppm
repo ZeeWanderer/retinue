@@ -25,7 +25,7 @@ namespace retinue::wfgui::views
 			auto w = app();
 			bool enough = owned >= required;
 			auto side = enough ? service::OrderSide::buy : service::OrderSide::sell;
-			return Button([w, item = item, side] { w->prices(item, side); })
+			Button([w, item = item, side] { w->prices(item, side); })
 			{
 				material(picture, 35, enough).overlay(Alignment::bottomTrailing)
 				{

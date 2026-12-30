@@ -33,7 +33,7 @@ namespace retinue::poe2::companion::views
 					Button("Play", edit(SoundEdit::preview)).buttonStyle(PanelButton{68, ink, dim}).disabled(!audible);
 				};
 			};
-			return VStack({.spacing = 4})
+			VStack({.spacing = 4})
 			{
 				row("Incoming offer", Cue::request, w.request_sound, w.request_volume);
 				row("Buyer arrived", Cue::arrival, w.arrival_sound, w.arrival_volume);

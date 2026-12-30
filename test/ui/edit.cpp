@@ -96,6 +96,175 @@ namespace
 		return nullptr;
 	}
 
+	TEST_CASE("numeric edits publish complete values without replacing focused drafts or preedit")
+	{
+		Observable<int> value{12};
+		std::vector<int> writes;
+		auto binding = value.binding().onChange([&](int n) { writes.push_back(n); });
+		auto tree = TextField(binding, {.size = 14}).prompt(Text("Count")).mount();
+		auto initial = take(tree.update());
+		auto field = find_op<ir::Field>(initial);
+		REQUIRE(field);
+		CHECK(field->label.text == "12");
+		auto edit = tree.editor(field->action);
+		REQUIRE(edit);
+		edit->focus(true);
+		edit->select_all();
+		REQUIRE(edit->erase());
+		auto empty = take(tree.update());
+		REQUIRE(find_op<ir::Label>(empty));
+		CHECK(value() == 12);
+		REQUIRE(edit->commit("-"));
+		REQUIRE(edit->preedit("02", 1));
+		auto marked = take(tree.update());
+		auto shown = find_op<ir::Field>(marked);
+		REQUIRE(shown);
+		CHECK(shown->label.text == "-02");
+		CHECK(shown->marked == (Selection{1, 3}));
+		CHECK(writes.empty());
+		REQUIRE(edit->commit("02"));
+		CHECK(value() == -2);
+		REQUIRE(edit->select({1, 2}));
+		REQUIRE(edit->preedit("3"));
+		take(tree.update());
+		CHECK(tree.editor(field->action) == edit);
+		CHECK(edit->text() == "-02");
+		CHECK(edit->selected() == "0");
+		CHECK(edit->composing());
+		edit->cancel();
+		REQUIRE(edit->commit("0"));
+		REQUIRE(edit->commit("x"));
+		take(tree.update());
+		CHECK(edit->text() == "-0x2");
+		CHECK(value() == -2);
+		edit->focus(false);
+		CHECK(edit->text() == "-2");
+		CHECK_FALSE(edit->focused());
+		REQUIRE(writes.size() == 1);
+		CHECK(writes.front() == -2);
+	}
+
+	TEST_CASE("numeric drafts follow a projected property, not its callback or formatted spelling")
+	{
+		struct Pair
+		{
+			int first{}, second{};
+		};
+		Observable<Pair> pair{{5, 5}};
+		unsigned old_writes{}, new_writes{};
+		TextInput edit;
+		edit.sync(pair.binding<&Pair::first>().onChange([&](int) { ++old_writes; }));
+		edit.focus(true);
+		REQUIRE(edit.set("005"));
+		REQUIRE(edit.preedit("4"));
+		edit.sync(pair.binding<&Pair::first>().onChange([&](int) { ++new_writes; }));
+		CHECK(edit.text() == "005");
+		CHECK(edit.composing());
+		REQUIRE(edit.commit("4"));
+		CHECK(pair->first == 54);
+		CHECK(old_writes == 0);
+		CHECK(new_writes == 1);
+		pair.binding<&Pair::second>().set(54);
+		edit.focus(false);
+		CHECK(edit.text() == "54");
+		edit.focus(true);
+		REQUIRE(edit.preedit("2"));
+		edit.sync(pair.binding<&Pair::second>());
+		CHECK_FALSE(edit.composing());
+		REQUIRE(edit.commit("3"));
+		CHECK(pair->first == 54);
+		CHECK(pair->second == 543);
+		CHECK(new_writes == 1);
+	}
+
+	TEST_CASE("numeric submit normalizes once before actions and rejects invalid or marked drafts")
+	{
+		Observable<double> value{1.5};
+		unsigned writes{}, submits{};
+		auto binding = value.binding().onChange([&](double) { ++writes; });
+		std::optional<TextInput> edit;
+		std::string submitted;
+		auto tree = TextField(binding)
+		                .onSubmit(
+							[&]
+							{
+								++submits;
+								submitted = edit->text();
+							})
+		                .mount();
+		auto initial = take(tree.update());
+		auto field = find_op<ir::Field>(initial);
+		REQUIRE(field);
+		edit = tree.editor(field->action);
+		REQUIRE(edit);
+		edit->focus(true);
+		REQUIRE(edit->set("02.50"));
+		take(tree.update());
+		CHECK(value() == 2.5);
+		CHECK(edit->text() == "02.50");
+		REQUIRE(tree.submit(field->action, *edit));
+		CHECK(submitted == "2.5");
+		CHECK(edit->focused());
+		REQUIRE(edit->preedit("0"));
+		REQUIRE(tree.submit(field->action, *edit));
+		CHECK(edit->composing());
+		edit->cancel();
+		for (auto invalid : {"2e", "3.2x", "1e9999", "nan", "-inf", ""})
+		{
+			REQUIRE(edit->set(invalid));
+			take(tree.update());
+			CHECK(edit->text() == invalid);
+			REQUIRE(tree.submit(field->action, *edit));
+			CHECK(edit->text() == "2.5");
+		}
+		CHECK(value() == 2.5);
+		CHECK(writes == 1);
+		CHECK(submits == 1);
+	}
+
+	TEST_CASE("external numeric replacement wins over local text and does not echo through the binding")
+	{
+		Observable<unsigned> value{7};
+		unsigned writes{};
+		auto binding = value.binding().onChange(
+			[&](unsigned n)
+			{
+				++writes;
+				if (n > 10) value.set(10);
+			});
+		auto tree = TextField(binding).mount();
+		auto initial = take(tree.update());
+		auto field = find_op<ir::Field>(initial);
+		REQUIRE(field);
+		auto edit = tree.editor(field->action);
+		REQUIRE(edit);
+		edit->focus(true);
+		REQUIRE(edit->set("-1"));
+		REQUIRE(edit->set("999999999999999999999999"));
+		CHECK(value() == 7);
+		REQUIRE(tree.submit(field->action, *edit));
+		CHECK(edit->text() == "7");
+		REQUIRE(edit->set("8x"));
+		REQUIRE(edit->preedit("1"));
+		value.set(9);
+		take(tree.update());
+		CHECK(edit->text() == "9");
+		CHECK(edit->selection() == (Selection{1, 1}));
+		CHECK_FALSE(edit->composing());
+		CHECK(edit->focused());
+		CHECK(writes == 0);
+		REQUIRE(edit->set("012"));
+		take(tree.update());
+		CHECK(edit->text() == "10");
+		CHECK(writes == 1);
+		CHECK_FALSE(tree.pending());
+		REQUIRE(edit->set(""));
+		value.set(3);
+		edit->focus(false);
+		CHECK(edit->text() == "3");
+		CHECK(writes == 1);
+	}
+
 	TEST_CASE("a bound prompt follows presentation without replacing the editor or writing its value")
 	{
 		Observable<std::string> value{""};
@@ -225,6 +394,22 @@ namespace
 		password.cancel();
 		REQUIRE(password.commit("new"));
 		CHECK(password.text() == "anewb");
+	}
+
+	TEST_CASE("rebinding a search field preserves selection and writes through the current binding")
+	{
+		Observable<std::string> first{"abc"}, second{"abc"};
+		TextInput editor;
+		auto field = editor.bound(first.binding());
+		field.focus(true);
+		REQUIRE(field.select({1, 2}));
+		auto next = editor.bound(second.binding());
+		CHECK(next.focused());
+		CHECK(next.selected() == "b");
+		REQUIRE(next.commit("X"));
+		CHECK(first() == "abc");
+		CHECK(second() == "aXc");
+		CHECK(editor.text() == "aXc");
 	}
 
 	TEST_CASE("editing is grapheme-safe before the next layout and malformed insertions are atomic")

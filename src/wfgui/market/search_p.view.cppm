@@ -3,7 +3,6 @@ module;
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,7 +27,6 @@ namespace retinue::wfgui::views
 			auto const& feed = w->lookup.matches();
 			auto active = w->lookup.selected();
 			auto count = feed.value ? unsigned(feed.value->size()) : 0u;
-			auto rows = std::views::iota(0u, count);
 			return VStack({.spacing = 2})
 			{
 				if (!feed.error.empty())
@@ -39,19 +37,18 @@ namespace retinue::wfgui::views
 				{
 					label(feed.loading ? "Searching..." : "No matches", 14, muted).height(30);
 				}
-				ForEach(
-					rows, [&feed](unsigned i) { return std::hash<std::string>{}((*feed.value)[i].slug); },
-					[w, width, active, &feed](unsigned i)
+				ForEach(count, [&feed](unsigned i) { return std::hash<std::string>{}((*feed.value)[i].slug); })
+				{
+					i in
+					auto& item = (*feed.value)[i];
+					Button([w, item] { w->prices({{}, item.name, item.slug}); })
 					{
-						auto& item = (*feed.value)[i];
-						return Button([w, item] { w->prices({{}, item.name, item.slug}); })
-						{
-							label(item.name)
-								.frame({.width = width - 32, .height = 30, .alignment = Alignment::leading})
-								.padding(Edge::horizontal, 12);
-						}
-						.buttonStyle(Tint{active == i ? accent : tile, 4}).help(item.name);
-					});
+						label(item.name)
+							.frame({.width = width - 32, .height = 30, .alignment = Alignment::leading})
+							.padding(Edge::horizontal, 12);
+					}
+					.buttonStyle(Tint{active == i ? accent : tile, 4}).help(item.name);
+				};
 			}
 			.width(width - 8)
 				.padding(4)
@@ -67,12 +64,12 @@ namespace retinue::wfgui::views
 			auto& feed = search.matches();
 			bool open = !search.term().empty() && (feed.value || feed.loading || !feed.error.empty());
 			bool failed = !w->account->error.empty();
-			auto notice = w->post.issue();
-			if (failed && notice.empty()) notice = "Could not refresh Market account";
+			auto& issue = w->post.issue();
+			auto notice = failed && issue.empty() ? "Could not refresh Market account" : issue;
 			auto bookSize = Size{size.width, size.height - 40 - (notice.empty() ? 0 : 64)};
 			auto item = w->book_item();
 			auto picture = item ? w->image(item->image) : ui::ImageResource{};
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
 				SearchCapsule{.editor = search.editor,
 					.query = search.binding(),

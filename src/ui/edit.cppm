@@ -3,8 +3,11 @@ module;
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,6 +18,53 @@ module;
 export module retinue.ui:edit;
 import :program;
 import :observation;
+
+namespace retinue::ui::detail
+{
+	template <class T>
+	concept FieldNumber = (std::integral<T> || std::floating_point<T>) &&
+	                      requires(char const* p, T& value) { std::from_chars(p, p, value); };
+
+	struct NumberBinding
+	{
+		virtual ~NumberBinding() = default;
+		virtual void write(std::string_view text) = 0;
+		virtual std::string format() = 0;
+		bool valid{true};
+	};
+
+	template <FieldNumber T>
+	struct NumericValue final : NumberBinding
+	{
+		Binding<T> value;
+		T last{};
+
+		explicit NumericValue(Binding<T> binding) : value(std::move(binding)) {}
+
+		void write(std::string_view text) override
+		{
+			valid = false;
+			if (text.empty()) return;
+			T parsed{};
+			auto end = text.data() + text.size();
+			auto result = std::from_chars(text.data(), end, parsed);
+			if (result.ec != std::errc{} || result.ptr != end) return;
+			if constexpr (std::floating_point<T>)
+				if (!std::isfinite(parsed)) return;
+			// A callback may replace the value again. Only our own write is an echo.
+			valid = true;
+			last = parsed;
+			value.set(parsed);
+		}
+
+		std::string format() override
+		{
+			last = value();
+			valid = true;
+			return std::format("{}", +last);
+		}
+	};
+} // namespace retinue::ui::detail
 
 export namespace retinue::ui
 {
@@ -94,6 +144,7 @@ export namespace retinue::ui
 			Observable<std::string> text{std::string{}};
 			Observable<Visual> visual{Visual{}};
 			std::optional<Binding<std::string>> binding;
+			std::unique_ptr<detail::NumberBinding> number;
 			std::vector<std::uint32_t> boundaries{0};
 			TextMode mode = TextMode::line;
 			std::optional<double> column;
@@ -116,7 +167,7 @@ export namespace retinue::ui
 			return result;
 		}
 
-		Status replace(Selection range, std::string_view input) const
+		Status replace(Selection range, std::string_view input, bool publish = true) const
 		{
 			auto line = text();
 			line.replace(range.begin(), range.end() - range.begin(), input);
@@ -126,9 +177,15 @@ export namespace retinue::ui
 			auto cursor = *std::ranges::lower_bound(*stops, range.begin() + input.size());
 			state_->boundaries = std::move(*stops);
 			if (state_->text.set(std::move(line))) state_->revision = next.fetch_add(1, std::memory_order_relaxed);
-			if (state_->binding) state_->binding->set(state_->text());
+			if (publish && state_->binding) state_->binding->set(state_->text());
+			if (publish && state_->number) state_->number->write(state_->text());
 			select({cursor, cursor});
 			return {};
+		}
+
+		void reflect(std::string_view value) const
+		{
+			if (value != text()) (void)replace({0, state_->boundaries.back()}, value, false);
 		}
 
 		std::uint32_t step(std::uint32_t at, Cursor direction) const
@@ -161,9 +218,34 @@ export namespace retinue::ui
 		}
 		void sync(Binding<std::string> binding) const
 		{
+			state_->number.reset();
 			state_->binding = std::move(binding);
-			auto& next = (*state_->binding)();
-			if (next != state_->text()) (void)set(next);
+			reflect((*state_->binding)());
+		}
+		template <detail::FieldNumber T>
+		void sync(Binding<T> binding) const
+		{
+			using Number = detail::NumericValue<T>;
+			auto* number = dynamic_cast<Number*>(state_->number.get());
+			if (number && number->value.project() == binding.project())
+			{
+				number->value = std::move(binding);
+				// Preserve the spelling, selection and preedit across our own updates.
+				if (number->value() == number->last) return;
+			}
+			else
+			{
+				state_->binding.reset();
+				state_->number = std::make_unique<Number>(std::move(binding));
+			}
+			// A different property may have identical text but cannot inherit marked input.
+			(void)replace({0, state_->boundaries.back()}, state_->number->format(), false);
+		}
+		// Return a handle to the same selection, composition and focus state.
+		[[nodiscard]] TextInput bound(Binding<std::string> binding) const
+		{
+			sync(std::move(binding));
+			return *this;
 		}
 		bool operator==(TextInput const&) const = default;
 		[[nodiscard]] std::uint64_t revision() const
@@ -193,10 +275,19 @@ export namespace retinue::ui
 		}
 		void focus(bool active) const
 		{
+			if (!active && state_->number) reflect(state_->number->format());
 			auto visual = state_->visual();
 			visual.focused = active;
 			if (!active) visual.draft.reset();
 			state_->visual.set(std::move(visual));
+		}
+		[[nodiscard]] bool submit() const
+		{
+			if (composing()) return false;
+			if (!state_->number) return true;
+			bool valid = state_->number->valid;
+			reflect(state_->number->format());
+			return valid;
 		}
 		bool select(Selection range) const
 		{

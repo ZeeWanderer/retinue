@@ -35,7 +35,7 @@ namespace retinue::poe2::companion::views
 			auto message = windowState().invalid                        ? "Invalid range" :
 			               m.top() != Panel::market || m.status.empty() ? trade_notice(t.message) :
 			                                                              m.status;
-			return ScrollView({{424, available}, 6, brass}, windowState().rows)
+			ScrollView({{424, available}, 6, brass}, windowState().rows)
 			{
 				VStack()
 				{

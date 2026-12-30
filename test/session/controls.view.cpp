@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -218,6 +219,49 @@ namespace
 			return label;
 		}
 	};
+
+	TEST_CASE("hover deadlines use the event or presentation time, not elapsed machine time")
+	{
+		using namespace std::chrono_literals;
+		struct Help : ui::View
+		{
+			auto body() const
+			{
+				return ui::ZStack()
+				{
+					ui::Button([] {})
+					{
+						ui::Rectangle{}.fill({0xffffffff}).frame({.width = 40, .height = 24});
+					}
+					.help("Price");
+					ui::HelpOverlay(400ms, [](auto const&, ui::Rect) { return ui::Rectangle{}.fill({0xffffffff}); });
+				};
+			}
+		};
+		auto tree = Help{}.mount();
+		ui::Surface surface({40, 24});
+		auto start = ui::Time{} + 5s;
+		compute::Executor pool(2);
+		compute::Graph graph;
+		auto task =
+			take(surface.draw(graph, take(paint::Buffer::allocate({40, 24})), take(tree.update(start)), {40, 24}));
+		auto frame = take(test::run(pool, std::move(graph), task).second.get());
+		REQUIRE(surface.present(frame, [](auto&, auto&) noexcept { return true; }));
+		auto& input = surface.input();
+		Controller controller;
+		Controls controls(controller);
+		controls.attach(&tree);
+		REQUIRE(controls.deliver(input, Pointer{Pointer::Phase::move, {8, 4}}, start));
+		controls.presented(input, start + 30ms);
+		(void)take(tree.update(start + 30ms));
+		CHECK(tree.deadline() == start + 400ms);
+		input.leave();
+		controls.reconcile(input, start + 40ms);
+		input.move({8, 4});
+		controls.presented(input, start + 50ms);
+		(void)take(tree.update(start + 60ms));
+		CHECK(tree.deadline() == start + 450ms);
+	}
 
 	TEST_CASE("hover follows the accepted subtree and restyles only the captured button")
 	{

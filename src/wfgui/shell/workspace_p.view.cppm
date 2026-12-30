@@ -24,7 +24,6 @@ namespace retinue::wfgui::views
 		Page page;
 		double left, right;
 		bool docked;
-		bool operator==(Workspace const&) const = default;
 
 		// Column counts and toolbar breaks depend on the current available width.
 		auto animatableData()
@@ -38,7 +37,7 @@ namespace retinue::wfgui::views
 			auto sidebar = Sidebar::compact + left * (Sidebar::expanded - Sidebar::compact);
 			auto rail = app()->navigation->supports_dock() ? (railWidth + gap) * right : 0.;
 			auto center = Size{size.width - sidebar - gap - rail, size.height};
-			return HStack()
+			HStack()
 			{
 				Sidebar{.size = {sidebar, size.height}}.focusSection().inspectionID<"left-rail">().padding(
 					{.trailing = gap});

@@ -15,16 +15,15 @@ namespace retinue::poe2::companion::views
 		unsigned key;
 		std::string initial;
 		bool active;
-		bool operator==(RangeInput const&) const = default;
 		auto body() const
 		{
 			auto value = host().field(key, initial, inherited<WindowPane>());
-			return TextField(value, {12, active ? ink : Color{0xff908e80}, 3})
-			    .prompt(caption(key % 2 ? "Max" : "Min", dim))
-			    .frame({.width = 47, .height = 18, .alignment = Alignment::leading})
-			    .frame({.width = 57, .height = 19})
-			    .background(active ? Color{0xff171512} : Color{0xff302e2b}, {.cornerRadius = 3})
-			    .border(edge, {.cornerRadius = 3});
+			TextField(value, fonts::regular(12).typeface(active ? ink : Color{0xff908e80}))
+				.prompt(caption(key % 2 ? "Max" : "Min", dim))
+				.frame({.width = 47, .height = 18, .alignment = Alignment::leading})
+				.frame({.width = 57, .height = 19})
+				.background(active ? Color{0xff171512} : Color{0xff302e2b}, {.cornerRadius = 3})
+				.border(edge, {.cornerRadius = 3});
 		}
 	};
 

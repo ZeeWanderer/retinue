@@ -25,22 +25,23 @@ namespace retinue::wfgui::views
 		auto body() const
 		{
 			auto w = app();
-			auto player = width - 148;
-			auto status = offer.status == "ingame" ? "In game" : offer.status == "online" ? "Online" : offer.status;
-			auto price = std::to_string(offer.platinum);
-			if (offer.per_trade > 1) price += " / " + std::to_string(offer.per_trade);
-			return Button([w, message = message] { w->whisper(message); })
+			Button([w, message = message] { w->whisper(message); })
 			{
 				HStack()
 				{
 					VStack({.spacing = 1, .alignment = HorizontalAlignment::leading})
 					{
+						auto player = width - 148;
 						label(offer.user.empty() ? "Unknown player" : offer.user, 14)
 							.frame({.width = player, .alignment = Alignment::leading});
+						auto status = offer.status == "ingame" ? "In game" :
+						              offer.status == "online" ? "Online" :
+						                                         offer.status;
 						label(status, 12, green).frame({.width = player, .alignment = Alignment::leading});
 					};
 					label(std::to_string(offer.quantity), 13).width(46);
-					counter("warframe/platinum", price).width(86);
+					auto lot = offer.per_trade > 1 ? " / " + std::to_string(offer.per_trade) : "";
+					counter("warframe/platinum", std::to_string(offer.platinum) + lot).width(86);
 				}
 				.frame({.width = width, .height = 41});
 			}

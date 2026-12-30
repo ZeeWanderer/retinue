@@ -16,7 +16,6 @@ namespace retinue::wf::views
 	{
 		Panel data;
 		Overlay model;
-		bool operator==(Suggestions const&) const = default;
 
 		auto header() const
 		{
@@ -52,13 +51,16 @@ namespace retinue::wf::views
 				.track = 3,
 				.thumb = {0x70ffffff},
 				.indicator = {.topShadow = {0x30000006}, .bottomShadow = {0x30000006}}};
-			return VStack()
+			VStack()
 			{
 				header();
 				ZStack()
 				{
-					LazyVGrid(grid, model.scroll, data->suggestions, &Suggestion::key,
-						[](Suggestion const& row) { return RelicCard{.item = row}; });
+					LazyVGrid(grid, model.scroll, data->suggestions, \.key)
+					{
+						[] row in
+						RelicCard{.item = row};
+					};
 					if (data->suggestions->empty())
 					{
 						Text("No owned relics found for this era").font(16);

@@ -81,19 +81,22 @@ namespace retinue::poe2::companion::views
 				}
 				.help(hint(rule, *t.item));
 			};
-			return VStack()
+			VStack()
 			{
 				sprite(style(t.item->rarity).name + "-divider", 177, 6).height(10);
-				ForEach(indices(rows()), std::identity{},
-					[&](unsigned i)
+				ForEach(rows())
+				{
+					i in
+					HStack({.spacing = 12})
 					{
-						return HStack({.spacing = 12})
+						ForEach(std::min<unsigned>(columns, choices.size() - i * columns))
 						{
-							ForEach(indices(std::min<unsigned>(columns, choices.size() - i * columns)), std::identity{},
-								[&](unsigned j) { return radio(i * columns + j); });
-						}
-						.height(31);
-					});
+							j in
+							radio(i * columns + j);
+						};
+					}
+					.height(31);
+				};
 			}
 			.frame({.width = 400, .height = height()}).background(stone, {.cornerRadius = 3});
 		}

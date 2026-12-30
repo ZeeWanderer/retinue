@@ -30,7 +30,7 @@ namespace retinue::wfgui::views
 		auto body() const
 		{
 			auto m = &app()->planner;
-			return Button([m, tab = tab, item = item] { m->browse(tab, item); })
+			Button([m, tab = tab, item = item] { m->browse(tab, item); })
 			{
 				HStack({.spacing = 8})
 				{

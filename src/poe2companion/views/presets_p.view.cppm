@@ -22,7 +22,7 @@ namespace retinue::poe2::companion::views
 			auto& m = host().model();
 			auto& presets = m.files.settings.presets;
 			bool stash = m.primary.panel == Panel::stash;
-			return VStack({.spacing = 6})
+			VStack({.spacing = 6})
 			{
 				HStack({.spacing = 6})
 				{
@@ -47,12 +47,12 @@ namespace retinue::poe2::companion::views
 					{
 						Button("No shortcut", perform(&Model::bind_preset, 0u))
 							.buttonStyle(PanelButton{92, key ? ink : gold});
-						rows(function_keys,
-							[&](unsigned n, unsigned)
-							{
-								return Button("F" + std::to_string(n), perform(&Model::bind_preset, n))
-								    .buttonStyle(PanelButton{56, key == n ? gold : ink});
-							});
+						ForEach(function_keys, \.self)
+						{
+							n in
+							Button("F" + std::to_string(n), perform(&Model::bind_preset, n))
+								.buttonStyle(PanelButton{56, key == n ? gold : ink});
+						};
 					};
 					EntryMoves{.list = EntryList::presets};
 					HStack({.spacing = 6})
@@ -76,24 +76,21 @@ namespace retinue::poe2::companion::views
 							   (m.wheel_enabled(key) ? " wheel: on" : " wheel: off"),
 						perform(&Model::toggle_setting, option))
 						.buttonStyle(PanelButton{512});
-					rows(presets,
-						[&](auto& p, unsigned i)
+					ForEach(presets, byPosition)
+					{
+						p, i in
+						if (p.stash == stash)
 						{
-							return Group()
+							HStack()
 							{
-								if (p.stash == stash)
-								{
-									HStack()
-									{
-										section(p.name, 266, ink, 14);
-										section(p.key ? "F" + std::to_string(p.key) : "", 86, pale);
-										Button("Edit", perform(&Model::edit_preset, i)).buttonStyle(PanelButton{80});
-										Button("Copy", perform(&Model::copy_preset, i)).buttonStyle(PanelButton{80});
-									}
-									.background({0xff1d1b16});
-								}
-							};
-						});
+								section(p.name, 266, ink, 14);
+								section(p.key ? "F" + std::to_string(p.key) : "", 86, pale);
+								Button("Edit", perform(&Model::edit_preset, i)).buttonStyle(PanelButton{80});
+								Button("Copy", perform(&Model::copy_preset, i)).buttonStyle(PanelButton{80});
+							}
+							.background({0xff1d1b16});
+						}
+					};
 					if (std::ranges::count(presets, stash, &Settings::Preset::stash) < (stash ? 10 : 6))
 					{
 						Button(stash ? "Add search" : "Add command",

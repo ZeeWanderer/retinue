@@ -102,7 +102,15 @@ def main():
             tidy(sources, options.preset, options.checks)
         else:
             flags = ["-i"] if options.action == "format" else ["--dry-run", "--Werror", "--ferror-limit=1"]
-            subprocess.run(["clang-format", "--style=file", *flags, *sources], cwd=ROOT, check=True)
+            # End the trailing builder's parameter clause before the first
+            # child. Ordinary C++ files can use "in" as a variable name.
+            views = {path for path in sources if path.name.endswith((".view.cppm", ".view.cpp"))}
+            for files, style in (
+                (set(sources) - views, "file"),
+                (views, '{BasedOnStyle: InheritParentConfig, Macros: ["in=;"]}'),
+            ):
+                if files:
+                    subprocess.run(["clang-format", "--style=" + style, *flags, *sorted(files)], cwd=ROOT, check=True)
     except (ValueError, OSError) as error:
         cli.error(str(error))
     except subprocess.CalledProcessError as error:

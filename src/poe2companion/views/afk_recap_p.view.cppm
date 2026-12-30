@@ -25,23 +25,23 @@ namespace retinue::poe2::companion::views
 			{
 				section(std::move(heading), extent, gold, 15);
 				rule(extent);
-				rows(entries,
-					[=](auto& row, unsigned)
+				ForEach(entries, byPosition)
+				{
+					row in
+					HStack({.spacing = 8})
 					{
-						return HStack({.spacing = 8})
-						{
-							caption(row.first, dim, 13)
-								.minimumScaleFactor(.88)
-								.truncationMode(TruncationMode::tail)
-								.frame({.width = extent - amount - 8, .height = 21, .alignment = Alignment::leading})
-								.clipped();
-							caption(row.second, ink, 13)
-								.minimumScaleFactor(.84)
-								.truncationMode(TruncationMode::tail)
-								.frame({.width = amount, .height = 21, .alignment = Alignment::trailing})
-								.clipped();
-						};
-					});
+						caption(row.first, dim, 13)
+							.minimumScaleFactor(.88)
+							.truncationMode(TruncationMode::tail)
+							.frame({.width = extent - amount - 8, .height = 21, .alignment = Alignment::leading})
+							.clipped();
+						caption(row.second, ink, 13)
+							.minimumScaleFactor(.84)
+							.truncationMode(TruncationMode::tail)
+							.frame({.width = amount, .height = 21, .alignment = Alignment::trailing})
+							.clipped();
+					};
+				};
 				if (entries.empty())
 				{
 					section("No entries yet", extent, dim);
@@ -81,69 +81,66 @@ namespace retinue::poe2::companion::views
 			bool compact = panel == Panel::recap_mini;
 			auto extent = (width - 60) / 2;
 			auto height = std::min(currentWindow().available.height, compact ? 310. : 584.);
-			return Group()
+			if (report && report->panel == panel)
 			{
-				if (report && report->panel == panel)
+				ScrollView({{width, height}, 6, brass}, m.report_scroll)
 				{
-					ScrollView({{width, height}, 6, brass}, m.report_scroll)
+					VStack()
 					{
-						VStack()
+						ZStack(Alignment::trailing)
 						{
-							ZStack(Alignment::trailing)
+							caption("PoE2 - Session Recap", ink, 13)
+								.frame({.width = width, .height = 30})
+								.background({0xff171512})
+								.gesture(host().drag(panel));
+							HStack({.spacing = 6})
 							{
-								caption("PoE2 - Session Recap", ink, 13)
-									.frame({.width = width, .height = 30})
-									.background({0xff171512})
-									.gesture(host().drag(panel));
-								HStack({.spacing = 6})
-								{
-									Button(compact ? "Full" : "Mini", perform(&Model::swap_recap, panel))
-										.buttonStyle(PanelButton{60, gold})
-										.help(compact ? "Swap to full mode" : "Swap to mini mode (closes on return)");
-									closeButton(perform(&Model::close_recap, panel));
-								};
+								Button(compact ? "Full" : "Mini", perform(&Model::swap_recap, panel))
+									.buttonStyle(PanelButton{60, gold})
+									.help(compact ? "Swap to full mode" : "Swap to mini mode (closes on return)");
+								closeButton(perform(&Model::close_recap, panel));
 							};
-							rule(width);
 						};
-						VStack({.spacing = 16})
+						rule(width);
+					};
+					VStack({.spacing = 16})
+					{
+						if (!compact && !host().banner().area_context.empty())
 						{
-							if (!compact && !host().banner().area_context.empty())
-							{
-								caption(host().banner().area_context, ink, 13)
-									.minimumScaleFactor(.85)
-									.width(width - 36)
-									.clipped();
-							}
-							if (!report->trade_page)
-							{
-								HStack({.spacing = 24, .alignment = VerticalAlignment::top})
-								{
-									column("Current session", report->summary, extent);
-									column("Recent areas", report->areas, extent);
-								};
-							}
-							if (report->trade_page || (!compact && !m.session_trades().empty()))
-							{
-								trades(m, extent, compact);
-							}
+							caption(host().banner().area_context, ink, 13)
+								.minimumScaleFactor(.85)
+								.width(width - 36)
+								.clipped();
 						}
-						.padding({.top = 10, .bottom = 12, .leading = 15})
-							.frame({.height = compact ? std::optional{height - 57} : std::nullopt,
-								.alignment = Alignment::topLeading});
-						if (compact)
+						if (!report->trade_page)
 						{
-							caption(report->closing ? std::format("Session will close in {}s", report->closing) :
-									m.session_trades().empty() ? "" :
-									report->trade_page         ? "2 / 2" :
-																 "1 / 2",
-								report->closing ? gold : dim)
-								.frame({.width = width, .height = 26})
-								.background({0xff1c1a15});
+							HStack({.spacing = 24, .alignment = VerticalAlignment::top})
+							{
+								column("Current session", report->summary, extent);
+								column("Recent areas", report->areas, extent);
+							};
+						}
+						if (report->trade_page || (!compact && !m.session_trades().empty()))
+						{
+							trades(m, extent, compact);
 						}
 					}
-					.background(stone).border(edge).blocksPointerEvents();
+					.padding({.top = 10, .bottom = 12, .leading = 15})
+						.frame({.height = compact ? std::optional{height - 57} : std::nullopt,
+							.alignment = Alignment::topLeading});
+					if (compact)
+					{
+						caption(report->closing            ? std::format("Session will close in {}s", report->closing) :
+								m.session_trades().empty() ? "" :
+								report->trade_page         ? "2 / 2" :
+															 "1 / 2",
+							report->closing ? gold : dim)
+							.frame({.width = width, .height = 26})
+							.background({0xff1c1a15});
+					}
 				}
-			};
+				.background(stone).border(edge).blocksPointerEvents();
+			}
 		}
 	};
 } // namespace retinue::poe2::companion::views

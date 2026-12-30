@@ -7,7 +7,6 @@ module;
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -49,6 +48,28 @@ namespace retinue::wfgui::views
 	struct BuildPlan : View
 	{
 		double width;
+
+		static std::string explanation(service::FormaPlan const& result)
+		{
+			using enum service::FormaPlan::Status;
+			if (!result.detail.empty()) return result.detail;
+			if (result.status == impossible) return "No shared layout fits these options.";
+			if (result.status == limit) return "Search stopped before finding a layout.";
+			if (result.status == incomplete) return "Missing build or equipment data.";
+			return {};
+		}
+
+		static std::string polarities(service::FormaPlan const& result)
+		{
+			std::string final;
+			for (auto& slot : result.slots)
+			{
+				if (!final.empty()) final += "   /   ";
+				final += slot.id + ": " + slot.after;
+			}
+			return final;
+		}
+
 		auto body() const
 		{
 			auto m = &app()->planner;
@@ -62,23 +83,14 @@ namespace retinue::wfgui::views
 			                     result->status == limit      ? "Search limit" :
 			                                                    "Incomplete";
 			auto ready = result->status == optimal || result->status == feasible;
-			auto reason = result->detail;
-			if (reason.empty() && result->status == impossible) reason = "No shared layout fits these options.";
-			if (reason.empty() && result->status == limit) reason = "Search stopped before finding a layout.";
-			if (reason.empty() && result->status == incomplete) reason = "Missing build or equipment data.";
-			std::string final;
-			for (auto& slot : result->slots)
-			{
-				if (!final.empty()) final += "   /   ";
-				final += slot.id + ": " + slot.after;
-			}
-			return VStack({.spacing = 7})
+			VStack({.spacing = 7})
 			{
 				label(ready ? std::format("{}   /   Cost {}", status, result->cost) : status, 16, ready ? green : gold);
 				if (result->basis != Basis::authored)
 				{
 					label(result->basis == Basis::owned ? "Verified owned copy" : "Saved baseline only", 14, muted);
 				}
+				auto reason = explanation(*result);
 				if (!reason.empty())
 				{
 					label(reason, 14, muted).multiline().width(width);
@@ -90,7 +102,7 @@ namespace retinue::wfgui::views
 					{
 						label("No polarity changes needed", 14, green);
 					}
-					label("Final polarities: " + final, 14, muted).multiline().width(width);
+					label("Final polarities: " + polarities(*result), 14, muted).multiline().width(width);
 					if (fit)
 					{
 						label(std::format("Planned capacity: {} / {}", fit->used, fit->capacity), 14, green);
@@ -100,21 +112,20 @@ namespace retinue::wfgui::views
 						label("No valid fit for the selected build", 14, gold).multiline().width(width);
 					}
 				}
-				ForEach(
-					std::views::iota(0u, unsigned(result->operations.size())), [](auto i) { return i; },
-					[result, width = width](unsigned i)
-					{
-						auto& op = result->operations[i];
-						return label(
-							op.slot + "   " + (op.swap_with.empty() ? op.polarity : "Swap with " + op.swap_with), 14,
-							gold)
-						    .multiline()
-						    .width(width);
-					});
-				ForEach(
-					std::views::iota(0u, unsigned(result->warnings.size())), [](auto i) { return i; },
-					[result, width = width](unsigned i)
-					{ return label(result->warnings[i], 14, gold).multiline().width(width); });
+				ForEach(result->operations.size())
+				{
+					i in
+					auto& op = result->operations[i];
+					label(
+						op.slot + "   " + (op.swap_with.empty() ? op.polarity : "Swap with " + op.swap_with), 14, gold)
+						.multiline()
+						.width(width);
+				};
+				ForEach(result->warnings.size())
+				{
+					i in
+					label(result->warnings[i], 14, gold).multiline().width(width);
+				};
 			};
 		}
 	};

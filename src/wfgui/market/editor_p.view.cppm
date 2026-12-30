@@ -26,11 +26,21 @@ namespace retinue::wfgui::views
 			};
 		}
 
+		static std::string quantity_label(OrderDraft const& draft)
+		{
+			if (draft.intent == Intent::save)
+			{
+				auto terms = draft.checked();
+				if (terms && std::to_string(terms->quantity) != draft.quantity)
+					return "Quantity (lists " + std::to_string(terms->quantity) + ")";
+			}
+			return "Quantity";
+		}
+
 		auto body() const
 		{
 			auto w = app();
 			auto& d = w->draft();
-			auto detail = order_detail(d.order);
 			auto title = d.intent == Intent::close               ? "Complete trade" :
 			             d.intent == Intent::remove              ? "Remove order" :
 			             !d.order.id.empty()                     ? "Update order" :
@@ -38,19 +48,14 @@ namespace retinue::wfgui::views
 			                                                       "Sell order";
 			auto item = d.intent == Intent::save && d.item ? &*d.item : nullptr;
 			auto limits = d.limits();
-			std::string quantity = "Quantity";
-			if (d.intent == Intent::save)
-			{
-				if (auto terms = d.checked(); terms && std::to_string(terms->quantity) != d.quantity)
-					quantity += " (lists " + std::to_string(terms->quantity) + ")";
-			}
 			double height = w->screen->height / w->screen->scale - 68;
-			return ScrollView({.limit = {340, height}, .track = 5}, w->order_edit_scroll)
+			ScrollView({.limit = {340, height}, .track = 5}, w->order_edit_scroll)
 			{
 				VStack({.spacing = 6})
 				{
 					label(title, 20);
 					label(d.title, 16, gold).multiline().width(310);
+					auto detail = order_detail(d.order);
 					if (!detail.empty())
 					{
 						label(detail, 14, muted).multiline().width(310);
@@ -74,28 +79,28 @@ namespace retinue::wfgui::views
 						{
 							if (d.intent == Intent::save)
 							{
-								number("Platinum", w->draft.binding<&OrderDraft::price>(), {1, 1000000});
+								number("Platinum", w->draft.binding(\.price), {1, 1000000});
 							}
-							number(quantity, w->draft.binding<&OrderDraft::quantity>(), d.quantity_steps());
+							number(quantity_label(d), w->draft.binding(\.quantity), d.quantity_steps());
 							if (limits.rank)
 							{
-								number("Rank", w->draft.binding<&OrderDraft::rank>(), {0, *limits.rank});
+								number("Rank", w->draft.binding(\.rank), {0, *limits.rank});
 							}
 							if (limits.charges)
 							{
-								number("Charges", w->draft.binding<&OrderDraft::charges>(), {0, *limits.charges});
+								number("Charges", w->draft.binding(\.charges), {0, *limits.charges});
 							}
 							if (limits.amber_stars)
 							{
-								number("Amber stars", w->draft.binding<&OrderDraft::amber>(), {0, *limits.amber_stars});
+								number("Amber stars", w->draft.binding(\.amber), {0, *limits.amber_stars});
 							}
 							if (limits.cyan_stars)
 							{
-								number("Cyan stars", w->draft.binding<&OrderDraft::cyan>(), {0, *limits.cyan_stars});
+								number("Cyan stars", w->draft.binding(\.cyan), {0, *limits.cyan_stars});
 							}
 							if (d.lot_editable())
 							{
-								number("Per trade", w->draft.binding<&OrderDraft::lot>(), {1, 6});
+								number("Per trade", w->draft.binding(\.lot), {1, 6});
 							}
 						}
 						.width(320);

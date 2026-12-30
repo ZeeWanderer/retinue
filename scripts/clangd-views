@@ -46,7 +46,11 @@ class Document:
         self.source = source
         path = Path(unquote(urlparse(uri).path)).resolve()
         relative = path.relative_to(ROOT)
-        self.generated = (BUILD / "views" / relative).as_uri()
+        generated = BUILD / "views" / relative
+        self.generated = generated.as_uri()
+        # Only COMPONENTS have a second output. Ordinary partitions may
+        # contain any number of views and get no synthesized comparison.
+        self.component = generated.suffix == ".cppm" and generated.with_suffix(".cpp").is_file()
         self.mapping = {}
         self.invalid = False
 
@@ -62,7 +66,8 @@ class Document:
 
     def lower(self, version):
         source = self.source.encode()
-        result = subprocess.run([COMPILER, "--edits", "view"], input=source, capture_output=True)
+        mode = "--component-edits" if self.component else "--edits"
+        result = subprocess.run([COMPILER, mode, "view"], input=source, capture_output=True)
         self.invalid = bool(result.returncode)
         self.mapping.clear()
         if self.invalid:

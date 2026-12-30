@@ -83,6 +83,7 @@ namespace retinue::poe2::companion::views
 
 	struct Evaluate : View
 	{
+		[[retinue::State]] Scroll position;
 		// Sample the disclosure before allocating either viewport. Interpolating
 		// only the final grid box can expose rows that were never mounted.
 		struct PriceSection : View
@@ -95,7 +96,7 @@ namespace retinue::poe2::companion::views
 			}
 			auto body() const
 			{
-				return ZStack()
+				ZStack()
 				{
 					if (quote)
 					{
@@ -109,6 +110,13 @@ namespace retinue::poe2::companion::views
 				.padding(Edge::top, 8).frame({.width = 400, .height = extent, .alignment = Alignment::top}).clipped();
 			}
 		};
+
+		static double stock(Trade const& trade)
+		{
+			for (auto& row : trade.item->modifiers)
+				if (row.id == "property.stock") return row.value.value_or(1);
+			return 1;
+		}
 
 		double available;
 		auto body() const
@@ -126,158 +134,154 @@ namespace retinue::poe2::companion::views
 				rail && t.exchange && (t.busy(Interest::prices) || (!t.prices.empty() && t.prices.front().value > 0));
 			bool estimate = rail && !t.exchange && (t.busy(Interest::estimate) || !t.estimates.empty());
 			double priceHeight = quote ? ExchangeQuote::height + 8 : estimate ? Estimate::height(t) + 8 : 0;
-			double stock = 1;
-			if (ready && t.exchange)
-				for (auto& row : t.item->modifiers)
-					if (row.id == "property.stock") stock = row.value.value_or(1);
 			bool expanded = t.expanded && !inspect && t.results;
 			auto status = windowState().invalid                               ? "Invalid range" :
 			              m.top() == windowState().panel && !m.status.empty() ? m.status :
 			                                                                    trade_notice(t.message);
 			auto unlisted = ready && !t.item->unavailable.empty() && status.empty();
 			auto table = expanded && ready && rail ? ListingTable::current() : ListingTable{};
-			auto title = VStack({.spacing = 12})
+			FittingLayout(EvaluateLayout{available, std::min(256., table.demand)})
 			{
-				WindowTitle{};
-				if (selecting)
+				VStack({.spacing = 12})
 				{
-					caption("Select Item", ink, 16, 1).padding(Edge::bottom, 8);
-				}
-				else
-				{
-					ItemTitle{}.id(ready);
-				}
-			};
-			auto item = ZStack(Alignment::topLeading)
-			{
-				if (selecting)
-				{
-					VariantChoices{.available = available};
-				}
-				else if (ready)
-				{
-					ScrollView(
-						{.limit = {(rail ? 546. : 402.), available},
-							.track = 2,
-							.thumb = dim,
-							.indicator = {.background = edge, .trailingInset = rail ? 147. : 3., .rounded = false},
-							.fit = ScrollFit::proposal},
-						windowState().rows)
+					WindowTitle{};
+					if (selecting)
 					{
-						if (rail && t.exchange)
+						caption("Select Item", ink, 16, fonts::smallCaps).padding(Edge::bottom, 8);
+					}
+					else
+					{
+						ItemTitle{}.id(ready);
+					}
+				};
+				ZStack(Alignment::topLeading)
+				{
+					if (selecting)
+					{
+						VariantChoices{.available = available};
+					}
+					else if (ready)
+					{
+						ScrollView(
+							{.limit = {(rail ? 546. : 402.), available},
+								.track = 2,
+								.thumb = dim,
+								.indicator = {.background = edge, .trailingInset = rail ? 147. : 3., .rounded = false},
+								.fit = ScrollFit::proposal},
+							windowState().rows)
 						{
-							HStack({.spacing = 12})
+							if (rail && t.exchange)
 							{
-								HStack()
+								HStack({.spacing = 12})
 								{
-									caption("Stock: ", itemLabel, 14.4, 1);
-									caption(amount(stock), {0xffffffff}, 14.4, 1);
+									caption("Stock: ", itemLabel, 14.4, fonts::smallCaps)
+										.appending(amount(stock(t)), {0xffffffff})
+										.background(highlight)
+										.width(400);
+									range(price_min, t.draft.stock, true).width(132);
 								}
-								.background(highlight).width(400);
-								range(price_min, t.draft.stock, true).width(132);
+								.height(33);
 							}
-							.height(33);
+							else
+							{
+								ItemBody{.rail = rail};
+							}
 						}
-						else
-						{
-							ItemBody{.rail = rail};
-						}
+						.background(stone, {.inset = {.trailing = (rail ? 146. : 2.)}})
+							.background(rail ? stone : Color{0}, {.inset = {.trailing = 2, .leading = 412}})
+							.frame({.width = 400, .alignment = Alignment::leading});
 					}
-					.background(stone, {.inset = {.trailing = (rail ? 146. : 2.)}})
-						.background(rail ? stone : Color{0}, {.inset = {.trailing = 2, .leading = 412}})
-						.frame({.width = 400, .alignment = Alignment::leading});
-				}
-				else
-				{
-					Rectangle{}.fill(stone).frame({.width = 400, .height = 32});
-				}
-			};
-			auto position = ui::state<"evaluate-details">([] { return Scroll{}; })();
-			auto details =
+					else
+					{
+						Rectangle{}.fill(stone).frame({.width = 400, .height = 32});
+					}
+				};
 				ScrollView({.limit = {404, available}, .track = 4, .thumb = dim, .fit = ScrollFit::overflow}, position)
+				{
+					VStack()
+					{
+						if (!profiles.choices.empty())
+						{
+							std::move(profiles);
+						}
+						PriceSection{.quote = quote, .estimate = estimate, .extent = priceHeight}
+							.animation({std::chrono::milliseconds(180), Curve::ease_out}, priceHeight)
+							.id(ready && !selecting);
+						if (unlisted)
+						{
+							caption(trade_notice(t.item->unavailable), dim, 12)
+								.minimumScaleFactor(.85)
+								.frame({.width = 400, .height = 18})
+								.padding(Edge::top, 8);
+						}
+						else if (!status.empty())
+						{
+							HStack({.spacing = 8})
+							{
+								sprite("search-error", 16, 16);
+								caption(status, warning)
+									.frame({.width = 355, .height = 28, .alignment = Alignment::leading})
+									.clipped();
+							}
+							.width(400).background(stone, {.cornerRadius = 3}).padding(Edge::top, 8);
+						}
+					}
+					.width(400);
+				};
+				VStack({.spacing = 8})
+				{
+					if (reading)
+					{
+						Button("Reading item...", perform(&Model::search))
+							.buttonStyle(PrimaryButton{.search = !inspect, .waiting = true})
+							.allowsHitTesting(false);
+					}
+					else if (ready && rail)
+					{
+						Group()
+						{
+							if (expanded)
+							{
+								table.header();
+							}
+							else
+							{
+								Search{};
+							}
+						}
+						.transition({});
+					}
+					if (ready && inspect)
+					{
+						if (warnings)
+						{
+							auto summary = summarize(*t.item, m.files.settings);
+							caption(summary.message,
+								summary.matches ? warning :
+								summary.partial ? dim :
+												  selected,
+								13)
+								.multiline()
+								.width(400)
+								.padding(Edge::vertical, 3);
+						}
+						Button("Wiki", perform(&Model::open_wiki))
+							.buttonStyle(PrimaryButton{})
+							.help("Open item on the wiki");
+					}
+				};
+				ZStack()
+				{
+					if (!inspect && !selecting)
+					{
+						Usage{};
+					}
+				};
+			}
+			.content()
 			{
+				[table] slot in
 				VStack()
-				{
-					if (!profiles.choices.empty())
-					{
-						std::move(profiles);
-					}
-					PriceSection{.quote = quote, .estimate = estimate, .extent = priceHeight}
-						.animation({std::chrono::milliseconds(180), Curve::ease_out}, priceHeight)
-						.id(ready && !selecting);
-					if (unlisted)
-					{
-						caption(trade_notice(t.item->unavailable), dim, 12)
-							.minimumScaleFactor(.85)
-							.frame({.width = 400, .height = 18})
-							.padding(Edge::top, 8);
-					}
-					else if (!status.empty())
-					{
-						HStack({.spacing = 8})
-						{
-							sprite("search-error", 16, 16);
-							caption(status, warning)
-								.frame({.width = 355, .height = 28, .alignment = Alignment::leading})
-								.clipped();
-						}
-						.width(400).background(stone, {.cornerRadius = 3}).padding(Edge::top, 8);
-					}
-				}
-				.width(400);
-			};
-			auto actions = VStack({.spacing = 8})
-			{
-				if (reading)
-				{
-					Button("Reading item...", perform(&Model::search))
-						.buttonStyle(PrimaryButton{.search = !inspect, .waiting = true})
-						.allowsHitTesting(false);
-				}
-				else if (ready && rail)
-				{
-					Group()
-					{
-						if (expanded)
-						{
-							table.header();
-						}
-						else
-						{
-							Search{};
-						}
-					}
-					.transition({});
-				}
-				if (ready && inspect)
-				{
-					if (warnings)
-					{
-						auto summary = summarize(*t.item, m.files.settings);
-						caption(summary.message,
-							summary.matches ? warning :
-							summary.partial ? dim :
-											  selected,
-							13)
-							.multiline()
-							.width(400)
-							.padding(Edge::vertical, 3);
-					}
-					Button("Wiki", perform(&Model::open_wiki))
-						.buttonStyle(PrimaryButton{})
-						.help("Open item on the wiki");
-				}
-			};
-			auto usage = ZStack()
-			{
-				if (!inspect && !selecting)
-				{
-					Usage{};
-				}
-			};
-			auto results = [table](Size slot)
-			{
-				return VStack()
 				{
 					Group()
 					{
@@ -288,16 +292,14 @@ namespace retinue::poe2::companion::views
 					}
 					.transition({});
 				};
-			};
-			return FittingLayout(EvaluateLayout{available, std::min(256., table.demand)}, results, std::move(title),
-				std::move(item), std::move(details), std::move(actions), std::move(usage))
-			    .clipped(Edge::vertical)
-			    .background(
+			}
+			.clipped(Edge::vertical)
+				.background(
 					m.market.panel == Panel::market ? Color{0xff030302} : Color{0xdc030302}, {.cornerRadius = 3})
-			    .blocksPointerEvents()
-			    .animation(Animation::spring(std::chrono::milliseconds(550)), expanded)
-			    .animation({std::chrono::milliseconds(180), Curve::ease_out}, ready)
-			    .animation({std::chrono::milliseconds(180), Curve::ease_out}, selecting);
+				.blocksPointerEvents()
+				.animation(Animation::spring(std::chrono::milliseconds(550)), expanded)
+				.animation({std::chrono::milliseconds(180), Curve::ease_out}, ready)
+				.animation({std::chrono::milliseconds(180), Curve::ease_out}, selecting);
 		}
 	};
 } // namespace retinue::poe2::companion::views

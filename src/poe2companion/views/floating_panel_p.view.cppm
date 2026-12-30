@@ -29,7 +29,7 @@ namespace retinue::poe2::companion::views
 			bool place_right = right >= Comparison::width || right >= x;
 			auto compare_scale = std::clamp((place_right ? right : x) / Comparison::width, 0., 1.);
 			auto side = place_right ? x + card : x - Comparison::width * compare_scale;
-			return ZStack(Alignment::topLeading)
+			ZStack(Alignment::topLeading)
 			{
 				if (windowState().item())
 				{

@@ -8,6 +8,7 @@ target_link_libraries(test_endpoint PUBLIC test_support retinue_protocol)
 file(SHA256 "${PROJECT_BINARY_DIR}/share/retinue/warframe/platinum.png" test_digest)
 
 add_custom_target(retinue-tests)
+add_dependencies(retinue-tests bl_retinue_worker_contract)
 function(unit_suite area library)
   add_executable(unit-${area} ${ARGN})
   target_link_libraries(unit-${area} PRIVATE test_support ${library})

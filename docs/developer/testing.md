@@ -18,6 +18,7 @@ databases separate from read-only fixtures.
 
 ## Integration
 
+- `make test-clients CTEST_ARGS='-R "paint|retinue_worker_contract"'` checks the renderer and compares Blend2D's native workers with Retinue's batch executor.
 - `make test-service-systemd` checks the managed socket and worker lifecycle in an isolated environment. It needs a working user manager.
 - `make test-input` and `make test-wayland` exercise host behavior. They require the virtual display and test desktop tools used by [the scripts](../../scripts/tests).
 - `make test-build` and `make test-staging` check build and installation rules.

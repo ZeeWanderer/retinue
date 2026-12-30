@@ -23,7 +23,7 @@ namespace retinue::poe2::companion::views
 			bool removing = e.confirm == Confirmation::remove;
 			bool replacing = m.replacing_search();
 			auto* row = e.entry ? &lib.entries[*e.entry] : nullptr;
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
 				HStack()
 				{

@@ -43,7 +43,7 @@ namespace retinue::wfgui::views
 				m->order.set(value);
 				m->search();
 			};
-			return VStack({.spacing = 10})
+			VStack({.spacing = 10})
 			{
 				HStack({.spacing = 8})
 				{

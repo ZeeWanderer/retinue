@@ -41,7 +41,6 @@ namespace retinue::wfgui::views
 		ui::ImageResource image;
 		bool highlighted{};
 		double side{};
-		bool operator==(Part const&) const = default;
 		auto body() const
 		{
 			auto w = app();
@@ -57,7 +56,7 @@ namespace retinue::wfgui::views
 				else w->popup(actions, box);
 			};
 			auto badge = std::min(21., side * .55);
-			return Button(activate)
+			Button(activate)
 			{
 				material(image, side, ready).overlay()
 				{
@@ -102,6 +101,7 @@ namespace retinue::wfgui::views
 					}
 					.onContextMenu(menu)
 						.buttonStyle(Tint{{0xff164a4b}, badge / 2})
+						.contentShape(ContentShape::circle)
 						.help("Show this reward in Relic Planner")
 						.offset({-2, 3});
 				}
@@ -115,15 +115,14 @@ namespace retinue::wfgui::views
 		auto end = std::min(start + 3, unsigned(card.equipment->components.size()));
 		return HStack({.spacing = gap})
 		{
-			ForEach(
-				std::views::iota(start, end), [](unsigned i) { return i; },
-				[w, &card, side](unsigned i)
-				{
-					return Part{.actions = ItemActions::part(card, i),
-						.image = w->image(card.equipment->components[i].image),
-						.highlighted = bool(card.highlighted_parts & (1u << i)),
-						.side = side};
-				});
+			ForEach(std::views::iota(start, end), \.self)
+			{
+				i in
+				Part{.actions = ItemActions::part(card, i),
+					.image = w->image(card.equipment->components[i].image),
+					.highlighted = bool(card.highlighted_parts & (1u << i)),
+					.side = side};
+			};
 		};
 	}
 } // namespace retinue::wfgui::views

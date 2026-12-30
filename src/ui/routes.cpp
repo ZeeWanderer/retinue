@@ -1,6 +1,7 @@
 module;
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -22,11 +23,12 @@ namespace retinue::ui
 			ViewTree const& tree;
 			std::optional<Action> focus;
 			bool moved{};
+			std::vector<std::pair<Action, Rect>> anchors{};
 
 			std::optional<Rect> visit(
 				Placed const& layout, Point origin, Rect clip, std::optional<std::uint64_t> destination = {})
 			{
-				if (!layout.routes || (!layout.routes->hasScroll && !destination && !focus)) return {};
+				if (!layout.routes || (!layout.routes->needsPublication && !destination && !focus)) return {};
 				std::optional<Rect> result;
 				for (auto& entry : layout.routes->entries)
 				{
@@ -80,15 +82,60 @@ namespace retinue::ui
 					{
 						if (destination == marker->id) result = bounds;
 					}
-					// An explicit row includes its label and sibling controls. A
-					// simultaneous focus request may cover only one small button.
-					else if (focus && !destination && std::holds_alternative<Target>(entry.target))
+					else if (auto item = std::get_if<Target>(&entry.target))
 					{
-						auto& item = std::get<Target>(entry.target);
-						if (item.focusable() && item.handler.action == *focus) result = bounds;
+						auto& handler = item->handler;
+						if (handler.role == Role::geometry && !visible.empty())
+						{
+							auto s = handler.scale;
+							anchors.emplace_back(handler.action,
+								Rect{visible.x / s, visible.y / s, visible.width / s, visible.height / s});
+						}
+						// An explicit row includes its label and sibling controls. A
+						// simultaneous focus request may cover only one small button.
+						else if (focus && !destination && item->focusable() && handler.action == *focus)
+							result = bounds;
 					}
 				}
 				return result;
+			}
+		};
+
+		// A clip can hide part of the circle, but must never recenter it.
+		struct CircleHit
+		{
+			Point center;
+			double radius;
+
+			CircleHit(Placed const& layout, Target const& target, Point origin)
+			{
+				auto size = layout.metrics->boxes[target.site].size;
+				center = {origin.x + size.width / 2, origin.y + size.height / 2};
+				radius = std::min(size.width, size.height) / 2;
+			}
+
+			bool contains(Point point) const
+			{
+				auto dx = point.x - center.x, dy = point.y - center.y;
+				return dx * dx + dy * dy <= radius * radius;
+			}
+
+			void regions(Rect clip, std::vector<Rect>& boxes) const
+			{
+				// Platform input regions are rectangular. Cover each strip at its
+				// widest point; keep the number of strips bounded for large controls.
+				auto top = std::max(clip.y, center.y - radius);
+				auto bottom = std::min(clip.bottom(), center.y + radius);
+				auto count = int(std::min(64., std::ceil(std::max(0., bottom - top))));
+				for (int i = 0; i < count; ++i)
+				{
+					auto y = top + (bottom - top) * i / count;
+					auto end = top + (bottom - top) * (i + 1) / count;
+					auto dy = std::clamp(center.y, y, end) - center.y;
+					auto half = std::sqrt(std::max(0., radius * radius - dy * dy));
+					auto strip = Rect{center.x - half, y, 2 * half, end - y}.intersect(clip);
+					if (!strip.empty()) boxes.push_back(strip);
+				}
 			}
 		};
 
@@ -111,6 +158,9 @@ namespace retinue::ui
 				if (auto scope = std::get_if<ContextRoute>(&entry.target))
 				{
 					if (point && !menu) continue;
+					if (point && scope->target.handler.shape == ContentShape::circle &&
+						!CircleHit(layout, scope->target, pos).contains(*point))
+						continue;
 					if (visit(Control{scope->target, visible, pos}, enclosing, section)) return true;
 					// A secondary hit can descend to a more specific menu, never to a sibling underneath.
 					if (point)
@@ -121,6 +171,10 @@ namespace retinue::ui
 				}
 				else if (auto target = std::get_if<Target>(&entry.target))
 				{
+					if (target->handler.role == Role::geometry) continue;
+					if (point && target->handler.shape == ContentShape::circle &&
+						!CircleHit(layout, *target, pos).contains(*point))
+						continue;
 					if (visit(Control{*target, visible, pos, entry.field}, enclosing, section)) return true;
 				}
 				else if (auto slot = std::get_if<ChildRoute>(&entry.target))
@@ -218,6 +272,7 @@ namespace retinue::ui
 	{
 		Publish publication{tree, focus};
 		publication.visit(*this, {}, hit_bounds());
+		tree.publishAnchors(publication.anchors);
 		return publication.moved;
 	}
 	Pick Placed::pick(Point point) const
@@ -262,11 +317,19 @@ namespace retinue::ui
 					self(*layout.children[port->child], origin + entry.origin,
 						visible.intersect(port->area->viewport.offset(origin + entry.origin)));
 				else if (std::holds_alternative<ir::ScrollTarget>(entry.target)) continue;
-				else if (auto target = std::get_if<Target>(&entry.target); target && target->handler.passive())
-					continue; // A passive observer must not take clicks from the game.
 				else
+				{
+					auto target = std::get_if<Target>(&entry.target);
+					if (auto menu = std::get_if<ContextRoute>(&entry.target)) target = &menu->target;
+					if (target && target->handler.passive()) continue;
+					if (target && target->handler.shape == ContentShape::circle)
+					{
+						CircleHit(layout, *target, origin + entry.origin).regions(visible, boxes);
+						continue;
+					}
 					// A scroll viewport also consumes input between items.
 					boxes.push_back(visible);
+				}
 			}
 		};
 		collect(*this, {}, hit_bounds());

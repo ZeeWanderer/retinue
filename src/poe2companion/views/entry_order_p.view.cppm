@@ -23,19 +23,16 @@ namespace retinue::poe2::companion::views
 				    .buttonStyle(PanelButton{112, ink, dim})
 				    .disabled(!order.movable(up));
 			};
-			return Group()
+			if (order.count > 1)
 			{
-				if (order.count > 1)
+				HStack({.spacing = 6})
 				{
-					HStack({.spacing = 6})
-					{
-						move(true);
-						caption(std::format("{} of {}", order.index + 1, order.count), dim)
-							.frame({.width = 94, .height = 24});
-						move(false);
-					};
-				}
-			};
+					move(true);
+					caption(std::format("{} of {}", order.index + 1, order.count), dim)
+						.frame({.width = 94, .height = 24});
+					move(false);
+				};
+			}
 		}
 	};
 } // namespace retinue::poe2::companion::views

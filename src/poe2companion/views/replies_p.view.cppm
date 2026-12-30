@@ -18,9 +18,9 @@ namespace retinue::poe2::companion::views
 			auto& m = host().model();
 			auto group = m.preferences.reply;
 			auto& entries = m.files.settings.replies.entries(group);
-			return VStack({.spacing = 6})
+			VStack({.spacing = 6})
 			{
-				caption("Trade replies", pale, 17, 1).height(30);
+				caption("Trade replies", pale, 17, fonts::smallCaps).height(30);
 				if (m.preferences.reply_row)
 				{
 					auto i = *m.preferences.reply_row;
@@ -61,8 +61,7 @@ namespace retinue::poe2::companion::views
 				{
 					HStack({.spacing = 6})
 					{
-						ui::Picker(host().model.project<&Model::preferences, &PreferenceEditor::reply>(),
-							selectPreference(&Model::select_replies))
+						ui::Picker(host().model.project(\.preferences.reply), selectPreference(&Model::select_replies))
 						{
 							Text("Quick").tag(ReplyGroup::quick);
 							Text("Incoming").tag(ReplyGroup::incoming);
@@ -70,23 +69,23 @@ namespace retinue::poe2::companion::views
 						}
 						.pickerStyle(PanelTab{126});
 					};
-					rows(entries,
-						[&](auto& text, unsigned i)
+					ForEach(entries, byPosition)
+					{
+						text, i in
+						Button(perform(&Model::edit_reply, group, i))
 						{
-							return Button(perform(&Model::edit_reply, group, i))
+							HStack()
 							{
-								HStack()
+								if (group == ReplyGroup::quick)
 								{
-									if (group == ReplyGroup::quick)
-									{
-										section(quick_labels[i], 82, gold);
-									}
-									section(text, group == ReplyGroup::quick ? 298 : 380, ink);
+									section(quick_labels[i], 82, gold);
 								}
-								.padding(5);
+								section(text, group == ReplyGroup::quick ? 298 : 380, ink);
 							}
-							.buttonStyle(RowButton{{0xff1d1b16}}).id(unsigned(group));
-						});
+							.padding(5);
+						}
+						.buttonStyle(RowButton{{0xff1d1b16}}).id(unsigned(group));
+					};
 					if (group != ReplyGroup::quick && entries.size() < 8)
 					{
 						Button("Add reply", perform(&Model::edit_reply, group, unsigned(entries.size())))

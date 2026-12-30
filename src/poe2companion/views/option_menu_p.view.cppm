@@ -54,7 +54,7 @@ namespace retinue::poe2::companion::views
 				default: return d.name;
 				}
 			}();
-			return ScrollView({{w - 8, frame.height - 8}, 6, brass}, m.front().menu)
+			ScrollView({{w - 8, frame.height - 8}, 6, brass}, m.front().menu)
 			{
 				VStack()
 				{
@@ -67,18 +67,18 @@ namespace retinue::poe2::companion::views
 						auto const& list = *t.catalog;
 						VStack()
 						{
-							rows(list.choices,
-								[&](auto& entry, unsigned i)
+							ForEach(list.choices)
+							{
+								entry, i in
+								bool chosen = t.picker == Picker::condition ?
+								                  std::ranges::contains(t.draft.conditions, entry.id) :
+								                  entry.id == current;
+								Button(perform(&Model::choose, i))
 								{
-									bool chosen = t.picker == Picker::condition ?
-									                  std::ranges::contains(t.draft.conditions, entry.id) :
-									                  entry.id == current;
-									return Button(perform(&Model::choose, i))
-									{
-										row(entry.label.empty() ? entry.id : entry.label);
-									}
-									.buttonStyle(RowButton{chosen ? Color{0xff393731} : Color{}});
-								});
+									row(entry.label.empty() ? entry.id : entry.label);
+								}
+								.buttonStyle(RowButton{chosen ? Color{0xff393731} : Color{}});
+							};
 							if (bool(list.next))
 							{
 								Button(perform(&Model::next_choices))

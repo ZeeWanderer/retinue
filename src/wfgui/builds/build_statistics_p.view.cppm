@@ -76,26 +76,35 @@ namespace retinue::wfgui::views
 		};
 	}
 
+	inline GridOptions statistics_columns(double spacing)
+	{
+		return {.horizontalSpacing = 12,
+			.verticalSpacing = spacing,
+			.alignment = VerticalAlignment::firstTextBaseline,
+			.columns = {HorizontalAlignment::leading, HorizontalAlignment::trailing, HorizontalAlignment::trailing},
+			.flexibleColumn = 0};
+	}
+
 	inline auto outcomes(service::BuildStats::State const& state, std::string title, double width)
 	{
 		return VStack({.spacing = 4})
 		{
 			label(title + " per projectile", 14, muted).frame({.width = width, .alignment = Alignment::leading});
-			ForEach(
-				state.outcomes, [](auto& hit) { return hit.tier; },
-				[width](auto& hit)
+			Grid(statistics_columns(4))
+			{
+				ForEach(state.outcomes, \.tier)
 				{
+					hit in
 					auto kind = hit.tier ? std::format("Tier {} crit", hit.tier) : std::string("Non-crit");
-					return HStack()
+					GridRow()
 					{
-						label(std::format("{} ({:.4g}%)", kind, 100 * hit.probability), 14)
-							.frame({.width = width * .43, .alignment = Alignment::leading});
-						label(std::format("{:.5g} raw", hit.raw), 14)
-							.frame({.width = width * .27, .alignment = Alignment::trailing});
-						label(std::format("{} health", hit.health), 14)
-							.frame({.width = width * .30, .alignment = Alignment::trailing});
+						label(std::format("{} ({:.4g}%)", kind, 100 * hit.probability), 14).multiline();
+						label(std::format("{:.5g} raw", hit.raw), 14);
+						label(std::format("{} health", hit.health), 14);
 					};
-				});
+				};
+			}
+			.width(width);
 		};
 	}
 
@@ -107,44 +116,36 @@ namespace retinue::wfgui::views
 		auto& states = data.result.states;
 		auto& chosen = states.front();
 		State const* other = states.size() > index && index ? &states[index] : nullptr;
-		double number = std::min(128., width * .24);
-		double name = width - number * (other ? 2 : 1);
 		auto title = other ? names[unsigned(other->mode)] : "";
 		return VStack({.spacing = 6})
 		{
-			HStack()
+			Grid(statistics_columns(6))
 			{
-				label("Metric", 14, muted).frame({.width = name, .alignment = Alignment::leading});
-				label("Selected", 14, gold).frame({.width = number, .alignment = Alignment::trailing});
-				if (other)
+				GridRow()
 				{
-					label(title, 14, muted).frame({.width = number, .alignment = Alignment::trailing});
-				}
-			};
-			ForEach(
-				std::views::iota(0u, unsigned(chosen.metrics.size())), [](auto i) { return i; },
-				[&chosen, other, name, number](unsigned i)
-				{
-					auto& metric = chosen.metrics[i];
-					std::string compared = "-";
+					label("Metric", 14, muted);
+					label("Selected", 14, gold);
 					if (other)
 					{
-						auto it = std::ranges::find(other->metrics, metric.name, &Metric::name);
-						if (it != other->metrics.end()) compared = reading(*it);
+						label(title, 14, muted);
 					}
-					return HStack()
+				};
+				ForEach(chosen.metrics, \.name)
+				{
+					metric in
+					GridRow()
 					{
-						label(stat_label(metric.name), 14)
-							.multiline()
-							.frame({.width = name, .alignment = Alignment::leading})
-							.help(metric.name);
-						label(reading(metric), 14, gold).frame({.width = number, .alignment = Alignment::trailing});
+						label(stat_label(metric.name), 14).multiline().help(metric.name);
+						label(reading(metric), 14, gold);
 						if (other)
 						{
-							label(compared, 14, muted).frame({.width = number, .alignment = Alignment::trailing});
+							auto it = std::ranges::find(other->metrics, metric.name, &Metric::name);
+							label(it == other->metrics.end() ? "-" : reading(*it), 14, muted);
 						}
 					};
-				});
+				};
+			}
+			.width(width);
 			if (!chosen.outcomes.empty())
 			{
 				outcomes(chosen, "Selected", width);
@@ -168,7 +169,7 @@ namespace retinue::wfgui::views
 			bool changed = data && data->changed(m->armor());
 			auto busy = m->busy();
 			auto scenario = m->scenario();
-			return VStack({.spacing = 10})
+			VStack({.spacing = 10})
 			{
 				if (data && !data->result.profile.empty())
 				{
@@ -176,9 +177,11 @@ namespace retinue::wfgui::views
 				}
 				if (data)
 				{
-					ForEach(
-						std::views::iota(0u, unsigned(data->counts.size())), [](auto i) { return i; },
-						[data, width = width](unsigned i) { return effect_row(*data, i, width); });
+					ForEach(data->counts.size())
+					{
+						i in
+						effect_row(*data, i, width);
+					};
 				}
 				if (!data || !data->result.states.empty())
 				{
@@ -200,9 +203,12 @@ namespace retinue::wfgui::views
 				{
 					if (changed)
 					{
-						label("Inputs changed. Results below use the previous values.", 14, gold)
-							.multiline()
-							.width(width);
+						ViewThatFits(Axis::horizontal)
+						{
+							label("Inputs changed. Results below use the previous values.", 14, gold);
+							label("Inputs changed. Showing previous results.", 14, gold).multiline();
+						}
+						.width(width);
 					}
 					if (data->result.states.size() == 4)
 					{
@@ -226,14 +232,13 @@ namespace retinue::wfgui::views
 					{
 						label(data->result.states.empty() ? "Stats unavailable" : "Limits and assumptions", 15, gold)
 							.frame({.width = width, .alignment = Alignment::leading});
-						ForEach(
-							std::views::iota(0u, unsigned(data->result.excluded.size())), [](auto i) { return i; },
-							[data, width = width](unsigned i)
-							{
-								return label(data->result.excluded[i], 14, muted)
-								    .multiline()
-								    .frame({.width = width, .alignment = Alignment::leading});
-							});
+						ForEach(data->result.excluded.size())
+						{
+							i in
+							label(data->result.excluded[i], 14, muted)
+								.multiline()
+								.frame({.width = width, .alignment = Alignment::leading});
+						};
 					}
 					label(data->result.rules, 13, muted).multiline().width(width).help(data->result.source_digest);
 				}

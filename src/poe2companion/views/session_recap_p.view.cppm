@@ -68,12 +68,11 @@ namespace retinue::poe2::companion::views
 			auto page = m.preferences.recap;
 			auto settings = host().model.project();
 			auto confirm = m.preferences.confirm_restart;
-			return VStack({.spacing = 6})
+			VStack({.spacing = 6})
 			{
 				HStack({.spacing = 6})
 				{
-					ui::Picker(host().model.project<&Model::preferences, &PreferenceEditor::recap>(),
-						selectPreference(&Model::recap_page))
+					ui::Picker(host().model.project(\.preferences.recap), selectPreference(&Model::recap_page))
 					{
 						Text("Overview").tag(RecapPage::summary);
 						Text("Areas").tag(RecapPage::areas);
@@ -112,8 +111,11 @@ namespace retinue::poe2::companion::views
 						}
 						if (page == RecapPage::areas)
 						{
-							rows(p.recent,
-								[](auto& entry, unsigned) { return visit(entry.area.name, entry.totals, ink); });
+							ForEach(p.recent, byPosition)
+							{
+								entry in
+								visit(entry.area.name, entry.totals, ink);
+							};
 							if (p.recent.empty())
 							{
 								caption("No completed areas").height(36);
@@ -145,13 +147,13 @@ namespace retinue::poe2::companion::views
 				rule(388);
 				HStack({.spacing = 6})
 				{
-					Toggle("Area log", settings.project<&Model::files, &Workspace::settings, &Settings::area_log>(),
+					Toggle("Area log", settings.project(\.files.settings.area_log),
 						perform(&Model::toggle_setting, Setting::area_log))
 						.toggleStyle(PreferenceStyle{126});
 					Button("AFK: " + s.recap, perform(&Model::toggle_setting, Setting::recap))
 						.buttonStyle(PanelButton{126});
-					Toggle("Mini", settings.project<&Model::files, &Workspace::settings, &Settings::mini>(),
-						perform(&Model::toggle_setting, Setting::mini))
+					Toggle(
+						"Mini", settings.project(\.files.settings.mini), perform(&Model::toggle_setting, Setting::mini))
 						.toggleStyle(PreferenceStyle{126});
 				};
 				HStack({.spacing = 6})

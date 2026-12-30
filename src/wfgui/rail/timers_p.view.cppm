@@ -122,21 +122,12 @@ namespace retinue::wfgui::views
 						expiry = entry.expiry_ms;
 						break;
 					}
-			auto artwork = icon("activity/" + id, 35);
 			return HStack()
 			{
-				Group()
-				{
-					if (id == "cetus")
-					{
-						artwork.clipShape(Circle{});
-					}
-					else
-					{
-						artwork;
-					}
-				}
-				.frame({.width = 49, .height = 49}).background(tile, {.cornerRadius = 24.5});
+				icon("activity/" + id, 35)
+					.when(id == "cetus", [](auto artwork) { return std::move(artwork).clipShape(Circle{}); })
+					.frame({.width = 49, .height = 49})
+					.background(tile, {.cornerRadius = 24.5});
 				VStack({.spacing = 2})
 				{
 					HStack({.spacing = 4})
@@ -163,7 +154,7 @@ namespace retinue::wfgui::views
 			FrameOptions capsule{.width = badge, .height = 26};
 			constexpr double aya = 18, gap = 4;
 			auto caption = std::max(0., badge - 2 * capsuleInset - aya - gap);
-			return VStack({.spacing = 7})
+			VStack({.spacing = 7})
 			{
 				HStack({.spacing = 6})
 				{

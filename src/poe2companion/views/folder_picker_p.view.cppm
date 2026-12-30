@@ -40,7 +40,7 @@ namespace retinue::poe2::companion::views
 			auto& lib = m.files.market;
 			auto& e = m.editor;
 			bool removing = e.confirm == Confirmation::remove_folder;
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
 				if (m.market_page == MarketPage::folder_edit)
 				{
@@ -84,7 +84,11 @@ namespace retinue::poe2::companion::views
 						}
 						Button("Unfiled", perform(&Model::unfiled)).buttonStyle(PanelButton{e.assigning ? 428 : 210});
 					};
-					rows(lib.folders, [&](auto& name, unsigned i) { return row(lib, name, i, e.assigning); });
+					ForEach(lib.folders, \.self)
+					{
+						name, i in
+						row(lib, name, i, e.assigning);
+					};
 				}
 			};
 		}

@@ -1,9 +1,13 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <span>
+#include <span>
 #include <utility>
 #include <vector>
 #include <doctest/doctest.h>
@@ -58,6 +62,119 @@ namespace
 		rec.draw({{0, 0, 64, 56}, {0x80303030}});
 		rec.place(child, {step * 2., 3}, Rect{0, 0, 67, 27});
 		return take(std::move(rec).finish());
+	}
+
+	Image quadrants(int height, int padding = 0)
+	{
+		auto pixels = std::make_shared<std::uint32_t[]>(8 * height);
+		for (int y = 0; y < height; ++y)
+		{
+			auto row = pixels.get() + y * 8;
+			std::fill_n(row, 4, y < height / 2 ? 0xffff0000u : 0xff0000ffu);
+			std::fill_n(row + 4, 4, y < height / 2 ? 0xff00ff00u : 0x80808000u);
+			for (int x = 0; x < 8; ++x)
+				if (x < padding || x >= 8 - padding || y < padding || y >= height - padding) row[x] = 0;
+		}
+		auto buffer = take(Buffer::map({8, height}, 8, std::move(pixels), 8 * height));
+		auto bytes = take(png(buffer));
+		return take(Image::decode(std::as_bytes(std::span(bytes))));
+	}
+
+	enum class MaskForm
+	{
+		direct,
+		wrapped,
+		reference
+	};
+
+	Scene masked_icon(Image const& image, MaskForm form)
+	{
+		constexpr Point offset{3.25, -2.5};
+		auto source_at = form == MaskForm::wrapped ? Point{5.5, -3.25} : Point{};
+		auto mask_at = form == MaskForm::wrapped ? Point{-4.25, 6.5} : Point{};
+		double height = 40. * image.height() / image.width();
+		Recorder source, stencil;
+		source.draw(Picture{image, {-source_at.x, (40 - height) / 2 - source_at.y, 40, height}});
+		Rect circle{-offset.x - mask_at.x, -offset.y - mask_at.y, 40, 40};
+		stencil.draw(Shape{circle, {0xff000000}, 20});
+		// A second draw changes color but not alpha inside the opaque center.
+		// This stencil cannot be forwarded as a single circle, even through placements.
+		if (form == MaskForm::reference) stencil.draw(Shape{circle.expand(-16), {0xffffffff}});
+		auto mount = [&](Recorder leaf, Point at)
+		{
+			auto scene = take(std::move(leaf).finish());
+			if (form != MaskForm::wrapped) return scene;
+			Recorder inner, outer;
+			inner.place(scene, {1.5, -2.25});
+			outer.place(take(std::move(inner).finish()), {at.x - 1.5, at.y + 2.25});
+			return take(std::move(outer).finish());
+		};
+		Recorder icon;
+		icon.masked(mount(std::move(source), source_at), mount(std::move(stencil), mask_at), offset);
+		return take(std::move(icon).finish());
+	}
+
+	void check_pixels(Buffer const& actual, Buffer const& expected)
+	{
+		auto pixels = actual.pixels();
+		REQUIRE(pixels.size() == expected.pixels().size());
+		auto [got, want] = std::ranges::mismatch(pixels, expected.pixels());
+		if (got == pixels.end()) return;
+		auto index = got - pixels.begin();
+		INFO("first differing pixel: " << index % size.width << ", " << index / size.width);
+		CHECK(*got == *want);
+	}
+
+	void check_repaired_edges(Buffer const& actual, std::span<std::uint32_t const> expected, Damage const& repairs)
+	{
+		auto pixels = actual.pixels();
+		REQUIRE(pixels.size() == expected.size());
+		for (std::size_t i = 0; i < pixels.size(); ++i)
+		{
+			if (pixels[i] == expected[i]) continue;
+			int x = int(i % size.width), y = int(i / size.width);
+			INFO("repaired pixel: " << x << ", " << y << ", got " << pixels[i] << ", expected " << expected[i]);
+			// Clipping a curve can round its coverage by one byte level.
+			// Keep untouched pixels, interiors and the clear exterior exact.
+			REQUIRE(std::ranges::any_of(
+				repairs.boxes(), [=](auto box) { return x >= box.x1 && x < box.x2 && y >= box.y1 && y < box.y2; }));
+			auto alpha = expected[i] >> 24;
+			REQUIRE(alpha > 0);
+			REQUIRE(alpha < 255);
+			bool edge = false;
+			for (int row = std::max(0, y - 1); row <= std::min(int(size.height) - 1, y + 1); ++row)
+				for (int col = std::max(0, x - 1); col <= std::min(int(size.width) - 1, x + 1); ++col)
+					edge |= expected[row * size.width + col] == 0;
+			REQUIRE(edge);
+			for (int shift : {0, 8, 16, 24})
+				REQUIRE(std::abs(int(pixels[i] >> shift & 255) - int(expected[i] >> shift & 255)) <= 1);
+		}
+	}
+
+	void check_mask_repair(Executor& pool, double scale, Scene const& scene, Buffer const& expected)
+	{
+		// Expose strips across the mask and viewport without invalidating the whole icon.
+		auto covered = Recorder::editing(*scene);
+		covered.draw(Shape{{16, 33, 68, 3}, {0xffffffff}});
+		covered.draw(Shape{{33, 16, 3, 48}, {0xffffffff}});
+		auto prior = take(std::move(covered).finish());
+		Output target(size, scale);
+		auto first = draw(pool, target.prepare(allocate(), {}), prior);
+		REQUIRE(target.present(first, attach));
+		Graph graph;
+		auto pass = take(target.prepare(std::move(first).release(), {}));
+		auto product = graph.produce([&](Team& team) { return std::move(pass).render(team, prior, scene); });
+		auto repaired = take(test::run(pool, std::move(graph), product).second.get());
+		std::int64_t submitted{};
+		REQUIRE(target.present(repaired,
+			[&](Buffer const& buffer, Damage const& changes) noexcept
+			{
+				check_repaired_edges(buffer, expected.pixels(), changes);
+				submitted = area(changes);
+				return true;
+			}));
+		CHECK(submitted > 0);
+		CHECK(submitted < 40 * 40);
 	}
 
 } // namespace
@@ -132,7 +249,46 @@ TEST_CASE("soft rounded insets have continuous joins and respect fractional plac
 		patch.include({10, 4, 16, 19});
 		patch.include({84, 52, 38, 32});
 		auto second = draw(pool, output.prepare(std::move(first).release(), patch), ink);
-		CHECK(std::ranges::equal(second.buffer().pixels(), reference));
+		check_repaired_edges(second.buffer(), reference, patch);
+	}
+}
+
+TEST_CASE("rounded insets reuse just the four corners and keep the joins on partial repair")
+{
+	Executor pool(3);
+	for (double scale : {1., 1.2, 1.25})
+	{
+		CAPTURE(scale);
+		Output target(size, scale);
+		for (double phase : {.125, .625, .125})
+		{
+			CAPTURE(phase);
+			Recorder rec;
+			for (int row : {0, 48})
+				rec.inner_shadow({{(4 + phase) / scale, (row + 3 + phase) / scale, 89, 32}, {0xa8006a03}, 7, 3, 12});
+			auto scene = take(std::move(rec).finish());
+			auto pair = draw(pool, target.prepare(allocate(), Damage(size)), scene);
+			auto pixels = pair.buffer().pixels();
+			// The first pair draws directly then builds the second. A warm
+			// return at the first phase should not allocate another copy.
+			int peak = 0;
+			for (int i = 0; i < 48 * size.width; ++i)
+				for (int shift : {0, 8, 16, 24})
+					peak = std::max(peak,
+						std::abs(int(pixels[i] >> shift & 255) - int(pixels[i + 48 * size.width] >> shift & 255)));
+			CHECK(peak <= 1);
+			REQUIRE(target.present(pair, attach));
+			CHECK(target.layer_bytes() > 0);
+			CHECK(target.layer_bytes() <= 2 * 34 * 34 * 4);
+			auto warm = draw(pool, target.prepare(allocate(), Damage(size)), scene);
+			REQUIRE(target.present(warm, attach));
+			std::vector expected(warm.buffer().pixels().begin(), warm.buffer().pixels().end());
+			Damage patch;
+			patch.include({7, 53, 25, 24});
+			patch.include({75, 72, 48, 23});
+			auto repaired = draw(pool, target.prepare(std::move(warm).release(), patch), scene);
+			check_repaired_edges(repaired.buffer(), expected, patch);
+		}
 	}
 }
 
@@ -177,6 +333,55 @@ TEST_CASE("only a full opaque first draw can replace clearing a reused target")
 	check({fill.rect, fill.color, 12}, full);
 	check({fill.rect, fill.color, 0, 2}, full);
 	check({{2, 2, 102.2, 77}, fill.color}, full);
+}
+
+TEST_CASE("a changed digit repairs its glyph ink without repainting a stable prefix")
+{
+	std::array faces{take(Face::open("assets/poe2/overlay/Fontin-SmallCaps.ttf"))};
+	auto line = [&](char const* value, double x, Color color)
+	{
+		Recorder rec;
+		rec.draw(Shape{{0, 0, 128, 96}, {0xff112233}});
+		TextInk style{0xffafafaf};
+		style.append(12, 14, color);
+		rec.draw(Label{take(shape(value, {faces, 14.4})), {x, 6.25}, std::move(style)});
+		return take(std::move(rec).finish());
+	};
+	auto original = line("Item Level: 80", 0.5, {0xffffffff});
+	auto changed = line("Item Level: 81", 0.5, {0xffffffff});
+	auto recolored = line("Item Level: 81", 0.5, {0xff9999ff});
+	auto moved = line("Item Level: 81", 2.5, {0xff9999ff});
+	Executor pool(3);
+	for (double scale : {1., 1.2})
+	{
+		Output target(size, scale);
+		auto buffer = allocate();
+		Scene prior;
+		std::int64_t digitDamage{};
+		for (auto scene : {original, changed, recolored, moved, original})
+		{
+			Graph graph;
+			auto pass = take(target.prepare(std::move(buffer), {}));
+			auto product = graph.produce([&](Team& team) { return std::move(pass).render(team, prior, scene); });
+			auto repaired = take(test::run(pool, std::move(graph), product).second.get());
+			Output fresh(size, scale);
+			auto full = draw(pool, fresh.prepare(allocate(), {}), scene);
+			REQUIRE(std::ranges::equal(repaired.buffer().pixels(), full.buffer().pixels()));
+			std::int64_t submitted{};
+			REQUIRE(target.present(repaired,
+				[&](Buffer const&, Damage const& changes) noexcept
+				{
+					submitted = area(changes);
+					return true;
+				}));
+			CHECK(submitted > 0);
+			if (scene == changed) digitDamage = submitted;
+			if (scene == recolored) CHECK(digitDamage == submitted);
+			if (scene == moved) CHECK(digitDamage < submitted);
+			buffer = std::move(repaired).release();
+			prior = scene;
+		}
+	}
 }
 
 TEST_CASE("one output can repair different backing ages without propagating repair as damage")
@@ -302,6 +507,214 @@ TEST_CASE("a resampled frame asset survives release of its original pixels")
 	auto pixels = frame.buffer().pixels();
 	CHECK(std::ranges::count_if(pixels, [](auto pixel) { return pixel != 0; }) > 10);
 	CHECK(pixels[0] == 0u);
+}
+
+TEST_CASE("bitmap circle masks preserve fitted ink, viewport coverage and group opacity on repair")
+{
+	Executor pool(3);
+	auto square = quadrants(8);
+	auto wide = quadrants(4);
+	for (double scale : {1., 1.2})
+	{
+		CAPTURE(scale);
+		auto full = [&](Scene scene)
+		{
+			Output fresh(size, scale);
+			return draw(pool, fresh.prepare(allocate(), {}), std::move(scene));
+		};
+		auto check = [&](Image const& image, Point at, std::optional<Rect> viewport = {}, bool overlap = false)
+		{
+			CAPTURE(image.height());
+			CAPTURE(viewport.has_value());
+			CAPTURE(overlap);
+			auto compose = [&](MaskForm form)
+			{
+				auto icon = masked_icon(image, form);
+				Recorder page;
+				if (overlap)
+				{
+					Recorder group;
+					group.place(icon);
+					group.place(icon, {20, 0});
+					page.place(take(std::move(group).finish()), at, viewport, 0.5);
+				}
+				else page.place(icon, at, viewport);
+				return take(std::move(page).finish());
+			};
+			auto reference = full(compose(MaskForm::reference));
+			for (auto form : {MaskForm::direct, MaskForm::wrapped, MaskForm::reference})
+			{
+				CAPTURE(form);
+				auto scene = compose(form);
+				if (form != MaskForm::reference) check_pixels(full(scene).buffer(), reference.buffer());
+				check_mask_repair(pool, scale, scene, reference.buffer());
+			}
+			return std::move(reference).release();
+		};
+		auto pixel = [scale](Buffer const& frame, int x, int y)
+		{
+			return frame.pixels()[int(y * scale) * size.width + int(x * scale)];
+		};
+
+		auto icon = check(square, {20, 20});
+		CHECK(pixel(icon, 22, 22) == 0);
+		CHECK(pixel(icon, 30, 32) == 0xffff0000u);
+		CHECK(pixel(icon, 50, 32) == 0xff00ff00u);
+		CHECK(pixel(icon, 30, 48) == 0xff0000ffu);
+		CHECK(pixel(icon, 50, 48) == 0x80808000u);
+		check(square, {20.25, 20.5});
+		check(quadrants(8, 2), {20.25, 20.5});
+
+		auto cropped = check(square, {20.25, 20.5}, Rect{24.25, 24.5, 31.5, 30.75});
+		CHECK(pixel(cropped, 23, 34) == 0);
+		CHECK(pixel(cropped, 56, 34) == 0);
+		CHECK(pixel(cropped, 34, 23) == 0);
+		CHECK(pixel(cropped, 34, 56) == 0);
+		if (scale == 1.)
+		{
+			// Only the viewport cuts these opaque pixels. Allow one level for 8-bit coverage rounding.
+			auto alpha = [&](int x, int y)
+			{
+				return int(pixel(cropped, x, y) >> 24);
+			};
+			CHECK(std::abs(alpha(24, 34) - 191) <= 1);
+			CHECK(std::abs(alpha(55, 34) - 191) <= 1);
+			CHECK(std::abs(alpha(34, 24) - 128) <= 1);
+			CHECK(std::abs(alpha(34, 55) - 64) <= 1);
+		}
+
+		auto fitted = check(wide, {20.25, 20.5});
+		CHECK(pixel(fitted, 40, 26) == 0);
+		CHECK(pixel(fitted, 40, 54) == 0);
+		CHECK(pixel(fitted, 20, 31) == 0);
+		CHECK(pixel(fitted, 24, 34) == 0xffff0000u);
+
+		auto pair = check(square, {20, 20}, {}, true);
+		CHECK(pixel(pair, 30, 32) == 0x80800000u);
+		CHECK(pixel(pair, 50, 32) == 0x80800000u);
+		CHECK(pixel(pair, 70, 32) == 0x80008000u);
+	}
+}
+
+TEST_CASE("authored crop, not the repair scissor, decides which circle occurrences need a layer")
+{
+	Executor pool(3);
+	for (bool inset : {false, true})
+		for (bool cropped : {false, true})
+		{
+			auto icon = masked_icon(quadrants(8, inset ? 2 : 0), MaskForm::wrapped);
+			auto phase = inset ? 0.25 : 0.;
+			Recorder page;
+			page.place(icon, {4 + phase, 4});
+			page.place(icon, {4 + phase, 4}, cropped ? std::optional(Rect{8.5, 4, 32, 34}) : std::nullopt);
+			auto scene = take(std::move(page).finish());
+			Output surface(size);
+			Graph graph;
+			auto output = take(surface.prepare(allocate(), {})).encode(graph, scene);
+			auto [receipt, future] = test::run(pool, std::move(graph), output);
+			auto frame = take(future.get());
+			REQUIRE(surface.present(frame, attach));
+			CHECK(receipt.live_products == (cropped ? 3 : 1));
+			if (cropped) CHECK(surface.layer_bytes() > 0);
+		}
+}
+
+TEST_CASE("circle stamps share decoded artwork across mounts only after accepted repeated demand")
+{
+	Executor pool(3);
+	auto image = quadrants(8);
+	auto other = quadrants(8, 2);
+	auto compose = [&](bool reference)
+	{
+		Recorder page;
+		page.place(masked_icon(image, reference ? MaskForm::reference : MaskForm::direct), {2, 4});
+		page.place(masked_icon(image, reference ? MaskForm::reference : MaskForm::wrapped), {44, 4});
+		page.place(masked_icon(other, reference ? MaskForm::reference : MaskForm::direct), {86, 4});
+		return take(std::move(page).finish());
+	};
+	Output surface(size), isolated(size);
+	auto expected = draw(pool, isolated.prepare(allocate(), {}), compose(true));
+	auto scene = compose(false);
+	for (bool accept : {false, true, true})
+	{
+		auto candidate = draw(pool, surface.prepare(allocate(), Damage(size)), scene);
+		check_pixels(candidate.buffer(), expected.buffer());
+		CHECK(surface.present(candidate, [=](Buffer const&, Damage const&) noexcept { return accept; }) == accept);
+		CHECK(surface.layer_bytes() == (accept ? 40 * 40 * 4 : 0));
+	}
+}
+
+TEST_CASE("pixel generations follow immutable storage rather than a scene or a recycled address")
+{
+	auto image = quadrants(8);
+	auto copy = take(image.resample(8, 8));
+	auto resized = take(image.resample(4, 4));
+	auto decoded_again = quadrants(8);
+	REQUIRE(image.generation() != 0);
+	CHECK(copy.generation() == image.generation());
+	CHECK(resized.generation() != image.generation());
+	CHECK(decoded_again.generation() != image.generation());
+
+	Executor pool(3);
+	Output surface(size), isolated(size);
+	auto render = [&](Image const& source, bool repeat)
+	{
+		auto compose = [&](bool reference)
+		{
+			Recorder page;
+			page.place(masked_icon(source, reference ? MaskForm::reference : MaskForm::direct), {2, 4});
+			if (repeat) page.place(masked_icon(source, reference ? MaskForm::reference : MaskForm::wrapped), {44, 4});
+			return take(std::move(page).finish());
+		};
+		auto candidate = draw(pool, surface.prepare(allocate(), Damage(size)), compose(false));
+		auto expected = draw(pool, isolated.prepare(allocate(), Damage(size)), compose(true));
+		check_pixels(candidate.buffer(), expected.buffer());
+		REQUIRE(surface.present(candidate, attach));
+		CHECK(surface.layer_bytes() == 40 * 40 * 4);
+	};
+	render(image, true);
+	render(copy, false);
+	render(quadrants(8, 2), false);
+}
+
+TEST_CASE("dense opaque repetitions share one producer and a covering suffix eliminates hidden reads")
+{
+	Executor pool(3);
+	Recorder tile;
+	tile.draw({{0, 0, 24, 20}, {0xff004488}});
+	for (int i = 0; i < 20; ++i) tile.draw({{double(i), 1, 1, 10}, {0xff33aaaa}});
+	auto repeated = take(std::move(tile).finish());
+	for (bool cover : {false, true})
+	{
+		Recorder page;
+		for (int i = 0; i < 4; ++i) page.place(repeated, {double(30 * i), 8});
+		if (cover) page.draw({{0, 0, 128, 96}, {0xffabcdef}});
+		Output surface(size);
+		Graph graph;
+		auto output = take(surface.prepare(allocate(), {})).encode(graph, take(std::move(page).finish()));
+		auto [receipt, future] = test::run(pool, std::move(graph), output);
+		auto frame = take(future.get());
+		CHECK(receipt.live_products == (cover ? 1 : 2));
+		for (int i = 0; i < 4; ++i)
+			CHECK(frame.buffer().pixels()[9 * size.width + 30 * i + 3] == (cover ? 0xffabcdef : 0xff33aaaa));
+	}
+}
+
+TEST_CASE("disjoint repair scissors do not turn one primitive into several consumers")
+{
+	Executor pool(2);
+	Recorder tile;
+	tile.draw({{4, 4, 32, 24}, {0xffffffff}, 6});
+	auto scene = take(std::move(tile).finish());
+	Output surface(size);
+	auto frame = draw(pool, surface.prepare(allocate(), {}), scene);
+	REQUIRE(surface.present(frame, attach));
+	Damage damage;
+	damage.include({4, 4, 8, 8});
+	damage.include({20, 4, 8, 8});
+	auto partial = draw(pool, surface.prepare(std::move(frame).release(), damage), scene);
+	REQUIRE(surface.present(partial, attach));
+	CHECK(surface.layer_bytes() == 0);
 }
 
 TEST_CASE("two placements share one isolated producer; only accepted output can supply history")
@@ -533,6 +946,243 @@ TEST_CASE("small repeated ink shares only the presented samples at the right pos
 	CHECK(scaled.pixels()[12 * size.width + 107] != 0);
 	output.clear_layers();
 	CHECK(output.layer_bytes() == 0);
+}
+
+TEST_CASE("a stamp and its allocation agree at a fractional display scale")
+{
+	constexpr double scale = 1.2;
+	Executor pool(3);
+	for (double phase : {0., .25})
+	{
+		// The second bottom is 50.00000000000001 in device coordinates
+		// at phase zero. A genuine quarter pixel still needs another row.
+		Recorder page;
+		for (int top : {4, 30, 55})
+			page.draw({{4 / scale, (top + phase) / scale, 20 / scale, 20 / scale}, {0xbf336699}, 5});
+		Output output(size, scale);
+		auto candidate = draw(pool, output.prepare(allocate(), Damage(size)), take(std::move(page).finish()));
+		REQUIRE(output.present(candidate, attach));
+		CHECK(output.layer_bytes() == 20u * (phase ? 21u : 20u) * 4u);
+
+		// The first copy draws directly, the others build and reuse the sample.
+		auto pixels = candidate.buffer().pixels();
+		int peak = 0;
+		for (int top : {30, 55})
+			for (int y = 0; y <= 20; ++y)
+				for (int x = 4; x < 24; ++x)
+				{
+					auto a = pixels[(4 + y) * size.width + x];
+					auto b = pixels[(top + y) * size.width + x];
+					for (int shift : {0, 8, 16, 24})
+						peak = std::max(peak, std::abs(int(a >> shift & 255) - int(b >> shift & 255)));
+				}
+		CHECK(peak <= 1);
+	}
+}
+
+TEST_CASE("a returning primitive can share a hash bucket without displacing its neighbour")
+{
+	Executor pool(3);
+	Output output(size);
+	// These distinct translucent shapes both start in bucket 59. Different
+	// sizes make an accidental second copy visible in residency accounting.
+	auto submit = [&](int first, int second, bool accept = true)
+	{
+		Recorder page;
+		for (int i = 0; i < first; ++i) page.draw({{4. + i * 24, 4, 12, 12}, {0x80616161}, 4});
+		for (int i = 0; i < second; ++i) page.draw({{4. + i * 24, 24, 16, 12}, {0x80000000}, 4});
+		auto scene = take(std::move(page).finish());
+		auto candidate = draw(pool, output.prepare(allocate(), Damage(size)), scene);
+		auto pixels = candidate.buffer().pixels();
+		if (first) CHECK(pixels[10 * size.width + 10] == 0x80313131);
+		if (second) CHECK(pixels[30 * size.width + 10] == 0x80000000);
+		REQUIRE(output.present(candidate, [=](Buffer const&, Damage const&) noexcept { return accept; }) == accept);
+	};
+	submit(2, 0);
+	CHECK(output.layer_bytes() == 12 * 12 * 4);
+	submit(1, 2, false);
+	CHECK(output.layer_bytes() == 12 * 12 * 4);
+	submit(1, 2);
+	CHECK(output.layer_bytes() == (12 + 16) * 12 * 4);
+	// The displaced key alone appears before anything confirms reuse.
+	submit(0, 5);
+	CHECK(output.layer_bytes() == (12 + 16) * 12 * 4);
+}
+
+TEST_CASE("first producer arithmetic noise cannot change a resident primitive")
+{
+	Executor pool(2);
+	constexpr double scale = 1.2;
+	auto replay = [&](double noise)
+	{
+		Output output(size, scale);
+		Recorder warm;
+		for (int x : {6, 42}) warm.draw({{x / scale + noise, 12.8 / scale + noise, 21, 21}, {0xe2557711}, 10.5});
+		auto seed = draw(pool, output.prepare(allocate(), Damage(size)), take(std::move(warm).finish()));
+		REQUIRE(output.present(seed, attach));
+		REQUIRE(output.layer_bytes() > 0);
+		Recorder read;
+		read.draw({{65, 12.8 / scale, 21, 21}, {0xe2557711}, 10.5});
+		auto hit = draw(pool, output.prepare(allocate(), Damage(size)), take(std::move(read).finish()));
+		return std::move(hit).release();
+	};
+	check_pixels(replay(-0x1p-30), replay(0x1p-30));
+}
+
+TEST_CASE("only presented cold demand anticipates a pair, and warm reuse earns residency")
+{
+	Executor pool(4);
+	for (bool accept : {false, true})
+	{
+		Output output(size);
+		auto frame = [&](bool train, bool present)
+		{
+			Recorder page;
+			// The first pairs consume the initial allowance. The final
+			// pair alone moves to a different fractional phase next frame.
+			for (unsigned i = train ? 0 : 11; i < 12; ++i)
+				for (int j = 0; j < 2; ++j)
+				{
+					double phase = (i + (train ? 0 : 13)) / 128.;
+					page.draw({{4. + 24 * j + phase, 1. + i * 7, 14, 6}, {0x90881122}, 2, 0, DrawSite::mounted(91, i)});
+				}
+			auto result = draw(pool, output.prepare(allocate(), Damage(size)), take(std::move(page).finish()));
+			CHECK(output.present(result, [=](Buffer const&, Damage const&) noexcept { return present; }) == present);
+		};
+		frame(true, accept);
+		auto initial = output.layer_bytes();
+		frame(false, true);
+		if (accept) CHECK(output.layer_bytes() == initial);
+		else CHECK(output.layer_bytes() > initial);
+		frame(false, true);
+		CHECK(output.layer_bytes() > initial);
+	}
+}
+
+TEST_CASE("prediction confidence falls only on a presented miss and recovers after consecutive pairs")
+{
+	Executor pool(4);
+	for (bool accepted : {false, true})
+		for (unsigned repeats : {1u, 2u})
+		{
+			Output output(size);
+			auto frame = [&](unsigned step, unsigned copies, bool present = true)
+			{
+				Recorder page;
+				// Exhaust cold admissions at fresh phases except on the probe.
+				// It can earn a resident sample only if it was not predicted.
+				for (unsigned i = step == 1 ? 11 : 0; i < 12; ++i)
+					for (unsigned j = 0; j < (i == 11 ? copies : 2); ++j)
+					{
+						double phase = (i + 13 * step) / 128.;
+						page.draw(
+							{{4. + 24 * j + phase, 1. + i * 7, 14, 6}, {0x90881122}, 2, 0, DrawSite::mounted(91, i)});
+					}
+				auto result = draw(pool, output.prepare(allocate(), Damage(size)), take(std::move(page).finish()));
+				CHECK(
+					output.present(result, [=](Buffer const&, Damage const&) noexcept { return present; }) == present);
+			};
+			CAPTURE(accepted);
+			CAPTURE(repeats);
+			frame(0, 2);
+			frame(2, 1, accepted);
+			frame(3, 2);
+			frame(4, 1, accepted);
+			frame(5, 2);
+			if (repeats == 2) frame(6, 2);
+			auto before = output.layer_bytes();
+			frame(1, 2);
+			CHECK((output.layer_bytes() > before) == (accepted && repeats == 1));
+		}
+}
+
+TEST_CASE("a paint site predicts work, never color, phase or presentation")
+{
+	auto site = DrawSite::mounted(91, 4);
+	auto other = DrawSite::mounted(92, 4);
+	CHECK(site.token != other.token);
+	CHECK(site.token != DrawSite::mounted(91, 5).token);
+	Shape ink{{0, 0, 11, 11}, {0xff005566}, 4, 0, site};
+	auto identical = ink;
+	identical.site = other;
+	CHECK(ink == identical);
+
+	Executor serial(1), parallel(4);
+	Output target(size);
+	for (int step = 0; step < 6; ++step)
+	{
+		Recorder page;
+		// Repeated pairs consume the initial resident allowance. Subsequent
+		// requests have changing phase and may no longer have a second use.
+		for (unsigned i = 0; i < 12; ++i)
+		{
+			auto phase = (i + step * 13) / 128.;
+			auto token = DrawSite::mounted(91, i);
+			Color color{step == 3 ? 0x908812ccu : 0x90881122u};
+			if (i == 8 && step == 1) page.draw({{1, 89, 8, 6}, {0xff0000ff}, 2});
+			for (int j = 0; j < (i >= 6 && step == 2 ? 1 : 2); ++j)
+				page.draw({{4. + 24 * j + phase, 1. + i * 7, 14, 6}, color, 2, 0, token});
+		}
+		auto scene = take(std::move(page).finish());
+		Output reference(size);
+		auto direct = draw(serial, reference.prepare(allocate(), Damage(size)), scene);
+		auto result = draw(parallel, target.prepare(allocate(), Damage(size)), scene);
+		auto a = direct.buffer().pixels();
+		auto b = result.buffer().pixels();
+		int peak = 0;
+		for (std::size_t i = 0; i < a.size(); ++i)
+			for (int shift : {0, 8, 16, 24})
+				peak = std::max(peak, std::abs(int(a[i] >> shift & 255) - int(b[i] >> shift & 255)));
+		CHECK(peak <= 1);
+		auto bytes = target.layer_bytes();
+		bool accept = step != 1 && step != 3;
+		CHECK(target.present(result, [=](Buffer const&, Damage const&) noexcept { return accept; }) == accept);
+		if (!accept) CHECK(target.layer_bytes() == bytes);
+		if (step == 4) target.clear_layers();
+	}
+}
+
+TEST_CASE("frame-local sources cross batch boundaries without entering presented history")
+{
+	Executor serial(1), parallel(4);
+	Recorder page;
+	// Many phases, each with two consumers before any hot bank hits. Mix
+	// coverage and premultiplied sources in the batch containing geometry.
+	for (int column = 0; column < 2; ++column)
+		for (int row = 0; row < 12; ++row)
+		{
+			double x = 2 + 16 * column + row / 16.;
+			double y = 1 + row * 7.;
+			page.draw({{x, y, 10, 5}, {0xff6677aa}, 2});
+			page.draw({{x, y, 10, 5}, {0x88991155}, 2, 1});
+		}
+	// Cross Blend2D's implicit 10240-command flush. The last batch
+	// contains only boxes and blits, including newly prepared bitmaps.
+	for (int i = 0; i < 11000; ++i) page.draw({{120, 90, 1, 1}, {0x44010101}});
+	auto image = take(Image::open(TEST_ART "/warframe/platinum.png"));
+	for (int column = 0; column < 3; ++column)
+		for (int row = 0; row < 6; ++row) page.draw(Picture{image, {42 + 24. * column, 14. * row, 12. + row, 12}});
+	auto scene = take(std::move(page).finish());
+	Output direct(size), surface(size);
+	for (bool accept : {false, true, true})
+	{
+		auto reference = draw(serial, direct.prepare(allocate(), Damage(size)), scene);
+		auto candidate = draw(parallel, surface.prepare(allocate(), Damage(size)), scene);
+		auto pixels = candidate.buffer().pixels();
+		auto expected = reference.buffer().pixels();
+		int largest{};
+		for (std::size_t i = 0; i < pixels.size(); ++i)
+			for (int shift : {0, 8, 16, 24})
+				largest = std::max(largest, std::abs(int(pixels[i] >> shift & 255) - int(expected[i] >> shift & 255)));
+		CHECK(largest <= 1);
+		auto present = [=](Buffer const&, Damage const&) noexcept
+		{
+			return accept;
+		};
+		CHECK(direct.present(reference, present) == accept);
+		CHECK(surface.present(candidate, present) == accept);
+		CHECK(surface.layer_bytes() == direct.layer_bytes());
+	}
 }
 
 TEST_CASE("packaged symbols retain geometry and publish only accepted device renditions")

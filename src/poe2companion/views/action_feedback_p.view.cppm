@@ -21,12 +21,9 @@ namespace retinue::poe2::companion::views
 			auto& feedback = host().model().feedback;
 			auto limit = std::min(480., width - 8);
 			auto top = 44.;
-			if (avoid.x < (width + limit) / 2 && avoid.x + avoid.width > (width - limit) / 2 && avoid.y < top + 31 &&
-				avoid.y + avoid.height > top)
-			{
-				top = std::min(height - 31, avoid.y + avoid.height + 8);
-			}
-			return Group()
+			bool overlaps = avoid.x < (width + limit) / 2 && avoid.x + avoid.width > (width - limit) / 2 &&
+			                avoid.y < top + 31 && avoid.y + avoid.height > top;
+			Group()
 			{
 				if (feedback)
 				{
@@ -37,7 +34,7 @@ namespace retinue::poe2::companion::views
 						.width(limit)
 						.clipped()
 						.width(width)
-						.padding(Edge::top, top);
+						.padding(Edge::top, overlaps ? std::min(height - 31, avoid.y + avoid.height + 8) : top);
 				}
 			}
 			.animation({std::chrono::milliseconds(180), Curve::ease_in_out}, feedback.has_value())

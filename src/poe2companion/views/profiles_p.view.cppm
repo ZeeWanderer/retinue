@@ -29,19 +29,19 @@ namespace retinue::poe2::companion::views
 				return Button(name, perform(&Model::include_section, index))
 				    .buttonStyle(PanelButton{128, on ? selected : dim});
 			};
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
 				section("Evaluation profiles", 424, gold, 14);
 				HStack({.spacing = 10, .alignment = VerticalAlignment::top})
 				{
 					VStack({.spacing = 4})
 					{
-						rows(book.rules,
-							[&](auto& row, unsigned i)
-							{
-								return Button(row.name, perform(&Model::select_profile, i))
-								    .buttonStyle(PanelButton{150, i == editor.rule ? gold : ink});
-							});
+						ForEach(book.rules)
+						{
+							row, i in
+							Button(row.name, perform(&Model::select_profile, i))
+								.buttonStyle(PanelButton{150, i == editor.rule ? gold : ink});
+						};
 						HStack({.spacing = 4})
 						{
 							Button("Up", perform(&Model::move_profile, true)).buttonStyle(PanelButton{73});
@@ -73,20 +73,20 @@ namespace retinue::poe2::companion::views
 						{
 							section(rule.name, 264, pale, 14);
 						}
-						rows(category_names,
-							[&](auto label, unsigned i)
+						ForEach(category_names, \.self)
+						{
+							label, i in
+							bool on = rule.applies[i];
+							bool active = book.defaults[i] == rule.key && on;
+							HStack({.spacing = 4})
 							{
-								bool on = rule.applies[i];
-								bool active = book.defaults[i] == rule.key && on;
-								return HStack({.spacing = 4})
-								{
-									Button(std::string(on ? "On   " : "Off   ") + label,
-										perform(&Model::include_category, i))
-										.buttonStyle(PanelButton{158, on ? selected : dim});
-									Button(active ? "Default" : "Set default", perform(&Model::default_for, i))
-										.buttonStyle(PanelButton{102, active ? gold : ink});
-								};
-							});
+								Button(
+									std::string(on ? "On   " : "Off   ") + label, perform(&Model::include_category, i))
+									.buttonStyle(PanelButton{158, on ? selected : dim});
+								Button(active ? "Default" : "Set default", perform(&Model::default_for, i))
+									.buttonStyle(PanelButton{102, active ? gold : ink});
+							};
+						};
 						if (rule.custom())
 						{
 							Button(rule.copy ? "Keep selected modifiers" : "Select by modifier type",
@@ -94,15 +94,15 @@ namespace retinue::poe2::companion::views
 								.buttonStyle(PanelButton{264, pale});
 							if (!rule.copy)
 							{
-								ForEach(indices(sections.size() / 2), std::identity{},
-									[&](unsigned i)
+								ForEach(sections.size() / 2)
+								{
+									i in
+									HStack({.spacing = 8})
 									{
-										return HStack({.spacing = 8})
-										{
-											type(i * 2);
-											type(i * 2 + 1);
-										};
-									});
+										type(i * 2);
+										type(i * 2 + 1);
+									};
+								};
 							}
 						}
 					};

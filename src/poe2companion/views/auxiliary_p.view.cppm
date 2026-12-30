@@ -32,22 +32,21 @@ namespace retinue::poe2::companion::views
 			               m.status.empty() && library ? trade_notice(m.library_source().trade_view.transfer_message) :
 			                                             m.status;
 			auto& scroll = library ? m.library_scroll : settings ? m.settings_scroll : m.front().rows;
-			auto title = ZStack(Alignment::trailing)
-			{
-				caption(panel_title(panel, m))
-					.minimumScaleFactor(.8)
-					.frame({.width = (width - 56), .height = 28})
-					.clipped()
-					.width(width)
-					.background({0xff171512})
-					.gesture(host().drag(panel));
-				closeButton(perform(&Model::shortcut, Shortcut::close));
-			};
-			return ScrollView({{width, window.available.height}, 6, brass}, scroll)
+			ScrollView({{width, window.available.height}, 6, brass}, scroll)
 			{
 				VStack()
 				{
-					std::move(title);
+					ZStack(Alignment::trailing)
+					{
+						caption(panel_title(panel, m))
+							.minimumScaleFactor(.8)
+							.frame({.width = (width - 56), .height = 28})
+							.clipped()
+							.width(width)
+							.background({0xff171512})
+							.gesture(host().drag(panel));
+						closeButton(perform(&Model::shortcut, Shortcut::close));
+					};
 					rule(width);
 				};
 				VStack()

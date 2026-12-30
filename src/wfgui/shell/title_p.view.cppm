@@ -25,7 +25,7 @@ namespace retinue::wfgui::views
 			auto w = app();
 			auto& note = w->banner().empty() ? w->offline() : w->banner();
 			auto maximized = w->screen->maximized;
-			return HStack({.spacing = 5})
+			HStack({.spacing = 5})
 			{
 				tool("ui/panel-left", w->navigation->compact() ? "Show navigation rail" : "Hide navigation rail",
 					[w] { w->navigate([](Navigation& n) { n.toggle_left(); }); })

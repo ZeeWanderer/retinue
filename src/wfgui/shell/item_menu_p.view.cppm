@@ -43,7 +43,7 @@ namespace retinue::wfgui::views
 				}
 				.buttonStyle(Tint{action == selected ? tile : Color{}, 4});
 			};
-			return VStack({.spacing = 4})
+			VStack({.spacing = 4})
 			{
 				VStack({.spacing = 2, .alignment = HorizontalAlignment::leading})
 				{
@@ -78,7 +78,7 @@ namespace retinue::wfgui::views
 				Rectangle{}.fill(hover).frame({.width = 304, .height = 1});
 				VStack()
 				{
-					ForEach(options, [](ItemAction a) { return unsigned(a); }, row);
+					ForEach(options, \.self, row);
 				};
 			}
 			.padding(6)

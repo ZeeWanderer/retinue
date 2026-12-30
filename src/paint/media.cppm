@@ -85,17 +85,21 @@ export namespace retinue::paint
 		{
 			return image_;
 		}
+		/// Copies share this process-local identity. Decoding or resampling new pixels creates another.
+		[[nodiscard]] std::uint64_t generation() const
+		{
+			return generation_;
+		}
 		[[nodiscard]] bool shares_pixels(Image const& other) const
 		{
-			BLImageData a, b;
-			return image_.get_data(&a) == BL_SUCCESS && other.image_.get_data(&b) == BL_SUCCESS &&
-			       a.pixel_data == b.pixel_data;
+			return generation_ == other.generation_;
 		}
 
 	private:
 		friend class Asset;
-		explicit Image(BLImage image) : image_(std::move(image)) {}
+		explicit Image(BLImage image);
 		BLImage image_;
+		std::uint64_t generation_;
 	};
 
 	/// An immutable illustration. Bitmap copies share pixels; packaged SVG icons

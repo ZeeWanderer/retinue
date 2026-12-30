@@ -16,7 +16,7 @@ namespace retinue::poe2::companion::views
 		auto body() const
 		{
 			auto& c = host().model->content;
-			return VStack({.spacing = 5, .alignment = HorizontalAlignment::leading})
+			VStack({.spacing = 5, .alignment = HorizontalAlignment::leading})
 			{
 				if (!c.error.empty())
 				{
@@ -33,26 +33,27 @@ namespace retinue::poe2::companion::views
 				}
 				else
 				{
-					rows(c.blocks,
-						[](auto& block, unsigned)
+					ForEach(c.blocks, byPosition)
+					{
+						block in
+						using Kind = NoteBlock::Kind;
+						bool heading = block.kind == Kind::heading;
+						Group()
 						{
-							using Kind = NoteBlock::Kind;
-							bool heading = block.kind == Kind::heading;
-							return Group()
+							if (block.kind == Kind::rule)
 							{
-								if (block.kind == Kind::rule)
-								{
-									rule(496);
-								}
-								else
-								{
-									caption(block.text, heading ? pale : ink, heading ? 17 : 13, heading ? 2 : 3)
-										.multiline()
-										.frame({.width = 496, .alignment = Alignment::leading})
-										.background(block.kind == Kind::code ? stone : Color{});
-								}
-							};
-						});
+								rule(496);
+							}
+							else
+							{
+								caption(block.text, heading ? pale : ink, heading ? 17 : 13,
+									heading ? fonts::bold : fonts::regular)
+									.multiline()
+									.frame({.width = 496, .alignment = Alignment::leading})
+									.background(block.kind == Kind::code ? stone : Color{});
+							}
+						};
+					};
 				}
 			}
 			.padding(8).background({0xff171512});

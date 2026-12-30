@@ -28,7 +28,7 @@ namespace retinue::wfgui::views
 				    .buttonStyle(Pill{103, policy && policy->mode == value})
 				    .allowsHitTesting(policy && !w->policy_busy() && !w->rules() && w->policy->error.empty());
 			};
-			return ScrollView({.limit = size}, w->settings_scroll)
+			ScrollView({.limit = size}, w->settings_scroll)
 			{
 				VStack({.spacing = 18, .alignment = HorizontalAlignment::leading})
 				{

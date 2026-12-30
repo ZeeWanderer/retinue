@@ -600,7 +600,7 @@ model {
       }
       -> observerWF.overlays 'Request shadows next to the fixed selection bars'
       -> presentation.layout 'Use the bounded visible interval and accepted content extent'
-      -> paint.ink 'Place a stationary stroke and vertical fade after clipped content'
+      -> paint.fragments 'Place a stationary stroke and vertical fade after clipped content'
     }
     controlPolicy = component 'Inherit disabled state independently of pass-through hit testing' {
       metadata {

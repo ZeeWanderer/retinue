@@ -31,41 +31,47 @@ namespace retinue::poe2::companion::views
 				return greater ? "II" : "III";
 			return {};
 		}
+		std::string price_hint(CurrencyArt const& art) const
+		{
+			auto hint = art.label(currency);
+			if (!equivalent) return hint;
+			auto value = equivalent->amount;
+			auto price = value < .01 ? "<0.01" : "\u2248 " + amount(std::round(value * 100) / 100);
+			return price + " " + art.label(equivalent->currency);
+		}
+		std::string currency_label() const
+		{
+			auto label = currency;
+			std::ranges::replace(label, '_', ' ');
+			return label;
+		}
 		auto body() const
 		{
 			auto& art = windowCurrencies();
 			auto icon = art.image(currency);
-			auto hint = art.label(currency);
-			if (equivalent)
-			{
-				auto value = equivalent->amount;
-				auto price = value < .01 ? "<0.01" : "\u2248 " + amount(std::round(value * 100) / 100);
-				hint = price + " " + art.label(equivalent->currency);
-			}
-			auto suffix = tier(currency);
-			auto label = currency;
-			std::ranges::replace(label, '_', ' ');
+			auto hint = price_hint(art);
 			auto amount = number + (ratio ? "" : " \u00d7");
-			return Group()
+			Group()
 			{
 				if (icon)
 				{
 					HStack({.spacing = 3})
 					{
-						caption(amount, ink, 12, 2);
+						caption(amount, ink, 12, fonts::bold);
 						ZStack(Alignment::bottomTrailing)
 						{
 							Image(icon).scaledToFit().frame({.width = 20, .height = 20});
+							auto suffix = tier(currency);
 							if (!suffix.empty())
 							{
-								caption(suffix, ink, 8, 2).background({0xcc000000});
+								caption(suffix, ink, 8, fonts::bold).background({0xcc000000});
 							}
 						};
 					};
 				}
 				else
 				{
-					caption(amount + " " + label, ink, 12, 2).minimumScaleFactor(.8);
+					caption(amount + " " + currency_label(), ink, 12, fonts::bold).minimumScaleFactor(.8);
 				}
 			}
 			.frame({.width = width, .height = 31}).clipped().help(hint);

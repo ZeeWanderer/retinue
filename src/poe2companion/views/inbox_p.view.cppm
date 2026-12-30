@@ -112,56 +112,29 @@ namespace retinue::poe2::companion::views
 				}
 				.buttonStyle(RowButton{current ? Color{0xff494638} : stone}).allowsHitTesting(entries != 0);
 			};
-			auto bar = HStack()
-			{
-				Button(perform(&Model::toggle_fold))
-				{
-					caption(collapsed ? "+" : "-", ink, 18, 2).frame({.width = 32, .height = 28});
-				}
-				.buttonStyle(RowButton{}).allowsHitTesting(count != 0);
-				caption(std::format("PoE2 - Trade ({})", m.offers.size()))
-					.frame({.width = 142, .height = 28})
-					.gesture(std::move(drag), {.isEnabled = !win.pinned});
-				Button("Clear", perform(&Model::clear_offers, m.sequence))
-					.buttonStyle(PanelButton{54})
-					.help("Clear all pending offers")
-					.allowsHitTesting(!m.offers.empty())
-					.id(m.sequence);
-				Button(win.pinned ? "Unpin" : "Pin", perform(&Model::change_window, WindowEdit::pin))
-					.buttonStyle(PanelButton{54});
-				Button(perform(&Model::manage_offers))
-				{
-					sprite("settings", 16, 16);
-				}
-				.buttonStyle(IconButton{}).width(40);
-			}
-			.background(m.folded ? Color{((win.opacity * 255 / 100) << 24) | 0x171512} : Color{0xff171512});
 			auto tickets = [&](auto const& offers)
 			{
 				auto group = m.outgoing_tab ? ReplyGroup::outgoing : ReplyGroup::incoming;
 				bool replies = !m.files.settings.replies.entries(group).empty();
-				return ForEach(offers,
-					[&](auto& entry)
+				return ForEach(offers)
+				{
+					entry in
+					if (entry.outgoing() == m.outgoing_tab)
 					{
-						return Group()
-						{
-							if (entry.outgoing() == m.outgoing_tab)
-							{
-								OfferRow{.id = entry.id,
-									.layout = layout,
-									.entry = entry.offer,
-									.received = entry.received,
-									.selected_row = m.selected && *m.selected < m.offers.size() &&
-									                m.offers[*m.selected].id == entry.id,
-									.marked = m.marker == entry.id,
-									.can_locate = entry.fits(24),
-									.can_copy = !entry.search.item.empty(),
-									.type_known = entry.search.type.has_value(),
-									.has_type = entry.search.type && !entry.search.type->empty(),
-									.has_replies = replies};
-							}
-						};
-					});
+						OfferRow{.id = entry.id,
+							.layout = layout,
+							.entry = entry.offer,
+							.received = entry.received,
+							.selected_row =
+								m.selected && *m.selected < m.offers.size() && m.offers[*m.selected].id == entry.id,
+							.marked = m.marker == entry.id,
+							.can_locate = entry.fits(24),
+							.can_copy = !entry.search.item.empty(),
+							.type_known = entry.search.type.has_value(),
+							.has_type = entry.search.type && !entry.search.type->empty(),
+							.has_replies = replies};
+					}
+				};
 			};
 			auto tabs = [&]
 			{
@@ -229,29 +202,51 @@ namespace retinue::poe2::companion::views
 					}
 				};
 			};
-			auto inbox = VStack()
+			ZStack(Alignment::topLeading)
 			{
-				if (!collapsed && win.bottom_up)
+				VStack()
 				{
-					list();
+					if (!collapsed && win.bottom_up)
+					{
+						list();
+					}
+					HStack()
+					{
+						Button(perform(&Model::toggle_fold))
+						{
+							caption(collapsed ? "+" : "-", ink, 18, fonts::bold).frame({.width = 32, .height = 28});
+						}
+						.buttonStyle(RowButton{}).allowsHitTesting(count != 0);
+						caption(std::format("PoE2 - Trade ({})", m.offers.size()))
+							.frame({.width = 142, .height = 28})
+							.gesture(std::move(drag), {.isEnabled = !win.pinned});
+						Button("Clear", perform(&Model::clear_offers, m.sequence))
+							.buttonStyle(PanelButton{54})
+							.help("Clear all pending offers")
+							.allowsHitTesting(!m.offers.empty())
+							.id(m.sequence);
+						Button(win.pinned ? "Unpin" : "Pin", perform(&Model::change_window, WindowEdit::pin))
+							.buttonStyle(PanelButton{54});
+						Button(perform(&Model::manage_offers))
+						{
+							sprite("settings", 16, 16);
+						}
+						.buttonStyle(IconButton{}).width(40);
+					}
+					.background(m.folded ? Color{((win.opacity * 255 / 100) << 24) | 0x171512} : Color{0xff171512});
+					if (!collapsed && !win.bottom_up)
+					{
+						list();
+					}
 				}
-				std::move(bar);
-				if (!collapsed && !win.bottom_up)
-				{
-					list();
-				}
-			}
-			.background(layout.expanded ? stone : Color{((win.opacity * 255 / 100) << 24) | 0x11110e})
-				.border(edge)
-				.blocksPointerEvents()
-				.animation({std::chrono::milliseconds(180), Curve::ease_out}, collapsed)
-				.padding({.top = win.bottom_up ? 0. : gap, .bottom = win.bottom_up ? gap : 0., .leading = left})
-				.frame({.width = width,
-					.height = height,
-					.alignment = win.bottom_up ? Alignment::bottomLeading : Alignment::topLeading});
-			return ZStack(Alignment::topLeading)
-			{
-				std::move(inbox);
+				.background(layout.expanded ? stone : Color{((win.opacity * 255 / 100) << 24) | 0x11110e})
+					.border(edge)
+					.blocksPointerEvents()
+					.animation({std::chrono::milliseconds(180), Curve::ease_out}, collapsed)
+					.padding({.top = win.bottom_up ? 0. : gap, .bottom = win.bottom_up ? gap : 0., .leading = left})
+					.frame({.width = width,
+						.height = height,
+						.alignment = win.bottom_up ? Alignment::bottomLeading : Alignment::topLeading});
 				ActionFeedback{.width = width,
 					.height = height,
 					.avoid = {left, win.bottom_up ? height - gap - extent : gap, 322, extent}};

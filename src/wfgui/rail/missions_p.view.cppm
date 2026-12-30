@@ -116,7 +116,7 @@ namespace retinue::wfgui::views
 				.buttonStyle(Tint{}).allowsHitTesting(family.has_value()).help(group.tier + " fissures");
 				VStack()
 				{
-					ForEach(group.rows, [](auto* f) { return std::hash<std::string>{}(f->id); }, row);
+					ForEach(group.rows, &service::Fissure::id, row);
 				};
 			}
 			.frame({.width = width, .height = height}).background(panel, {.cornerRadius = 8});
@@ -130,28 +130,29 @@ namespace retinue::wfgui::views
 			auto issues = activity_issues(w->calendar->error, policy.error, fissures.error);
 			auto list = fissures.value ? groups(*fissures.value, w->difficulty()) : std::vector<Group>{};
 			auto width = size.width - 13;
-			return ScrollView({.limit = size, .track = 5}, w->activity_scroll)
+			ScrollView({.limit = size, .track = 5}, w->activity_scroll)
 			{
 				VStack({.spacing = 5})
 				{
-					ForEach(
-						issues, [](auto const& issue) { return std::hash<std::string_view>{}(issue.reason); },
-						[width](ActivityIssue const& issue)
-						{
-							auto detail = std::format("{}: {}", issue.sources, issue.reason);
-							auto message =
-								issue.count == 1 ? detail : std::format("{} \u00d7{}", issue.reason, issue.count);
-							return label(message, 14, red).width(width).help(detail);
-						});
+					ForEach(issues, \.reason)
+					{
+						issue in
+						auto detail = std::format("{}: {}", issue.sources, issue.reason);
+						auto message =
+							issue.count == 1 ? detail : std::format("{} \u00d7{}", issue.reason, issue.count);
+						label(message, 14, red).width(width).help(detail);
+					};
 					if (policy.value && policy.value->mode != service::Mode::off)
 					{
 						AlertRules{.width = width};
 					}
 					if (fissures.value)
 					{
-						ForEach(
-							list, [](auto& g) { return std::hash<std::string>{}(g.tier); },
-							[width, settings = policy.value.get()](auto& g) { return missions(g, width, settings); });
+						ForEach(list, \.tier)
+						{
+							[ width, settings = policy.value.get() ] g in
+							missions(g, width, settings);
+						};
 						if (list.empty())
 						{
 							label(!w->offline().empty() || fissures.loading || !fissures.error.empty() ?
@@ -163,21 +164,20 @@ namespace retinue::wfgui::views
 					}
 					else if (fissures.error.empty())
 					{
-						ForEach(
-							std::views::iota(0u, 4u), [](unsigned i) { return i; },
-							[width](unsigned i)
+						ForEach(4u)
+						{
+							i in
+							HStack({.spacing = 12})
 							{
-								return HStack({.spacing = 12})
-								{
-									Circle{}.fill(tile).frame({.width = 35, .height = 35});
-									Rectangle{}.fill(tile).frame({.width = width * (i % 2 ? .36 : .45), .height = 12});
-									Spacer();
-									Rectangle{}.fill(tile).frame({.width = 46, .height = 12});
-								}
-								.frame({.width = width - 28, .height = 55})
-									.width(width)
-									.background(panel, {.cornerRadius = 8});
-							});
+								Circle{}.fill(tile).frame({.width = 35, .height = 35});
+								Rectangle{}.fill(tile).frame({.width = width * (i % 2 ? .36 : .45), .height = 12});
+								Spacer();
+								Rectangle{}.fill(tile).frame({.width = 46, .height = 12});
+							}
+							.frame({.width = width - 28, .height = 55})
+								.width(width)
+								.background(panel, {.cornerRadius = 8});
+						};
 					}
 					if (!issues.empty())
 					{

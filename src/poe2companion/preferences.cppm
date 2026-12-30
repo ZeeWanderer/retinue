@@ -1,5 +1,6 @@
 module;
 #include <array>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
@@ -94,6 +95,10 @@ export namespace retinue::poe2::companion
 		int lower{}, upper{50};
 		bool copy{};
 		std::vector<std::string> types;
+		std::uint64_t id() const
+		{
+			return (std::uint64_t(key.kind) << 32) | key.id;
+		}
 		bool custom() const
 		{
 			return key.kind == Profile::custom;

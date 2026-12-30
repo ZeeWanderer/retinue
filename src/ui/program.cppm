@@ -45,6 +45,22 @@ export namespace retinue::ui
 
 	struct Metrics
 	{
+		struct Baselines
+		{
+			double first = std::numeric_limits<double>::infinity();
+			double last = -std::numeric_limits<double>::infinity();
+			bool operator==(Baselines const&) const = default;
+
+			void include(Baselines other, double y)
+			{
+				first = std::min(first, other.first + y);
+				last = std::max(last, other.last + y);
+			}
+		};
+		Baselines baselines;
+		// A fitting region has one range of candidates. Keep the choice in
+		// the measurement, not the program: resizing alone can change it.
+		std::size_t selected = SIZE_MAX;
 		struct Label
 		{
 			paint::Text text;
@@ -59,6 +75,7 @@ export namespace retinue::ui
 	struct Proposal
 	{
 		std::optional<double> width, height;
+		bool baselines{};
 		bool operator==(Proposal const&) const = default;
 	};
 
@@ -124,7 +141,9 @@ export namespace retinue::ui
 	{
 		top,
 		center,
-		bottom
+		bottom,
+		firstTextBaseline,
+		lastTextBaseline
 	};
 	constexpr double alignmentFraction(HorizontalAlignment edge)
 	{
@@ -132,7 +151,7 @@ export namespace retinue::ui
 	}
 	constexpr double alignmentFraction(VerticalAlignment edge)
 	{
-		return edge == VerticalAlignment::center ? .5 : edge == VerticalAlignment::bottom ? 1 : 0;
+		return edge == VerticalAlignment::center ? .5 : edge == VerticalAlignment::top ? 0 : 1;
 	}
 	struct PopoverPlacement
 	{
@@ -191,7 +210,14 @@ export namespace retinue::ui
 		hover,
 		anchor,
 		continuation,
-		context
+		context,
+		geometry
+	};
+
+	enum class ContentShape
+	{
+		rectangle,
+		circle
 	};
 
 	struct HoverAnchor
@@ -207,9 +233,12 @@ export namespace retinue::ui
 		Action action;
 		Role role = Role::button;
 		bool has_menu{};
+		ContentShape shape{};
+		double dragDistance = -1;
+		double scale = 1;
 		bool passive() const
 		{
-			return role == Role::hover || role == Role::anchor || role == Role::continuation;
+			return role == Role::hover || role == Role::anchor || role == Role::continuation || role == Role::geometry;
 		}
 		bool operator==(Handler const&) const = default;
 	};
@@ -299,6 +328,30 @@ export namespace retinue::ui
 		bool operator==(Stack const&) const = default;
 	};
 
+	enum class Axis
+	{
+		horizontal,
+		vertical,
+		both
+	};
+
+	struct GridOptions
+	{
+		double horizontalSpacing{}, verticalSpacing{};
+		VerticalAlignment alignment = VerticalAlignment::center;
+		std::vector<HorizontalAlignment> columns;
+		std::optional<std::size_t> flexibleColumn;
+		bool operator==(GridOptions const&) const = default;
+	};
+
+	struct FlexibleSlot
+	{
+		double minimum{}, maximum = std::numeric_limits<double>::infinity();
+		double layoutPriority{};
+		Alignment alignment{};
+		bool operator==(FlexibleSlot const&) const = default;
+	};
+
 	template <class CrossAxis>
 	struct Flow
 	{
@@ -323,7 +376,7 @@ export namespace retinue::ui
 	struct Typeface
 	{
 		double size = 14;
-		Color color{0xffffffff};
+		paint::TextInk color{0xffffffff};
 		std::size_t family{};
 		bool wrap{};
 		double minimum_scale = 1;
@@ -581,6 +634,12 @@ export namespace retinue::ui
 			Color highlight;
 			bool focused;
 			std::optional<ContentWidth> fit{};
+			double textTop(paint::TextLine const& line, double height, double textHeight) const
+			{
+				if (!label.style.wrap) return (height - line.height) * .5;
+				return focused ? -std::clamp(line.top + line.height - height, 0., std::max(0., textHeight - height)) :
+				                 0.;
+			}
 		};
 		struct Drawing
 		{
@@ -603,8 +662,47 @@ export namespace retinue::ui
 		struct Mount
 		{
 			std::size_t index, count = 1;
-			Transition transition{};
-			bool operator==(Mount const&) const = default;
+			std::shared_ptr<Transition const> custom{};
+
+			Transition const& transition() const
+			{
+				static constexpr Transition implicit{};
+				return custom ? *custom : implicit;
+			}
+			void set_transition(Transition value)
+			{
+				custom = value == Transition{} ? nullptr : std::make_shared<Transition const>(value);
+			}
+			bool operator==(Mount const& other) const
+			{
+				return index == other.index && count == other.count &&
+				       (custom == other.custom || transition() == other.transition());
+			}
+			struct Range
+			{
+				std::size_t index, count;
+			};
+			Range visible(Metrics const& layout) const
+			{
+				return layout.selected == SIZE_MAX ? Range{index, count} : Range{layout.selected, 1};
+			}
+		};
+		struct Table
+		{
+			GridOptions style;
+			std::vector<std::size_t> ends;
+			bool operator==(Table const&) const = default;
+		};
+		struct Guide
+		{
+			VerticalAlignment alignment;
+			double distance;
+			bool operator==(Guide const&) const = default;
+		};
+		struct Fit
+		{
+			Axis axis;
+			bool operator==(Fit const&) const = default;
 		};
 		struct Matrix
 		{
@@ -657,7 +755,8 @@ export namespace retinue::ui
 		// of its values, its address and how many children are in each dynamic range.
 		using Kinds = std::tuple<Row, Column, Layers, Decoration, Frame, EdgeInsets, Backdrop, Border, Opacity, Clip,
 			Handler, ScrollTarget, Space, Fill, Label, Picture, Mount, Matrix, Viewport, Field, HitTesting, Vector,
-			Lines, Offset, Ideal, InnerShadow, Position, Reveal, Anchored, Arrangement, Drawing>;
+			Lines, Offset, Ideal, InnerShadow, Position, Reveal, Anchored, Arrangement, Drawing, FlexibleSlot, Table,
+			Guide, Fit>;
 
 		template <class T, std::size_t I = 0>
 		consteval std::uint8_t kind()
@@ -775,7 +874,7 @@ export namespace retinue::ui
 		inline std::uint8_t changed(Mount const& a, Mount const& b)
 		{
 			if (a.index != b.index || a.count != b.count) return uses<Mount>();
-			return a.transition == b.transition ? 0 : behavior;
+			return a == b ? 0 : behavior;
 		}
 
 		struct Instruction
@@ -820,7 +919,7 @@ export namespace retinue::ui
 		{
 			return op == kind<Row>() || op == kind<Column>() || op == kind<Lines>() || op == kind<Viewport>() ||
 			       op == kind<Matrix>() || op == kind<Frame>() || op == kind<EdgeInsets>() || op == kind<Ideal>() ||
-			       op == kind<Anchored>();
+			       op == kind<Anchored>() || op == kind<FlexibleSlot>() || op == kind<Table>() || op == kind<Fit>();
 		}
 
 		template <std::size_t N>
@@ -878,6 +977,114 @@ export namespace retinue::ui
 			}
 		};
 
+		// Sites are local to a single compiled shape. Above the inline limit the
+		// product mask is still exact; consumers use ordinary product recording.
+		struct Delta
+		{
+			std::uint64_t sites{};
+			std::uint8_t mask{};
+
+			void add(std::size_t site, std::uint8_t products)
+			{
+				if (!products) return;
+				mask |= products;
+				sites |= site < 64 ? std::uint64_t{1} << site : ~std::uint64_t{};
+			}
+		};
+
+		// A local span in painter order. Elided unary ancestors contribute only
+		// their measured offsets [first, instruction), never another operand.
+		struct PaintStep
+		{
+			enum class Kind : std::uint8_t
+			{
+				draw,
+				mount,
+				translate,
+				input,
+				group
+			};
+			std::uint16_t instruction, first, end;
+			Kind kind;
+			std::uint8_t products;
+		};
+
+		struct PaintPlan
+		{
+			std::span<PaintStep const> steps;
+			std::uint64_t colors{};
+			bool forwards{};
+		};
+
+		consteval auto paint_projection(std::span<Instruction const> code, std::span<PaintStep> steps)
+		{
+			constexpr auto products = []<class... T>(std::tuple<T...>*)
+			{
+				return std::array{uses<T>()...};
+			}(static_cast<Kinds*>(nullptr));
+			using Kind = PaintStep::Kind;
+			std::size_t used{};
+			auto visit = [&](this auto const& self, std::size_t i, std::size_t first) -> void
+			{
+				auto node = code[i];
+				auto op = node.opcode;
+				if (!(node.reads & (ink | routes))) return;
+				auto emit = [&](Kind action, std::uint8_t reads)
+				{
+					auto slot = used++;
+					if (!steps.empty())
+						steps[slot] = {std::uint16_t(i), std::uint16_t(first), std::uint16_t(used), action, reads};
+				};
+				// These bind their own internal paint and route order.
+				if (op == kind<Decoration>() || op == kind<Viewport>() || op == kind<Field>())
+				{
+					emit(Kind::group, ink | routes);
+					return;
+				}
+				bool post = op == kind<Border>() || op == kind<InnerShadow>();
+				bool input = op == kind<Handler>() || op == kind<HitTesting>() || op == kind<ScrollTarget>();
+				bool group = op == kind<Clip>() || op == kind<Opacity>();
+				// Fold unary layout chains into their next live slot. A branch
+				// shares its translation; a root has no enclosing placement.
+				bool branch = i + 1 < node.end && code[i + 1].end < node.end;
+				bool shift = op == kind<Offset>() || (branch && i != 0);
+				auto slot = used;
+				if (group) emit(Kind::group, ink | routes);
+				else if (shift) emit(Kind::translate, node.reads & (ink | routes));
+				else if (input) emit(Kind::input, routes);
+				else if (op == kind<Mount>()) emit(Kind::mount, ink | routes);
+				else if (!post && (products[op] & ink)) emit(Kind::draw, ink);
+				for (auto j = i + 1; j < node.end; j = code[j].end) self(j, group || shift || branch ? j : first);
+				if ((group || shift || input) && !steps.empty()) steps[slot].end = std::uint16_t(used);
+				if (post) emit(Kind::draw, ink);
+			};
+			visit(0, 0);
+			return used;
+		}
+
+		consteval PaintPlan paint_plan(std::span<Instruction const> code, std::span<PaintStep const> steps)
+		{
+			using Kind = PaintStep::Kind;
+			PaintPlan plan{steps};
+			bool direct = code.size() <= 64;
+			std::size_t paints{};
+			for (auto step : steps)
+			{
+				if (!(step.products & ink)) continue;
+				if (step.kind == Kind::translate) continue;
+				// A translation can still resolve to zero. Groups and other
+				// producers always rule out forwarding, even if later elided.
+				plan.forwards = ++paints == 1 && step.kind == Kind::mount;
+				auto op = code[step.instruction].opcode;
+				if (direct && step.kind == Kind::draw &&
+					(op == kind<Fill>() || op == kind<Label>() || op == kind<Backdrop>() || op == kind<Border>()))
+					plan.colors |= std::uint64_t{1} << step.instruction;
+				else direct = false;
+			}
+			if (!direct) plan.colors = 0;
+			return plan;
+		}
+
 		struct Body
 		{
 			std::span<Instruction const> code;
@@ -886,11 +1093,19 @@ export namespace retinue::ui
 			std::uint16_t label_count;
 			ProposalInputs inputs;
 
-			[[nodiscard]] std::uint8_t changes(Body const& old) const
+			[[nodiscard]] Delta difference(Body const& old) const
 			{
-				if (this == &old) return 0;
-				return code.data() == old.code.data() ? schema_->compare(*this, old) :
-				                                        measure | place | ink | routes | mounts;
+				if (this == &old) return {};
+				if (schema_ != old.schema_) return {~std::uint64_t{}, measure | place | ink | routes | mounts};
+				return schema_->compare(*this, old);
+			}
+			[[nodiscard]] std::span<std::uint16_t const> motion_sites() const
+			{
+				return schema_->motion;
+			}
+			[[nodiscard]] PaintPlan const& paint() const
+			{
+				return schema_->paint;
 			}
 			[[nodiscard]] std::span<Landmark const> landmarks() const
 			{
@@ -914,8 +1129,10 @@ export namespace retinue::ui
 		protected:
 			struct Schema
 			{
-				std::uint8_t (*compare)(Body const&, Body const&);
+				Delta (*compare)(Body const&, Body const&);
 				std::span<Landmark const> landmarks;
+				std::span<std::uint16_t const> motion;
+				PaintPlan const& paint;
 			};
 			explicit Body(Schema const& schema) : schema_(&schema) {}
 			Body(Body const&) = delete;
@@ -975,6 +1192,20 @@ export namespace retinue::ui
 			v.height.minimum *= s;
 			v.height.maximum *= s;
 		}
+		inline void resolve(Guide& v, double s)
+		{
+			v.distance *= s;
+		}
+		inline void resolve(Table& v, double s)
+		{
+			v.style.horizontalSpacing *= s;
+			v.style.verticalSpacing *= s;
+		}
+		inline void resolve(FlexibleSlot& v, double s)
+		{
+			v.minimum *= s;
+			v.maximum *= s;
+		}
 		inline void resolve(Backdrop& v, double s)
 		{
 			v.radius *= s;
@@ -1024,10 +1255,14 @@ export namespace retinue::ui
 		}
 		inline void resolve(Mount& v, double s)
 		{
-			v.transition.insertion.offset.x *= s;
-			v.transition.insertion.offset.y *= s;
-			v.transition.removal.offset.x *= s;
-			v.transition.removal.offset.y *= s;
+			if (!v.custom || s == 1) return;
+			auto value = v.transition();
+			if (value.insertion.offset == Point{} && value.removal.offset == Point{}) return;
+			value.insertion.offset.x *= s;
+			value.insertion.offset.y *= s;
+			value.removal.offset.x *= s;
+			value.removal.offset.y *= s;
+			v.set_transition(value);
 		}
 
 		// Flatten the typed expression in preorder at compile time. Bindings contain
@@ -1036,6 +1271,7 @@ export namespace retinue::ui
 		struct Block
 		{
 			using Operation = T;
+			using Structure = Block<T, typename Children::Structure...>;
 			T data;
 			std::tuple<Children...> children;
 			static constexpr std::size_t count = 1 + (Children::count + ... + 0);
@@ -1053,16 +1289,13 @@ export namespace retinue::ui
 				code[i] = {cursor, label, kind<T>(), mask};
 			}
 
-			template <std::size_t... I>
-			std::uint8_t compare(Block const& old, std::index_sequence<I...>) const
+			void compare(Block const& old, Delta& result, std::size_t& cursor) const
 			{
-				auto result = changed(data, old.data);
-				((result |= std::get<I>(children).changes(std::get<I>(old.children))), ...);
-				return result;
-			}
-			std::uint8_t changes(Block const& old) const
-			{
-				return compare(old, std::index_sequence_for<Children...>{});
+				result.add(cursor++, changed(data, old.data));
+				[&]<std::size_t... I>(std::index_sequence<I...>)
+				{
+					(std::get<I>(children).compare(std::get<I>(old.children), result, cursor), ...);
+				}(std::index_sequence_for<Children...>{});
 			}
 
 			// Fold statically known uses with the dynamic operands while binding.
@@ -1070,6 +1303,8 @@ export namespace retinue::ui
 			ProposalInputs proposal_inputs(ProposalInputs child) const
 			{
 				if constexpr (std::is_same_v<T, Mount>) return {{}, {true, true}};
+				if constexpr (std::is_same_v<T, Table>) return {{data.style.flexibleColumn.has_value(), false}};
+				if constexpr (std::is_same_v<T, Fit>) return {{true, true}};
 				if constexpr (std::is_same_v<T, Matrix> || std::is_same_v<T, Anchored> ||
 							  std::is_same_v<T, Arrangement>)
 					return {};
@@ -1090,7 +1325,9 @@ export namespace retinue::ui
 				if constexpr (std::is_same_v<T, Row> || std::is_same_v<T, Column>)
 				{
 					constexpr bool row = std::is_same_v<T, Row>;
-					constexpr bool flexible = (std::is_same_v<typename Children::Operation, Space> || ...);
+					constexpr bool flexible = ((std::is_same_v<typename Children::Operation, Space> ||
+												   std::is_same_v<typename Children::Operation, FlexibleSlot>) ||
+											   ...);
 					child.cut(row, !row);
 					if (flexible) child.local.include({row, !row});
 				}
@@ -1130,6 +1367,7 @@ export namespace retinue::ui
 		template <LandmarkName Name, class Root>
 		struct Named : Root
 		{
+			using Structure = Named<Name, typename Root::Structure>;
 			static constexpr std::size_t landmark_count = Root::landmark_count + 1;
 			static constexpr void compile(
 				Instruction* code, std::uint32_t& cursor, std::uint16_t& labels, Landmark*& next)
@@ -1145,14 +1383,36 @@ export namespace retinue::ui
 			return Block<T>{std::move(value), {}};
 		}
 
+		// A constant is part of the structural type. It owns no per-mount
+		// payload and is not visited by the typed value comparison.
+		template <Fill Value>
+		struct LiteralFill
+		{
+			static_assert(Value.radius == 0);
+			using Operation = Fill;
+			using Structure = Block<Fill>;
+			static constexpr std::size_t count = 1, landmark_count = 0;
+			ProposalInputs bind(void const** values, std::size_t& cursor, double) const
+			{
+				values[cursor++] = &Value;
+				return {{true, true}};
+			}
+			void compare(LiteralFill const&, Delta&, std::size_t& cursor) const
+			{
+				++cursor;
+			}
+		};
+
 		template <class T, class... Children>
 		auto block(T data, std::tuple<Children...> children)
 		{
 			return Block<T, Children...>{std::move(data), std::move(children)};
 		}
 
+		// Literals change the binding layout, not the program. Share all
+		// structural projections across palettes and dynamic equivalents.
 		template <class Root>
-		class Bindings final : public Body
+		struct Compiled
 		{
 			struct Program
 			{
@@ -1181,12 +1441,42 @@ export namespace retinue::ui
 				return result;
 			}();
 
-			static std::uint8_t compare(Body const& a, Body const& b)
+			inline static constexpr auto motion_ = [] consteval
 			{
-				return static_cast<Bindings const&>(a).owned_.changes(static_cast<Bindings const&>(b).owned_);
+				constexpr auto active = [](Instruction i)
+				{
+					return i.opcode == kind<Mount>() || i.opcode == kind<Offset>() || i.opcode == kind<Opacity>();
+				};
+				constexpr auto count = std::ranges::count_if(program_.code, active);
+				std::array<std::uint16_t, count> result{};
+				std::size_t cursor{};
+				for (std::size_t i = 0; i < program_.code.size(); ++i)
+					if (active(program_.code[i])) result[cursor++] = std::uint16_t(i);
+				return result;
+			}();
+			inline static constexpr auto paint_steps_ = [] consteval
+			{
+				constexpr auto count = paint_projection(program_.code, {});
+				std::array<PaintStep, count> result{};
+				paint_projection(program_.code, result);
+				return result;
+			}();
+			inline static constexpr PaintPlan paint = paint_plan(program_.code, paint_steps_);
+		};
+
+		template <class Root>
+		class Bindings final : public Body
+		{
+			using Plan = Compiled<typename Root::Structure>;
+			static Delta compare(Body const& a, Body const& b)
+			{
+				Delta result;
+				std::size_t cursor{};
+				static_cast<Bindings const&>(a).owned_.compare(static_cast<Bindings const&>(b).owned_, result, cursor);
+				return result;
 			}
-			inline static constexpr Schema schema{compare, program_.landmarks};
-			Root owned_;
+			inline static constexpr Schema schema{compare, Plan::program_.landmarks, Plan::motion_, Plan::paint};
+			[[no_unique_address]] Root owned_;
 			std::array<void const*, Root::count> addresses_;
 
 		public:
@@ -1194,9 +1484,9 @@ export namespace retinue::ui
 			{
 				std::size_t cursor = 0;
 				inputs = owned_.bind(addresses_.data(), cursor, scale);
-				code = program_.code;
-				constraints = constraints_;
-				label_count = program_.labels;
+				code = Plan::program_.code;
+				constraints = Plan::constraints_;
+				label_count = Plan::program_.labels;
 				values = addresses_;
 			}
 			Bindings(Bindings const&) = delete;
@@ -1248,6 +1538,40 @@ export namespace retinue::ui
 			bool has_motion{};
 			bool sampled_layout{};
 			Axes reads{};
+			std::uint8_t changed_products{};
+			std::uint64_t revision{1};
+			std::uint64_t changed_sites{};
+
+			void bind(std::shared_ptr<Body const> next, Snapshot const& previous)
+			{
+				body = std::move(next);
+				if (!previous) return;
+				auto delta = body->difference(*previous->body);
+				revision = previous->revision;
+				if (delta.mask)
+				{
+					++revision;
+					changed_products = delta.mask;
+					changed_sites = delta.sites;
+				}
+				else
+				{
+					// The version belongs to the operands, not to updates of children.
+					body = previous->body;
+					changed_products = previous->changed_products;
+					changed_sites = previous->changed_sites;
+				}
+			}
+
+			// A worker may be several evaluations behind. Do not keep the
+			// previous tree alive, or apply a delta to an unaccepted frame.
+			Delta difference(Region const& old) const
+			{
+				if (body == old.body) return {};
+				if (identity == old.identity && revision > 1 && revision == old.revision + 1)
+					return {changed_sites, changed_products};
+				return body->difference(*old.body);
+			}
 		};
 
 		struct Dimensions
@@ -1267,8 +1591,18 @@ export namespace retinue::ui
 
 	namespace detail
 	{
-		void proposals(ir::Body const&, Proposal, std::span<Proposal>);
-		Status measure_node(ir::Dimensions&, ir::Dimensions const*, std::function<Size(std::size_t)> const&);
+		std::vector<bool> proposals(ir::Body const&, Proposal, std::span<Proposal>);
+		using ResolveMount = std::function<Status(std::size_t, Proposal)>;
+		using ChildDimensions = std::function<ir::Dimensions const&(std::size_t)>;
+		inline bool same_measurement(ir::Dimensions const& a, ir::Dimensions const& b)
+		{
+			// A new or removed reader changes the projection, not the child's geometry.
+			if (a.size != b.size) return false;
+			return !a.proposal.baselines || !b.proposal.baselines || a.metrics->baselines == b.metrics->baselines;
+		}
+		void reuse_measurement(ir::Dimensions&, ir::Dimensions const&, ChildDimensions const&);
+		Status measure_node(
+			ir::Dimensions&, ir::Dimensions const*, ChildDimensions const&, ResolveMount const& resolve = {});
 		Result<ir::Measured> measure_prefix(ir::Snapshot, Proposal, Fonts, ir::Measured prior);
 	} // namespace detail
 } // namespace retinue::ui

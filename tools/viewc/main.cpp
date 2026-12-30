@@ -29,10 +29,11 @@ static bool publish(char const* path, std::string const& content)
 int main(int argc, char** argv)
 {
 	if (argc != 3 && argc != 4) return 2;
-	if (argc == 3 && std::string_view(argv[1]) == "--edits")
+	bool componentEdits = std::string_view(argv[1]) == "--component-edits";
+	if (argc == 3 && (componentEdits || std::string_view(argv[1]) == "--edits"))
 	{
 		std::string source(std::istreambuf_iterator<char>{std::cin}, {});
-		for (const auto& edit : retinue::viewc::lower(argv[2], source))
+		for (const auto& edit : retinue::viewc::lower(argv[2], source, componentEdits))
 			std::cout << edit.start << ' ' << edit.length << ' ' << edit.replacement << '\n';
 		return 0;
 	}

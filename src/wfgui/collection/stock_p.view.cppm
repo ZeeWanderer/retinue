@@ -44,19 +44,19 @@ namespace retinue::wfgui::views
 
 	inline auto set_parts(service::Appraisals::Row const& row, unsigned first)
 	{
+		auto w = app();
 		auto end = std::min(first + 3, unsigned(row.components.size()));
 		return HStack({.spacing = 6})
 		{
-			ForEach(
-				std::views::iota(first, end), [](unsigned i) { return i; },
-				[w = app(), &row](unsigned i)
-				{
-					auto& part = row.components[i];
-					return SetPart{.item = {part.item, part.name, part.slug},
-						.picture = w->image(part.image),
-						.owned = part.owned,
-						.required = part.required};
-				});
+			ForEach(std::views::iota(first, end), \.self)
+			{
+				i in
+				auto& part = row.components[i];
+				SetPart{.item = {part.item, part.name, part.slug},
+					.picture = w->image(part.image),
+					.owned = part.owned,
+					.required = part.required};
+			};
 		};
 	}
 
@@ -66,13 +66,17 @@ namespace retinue::wfgui::views
 		ui::ImageResource picture;
 		Size size;
 		bool ratio{};
-		bool operator==(Stock const&) const = default;
-		auto body() const
+
+		struct Details
+		{
+			ItemTarget item;
+			std::string help, rank;
+		};
+
+		Details details() const
 		{
 			auto item = card.target();
-			auto value = card.appraisal.get();
-			bool set = bool(card.equipment);
-			if (set) item.name += " Set";
+			if (card.equipment) item.name += " Set";
 			auto help = item.name;
 			auto rank = std::string("Rank ?");
 			if (auto& mod = card.upgrade)
@@ -90,12 +94,17 @@ namespace retinue::wfgui::views
 					}
 				}
 			}
+			return {std::move(item), std::move(help), std::move(rank)};
+		}
+
+		auto body() const
+		{
+			auto [item, help, rank] = details();
+			auto value = card.appraisal.get();
+			bool set = bool(card.equipment);
 			auto width = size.width - 111;
 			auto quote_width = set ? std::min(114., width - 136) : (width - 11) / 2;
-			auto vault = value ? value->vaulted : std::optional<bool>{};
-			bool vaultable = set || item.name.contains(" Prime") || item.id.contains("/Projections/") ||
-			                 (card.stack && card.stack->category == "Relics");
-			return HStack({.spacing = 5})
+			HStack({.spacing = 5})
 			{
 				target_button(
 					item,
@@ -135,6 +144,10 @@ namespace retinue::wfgui::views
 							HStack({.spacing = 8})
 							{
 								label(card.quantity ? "x" + amount(*card.quantity) : "?", 14);
+								auto vault = value ? value->vaulted : std::optional<bool>{};
+								bool vaultable = set || item.name.contains(" Prime") ||
+								                 item.id.contains("/Projections/") ||
+								                 (card.stack && card.stack->category == "Relics");
 								if (vaultable && vault)
 								{
 									icon(*vault ? "warframe/vaulted" : "warframe/unvaulted", 24)

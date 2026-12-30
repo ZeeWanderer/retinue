@@ -165,7 +165,7 @@ namespace retinue::wfgui::views
 			auto info = rank                ? std::format("{} / {} XP", rank->current, rank->required) :
 			            w->mastery->loading ? std::string("Loading mastery...") :
 			                                  std::string("Mastery XP unavailable");
-			return VStack({.spacing = compact() ? 6. : 8.})
+			VStack({.spacing = compact() ? 6. : 8.})
 			{
 				HStack({.spacing = 6})
 				{

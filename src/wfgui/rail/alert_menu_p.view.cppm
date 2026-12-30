@@ -7,7 +7,6 @@ module;
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -40,7 +39,6 @@ namespace retinue::wfgui::views
 		{
 			auto w = app();
 			auto box = choice.placement(anchor, area);
-			auto rows = std::views::iota(0u, unsigned(choice.options.size()));
 			auto option = [w, picker = choice, width = box.width - 14](unsigned i)
 			{
 				bool lifetime = picker.field == AlertField::lifetime;
@@ -70,11 +68,11 @@ namespace retinue::wfgui::views
 					.focused(w->alertFocus, i)
 					.scrollTarget(AlertChoice::target(i));
 			};
-			return ScrollView({.limit = {box.width - 8, box.height - 8}, .track = 4}, w->alert_scroll)
+			ScrollView({.limit = {box.width - 8, box.height - 8}, .track = 4}, w->alert_scroll)
 			{
 				VStack()
 				{
-					ForEach(rows, [](unsigned i) { return i; }, option);
+					ForEach(choice.options.size(), option);
 				};
 			}
 			.padding(4)

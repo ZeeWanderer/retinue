@@ -38,19 +38,17 @@ namespace retinue::wfgui::views
 			                     d->kind == baseline      ? "Set baseline" :
 			                     d->kind == put_member    ? "Add build" :
 			                                                "Rename";
-			return VStack({.spacing = 12})
+			VStack({.spacing = 12})
 			{
 				label(d->title, 18).multiline().width(w);
 				if (choosing)
 				{
-					ForEach(
-						d->destinations, [](auto& g) { return std::hash<std::string>{}(g.id); },
-						[m, w](auto& g)
-						{
-							return Button(
-								std::format("{}   ({})", g.name, g.members), [m, id = g.id] { m->destination.set(id); })
-							    .buttonStyle(Pill{w, m->destination() == g.id});
-						});
+					ForEach(d->destinations)
+					{
+						g in
+						Button(std::format("{}   ({})", g.name, g.members), [m, id = g.id] { m->destination.set(id); })
+							.buttonStyle(Pill{w, m->destination() == g.id});
+					};
 					Button("New group", [m] { m->destination.set(""); }).buttonStyle(Pill{w, create_new});
 				}
 				if (create_new || d->kind == rename)

@@ -23,7 +23,7 @@ namespace retinue::poe2::companion::views
 			             m.evaluation()           ? "Market - Saved item" :
 			             m.trade_view.exchange    ? "PoE2 - Exchange" :
 			                                        "PoE2 - Market";
-			return HStack()
+			HStack()
 			{
 				ZStack()
 				{

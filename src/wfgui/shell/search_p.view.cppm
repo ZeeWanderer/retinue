@@ -33,16 +33,16 @@ namespace retinue::wfgui::views
 
 		auto body() const
 		{
-			editor.sync(query);
-			bool empty = editor.text().empty();
+			auto field = editor.bound(query);
+			bool empty = field.text().empty();
 			bool expanded = editing() || !empty;
 			auto available = expanded ? std::max(0., width - 64) : 0.;
 			auto minimum = fill ? available : std::min(144., available);
 			auto focus = editing;
-			return HStack()
+			HStack()
 			{
 				tool("ui/search", prompt + " (Ctrl+F)", [focus] { focus.set(true); }, 32, Tint{.radius = 16});
-				TextField(editor, {.size = 14})
+				TextField(field, {.size = 14})
 					.prompt(label(prompt, 14, muted))
 					.focused(editing)
 					.textFieldStyle({.selection = {0xff694ba5}, .fit = ContentWidth{minimum, available, 11}})
@@ -53,7 +53,7 @@ namespace retinue::wfgui::views
 					{
 						tool(
 							"ui/window-close", "Clear search",
-							[edit = editor, focus]
+							[edit = field, focus]
 							{
 								(void)edit.set("");
 								focus.set(true);

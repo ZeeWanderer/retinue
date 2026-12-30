@@ -16,12 +16,7 @@ namespace retinue::ui::detail
 		auto x = line.caret(edit.selection.cursor);
 		auto end = std::max(0., line.width + 1 - box.width);
 		auto scroll = edit.focused ? std::clamp(x - .75 * box.width, 0., end) : 0.;
-		Point offset{-scroll, (box.height - line.height) / 2};
-		if (edit.label.style.wrap)
-		{
-			auto bottom = std::max(0., text->height - box.height);
-			offset.y = edit.focused ? -std::clamp(line.top + line.height - box.height, 0., bottom) : 0.;
-		}
+		Point offset{-scroll, edit.textTop(line, box.height, text->height)};
 		Rect caret{x - scroll, offset.y + line.top, 1, line.height};
 		return {std::move(text), offset, caret, edit.revision, edit.marked.has_value()};
 	}

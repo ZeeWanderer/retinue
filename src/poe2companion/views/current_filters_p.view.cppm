@@ -16,7 +16,7 @@ namespace retinue::poe2::companion::views
 		auto body() const
 		{
 			auto& t = windowState().trade_view;
-			return VStack({.spacing = 6})
+			VStack({.spacing = 6})
 			{
 				section("Current search", 264, pale);
 				dropdown(option_label(t, Picker::status), Picker::status, 264, 24);

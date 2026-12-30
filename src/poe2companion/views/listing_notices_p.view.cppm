@@ -31,9 +31,13 @@ namespace retinue::poe2::companion::views
 		auto body() const
 		{
 			auto& lines = host().notices();
-			return VStack({.spacing = 4})
+			VStack({.spacing = 4})
 			{
-				rows(lines, [&](auto&, unsigned i) { return notice(lines[lines.size() - 1 - i]); });
+				ForEach(lines.size())
+				{
+					i in
+					notice(lines[lines.size() - 1 - i]);
+				};
 			}
 			.allowsHitTesting(false);
 		}

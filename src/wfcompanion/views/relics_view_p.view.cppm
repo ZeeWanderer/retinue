@@ -17,7 +17,6 @@ namespace retinue::wf::views
 	{
 		Overlay model;
 		Viewport viewport;
-		bool operator==(RelicsView const&) const = default;
 
 		auto body() const
 		{
@@ -31,7 +30,7 @@ namespace retinue::wf::views
 			auto band = std::min(width, 1000. * height / 1080.);
 			auto row = std::min({1., band / 950., (height * 450 / 1080.) / 340.});
 			auto inner = band / row - 14;
-			return ZStack(Alignment::topLeading)
+			ZStack(Alignment::topLeading)
 			{
 				if (list)
 				{
@@ -40,7 +39,7 @@ namespace retinue::wf::views
 				}
 				else if (panel)
 				{
-					Rewards{.data = panel, .inner = inner, .interactiveSource = model.interactive.binding()}
+					Rewards{.data = panel, .inner = inner, .$interactive = model.interactive.binding()}
 						.layoutScale(row)
 						.padding(Edge::top, height * 630. / 1080. + 15 * row)
 						.frame({.width = width, .height = height, .alignment = Alignment::top});

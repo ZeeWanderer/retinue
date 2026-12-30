@@ -28,6 +28,23 @@ Omit `removal` to use the same effect in both directions. Reversing a
 removal starts from the displayed position and opacity. The new child
 gets its own input lifetime, even if it has the same ID.
 
+## Scope a transaction
+
+Use `.transaction` to change timing for a subtree, including changes made
+with `withAnimation`. This keeps a live reading stationary while its parent
+animates:
+
+```cpp
+Reading{.value = value}.transaction([](ViewTransaction& tx) {
+    tx.animation.reset();
+    tx.disablesAnimations = true;
+});
+```
+
+Resetting the animation alone clears inherited timing. Set
+`disablesAnimations` as well to prevent a nested value-driven
+`.animation` from introducing a new one.
+
 ## When layout depends on the moving value
 
 The [desktop workspace](../../src/wfgui/shell/workspace_p.view.cppm) derives

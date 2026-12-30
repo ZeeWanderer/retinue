@@ -41,7 +41,6 @@ namespace retinue::poe2::companion::views
 		Offer entry;
 		Time received;
 		bool selected_row, marked, can_locate, can_copy, type_known, has_type, has_replies;
-		bool operator==(OfferRow const&) const = default;
 
 		auto body() const
 		{
@@ -58,7 +57,7 @@ namespace retinue::poe2::companion::views
 				    .buttonStyle(PanelButton{position ? 100 : 152});
 			};
 			auto focus = perform(&Model::respond, OfferAction::manage, id);
-			return VStack()
+			VStack()
 			{
 				Button(focus)
 				{

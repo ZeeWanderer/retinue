@@ -525,7 +525,7 @@ namespace retinue::wayland
 			if (keyboard && keyboard->closed)
 			{
 				input.blur();
-				controls.reconcile(input);
+				controls.reconcile(input, now);
 			}
 			if (overlay && mapped && controls.needs_keyboard(input) && !(keyboard && keyboard->closed))
 			{
@@ -610,7 +610,7 @@ namespace retinue::wayland
 			return targets[std::size_t(*edge)];
 		}
 
-		void sync_cursor()
+		void sync_cursor(ui::Time now)
 		{
 			auto& seat = link->seat;
 			auto position = seat.position(inbox);
@@ -622,7 +622,7 @@ namespace retinue::wayland
 			auto& input = pump->input();
 			if (border_hover) input.leave();
 			else input.move(*position);
-			controls.reconcile(input);
+			controls.reconcile(input, now);
 		}
 
 		Status deliverInput(ui::Time now)
@@ -631,7 +631,7 @@ namespace retinue::wayland
 			if (inbox.events.empty())
 			{
 				// Configure and zoom can change the border under a stationary pointer.
-				sync_cursor();
+				sync_cursor(now);
 				return {};
 			}
 			delivering.clear();
@@ -664,7 +664,7 @@ namespace retinue::wayland
 				if (!pump) return {};
 			}
 			delivering.clear();
-			sync_cursor();
+			sync_cursor(now);
 			return {};
 		}
 
@@ -688,7 +688,7 @@ namespace retinue::wayland
 				if (!*result) return {};
 				writing->backing = std::move((**result).buffer);
 				writing = nullptr;
-				controls.presented(pump->input());
+				controls.presented(pump->input(), now);
 				if (auto sync = sync_input(now); !sync) return sync;
 			}
 			if (credit) return {};
@@ -704,7 +704,7 @@ namespace retinue::wayland
 				}
 				else if (!pump->wanted())
 				{
-					controls.presented(pump->input());
+					controls.presented(pump->input(), now);
 					if (auto sync = sync_input(now); !sync) return sync;
 				}
 			}

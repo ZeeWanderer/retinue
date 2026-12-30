@@ -3,20 +3,28 @@
     "description": "Build a desktop page or game overlay from views, data and actions.\n\nStart with `View` and compose its body with `VStack`, `HStack` or `ZStack`. Keep state with its owner and pass a `Binding` to an editor. Choose `Canvas` only when one illustration needs coordinated drawing and measurement.\n\nThe examples use Retinue view syntax in a `.view.cppm` file with the `retinue::ui` namespace in scope.",
     "topics": {
       "Composing a view": {
-        "retinue::ui::View": "A component that describes its content in a body.\n\nA parent supplies inputs as values. Read observables in the body that needs them. A view builder keeps the identity of neighboring children when a conditional changes.\n\n```cpp\nstruct Heading : View\n{\n    std::string name;\n\n    auto body() const\n    {\n        return Text(name).font(18);\n    }\n};\n```",
+        "retinue::ui::View": "A component that describes its content in a body.\n\nA parent supplies inputs as values. Read observables in the body that needs them. The body emits its result without a return statement. A view builder keeps the identity of neighboring children when a conditional changes.\n\n```cpp\nstruct Heading : View\n{\n    std::string name;\n\n    auto body() const\n    {\n        Text(name).font(18);\n    }\n};\n```",
+        "retinue::ui::ViewBuilder": "Compose multiple views and conditionals in a named helper or a closure. A view’s own `body() const` already uses this syntax. A local declaration contributes no child and no spacing.\n\n```cpp\n[[retinue::ViewBuilder]]\nauto title(bool pending) const\n{\n    Text(name);\n    if (pending) { Text(\"Pending\"); }\n}\n```",
         "retinue::ui::Group": "Compose sibling views without adding a new layout container. Use a stack instead when the group needs an axis or spacing."
       },
       "Arranging children": {
         "retinue::ui::VStack": "Arrange children from top to bottom. Spacing separates siblings, while padding adds space around the stack.\n\n```cpp\nVStack({.spacing = 6, .alignment = HorizontalAlignment::leading}) {\n    Text(\"Foundry\").font(18);\n    Text(\"3 items ready\");\n}.padding(8)\n```",
         "retinue::ui::HStack": "Arrange children in a row. Use a spacer between the label and its value to consume the remaining width.\n\n```cpp\nHStack({.spacing = 8}) {\n    Text(\"Owned\");\n    Spacer();\n    Text(\"12\");\n}\n```",
         "retinue::ui::ZStack": "Layer siblings in their written order, with the last child in front. Choose a shared alignment when children have different sizes.\n\n```cpp\nZStack(Alignment::topLeading) {\n    Image(icon).scaledToFit();\n    Text(\"New\");\n}\n```",
-        "retinue::ui::ForEach": "Build a child for every value. The key identifies the same child across insertions and reordering. Choose a unique numeric ID, not the position in the filtered list.\n\n```cpp\nForEach(items, [](auto const& item) { return item.id; },\n    [](auto const& item) { return Text(item.name); })\n```",
+        "retinue::ui::Identifiable": "A row with an integer, enumeration or string ID. Provide a field named `id` or a const `id()` accessor. The ID follows the data across moves, not the current index.",
+        "retinue::ui::KeyPath": "A typed path to stored members. Use `\\.self` for the whole value and `\\.owner.slug` for a nested member. Pass a path to `ForEach`, `LazyVGrid`, `project` or `binding`. Paths compose with `appending`.\n\n```cpp\nauto enabled = profile.binding(\\.details.enabled);\n```",
+        "retinue::ui::ForEach": "Build a child for every value. The key identifies the same child across insertions and reordering. Use the row’s own ID or select a stable value with a key path. An optional second builder argument receives the current index.\n\n```cpp\nForEach(items, \\.slug)\n{\n    item in\n    Text(item.name);\n    if (item.owned) { Text(\"Owned\"); }\n};\n```",
+        "retinue::ui::ByPosition": "Pass `byPosition` to `ForEach` when the slot owns its state even as values change. Use a stable row ID instead for reorderable data.\n\n```cpp\nForEach(slots, byPosition)\n{\n    slot, i in\n    Text(std::to_string(i + 1));\n    Image(slot.icon);\n};\n```",
         "retinue::ui::ScrollView": "Present vertically moving content with a shared scroll position. The three-child form keeps a header and footer outside the moving clip. Both count toward the height limit.\n\n```cpp\nScrollView(style, offset) {\n    Text(\"Inventory\");\n    rows();\n    Text(\"End of list\");\n}\n```",
-        "retinue::ui::FittingLayout": "Measure specified children before allocating space to dependent content. Use this when an adjacent control needs the remaining width, rather than reading the entire window size.",
-        "retinue::ui::LazyVGrid": "Mount the visible interval of a scrollable grid using stable data keys.\n\nPass an immutable collection and the scroll position for this viewport. The builder receives an item and, optionally, its proposed size in points. Using a filtered index as the key can transfer state to another item.\n\n```cpp\nLazyVGrid(style, scroll, items,\n    [](auto const& item) { return item.id; },\n    [](auto const& item) { return Text(item.name); })\n```"
+        "retinue::ui::Grid": "Share the measured width of each column across rows. Use `GridRow` for each row. The flexible column, if specified, receives the remaining width after spacing and intrinsic columns.\n\n```cpp\nGrid({.horizontalSpacing = 12, .verticalSpacing = 6, .flexibleColumn = 0})\n{\n    ForEach(metrics, \\.name)\n    {\n        metric in\n        GridRow()\n        {\n            Text(metric.name).multiline();\n            Text::formatted(\"{:.2f}\", metric.value);\n        };\n    };\n}\n.width(320);\n```",
+        "retinue::ui::GridRow": "Supply cells in column order inside a `Grid`. Key repeated rows with `ForEach` so their cells follow the data when rows move.",
+        "retinue::ui::ViewThatFits": "Show the first alternative whose intrinsic size fits on the requested axes. The last child receives the original proposal as a fallback.\n\n```cpp\nViewThatFits(Axis::horizontal)\n{\n    Text(\"Selected configuration\");\n    Text(\"Selected\");\n}\n.width(120);\n```",
+        "retinue::ui::FittingLayout": "Measure specified children before allocating space to dependent content. Use this when an adjacent control needs the remaining width, rather than reading the entire window size.\n\nThe block lists the slots to measure. Capture inputs by value in `.content`: the layout can invoke that closure again under a new proposal.\n\n```cpp\nFittingLayout(RemainingColumn{.size = area, .spacing = 8})\n{\n    Header{};\n}\n.content()\n{\n    [items] size in\n    Results{.items = items, .size = size};\n};\n```",
+        "retinue::ui::LazyVGrid": "Mount the visible interval of a scrollable grid using stable data keys.\n\nPass an immutable collection and the scroll position for this viewport. The builder receives an item and, optionally, its proposed size in points. Using a filtered index as the key can transfer state to another item.\n\n```cpp\nLazyVGrid(style, scroll, items, \\.slug)\n{\n    item in\n    Text(item.name);\n};\n```"
       },
       "Displaying text and images": {
         "retinue::ui::Text": "Show a string using the inherited font and foreground color unless you override them. Wrapping is opt-in.\n\n```cpp\nText(\"Market orders\").font(16).multiline().multilineTextAlignment(HorizontalAlignment::center)\n```",
+        "retinue::ui::Font": "Choose a family and point size. Give a family in the supplied font list a reusable name with `Font::Role`, then call that role with a size.",
         "retinue::ui::Image": "Display a packaged symbol, bitmap or asynchronous resource. Use the natural size, stretch with `resizable()`, or preserve the aspect ratio with `scaledToFit()`. Give a loading image a frame to reserve space. `interpolation(Interpolation::none)` selects nearest pixels for bitmaps.\n\n```cpp\nImage(icon).scaledToFit().frame({.width = 32, .height = 32})\n```",
         "retinue::ui::Rectangle": "Fill a rectangular area. Apply a frame when the parent does not supply a definite size.\n\n```cpp\nRectangle{}.fill(accent).frame({.height = 2})\n```",
         "retinue::ui::RoundedRectangle": "Describe a rounded shape for a background, mask or border. To round the stroke itself, draw the rounded shape instead of clipping a rectangular stroke."
@@ -27,14 +35,15 @@
       },
       "Responding to input": {
         "retinue::ui::Button": "Run an action when a label is activated. Supply a title for a text label or use a view as the label. Capture the state the action needs by value.\n\n```cpp\nButton(\"Reset\", [count] { count.set(0); })\n```",
-        "retinue::ui::TextField": "Edit one line of text. Pass a string binding to share the edited value with another view, or a TextInput for an independently managed editing session.\n\n```cpp\nTextField(query.binding(), {.size = 14})\n```",
+        "retinue::ui::TextField": "Edit one line of text. Pass a string binding to share the edited value with another view, or a TextInput for an independently managed editing session.\n\n```cpp\nTextField(query.binding(), {.size = 14})\n```\n\nUse `TextField(editor.bound(query))` to keep an existing editor and bind it to a string value. Rebinding the same text preserves the selection.\n\nFor a numeric binding, a complete value updates the model. An incomplete draft stays local until corrected, replaced or discarded on blur or submit.",
         "retinue::ui::FocusState": "Track which control has keyboard focus. Use distinct values for fields that share the same state and reserve the default value for no focus.\n\n```cpp\nTextField(query.binding()).focused(focus, Field::search)\n```",
+        "retinue::ui::ContentShape": "Use a circle to exclude the corners of a round control from pointer, hover and secondary actions.",
         "retinue::ui::Toggle": "Present a binary choice. Use a binding when the control owns the edit, or provide a read-only selection and request a change from its owner.",
         "retinue::ui::Picker": "Display a choice among tagged children. A tag identifies the selected value, independently of a row’s structural identity."
       },
       "State and time": {
         "retinue::ui::Observable": "Share a value between readers. Calling the observable inside a view body registers that read. Use a binding to let a child edit a field.\n\n```cpp\nObservable<std::string> name{\"Atlas\"};\nText(name())\n```",
-        "retinue::ui::Binding": "Read or update a value owned elsewhere. Project one member when the editor only depends on that member.\n\n```cpp\nauto name = profile.binding<&Profile::name>();\nname.set(\"Mesa\");\n```",
+        "retinue::ui::Binding": "Read or update a value owned elsewhere. Project one member when the editor only depends on that member.\n\n```cpp\nauto name = profile.binding(\\.name);\nname.set(\"Mesa\");\n```",
         "retinue::ui::withAnimation": "Associate an animation with the changes made by an action. Keep the state change synchronous; animate the presentation of that value.\n\n```cpp\nwithAnimation(timing, [&] { expanded.set(!expanded()); });\n```",
         "retinue::ui::TimelineView": "Schedule the next visible change of a time-dependent child. Leave next unset when the countdown has finished. A fixed interval is also available.\n\n```cpp\nTimelineView([expiry](TimelineContext& tick) {\n    if (tick.now < expiry) tick.next = expiry;\n    return Text(tick.now < expiry ? \"Pending\" : \"Ready\");\n})\n```"
       },
@@ -53,7 +62,9 @@
       "Layout measurements": {
         "retinue::ui::Stack": "Configure spacing and alignment on a row or column. A vertical stack uses horizontal alignment; a horizontal stack uses vertical alignment.",
         "retinue::ui::HorizontalAlignment": "Choose how a child is placed across its available width.",
-        "retinue::ui::VerticalAlignment": "Choose how a child is placed within its available height.",
+        "retinue::ui::VerticalAlignment": "Choose how a child is placed within its available height. Align mixed type sizes in an `HStack` or `Grid` with `firstTextBaseline` or `lastTextBaseline`. Views without text default to the bottom edge.",
+        "retinue::ui::Axis": "Choose the horizontal axis, vertical axis or both when testing alternatives in `ViewThatFits`.",
+        "retinue::ui::GridOptions": "Choose column alignments, row alignment and spacing for a `Grid`. Set `flexibleColumn` to the zero-based index of the column that can wrap.",
         "retinue::ui::GridLayout": "Specify the dimensions and spacing used to turn a collection into rows and columns.",
         "retinue::ui::ScrollLayout": "Set the viewport limit, fitting behavior and scroll indicator.",
         "retinue::ui::EdgeInsets": "Provide independent padding on each side of a view."
@@ -78,6 +89,10 @@
         }
       },
       "retinue::ui::Text": {
+        "Composing a label": {
+          "formatted": "Create a label from a checked format string and values.",
+          "appending": "Append a suffix with an optional foreground color. The combined text shares one shaping and wrapping pass."
+        },
         "Styling a label": {
           "font": "Set the size or choose a specific family and size.",
           "foregroundStyle": "Override the inherited text color."

@@ -43,7 +43,7 @@ namespace retinue::wfgui::views
 			auto detail = usage ?
 			                  std::format("{} images, {} files\n{}", usage->images, usage->files, usage->directory) :
 			                  std::string{};
-			return VStack({.spacing = 6, .alignment = HorizontalAlignment::leading})
+			VStack({.spacing = 6, .alignment = HorizontalAlignment::leading})
 			{
 				HStack({.spacing = 10})
 				{

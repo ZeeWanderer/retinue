@@ -57,6 +57,10 @@ export namespace retinue::ui
 		{
 			return output_.layer_bytes();
 		}
+		void prepare_optional(compute::Executor& pool)
+		{
+			output_.prepare_optional(pool);
+		}
 		void clear_layers()
 		{
 			output_.clear_layers();

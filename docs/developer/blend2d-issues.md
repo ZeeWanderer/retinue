@@ -1,31 +1,25 @@
 # Blend2D Integration Issues
 
-These experiments used the [Blend2D development revision](https://github.com/blend2d/blend2d/tree/dae2d66b03e1561cbb4e3feff009b43517a6521f).
+## Clipped Circle Coverage
 
-## Integer Translation and Conic Stroke Coverage
-
-Stroking a rounded rectangle at its final coordinates can produce a different
-edge pixel than translating the context by an integer and stroking the same
-rectangle. This also occurs with Blend2D alone, without Retinue's renderer.
-
-On a transparent 220 x 180 PRGB32 image, use these calls in two fresh contexts:
+On [Blend2D dev 7a7a771](https://github.com/blend2d/blend2d/tree/7a7a771868829477787392220e5e2f8c2885d3ff),
+an integer repair clip can change antialiased coverage inside the clip.
+Use two fresh transparent 128 x 96 PRGB32 images. In one context set
+`clipped` to false; in the other set it to true:
 
 ```cpp
-ctx.clip_to_rect(BLRectI{5, 6, 190, 160});
-ctx.set_stroke_width(1);
-if (translated) ctx.translate(-9, -7);
-ctx.stroke_round_rect(BLRoundRect{translated ? 20.5 : 11.5,
-                                 translated ? 92.5 : 85.5,
-                                 109, 35, 7.5, 7.5},
-                      BLRgba32(40, 230, 90, 153));
+ctx.clear_all();
+if (clipped) ctx.clip_to_rect(BLRectI{33, 16, 3, 48});
+ctx.fill_circle(BLCircle{40, 40, 20}, BLRgba32(0xffffffff));
 ctx.flush(BL_CONTEXT_FLUSH_SYNC);
 ```
 
-At pixel (119, 92), the premultiplied green byte is 8 with final coordinates
-and 9 with the translated context. Neither draw reports an error. This is a
-coverage-rounding difference, not missing geometry. Retinue's equivalence test
-keeps the scene without the inset shadow byte-exact and checks the shadow
-separately.
+At (34, 20), the full draw yields `0x23232323` and the clipped draw
+yields `0x22222222`. Four pixels inside the strip differ by one level.
+This reproduces with native thread counts 0, 1 and 3, without Retinue's
+executor. The [repair tests](../../test/paint/raster.cpp) allow one level
+per channel only at partially covered edges inside the repair region.
+The full-frame comparison between direct and masked circles stays exact.
 
 ## Fractional Mask Positioning: Missing Support
 
@@ -36,15 +30,15 @@ With a valid, visible A8 mask and target, this illustrates the failing case:
 ```cpp
 ctx.translate(0.0, 0.5);
 BLResult result = ctx.fill_mask(BLPointI(0, 0), mask, BLRgba32(0xFFFFFFFF));
-// Pinned implementation returns BL_ERROR_NOT_IMPLEMENTED.
+// This revision returns BL_ERROR_NOT_IMPLEMENTED.
 ```
 
 The [mask dispatch][mask-transform] implements the pixel-aligned path; fractional
 placement and more general transforms reach explicit TODOs.
 
-**Current workaround:** keep animation state fractional but snap displayed scroll
-origins to physical pixels. Paint and hit testing share that origin.
-Rasterize fonts/assets at the final scale instead of scaling the context transform.
+**Current workaround:** [primitive samples](../../src/paint/blend.cpp)
+include the fractional position in their coverage. The renderer places
+each mask at an integer device origin with the context transform reset.
 
 **Upstream:** ask about transformed mask support; do not report it as a regression
 without evidence of a previously supported version.
@@ -68,4 +62,4 @@ On a Blend2D update that adds native color glyph rendering, test a mixed
 text/emoji run with a real color font: check color pixels, face/index selection,
 editor advances and queued draw lifetime. Relax restrictions only for formats tested end to end. Successfully opening a color font does not establish color rendering.
 
-[mask-transform]: https://github.com/blend2d/blend2d/blob/dae2d66b03e1561cbb4e3feff009b43517a6521f/blend2d/raster/raster_context.cpp#L3694-L3709
+[mask-transform]: https://github.com/blend2d/blend2d/blob/7a7a771868829477787392220e5e2f8c2885d3ff/blend2d/raster/raster_context.cpp#L3682-L3705

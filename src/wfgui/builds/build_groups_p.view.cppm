@@ -29,6 +29,16 @@ namespace retinue::wfgui::views
 	{
 		double width;
 
+		static BuildItem group_item(std::string const& id, service::Arsenal const* catalog)
+		{
+			if (catalog)
+			{
+				auto it = std::ranges::find(catalog->items, id, &service::Arsenal::Item::id);
+				if (it != catalog->items.end()) return {it->id, it->name, it->category, it->owned};
+			}
+			return {id, id.substr(id.find_last_of('/') + 1), {}, 0};
+		}
+
 		auto body() const
 		{
 			auto w = app();
@@ -36,26 +46,11 @@ namespace retinue::wfgui::views
 			auto active = m->group();
 			auto list = w->groups->value;
 			auto catalog = w->arsenal->value;
-			BuildItem item;
 			auto page = m->page();
 			auto plan = m->plan();
 			bool planned = m->fit() != nullptr;
-			if (active)
-			{
-				item.id = active->info.definition;
-				item.name = item.id.substr(item.id.find_last_of('/') + 1);
-				if (catalog)
-				{
-					auto it = std::ranges::find(catalog->items, item.id, &service::Arsenal::Item::id);
-					if (it != catalog->items.end()) item = {it->id, it->name, it->category, it->owned};
-				}
-			}
-			auto hash = [](auto const& row)
-			{
-				return std::hash<std::string>{}(row.id);
-			};
 			auto stats = m->role();
-			return VStack({.spacing = 10})
+			VStack({.spacing = 10})
 			{
 				if (!active)
 				{
@@ -72,35 +67,29 @@ namespace retinue::wfgui::views
 					}
 					else
 					{
-						ForEach(list->groups, hash,
-							[m, width = width, catalog](auto const& row)
+						ForEach(list->groups)
+						{
+							row in
+							auto title = group_item(row.definition, catalog.get()).name;
+							Button([m, id = row.id] { m->open(id); })
 							{
-								auto title = row.definition.substr(row.definition.find_last_of('/') + 1);
-								if (catalog)
+								HStack({.spacing = 8})
 								{
-									auto it =
-										std::ranges::find(catalog->items, row.definition, &service::Arsenal::Item::id);
-									if (it != catalog->items.end()) title = it->name;
-								}
-								return Button([m, id = row.id] { m->open(id); })
-								{
-									HStack({.spacing = 8})
+									VStack({.spacing = 4})
 									{
-										VStack({.spacing = 4})
-										{
-											label(row.name, 16)
-												.frame({.width = width - 130, .alignment = Alignment::leading});
-											label(title, 13, muted)
-												.frame({.width = width - 130, .alignment = Alignment::leading});
-										};
-										label(std::format("{} {}", row.members, row.members == 1 ? "build" : "builds"),
-											14, gold)
-											.width(94);
-									}
-									.frame({.width = width, .height = 56});
+										label(row.name, 16)
+											.frame({.width = width - 130, .alignment = Alignment::leading});
+										label(title, 13, muted)
+											.frame({.width = width - 130, .alignment = Alignment::leading});
+									};
+									label(std::format("{} {}", row.members, row.members == 1 ? "build" : "builds"), 14,
+										gold)
+										.width(94);
 								}
-								.buttonStyle(Tint{tile});
-							});
+								.frame({.width = width, .height = 56});
+							}
+							.buttonStyle(Tint{tile});
+						};
 					}
 					HFlow({.spacing = 8, .lineSpacing = 8})
 					{
@@ -123,6 +112,7 @@ namespace retinue::wfgui::views
 						Button("Rename", [m] { m->edit(service::BuildEdit::rename); }).buttonStyle(Pill{84});
 						tool("market/wfgui-trash", "Delete group", [m] { m->edit(service::BuildEdit::erase); });
 					};
+					auto item = group_item(active->info.definition, catalog.get());
 					label(item.name, 16, gold).width(width);
 					if (active->baseline.empty())
 					{
@@ -171,17 +161,17 @@ namespace retinue::wfgui::views
 					{
 						label("No saved builds", 14, muted);
 					}
-					ForEach(active->members, hash,
-						[m, width = width](SavedMember const& row)
+					ForEach(active->members)
+					{
+						row in
+						HStack({.spacing = 6})
 						{
-							return HStack({.spacing = 6})
-							{
-								Button(row.name, [m, id = row.id] { m->select(id); })
-									.buttonStyle(Pill{width - 40, m->selected() == row.id});
-								tool("market/wfgui-trash", "Remove build",
-									[m, id = row.id] { m->edit(service::BuildEdit::remove_member, id); });
-							};
-						});
+							Button(row.name, [m, id = row.id] { m->select(id); })
+								.buttonStyle(Pill{width - 40, m->selected() == row.id});
+							tool("market/wfgui-trash", "Remove build",
+								[m, id = row.id] { m->edit(service::BuildEdit::remove_member, id); });
+						};
+					};
 					if (!m->selected().empty() && (stats || planned))
 					{
 						HStack({.spacing = 6})
@@ -208,22 +198,19 @@ namespace retinue::wfgui::views
 					}
 					else
 					{
-						ForEach(active->members, hash,
-							[m, width = width, active, plan, page, planned](SavedMember const& row)
+						ForEach(active->members)
+						{
+							row in
+							if (m->selected() == row.id)
 							{
-								return Group()
-								{
-									if (m->selected() == row.id)
-									{
-										Member{.entry = row,
-											.slots = planned && page == MemberPage::planned ? m->target_slots() :
-											                                                  active->slots,
-											.width = width,
-											.plan = planned && page == MemberPage::planned ? plan : nullptr,
-											.titled = false};
-									}
-								};
-							});
+								auto preview = planned && page == MemberPage::planned;
+								Member{.entry = row,
+									.slots = preview ? m->target_slots() : active->slots,
+									.width = width,
+									.plan = preview ? plan : nullptr,
+									.titled = false};
+							}
+						};
 					}
 				}
 			};

@@ -19,7 +19,7 @@ namespace retinue::poe2::companion::views
 			return ZStack()
 			{
 				std::move(label)
-					.font({.size = 14, .family = 2})
+					.font(fonts::bold(14))
 					.foregroundStyle(lit ? ink : pale)
 					.frame({.width = 390, .height = 30})
 					.border(lit ? brass : edge, {.cornerRadius = 3})
@@ -50,12 +50,12 @@ namespace retinue::poe2::companion::views
 		{
 			auto wait = windowState().trade_view.fetching();
 			auto seconds = host().quota->seconds;
-			return Button(wait    ? "Searching..." :
-						  seconds ? "Search " + std::to_string(seconds) + "s" :
-									"Search",
+			Button(wait    ? "Searching..." :
+				   seconds ? "Search " + std::to_string(seconds) + "s" :
+							 "Search",
 				perform(&Model::search))
-			    .buttonStyle(PrimaryButton{.search = true, .waiting = wait})
-			    .disabled(wait || seconds);
+				.buttonStyle(PrimaryButton{.search = true, .waiting = wait})
+				.disabled(wait || seconds);
 		}
 	};
 } // namespace retinue::poe2::companion::views

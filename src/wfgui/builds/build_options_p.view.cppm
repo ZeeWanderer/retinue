@@ -31,30 +31,31 @@ namespace retinue::wfgui::views
 
 	struct BuildSettings : View
 	{
+		[[retinue::Environment]] App workspace;
 		double width;
 		auto body() const
 		{
-			auto m = &app()->planner;
-			auto options = m->options.binding();
-			return VStack({.spacing = 10})
+			auto m = &workspace->planner;
+			auto $options = m->options.binding();
+			VStack({.spacing = 10})
 			{
 				label("Forma options", 18);
 				HFlow({.spacing = 6, .lineSpacing = 6})
 				{
-					Toggle("Preserve slots", options.binding<&BuildOptions::preserve>()).toggleStyle(OptionStyle{});
-					Toggle("Allow Umbral", options.binding<&BuildOptions::umbral>()).toggleStyle(OptionStyle{});
-					Toggle("Allow Omni", options.binding<&BuildOptions::omni>()).toggleStyle(OptionStyle{});
-					if (options.project<&BuildOptions::omni>()())
+					Toggle("Preserve slots", $options.preserve);
+					Toggle("Allow Umbral", $options.umbral);
+					Toggle("Allow Omni", $options.omni);
+					if ($options.omni())
 					{
-						Toggle("Prefer Omni", options.binding<&BuildOptions::prefer>()).toggleStyle(OptionStyle{});
+						Toggle("Prefer Omni", $options.prefer);
 					}
 				}
-				.width(width);
+				.width(width).toggleStyle(OptionStyle{});
 				HStack({.spacing = 8})
 				{
 					label("Forma limit", 14, muted);
-					field(options.binding<&BuildOptions::budget>(), 80);
-					if (options.project<&BuildOptions::budget>()->empty())
+					field($options.budget, 80);
+					if ($options.budget().empty())
 					{
 						label("Unlimited", 14, muted);
 					}
@@ -65,12 +66,13 @@ namespace retinue::wfgui::views
 				}
 				HStack({.spacing = 8})
 				{
-					Button("Cancel", [m] { m->back(); }).buttonStyle(Pill{96});
+					Button("Cancel", [m] { m->back(); });
 					if (!m->superseded())
 					{
 						Button("Apply", [m] { m->save_options(); }).buttonStyle(Pill{96, true});
 					}
-				};
+				}
+				.buttonStyle(Pill{96});
 			}
 			.disabled(m->busy());
 		}

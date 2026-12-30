@@ -38,7 +38,7 @@ namespace retinue::poe2::companion::views
 			auto w = width / fit, h = height / fit;
 			auto target = m.located();
 			auto marker = target ? target->marker(width, height) : std::nullopt;
-			return ZStack(Alignment::topLeading)
+			ZStack(Alignment::topLeading)
 			{
 				GameHud{.width = w, .height = h, .returning = returning_hud};
 				if (marker)

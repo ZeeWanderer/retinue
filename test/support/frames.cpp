@@ -146,7 +146,7 @@ namespace retinue::bench
 					displayed = std::move(*next);
 					pump.request({displayed, {size.width / scale, size.height / scale}, fonts});
 				}
-				else if (!pump.wanted()) controls.presented(pump.input());
+				else if (!pump.wanted()) controls.presented(pump.input(), now);
 			}
 			auto update = Clock::now();
 			auto submit = update, ready = update, end = update;
@@ -170,7 +170,7 @@ namespace retinue::bench
 				if (!frame) return std::unexpected(frame.error());
 				if (!*frame || !(**frame).attached) return fail(Errc::invalid, "frame was not attached");
 				slot = std::move((**frame).buffer);
-				controls.presented(pump.input());
+				controls.presented(pump.input(), now);
 				end = Clock::now();
 				if (!n) run.first = ms(begin, end);
 				if (auto ok = history[index].status(); !ok) return std::unexpected(ok.error());

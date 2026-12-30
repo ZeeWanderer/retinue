@@ -47,13 +47,13 @@ namespace retinue::poe2::companion::views
 			{
 				return amount(std::round(n * 100) / 100);
 			};
-			return VStack({.spacing = 2})
+			VStack({.spacing = 2})
 			{
 				Button(perform(&Model::toggle_estimate))
 				{
 					HStack({.spacing = 4})
 					{
-						Text("Estimated Value").font({.size = 12, .family = 3}).height(12);
+						Text("Estimated Value").font(fonts::regular(12)).height(12);
 						chevron(t.expanded_estimate).opacity(predictions ? 1. : 0.);
 					}
 					.padding(2).height(20);
@@ -85,7 +85,7 @@ namespace retinue::poe2::companion::views
 					HStack({.spacing = 4})
 					{
 						sprite("estimate-approximation", 9, 16);
-						caption(price(p.value), ink, 16, 2);
+						caption(price(p.value), ink, 16, fonts::bold);
 						if (icon)
 						{
 							Image(icon).scaledToFit().frame({.width = 20, .height = 20});

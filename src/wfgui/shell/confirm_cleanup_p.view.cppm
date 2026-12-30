@@ -18,7 +18,7 @@ namespace retinue::wfgui::views
 		{
 			auto w = app();
 			bool local = w->thumbnails->value == usage;
-			return VStack({.spacing = 15})
+			VStack({.spacing = 15})
 			{
 				label(local ? "Clear thumbnails?" : "Clear downloaded images?", 20);
 				label(byte_count(usage->bytes) + " for Warframe", 15, gold);

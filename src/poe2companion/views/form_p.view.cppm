@@ -91,9 +91,15 @@ namespace retinue::poe2::companion::views
 				});
 		};
 	}
-	inline auto caption(std::string text, Color color = dim, double size = 12, unsigned face = 3)
+	// Matches the packaged families loaded in views.cpp.
+	namespace fonts
 	{
-		return Text(std::move(text)).font({.size = size, .family = face}).foregroundStyle(color);
+		inline constexpr Font::Role semibold{0}, smallCaps{1}, bold{2}, regular{3};
+	}
+
+	inline auto caption(std::string text, Color color = dim, double size = 12, Font::Role role = fonts::regular)
+	{
+		return Text(std::move(text)).font(role(size)).foregroundStyle(color);
 	}
 	inline auto exchange_mark(double width = 28)
 	{
@@ -155,11 +161,12 @@ namespace retinue::poe2::companion::views
 			{
 				caption(text, dim, height > 24 ? 14 : 12)
 					.minimumScaleFactor(.85)
-					.frame({.width = (width - 28), .height = height, .alignment = Alignment::leading})
-					.clipped();
+					.truncationMode(TruncationMode::tail)
+					.height(height)
+					.flexible({.alignment = Alignment::leading});
 				chevron().width(16);
 			}
-			.frame({.width = width, .height = height});
+			.padding(Edge::horizontal, 6).frame({.width = width, .height = height});
 		}
 		.buttonStyle(DropDownStyle{});
 	}
@@ -174,7 +181,7 @@ namespace retinue::poe2::companion::views
 		{
 			auto fill = state.isPressed ? Color{0xff494638} : state.isHovered ? Color{0xff3b372b} : Color{0xff22201a};
 			return std::move(label)
-			    .font({.size = 12, .family = 3})
+			    .font(fonts::regular(12))
 			    .foregroundStyle(state.isEnabled ? tone : disabledTone)
 			    .minimumScaleFactor(.9)
 			    .frame({.width = (width - 8), .height = 24})
@@ -270,7 +277,7 @@ namespace retinue::poe2::companion::views
 
 	inline auto styled_input(auto value, double width, std::string prompt)
 	{
-		return TextField(value, {12, ink, 3})
+		return TextField(value, fonts::regular(12).typeface(ink))
 		    .prompt(caption(std::move(prompt)), Alignment::center)
 		    .frame({.width = (width - 12), .height = 26, .alignment = Alignment::leading})
 		    .padding(Edge::horizontal, 6)
@@ -302,15 +309,6 @@ namespace retinue::poe2::companion::views
 			market_control(input(key, 58, amount(value.min), "Min"), key);
 			market_control(input(key + 1, 58, amount(value.max), "Max"), key + 1);
 		};
-	}
-	inline auto indices(std::size_t count)
-	{
-		return std::views::iota(0u, unsigned(count));
-	}
-	template <class T, class F>
-	auto rows(T const& values, F make)
-	{
-		return ForEach(indices(values.size()), std::identity{}, [&](unsigned i) { return make(values[i], i); });
 	}
 	inline auto section(std::string title, double width, Color color = ink, double size = 12)
 	{

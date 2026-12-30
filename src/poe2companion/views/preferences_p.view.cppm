@@ -2,6 +2,7 @@ module;
 #include <array>
 #include <format>
 #include <string>
+#include <string_view>
 #include <utility>
 
 module retinue.poe2.companion.overlay:preferences_p;
@@ -23,6 +24,13 @@ namespace retinue::poe2::companion::views
 
 	struct Preferences : View
 	{
+		static std::string language_name(std::string_view language)
+		{
+			std::string name(language);
+			if (!name.empty() && name[0] >= 'a' && name[0] <= 'z') name[0] -= 32;
+			return name;
+		}
+
 		auto body() const
 		{
 			auto& m = host().model();
@@ -39,9 +47,7 @@ namespace retinue::poe2::companion::views
 			auto current = m.settings_page;
 			auto& front = m.front();
 			bool active = front.evaluation() && front.trade_view.item && !front.trade_view.choosing_variant();
-			auto lang = p.language;
-			if (!lang.empty() && lang[0] >= 'a' && lang[0] <= 'z') lang[0] -= 32;
-			return VStack({.spacing = 6})
+			VStack({.spacing = 6})
 			{
 				if (current == SettingsPage::evaluate || current == SettingsPage::market)
 				{
@@ -83,11 +89,10 @@ namespace retinue::poe2::companion::views
 						{
 							CurrentFilters{}.environment<WindowPane>(m.foreground);
 						}
-						Toggle("XP per hour", settings.project<&Model::files, &Workspace::settings, &Settings::xp>(),
+						Toggle("XP per hour", settings.project(\.files.settings.xp),
 							perform(&Model::toggle_setting, Setting::xp))
 							.toggleStyle(PreferenceStyle{});
-						Toggle("Corner button",
-							settings.project<&Model::files, &Workspace::settings, &Settings::corner>(),
+						Toggle("Corner button", settings.project(\.files.settings.corner),
 							perform(&Model::toggle_setting, Setting::corner))
 							.toggleStyle(PreferenceStyle{});
 						page("Session recap", SettingsPage::session);
@@ -99,7 +104,7 @@ namespace retinue::poe2::companion::views
 						HStack()
 						{
 							section("Trade website", 104);
-							Button(lang, perform(&Model::settings_screen, SettingsPage::language))
+							Button(language_name(p.language), perform(&Model::settings_screen, SettingsPage::language))
 								.buttonStyle(PanelButton{160});
 						};
 						link("Notes and images", Panel::notebook);
@@ -138,14 +143,12 @@ namespace retinue::poe2::companion::views
 				}
 				if (current == SettingsPage::language)
 				{
-					rows(languages,
-						[&](auto lang, unsigned i)
-						{
-							std::string name(lang);
-							name[0] -= 32;
-							return Button(name, perform(&Model::set_language, i))
-							    .buttonStyle(PanelButton{264, p.language == lang ? pale : ink});
-						});
+					ForEach(languages, \.self)
+					{
+						lang, i in
+						Button(language_name(lang), perform(&Model::set_language, i))
+							.buttonStyle(PanelButton{264, p.language == lang ? pale : ink});
+					};
 				}
 				if (current == SettingsPage::shortcuts)
 				{
@@ -166,17 +169,14 @@ namespace retinue::poe2::companion::views
 				{
 					page("Back", SettingsPage::main);
 				}
-				rows(m.files.issues,
-					[](auto& issue, unsigned)
+				ForEach(m.files.issues, byPosition)
+				{
+					issue in
+					if (!issue.empty())
 					{
-						return Group()
-						{
-							if (!issue.empty())
-							{
-								section(issue, 264, warning);
-							}
-						};
-					});
+						section(issue, 264, warning);
+					}
+				};
 			}
 			.disabled(m.preferences.committing.has_value());
 		}

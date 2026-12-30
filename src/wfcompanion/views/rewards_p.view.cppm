@@ -19,7 +19,6 @@ namespace retinue::wf::views
 		Panel data;
 		double inner;
 		[[retinue::Binding]] bool interactive;
-		bool operator==(Rewards const&) const = default;
 
 		auto cards() const
 		{
@@ -27,15 +26,18 @@ namespace retinue::wf::views
 			auto width = (inner - 14 - 7 * (count == 4 ? 3 : 0)) / 4;
 			return HStack({.spacing = 7})
 			{
-				ForEachIndex(
-					count, [&](auto slot) { return RewardCard{.reward = data->rewards[slot], .width = width}; });
+				ForEach(count)
+				{
+					slot in
+					RewardCard{.reward = data->rewards[slot], .width = width};
+				};
 			};
 		}
 
 		auto body() const
 		{
 			bool ready = data->kind == RelicPanel::Kind::rewards;
-			return VStack()
+			VStack()
 			{
 				ZStack()
 				{

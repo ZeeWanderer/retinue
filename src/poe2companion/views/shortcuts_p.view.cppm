@@ -15,10 +15,8 @@ namespace retinue::poe2::companion::views
 
 	struct Shortcuts : View
 	{
-		auto body() const
+		static std::string conflicts(Model const& m, decltype(Settings::keys) const& draft)
 		{
-			auto& m = host().model();
-			auto& draft = m.preferences.keys ? *m.preferences.keys : m.files.settings.keys;
 			std::string unavailable;
 			for (auto& [id, chord] : m.conflicts)
 			{
@@ -26,7 +24,15 @@ namespace retinue::poe2::companion::views
 				if (!unavailable.empty()) unavailable += ", ";
 				unavailable += key_name(chord);
 			}
-			return VStack({.spacing = 4})
+			return unavailable;
+		}
+
+		auto body() const
+		{
+			auto& m = host().model();
+			auto& draft = m.preferences.keys ? *m.preferences.keys : m.files.settings.keys;
+			auto unavailable = conflicts(m, draft);
+			VStack({.spacing = 4})
 			{
 				if (!unavailable.empty())
 				{
@@ -37,17 +43,17 @@ namespace retinue::poe2::companion::views
 					section("Settings", 136);
 					caption("F9", dim).width(128);
 				};
-				rows(draft,
-					[&](auto key, unsigned i)
+				ForEach(draft, byPosition)
+				{
+					key, i in
+					bool active = m.preferences.listening == i;
+					HStack()
 					{
-						bool active = m.preferences.listening == i;
-						return HStack()
-						{
-							section(shortcut_titles[i], 136);
-							Button(active ? "Press a key..." : key_name(key), perform(&Model::listen, i))
-								.buttonStyle(PanelButton{128, active ? gold : pale});
-						};
-					});
+						section(shortcut_titles[i], 136);
+						Button(active ? "Press a key..." : key_name(key), perform(&Model::listen, i))
+							.buttonStyle(PanelButton{128, active ? gold : pale});
+					};
+				};
 				HStack({.spacing = 6})
 				{
 					Button("Defaults", perform(&Model::restore_keys)).buttonStyle(PanelButton{90});

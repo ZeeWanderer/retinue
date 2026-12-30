@@ -7,6 +7,7 @@ module;
 #include <cassert>
 #include <string_view>
 #include <algorithm>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -152,6 +153,7 @@ namespace retinue::ui::detail
 		}
 
 		std::shared_ptr<Animation const> motion;
+		bool disablesAnimations{};
 		bool dirty = true;
 		bool pending = true;
 		std::size_t slot{};
@@ -223,6 +225,48 @@ namespace retinue::ui::detail
 
 export namespace retinue::ui
 {
+	template <class T>
+	class ReadOnly;
+
+	// Resolve relative selectors to member pointers, not strings or offsets.
+	// The same path written twice must reach the same observation nodes.
+	template <auto... Steps>
+	struct KeyPath
+	{
+	private:
+		template <class Root, auto... Members>
+		static constexpr decltype(auto) resolve(auto const& use)
+		{
+			if constexpr (sizeof...(Members) == sizeof...(Steps)) return use.template operator()<Members...>();
+			else
+			{
+				constexpr auto step = std::get<sizeof...(Members)>(std::tuple{Steps...});
+				constexpr auto member = [=]
+				{
+					if constexpr (std::is_member_object_pointer_v<decltype(step)>) return step;
+					else return step.template operator()<std::remove_cv_t<Root>>();
+				}();
+				static_assert(std::is_member_object_pointer_v<decltype(member)>, "expected a stored property");
+				using Next = std::remove_reference_t<decltype(std::declval<Root&>().*member)>;
+				return resolve<Next, Members..., member>(use);
+			}
+		}
+
+	public:
+		template <class T>
+		constexpr decltype(auto) operator()(T const& root) const
+		{
+			return resolve<T>([&]<auto... Members>() -> decltype(auto) { return (root.*....*Members); });
+		}
+		template <auto... Tail>
+		constexpr auto appending(KeyPath<Tail...>) const
+		{
+			return KeyPath<Steps..., Tail...>{};
+		}
+
+		template <class T>
+		friend class ReadOnly;
+	};
 
 	template <class F>
 	decltype(auto) withAnimation(Animation animation, F&& action)
@@ -265,6 +309,17 @@ export namespace retinue::ui
 		[[nodiscard]] T const* operator->() const
 		{
 			return std::addressof(operator()());
+		}
+
+		template <auto... Steps>
+		[[nodiscard]] auto project(KeyPath<Steps...> path) const
+		{
+			return path.template resolve<T>(
+				[this]<auto... Members>()
+				{
+					if constexpr (sizeof...(Members) == 0) return *this;
+					else return this->template project<Members...>();
+				});
 		}
 
 		template <auto Member, auto... Rest>
@@ -312,6 +367,11 @@ export namespace retinue::ui
 		{
 			return {data_, std::addressof(data_->value)};
 		}
+		template <auto... Steps>
+		[[nodiscard]] auto project(KeyPath<Steps...> path) const
+		{
+			return project().project(path);
+		}
 		template <auto Member, auto... Rest>
 		[[nodiscard]] auto project() const
 		{
@@ -320,6 +380,11 @@ export namespace retinue::ui
 		[[nodiscard]] Binding<T> binding() const
 		{
 			return Binding<T>(project());
+		}
+		template <auto... Steps>
+		[[nodiscard]] auto binding(KeyPath<Steps...> path) const
+		{
+			return binding().binding(path);
 		}
 		template <auto Member, auto... Rest>
 		[[nodiscard]] auto binding() const
@@ -378,6 +443,19 @@ export namespace retinue::ui
 		{
 			return source_;
 		}
+		template <auto... Steps>
+		[[nodiscard]] auto project(KeyPath<Steps...> path) const
+		{
+			return source_.project(path);
+		}
+		template <auto... Steps>
+		[[nodiscard]] auto binding(KeyPath<Steps...> path) const
+		{
+			auto child = project(path);
+			using Field = typename decltype(child)::value_type;
+			static_assert(!std::is_const_v<Field>);
+			return Binding<Field>(std::move(child), commit_);
+		}
 		template <auto Member, auto... Rest>
 		[[nodiscard]] auto project() const
 		{
@@ -386,10 +464,7 @@ export namespace retinue::ui
 		template <auto Member, auto... Rest>
 		[[nodiscard]] auto binding() const
 		{
-			auto child = project<Member, Rest...>();
-			using Field = typename decltype(child)::value_type;
-			static_assert(!std::is_const_v<Field>);
-			return Binding<Field>(std::move(child), commit_);
+			return binding(KeyPath<Member, Rest...>{});
 		}
 		[[nodiscard]] Binding onChange([[clang::annotate("retinue", dialect::Role::retained)]] Commit callback) const
 		{
@@ -448,6 +523,13 @@ export namespace retinue::ui
 	};
 
 	// A name belongs to one view identity, not to an evaluation order.
+	template <detail::Name name, class Handle, class Make>
+	Handle const& mountedProperty(Make make)
+	{
+		static constexpr char slot{};
+		return detail::Observer::current().retain<Handle>(&slot, std::move(make));
+	}
+
 	template <detail::Name name, class T>
 		requires(!std::invocable<T>)
 	Observable<T> state(T initial)

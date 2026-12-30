@@ -41,6 +41,13 @@ namespace retinue::wfgui::views
 			}
 			.buttonStyle(Tint{index ? accent : tile, 15});
 		}
+		static paint::Path sortArrow(bool desc)
+		{
+			paint::Path arrow;
+			auto head = desc ? 15 : 1;
+			arrow.move(8, 16 - head).line(8, head).move(2, desc ? 9 : 7).line(8, head).line(14, desc ? 9 : 7);
+			return arrow;
+		}
 		auto body() const
 		{
 			auto w = app();
@@ -68,13 +75,10 @@ namespace retinue::wfgui::views
 			auto selected = desk.selected().size();
 			auto caption = selected ? std::to_string(selected) + " selected" : "Bulk actions";
 			bool desc = desk.filter->descending;
-			paint::Path arrow;
-			auto head = desc ? 15 : 1;
-			arrow.move(8, 16 - head).line(8, head).move(2, desc ? 9 : 7).line(8, head).line(14, desc ? 9 : 7);
-			desk.search.sync(desk.query());
+			auto field = desk.search.bound(desk.query());
 			bool empty = desk.filter->query.empty();
 			auto input = width - 290;
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
 				HStack({.spacing = 6})
 				{
@@ -112,7 +116,7 @@ namespace retinue::wfgui::views
 					HStack()
 					{
 						icon("ui/search", 16).width(30);
-						TextField(desk.search, {.size = 14})
+						TextField(field, {.size = 14})
 							.prompt(label("Filter orders", 14, muted))
 							.focused(desk.editing)
 							.frame({.width = input - 60, .height = 30, .alignment = Alignment::leading});
@@ -153,7 +157,7 @@ namespace retinue::wfgui::views
 							d.rebuild(true);
 						})
 					{
-						Path{arrow}
+						Path{sortArrow(desc)}
 							.stroke(ink, 2)
 							.frame({.width = 16, .height = 16})
 							.frame({.width = 30, .height = 30});

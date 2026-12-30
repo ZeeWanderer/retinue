@@ -38,9 +38,9 @@ namespace retinue::poe2::companion::views
 							.border(edge, {.cornerRadius = 2});
 						VStack({.alignment = HorizontalAlignment::leading})
 						{
-							Text(source).font({.size = 11, .family = 3}).foregroundStyle(dim);
+							Text(source).font(fonts::regular(11)).foregroundStyle(dim);
 							Text(label)
-								.font({.size = 13, .family = 3})
+								.font(fonts::regular(13))
 								.foregroundStyle(filter.disabled ? dim : ink)
 								.multiline();
 						}
@@ -104,11 +104,7 @@ namespace retinue::poe2::companion::views
 			auto& t = windowState().trade_view;
 			auto& groups = t.draft.groups;
 			auto index = t.active_group;
-			auto key = [&](unsigned i)
-			{
-				return std::hash<std::string>{}(groups[index].filters[i].id);
-			};
-			return VStack({.spacing = 8})
+			VStack({.spacing = 8})
 			{
 				HStack({.spacing = 6})
 				{
@@ -130,8 +126,11 @@ namespace retinue::poe2::companion::views
 					header(groups[index], index, groups.size());
 					VStack({.spacing = 8})
 					{
-						ForEach(indices(groups[index].filters.size()), key,
-							[&](unsigned i) { return row(t, groups[index].filters[i], i); });
+						ForEach(groups[index].filters)
+						{
+							filter, i in
+							row(t, filter, i);
+						};
 					}
 					.id(index);
 				}

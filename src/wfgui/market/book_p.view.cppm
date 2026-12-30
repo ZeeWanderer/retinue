@@ -97,16 +97,16 @@ namespace retinue::wfgui::views
 			service::PublicBook const& book, std::string const& name, service::OrderSide side, double width)
 		{
 			auto& rows = side == service::OrderSide::buy ? book.buy : book.sell;
-			auto indices = std::views::iota(0u, unsigned(rows.size()));
 			// A refresh between press and release must not select a new offer
 			// at the old position. The index distinguishes identical offers.
 			std::vector<std::string> whispers;
 			whispers.reserve(rows.size());
 			for (auto& row : rows) whispers.push_back(trade_whisper(row, name, side));
-			return ForEach(
-				indices, [&whispers](unsigned i) { return std::hash<std::string>{}(whispers[i]) ^ i; },
-				[&rows, &whispers, width](unsigned i)
-				{ return OfferRow{.width = width, .offer = rows[i], .message = whispers[i]}; });
+			return ForEach(rows.size(), [&whispers](unsigned i) { return std::hash<std::string>{}(whispers[i]) ^ i; })
+			{
+				i in
+				OfferRow{.width = width, .offer = rows[i], .message = whispers[i]};
+			};
 		}
 
 		auto body() const
@@ -131,7 +131,7 @@ namespace retinue::wfgui::views
 			bool ready =
 				exact && signedIn && w->account->error.empty() && !w->market_busy() && owner->unresolved.empty();
 			auto width = size.width - 10;
-			return ScrollView({.limit = size, .track = 5, .fillHeight = true}, w->book_scroll)
+			ScrollView({.limit = size, .track = 5, .fillHeight = true}, w->book_scroll)
 			{
 				VStack({.spacing = 5})
 				{

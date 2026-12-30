@@ -54,13 +54,13 @@ namespace
 		Executor pool{2};
 		Surface surface{{120, 96}};
 
-		void display(ViewTree& root)
+		void display(ViewTree& root, bool accept = true)
 		{
 			Graph graph;
 			auto draw = take(
 				surface.draw(graph, take(retinue::paint::Buffer::allocate({120, 96})), take(root.update()), {120, 96}));
 			auto frame = take(test::run(pool, std::move(graph), draw).second.get());
-			REQUIRE(surface.present(frame, [](auto&, auto&) noexcept { return true; }));
+			REQUIRE(surface.present(frame, [accept](auto&, auto&) noexcept { return accept; }) == accept);
 		}
 	};
 
@@ -74,6 +74,178 @@ namespace
 			return Rectangle{}.fill({0xff123456}).frame({.width = 50, .height = 24}).wrap(Handler{{1, id}});
 		}
 	};
+
+	TEST_CASE("a mounted tap yields to a drag once, in logical points, even after returning inside")
+	{
+		struct Counts
+		{
+			int taps{}, changes{}, ends{};
+		};
+		struct Tile : View
+		{
+			Counts* counts;
+			Observable<bool> movable;
+			auto body() const
+			{
+				auto drag = DragGesture({.minimumDistance = 5})
+				                .onChanged([c = counts](DragValue) { ++c->changes; })
+				                .onEnded([c = counts](DragValue) { ++c->ends; });
+				return Rectangle{}
+				    .fill({0xffffffff})
+				    .frame({.width = 48, .height = 32})
+				    .onTapGesture([c = counts] { ++c->taps; })
+				    .gesture(std::move(drag), {.isEnabled = movable()})
+				    .layoutScale(2);
+			}
+		};
+		Counts counts;
+		Observable movable(true);
+		auto root = Tile{.counts = &counts, .movable = movable}.mount();
+		TestWindow window;
+		window.display(root);
+		auto& input = window.surface.input();
+		Point start{8, 8};
+		auto press = [&]
+		{
+			auto hit = input.press(start);
+			REQUIRE(hit.control);
+			return root.beginDrag(hit.control->target.handler.action, hit.control->origin, start);
+		};
+		auto drag = press();
+		REQUIRE(drag);
+		CHECK_FALSE(input.release({36, 8}, PointerButton::secondary));
+		input.move({14, 14});
+		drag->move({14, 14});
+		CHECK(input.pressed());
+		auto tap = input.release({14, 14});
+		drag->finish(Point{14, 14});
+		REQUIRE(tap);
+		CHECK(root.activate(*tap));
+		CHECK(counts.taps == 1);
+		CHECK(counts.changes == 0);
+		drag = press();
+		REQUIRE(drag);
+		input.move({14, 16});
+		drag->move({14, 16});
+		input.move(start);
+		drag->move(start);
+		CHECK_FALSE(input.pressed());
+		CHECK_FALSE(input.release(start));
+		drag->finish(start);
+		CHECK(counts.changes == 2);
+		CHECK(counts.ends == 1);
+		drag = press();
+		REQUIRE(drag);
+		CHECK_FALSE(input.release({20, 8}));
+		drag->finish(Point{20, 8});
+		CHECK(counts.ends == 2);
+		drag = press();
+		REQUIRE(drag);
+		input.move({30, 8});
+		drag->move({30, 8});
+		input.cancel();
+		drag->finish({});
+		CHECK_FALSE(input.release(start));
+		CHECK(counts.ends == 2);
+		movable.set(false);
+		window.display(root, false);
+		CHECK_FALSE(root.activate(*tap));
+		CHECK_FALSE(root.beginDrag(*tap, {}, start));
+		window.display(root);
+		CHECK_FALSE(press());
+		auto next = input.release({30, 8});
+		REQUIRE(next);
+		CHECK(root.activate(*next));
+		CHECK(counts.taps == 2);
+	}
+
+	TEST_CASE("a round badge lets corner hits through without shrinking keyboard geometry")
+	{
+		struct Badge : View
+		{
+			auto body() const
+			{
+				return Button([] {})
+				{
+					Circle{}.fill({0xffffffff}).frame({.width = 40, .height = 40});
+				}
+				.onContextMenu([](Rect) {})
+					.contentShape(ContentShape::circle)
+					.help("Show reward")
+					.frame({.width = 24, .alignment = Alignment::leading})
+					.clipped();
+			}
+		};
+		auto root = Badge{}.mount();
+		TestWindow window;
+		window.display(root);
+		auto& input = window.surface.input();
+		auto& layout = *input.accepted();
+		CHECK_FALSE(layout.pick({1, 1}).control);
+		CHECK_FALSE(layout.pick({1, 1}).anchor);
+		CHECK_FALSE(layout.contextAt({1, 1}).control);
+		CHECK(layout.pick({20, 1}).control);
+		CHECK(layout.pick({20, 1}).anchor);
+		CHECK(layout.contextAt({20, 1}).control);
+		CHECK_FALSE(layout.pick({25, 20}).control);
+		auto boxes = layout.input_regions();
+		REQUIRE_FALSE(boxes.empty());
+		for (auto box : boxes) CHECK_FALSE(box.contains({1, 1}));
+		REQUIRE(input.tab());
+		CHECK(input.focus()->visible == (Rect{0, 0, 24, 40}));
+		CHECK(root.activate(input.focus()->target.handler.action));
+	}
+
+	TEST_CASE("anchor changes publish only accepted clipped geometry and never take input")
+	{
+		using Reports = std::vector<std::optional<Rect>>;
+		struct Source : View
+		{
+			Reports* reports;
+			Observable<double> x;
+			auto body() const
+			{
+				return Rectangle{}
+				    .fill({0xffffffff})
+				    .frame({.width = 32, .height = 18})
+				    .onAnchorChange([out = reports](std::optional<Rect> box) { out->push_back(box); })
+				    .offset({x(), 0})
+				    .clipped()
+				    .padding(4)
+				    .layoutScale(2);
+			}
+		};
+		Reports reports;
+		Observable x(0.);
+		auto root = Source{.reports = &reports, .x = x}.mount();
+		TestWindow window;
+		window.display(root);
+		CHECK(reports.empty());
+		auto publish = [&]
+		{
+			window.surface.accepted()->publishScroll(root);
+		};
+		publish();
+		publish();
+		REQUIRE(reports.size() == 1);
+		CHECK(reports.back() == (Rect{4, 4, 32, 18}));
+		CHECK(window.surface.accepted()->input_regions().empty());
+		CHECK_FALSE(window.surface.accepted()->pick({10, 10}).anchor);
+		x.set(8.);
+		window.display(root, false);
+		publish();
+		CHECK(reports.size() == 1);
+		window.display(root);
+		publish();
+		REQUIRE(reports.size() == 2);
+		CHECK(reports.back() == (Rect{12, 4, 24, 18}));
+		x.set(40.);
+		window.display(root);
+		publish();
+		publish();
+		REQUIRE(reports.size() == 3);
+		CHECK_FALSE(reports.back());
+	}
 
 	TEST_CASE("measured anchored content flips as it grows and hits at the same scaled location")
 	{
@@ -309,10 +481,13 @@ namespace
 		auto root = Owner(shown).mount();
 		TestWindow window;
 		window.display(root);
-		auto& in = window.surface.input();
-		auto regions = in.accepted()->input_regions();
+		auto& in
+		= window.surface.input();
+		auto regions = in
+		.accepted()->input_regions();
 		REQUIRE(in.tab());
-		in.press({70, 12});
+		in
+		.press({70, 12});
 		REQUIRE(in.captured().control);
 		shown.set(true);
 		window.display(root);
@@ -321,8 +496,10 @@ namespace
 		CHECK_FALSE(in.tab());
 		CHECK(in.accepted()->input_regions() == regions);
 		CHECK_FALSE(in.move({55, 12}).control);
-		in.press({70, 12});
-		auto dismissal = in.release({70, 12});
+		in
+		.press({70, 12});
+		auto dismissal = in
+		.release({70, 12});
 		REQUIRE(dismissal);
 		REQUIRE(root.activate(*dismissal));
 		CHECK_FALSE(shown());
@@ -371,11 +548,14 @@ namespace
 		auto root = Panel{.blocked = blocked, .transparent = transparent, .seen = &state, .clicks = &clicks}.mount();
 		TestWindow window;
 		window.display(root);
-		auto& in = window.surface.input();
-		auto regions = in.accepted()->input_regions();
+		auto& in
+		= window.surface.input();
+		auto regions = in
+		.accepted()->input_regions();
 		CHECK(state.isEnabled);
 		REQUIRE(in.tab());
-		auto press = in.press({12, 12});
+		auto press = in
+		.press({12, 12});
 		REQUIRE(press.control);
 		auto action = press.control->target.handler.action;
 		REQUIRE(root.activate(action));
@@ -389,7 +569,8 @@ namespace
 		CHECK_FALSE(root.activate(action));
 		CHECK(in.accepted()->input_regions() == regions);
 		CHECK(in.accepted()->hit({54, 12}) == Action{42});
-		auto inert = in.move({12, 12});
+		auto inert = in
+		.move({12, 12});
 		REQUIRE(inert.control);
 		CHECK_FALSE(inert.control->target.handler.action.command);
 		CHECK_FALSE(inert.control->target.focusable());
@@ -426,7 +607,8 @@ namespace
 		TestWindow window;
 		auto root = menu().mount();
 		window.display(root);
-		auto& in = window.surface.input();
+		auto& in
+		= window.surface.input();
 		REQUIRE(in.tab(true));
 		REQUIRE(in.focus());
 		CHECK(in.focus()->target.handler.action == (Action{1, 2}));
@@ -436,7 +618,8 @@ namespace
 		CHECK(in.focus()->target.handler.action.subject == 1);
 		REQUIRE(in.tab());
 		CHECK(in.focus()->target.handler.action.subject == 2);
-		in.press({12, 12});
+		in
+		.press({12, 12});
 		CHECK_FALSE(in.keyboard_focus());
 		CHECK(in.release({12, 12}) == (Action{1, 1}));
 		CHECK_FALSE(in.move({12, 63}).control);

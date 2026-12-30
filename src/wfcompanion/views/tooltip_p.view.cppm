@@ -35,7 +35,7 @@ namespace retinue::wf::views
 			auto h = (hover.price[3] - hover.price[1]) / hover.scale;
 			auto w = (hover.panel[2] - hover.price[2]) / hover.scale - 48;
 			auto badges = tag.parent.value_or(Badges{});
-			return HStack({.spacing = 6})
+			HStack({.spacing = 6})
 			{
 				if (tag.loading || tag.platinum)
 				{

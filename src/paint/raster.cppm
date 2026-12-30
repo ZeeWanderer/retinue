@@ -21,6 +21,9 @@ import retinue.compute;
 namespace retinue::paint::detail
 {
 
+	struct Preparation;
+	struct Coverage;
+	using Prepared = std::shared_ptr<Coverage const>;
 	struct Residency;
 	using History = std::shared_ptr<Residency const>;
 	struct Epoch
@@ -116,15 +119,17 @@ export namespace retinue::paint
 	private:
 		friend class Pass;
 		friend class Output;
-		Candidate(Buffer buffer, detail::Stamp ticket, Damage changes, detail::History history)
+		Candidate(Buffer buffer, detail::Stamp ticket, Damage changes, detail::History history,
+			std::shared_ptr<detail::Preparation> preparation)
 			: buffer_(std::move(buffer)), ticket_(std::move(ticket)), changes_(std::move(changes)),
-			  history_(std::move(history))
+			  history_(std::move(history)), preparation_(std::move(preparation))
 		{
 		}
 		Buffer buffer_;
 		detail::Stamp ticket_;
 		Damage changes_;
 		detail::History history_;
+		std::shared_ptr<detail::Preparation> preparation_;
 	};
 
 	class Pass
@@ -139,9 +144,10 @@ export namespace retinue::paint
 
 	private:
 		friend class Output;
-		Pass(Buffer buffer, detail::Stamp ticket, Damage changes, Damage repairs, double scale, detail::History history)
+		Pass(Buffer buffer, detail::Stamp ticket, Damage changes, Damage repairs, double scale, detail::History history,
+			detail::Prepared ready)
 			: buffer_(std::move(buffer)), ticket_(std::move(ticket)), changes_(std::move(changes)),
-			  repairs_(std::move(repairs)), scale_(scale), history_(std::move(history))
+			  repairs_(std::move(repairs)), scale_(scale), history_(std::move(history)), ready_(std::move(ready))
 		{
 		}
 		Buffer buffer_;
@@ -149,6 +155,8 @@ export namespace retinue::paint
 		Damage changes_, repairs_;
 		double scale_;
 		detail::History history_;
+		detail::Prepared ready_;
+		bool stable_{};
 	};
 
 	// Only the event owner mutates the history. A pass does not borrow Output,
@@ -161,9 +169,12 @@ export namespace retinue::paint
 		Output& operator=(Output const&) = delete;
 
 		[[nodiscard]] std::size_t layer_bytes() const;
+		// Only an idle event owner may initiate future work, never a frame dependency.
+		void prepare_optional(compute::Executor&);
 		void clear_layers()
 		{
 			samples_.reset();
+			retire();
 			cleared_through_ = pending_;
 		}
 
@@ -205,8 +216,8 @@ export namespace retinue::paint
 				for (auto n = stamp.sequence; n < accepted_; ++n) repairs.merge(history_[n % history_.size()]);
 			}
 			if (auto status = repairs.status(); !status) return std::unexpected(status.error());
-			return Pass{
-				std::move(buffer), {epoch_, ++pending_}, std::move(changes), std::move(repairs), scale_, samples_};
+			return Pass{std::move(buffer), {epoch_, ++pending_}, std::move(changes), std::move(repairs), scale_,
+				samples_, snapshot()};
 		}
 
 		template <class F>
@@ -221,7 +232,11 @@ export namespace retinue::paint
 			history_[accepted_ % history_.size()] = std::move(frame.changes_);
 			frame.buffer_.contents_ = {epoch_, ++accepted_};
 			// An older graph can still present, but cannot repopulate a cleared cache.
-			if (sequence > cleared_through_) samples_ = std::move(frame.history_);
+			if (sequence > cleared_through_)
+			{
+				samples_ = std::move(frame.history_);
+				preparation_ = std::move(frame.preparation_);
+			}
 			return true;
 		}
 
@@ -231,8 +246,12 @@ export namespace retinue::paint
 		std::shared_ptr<detail::Epoch const> epoch_ = std::make_shared<detail::Epoch>();
 		std::uint64_t pending_{};
 		std::uint64_t cleared_through_{};
+		std::shared_ptr<detail::Preparation> preparation_;
+		detail::Prepared snapshot();
+		void retire();
 		void reset_backing()
 		{
+			retire();
 			epoch_ = std::make_shared<detail::Epoch>();
 			accepted_ = 0;
 		}

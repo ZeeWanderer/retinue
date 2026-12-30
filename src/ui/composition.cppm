@@ -45,6 +45,7 @@ namespace retinue::ui::detail
 
 export namespace retinue::ui
 {
+	class Text;
 	/// A resource resolves on the view owner. The returned observable, not
 	/// the provider or its I/O, is retained for the lifetime of this use.
 	struct ImageProvider
@@ -75,6 +76,13 @@ export namespace retinue::ui
 	// Only these inputs are sampled; other data is always the current model.
 	template <class V>
 	concept Animatable = requires(V& view) { view.animatableData(); };
+
+	struct ViewTransaction
+	{
+		std::optional<Animation> animation;
+		// Prevent inner value-triggered modifiers from installing another animation.
+		bool disablesAnimations{};
+	};
 
 	struct FontFamilies
 	{
@@ -139,9 +147,21 @@ export namespace retinue::ui
 	};
 	struct Font
 	{
+		struct Role
+		{
+			std::size_t family;
+			constexpr Font operator()(double size) const
+			{
+				return {size, family};
+			}
+		};
 		double size = 14;
 		std::size_t family{};
 		bool operator==(Font const&) const = default;
+		Typeface typeface(Color color) const
+		{
+			return {size, color, family};
+		}
 	};
 
 	struct DragValue
@@ -152,6 +172,11 @@ export namespace retinue::ui
 		[[nodiscard]] Point translation() const
 		{
 			return {location.x - startLocation.x, location.y - startLocation.y};
+		}
+		[[nodiscard]] bool reached(double minimum) const
+		{
+			auto delta = translation();
+			return delta.x * delta.x + delta.y * delta.y >= minimum * minimum;
 		}
 	};
 
@@ -170,10 +195,13 @@ export namespace retinue::ui
 		};
 		DragGesture() = default;
 		explicit DragGesture(Options options) : minimum_(std::max(0., options.minimumDistance)) {}
+		[[nodiscard]] double minimumDistance() const
+		{
+			return minimum_;
+		}
 		[[nodiscard]] bool reached(Value value) const
 		{
-			auto delta = value.translation();
-			return delta.x * delta.x + delta.y * delta.y >= minimum_ * minimum_;
+			return value.reached(minimum_);
 		}
 
 		DragGesture onChanged(
@@ -295,14 +323,37 @@ namespace retinue::ui::detail
 		std::shared_ptr<DragGesture const> drag{};
 		double scale = 1;
 		Observer* style{};
+		ContentShape shape{};
+		bool composed{};
+
+		double dragDistance() const
+		{
+			return activate && drag ? drag->minimumDistance() : -1;
+		}
+
+		Handler handler(Role role, double density) const
+		{
+			Handler result{{}, role, bool(context), shape};
+			result.dragDistance = dragDistance();
+			if (result.dragDistance >= 0) result.scale = density;
+			return result;
+		}
 	};
 
 	struct EventTable
 	{
 		static inline std::atomic<std::uint64_t> next{1};
 		using Attachment = std::function<void(std::optional<HoverAnchor>)>;
-		using Entry = std::variant<Callbacks, EditorBinding, Scroll, std::string, Attachment>;
+		using AnchorChange = std::function<void(std::optional<Rect>)>;
+		using Entry = std::variant<Callbacks, EditorBinding, Scroll, std::string, Attachment, AnchorChange>;
 		std::unordered_map<std::uint64_t, Entry> entries;
+		struct Anchor
+		{
+			Action action;
+			Rect visible;
+			bool seen{};
+		};
+		std::unordered_map<std::uint64_t, Anchor> anchors;
 		std::optional<Action> hovered, keyboardFocus;
 		bool pressed{};
 		std::vector<Action> regions;
@@ -341,6 +392,7 @@ namespace retinue::ui::detail
 		void erase(std::uint64_t token)
 		{
 			if (attachment && attachment->subject == token) attach({});
+			if (!anchors.empty()) anchors.erase(token);
 			entries.erase(token);
 			if (!focus.empty() && focus.erase(token)) focus_changed = true;
 		}
@@ -361,6 +413,39 @@ namespace retinue::ui::detail
 		Time now{};
 		std::unordered_map<Observer*, Wake> clocks;
 		std::unordered_set<Observer*> frames;
+	};
+
+	using TransactionMutation = std::function<void(ViewTransaction&)>;
+
+	struct Transacted
+	{
+		auto operator()(auto const& child, TransactionMutation const&) const
+		{
+			return child;
+		}
+	};
+
+	// Only the pending path is visited. A withAnimation write can reach a
+	// descendant directly, without reevaluating any of its enclosing modifiers.
+	struct TransactionScope
+	{
+		TransactionScope const* outer;
+		TransactionMutation const* mutate;
+
+		void apply(ViewTransaction& tx, TransactionScope const* applied) const
+		{
+			if (outer != applied) outer->apply(tx, applied);
+			(*mutate)(tx);
+		}
+	};
+
+	struct MotionContext
+	{
+		Animation const* timing{};
+		Animation const* source{};
+		TransactionScope const* scope{};
+		TransactionScope const* applied{};
+		bool disablesAnimations{};
 	};
 
 	struct AnimatedScalar
@@ -444,7 +529,8 @@ namespace retinue::ui::detail
 		}
 		virtual void evaluate(Builder&) const = 0;
 		virtual void const* type() const = 0;
-		Result<ir::Snapshot> update(Animation const* timing = nullptr);
+		virtual TransactionMutation const* mutation() const = 0;
+		Result<ir::Snapshot> update(MotionContext motion = {});
 		Observer observer;
 		Address address{};
 		double layout_scale = 1;
@@ -478,6 +564,11 @@ namespace retinue::ui::detail
 			return &identity;
 		}
 		void evaluate(Builder& builder) const override;
+		TransactionMutation const* mutation() const override
+		{
+			if constexpr (std::same_as<F, Transacted>) return &std::get<1>(*inputs);
+			else return nullptr;
+		}
 		void bind(Arguments args)
 		{
 			if constexpr ((std::equality_comparable<Args> && ...))
@@ -490,8 +581,8 @@ namespace retinue::ui::detail
 	class Builder
 	{
 	public:
-		Builder(Instance& owner, Animation const* timing)
-			: scale(owner.layout_scale), owner_(owner), timing_(timing), old_(std::move(owner.children))
+		Builder(Instance& owner, MotionContext const& motion)
+			: scale(owner.layout_scale), owner_(owner), motion_(motion), old_(std::move(owner.children))
 		{
 			owner_.children.reserve(old_.size());
 		}
@@ -551,7 +642,7 @@ namespace retinue::ui::detail
 			auto project = [&](auto& field)
 			{
 				double result;
-				moving |= state.tracks[index++].sample(field, events.now, timing_, reduced, result);
+				moving |= state.tracks[index++].sample(field, events.now, motion_.timing, reduced, result);
 				field = result;
 			};
 			(project(fields), ...);
@@ -607,10 +698,19 @@ namespace retinue::ui::detail
 			auto kind = UINT64_MAX - event.index();
 			if (used_ == owner_.tokens.size()) owner_.tokens.push_back(0);
 			auto& id = owner_.tokens[used_++];
-			if (!id) id = EventTable::next.fetch_add(1, std::memory_order_relaxed);
 			auto& table = *owner_.events;
 			auto* callbacks = std::get_if<Callbacks>(&event);
 			if (callbacks) callbacks->scale = scale;
+			// A still-visible target and its live recognizer must agree about
+			// whether the same pointer sequence is a tap or a drag.
+			if (id && callbacks && callbacks->composed)
+			{
+				auto* old = table.find<Callbacks>({kind, id});
+				if (old && (old->dragDistance() != callbacks->dragDistance() ||
+							   (old->dragDistance() >= 0 && old->scale != scale)))
+					table.erase(std::exchange(id, 0));
+			}
+			if (!id) id = EventTable::next.fetch_add(1, std::memory_order_relaxed);
 			Action action{kind, id};
 			if ((callbacks && callbacks->activate) || std::holds_alternative<EditorBinding>(event))
 			{
@@ -715,7 +815,7 @@ namespace retinue::ui::detail
 		{
 			if (proposal.width) *proposal.width *= scale;
 			if (proposal.height) *proposal.height *= scale;
-			auto version = owner_.children[index]->update(timing_);
+			auto version = owner_.children[index]->update(motion_);
 			if (!version)
 			{
 				reject(version.error());
@@ -788,7 +888,7 @@ namespace retinue::ui::detail
 		}
 
 		Instance& owner_;
-		Animation const* timing_;
+		MotionContext const& motion_;
 		std::vector<std::unique_ptr<Instance>> old_;
 		std::unordered_map<Address, std::size_t, AddressHash> by_key_;
 		std::shared_ptr<Address::Path const> parents_;
@@ -798,16 +898,18 @@ namespace retinue::ui::detail
 		Status status_;
 	};
 
-	inline Result<ir::Snapshot> Instance::update(Animation const* timing)
+	inline Result<ir::Snapshot> Instance::update(MotionContext motion)
 	{
 		if (!observer.pending) return current;
 		observer.pending = false;
+		TransactionScope local{motion.scope, mutation()};
+		if (local.mutate) motion.scope = &local;
 		auto draft = std::make_shared<ir::Region>();
 		draft->identity = identity;
 		draft->key = {address, type()};
 		auto update_child = [&](std::size_t index) -> Status
 		{
-			auto child = children[index]->update(timing);
+			auto child = children[index]->update(motion);
 			if (!child) return std::unexpected(child.error());
 			draft->children[index] = std::move(*child);
 			return {};
@@ -826,19 +928,42 @@ namespace retinue::ui::detail
 		if (observer.dirty)
 		{
 			observer.changed_children.clear();
-			if (observer.motion) timing = observer.motion.get();
-			Builder builder(*this, timing);
+			auto change = std::exchange(observer.motion, {});
+			if (change && change.get() != motion.source)
+			{
+				motion.source = motion.timing = change.get();
+				motion.applied = nullptr;
+				motion.disablesAnimations = false;
+				draft->motion = change;
+			}
+			Builder builder(*this, motion);
 			{
 				Observer::Evaluation scope(observer);
+				if (motion.scope != motion.applied)
+				{
+					ViewTransaction tx;
+					if (motion.timing) tx.animation = *motion.timing;
+					tx.disablesAnimations = motion.disablesAnimations;
+					motion.scope->apply(tx, motion.applied);
+					motion.applied = motion.scope;
+					motion.disablesAnimations = tx.disablesAnimations;
+					// A missing IR timing inherits; an explicit zero cuts inheritance.
+					draft->motion = std::make_shared<Animation const>(
+						tx.animation.value_or(Animation{std::chrono::milliseconds::zero()}));
+					motion.timing = tx.animation ? draft->motion.get() : nullptr;
+				}
+				observer.disablesAnimations = motion.disablesAnimations;
 				evaluate(builder);
 			}
 			if (auto status = builder.status(); !status) return retry(status);
 			draft->sampled_layout = builder.sampled_layout;
-			draft->body = std::move(builder).finish();
-			draft->motion = std::exchange(observer.motion, {});
-			if (draft->sampled_layout) timing = nullptr;
-			else if (draft->motion) timing = draft->motion.get();
-			if (current && draft->body->changes(*current->body) == 0) draft->body = current->body;
+			draft->bind(std::move(builder).finish(), current);
+			if (observer.motion)
+			{
+				draft->motion = std::exchange(observer.motion, {});
+				motion.timing = draft->motion.get();
+			}
+			if (draft->sampled_layout) motion.timing = nullptr;
 			draft->children.resize(children.size());
 			for (std::size_t i = 0; i < children.size(); ++i)
 				if (auto status = update_child(i); !status) return retry(status);
@@ -949,7 +1074,7 @@ namespace retinue::ui::detail
 			if ((first && timing.initial) || last != value)
 			{
 				last = value;
-				owner.motion = std::make_shared<Animation const>(timing);
+				if (!owner.disablesAnimations) owner.motion = std::make_shared<Animation const>(timing);
 			}
 			return child;
 		}
@@ -969,6 +1094,22 @@ namespace retinue::ui::detail
 	{
 		static constexpr Color initial{0xffffffff};
 	};
+	struct MinimumScaleDefaults
+	{
+		static constexpr auto initial = Typeface{}.minimum_scale;
+	};
+	struct TruncationDefaults
+	{
+		static constexpr auto initial = Typeface{}.truncation;
+	};
+	struct MultilineDefaults
+	{
+		static constexpr auto initial = Typeface{}.wrap;
+	};
+	struct TextAlignmentDefaults
+	{
+		static constexpr auto initial = Typeface{}.alignment;
+	};
 	struct FieldDefaults
 	{
 		static constexpr TextFieldStyle initial{};
@@ -976,6 +1117,51 @@ namespace retinue::ui::detail
 
 	template <class Label, class Style = std::monostate>
 	struct Interactive;
+
+	enum class ControlKind
+	{
+		button,
+		toggle,
+		picker
+	};
+
+	// Only the installation function is erased. Each style still builds a
+	// concrete, independently observed control at the original structural site.
+	template <ControlKind kind, class Label = Text>
+	struct ControlDefaults
+	{
+		using Mount =
+			std::function<void(Builder&, std::size_t, std::uint64_t, Interactive<Label>, std::function<bool()>)>;
+		static inline std::shared_ptr<Mount const> const initial{};
+	};
+
+	template <class Style>
+	struct SelectionStyle
+	{
+		Style style;
+		std::function<bool()> selected;
+		auto body(auto label, ButtonState state) const
+		{
+			return style.body(std::move(label), selected(), state);
+		}
+	};
+
+	template <ControlKind kind, class Label = Text>
+	auto controlStyle(auto style)
+	{
+		using Mount = typename ControlDefaults<kind, Label>::Mount;
+		return std::make_shared<Mount const>(
+			[style = std::move(style)](Builder& out, std::size_t site, std::uint64_t key, Interactive<Label> button,
+				std::function<bool()> selected)
+			{
+				if constexpr (kind == ControlKind::button) std::move(button).buttonStyle(style).keyed(out, site, key);
+				else std::move(button).buttonStyle(SelectionStyle{style, std::move(selected)}).keyed(out, site, key);
+			});
+	}
+
+	struct InheritedButton
+	{
+	};
 
 	template <class Label, class Value>
 	struct Tagged;
@@ -990,6 +1176,22 @@ namespace retinue::ui::detail
 		{
 			return transform.body(std::move(self));
 		}
+		auto buttonStyle(this auto self, auto style)
+		{
+			return std::move(self).template environment<ControlDefaults<ControlKind::button>>(
+				controlStyle<ControlKind::button>(std::move(style)));
+		}
+		auto toggleStyle(this auto self, auto style)
+		{
+			return std::move(self).template environment<ControlDefaults<ControlKind::toggle>>(
+				controlStyle<ControlKind::toggle>(std::move(style)));
+		}
+		auto pickerStyle(this auto self, auto style)
+		{
+			return std::move(self).template environment<ControlDefaults<ControlKind::picker>>(
+				controlStyle<ControlKind::picker>(std::move(style)));
+		}
+		auto when(this auto self, bool active, auto transform);
 		auto id(this auto self, std::uint64_t key)
 		{
 			return Expression{[child = std::move(self), key](Builder& out) mutable
@@ -1015,6 +1217,22 @@ namespace retinue::ui::detail
 		{
 			return std::move(self).template environment<InkDefaults>(color);
 		}
+		auto minimumScaleFactor(this auto self, double factor)
+		{
+			return std::move(self).template environment<MinimumScaleDefaults>(std::clamp(factor, 0., 1.));
+		}
+		auto truncationMode(this auto self, TruncationMode mode)
+		{
+			return std::move(self).template environment<TruncationDefaults>(mode);
+		}
+		auto multiline(this auto self, bool wrap = true)
+		{
+			return std::move(self).template environment<MultilineDefaults>(wrap);
+		}
+		auto multilineTextAlignment(this auto self, HorizontalAlignment alignment)
+		{
+			return std::move(self).template environment<TextAlignmentDefaults>(alignment);
+		}
 		auto textFieldStyle(this auto self, TextFieldStyle style)
 		{
 			return std::move(self).template environment<FieldDefaults>(style);
@@ -1024,6 +1242,12 @@ namespace retinue::ui::detail
 		{
 			return std::move(self).template environment<SubmitKey>(
 				std::make_shared<std::function<void()> const>(std::move(handler)));
+		}
+		auto transaction(
+			this auto self, [[clang::annotate("retinue", dialect::Role::retained)]] TransactionMutation mutate)
+		{
+			return Invocation<Transacted, decltype(self), TransactionMutation>{
+				{}, {std::move(self), std::move(mutate)}};
 		}
 		template <std::equality_comparable Value>
 		auto animation(this auto self, Animation timing, Value value)
@@ -1038,7 +1262,7 @@ namespace retinue::ui::detail
 					auto range = std::move(view).bind(out);
 					static_assert(std::same_as<decltype(range.data), ir::Mount>,
 						"apply transition to a component, conditional or keyed collection");
-					range.data.transition = transition;
+					range.data.set_transition(transition);
 					return range;
 				}};
 		}
@@ -1068,6 +1292,16 @@ namespace retinue::ui::detail
 					auto bound = std::move(view).bind(out);
 					return ir::Named<Name, decltype(bound)>{std::move(bound)};
 				}};
+		}
+		// Apply last on a direct HStack/VStack child. Higher priorities receive
+		// surplus first, up to their maxima; peers share the remaining space.
+		auto flexible(this auto self, FlexibleSlot slot = {})
+		{
+			return std::move(self).wrap(slot);
+		}
+		auto alignmentGuide(this auto self, VerticalAlignment baseline, double distanceFromTop)
+		{
+			return std::move(self).wrap(ir::Guide{baseline, distanceFromTop});
 		}
 		auto frame(this auto self, FrameOptions options)
 		{
@@ -1240,6 +1474,17 @@ namespace retinue::ui::detail
 			return Interactive<decltype(self)>{
 				{}, std::move(self), Role::pointer, {.activate = [fn = std::move(handler)](Rect) mutable { fn(); }}};
 		}
+		auto onAnchorChange(this auto self,
+			[[clang::annotate("retinue", dialect::Role::retained)]] std::invocable<std::optional<Rect>> auto handler)
+		{
+			return Expression{
+				[child = std::move(self), update = EventTable::AnchorChange{std::move(handler)}](Builder& out) mutable
+				{
+					auto id = out.listen(std::move(update));
+					return ir::block(Handler{.action = id, .role = Role::geometry, .scale = out.scale},
+						std::tuple{std::move(child).bind(out)});
+				}};
+		}
 		auto onHover(
 			this auto self, [[clang::annotate("retinue", dialect::Role::retained)]] std::invocable<bool> auto handler)
 		{
@@ -1250,7 +1495,9 @@ namespace retinue::ui::detail
 			return Expression{[child = std::move(self), text = std::move(text)](Builder& out) mutable
 				{
 					auto id = text.empty() ? out.omitListener() : out.listen(std::move(text));
-					return ir::block(Handler{id, Role::anchor}, std::tuple{std::move(child).bind(out)});
+					Handler anchor{id, Role::anchor};
+					if constexpr (requires { child.callbacks.shape; }) anchor.shape = child.callbacks.shape;
+					return ir::block(anchor, std::tuple{std::move(child).bind(out)});
 				}};
 		}
 		template <class Key>
@@ -1330,10 +1577,10 @@ namespace retinue::ui::detail
 				{
 					auto callbacks = button.callbacks;
 					callbacks.style = &Observer::current();
-					auto id = out.listen(std::move(callbacks));
-					auto content = button.style.body(button.label, out.buttonState(id));
-					return ir::block(Handler{id, button.role, bool(button.callbacks.context)},
-						std::tuple{std::move(content).bind(out)});
+					auto handler = callbacks.handler(button.role, out.scale);
+					handler.action = out.listen(std::move(callbacks));
+					auto content = button.style.body(button.label, out.buttonState(handler.action));
+					return ir::block(handler, std::tuple{std::move(content).bind(out)});
 				}};
 		}
 	};
@@ -1346,6 +1593,21 @@ namespace retinue::ui::detail
 		Callbacks callbacks;
 		[[no_unique_address]] Style style{};
 
+		auto contentShape(ContentShape shape) &&
+		{
+			callbacks.shape = shape;
+			return std::move(*this);
+		}
+		auto gesture(DragGesture drag, GestureOptions options = {}) &&
+		{
+			callbacks.composed = true;
+			if (options.isEnabled)
+			{
+				callbacks.drag = std::make_shared<DragGesture const>(std::move(drag));
+				if (role != Role::button) role = Role::pointer;
+			}
+			return std::move(*this);
+		}
 		auto onContextMenu([[clang::annotate("retinue", dialect::Role::retained)]] std::invocable<Rect> auto handler) &&
 		{
 			callbacks.context = std::move(handler);
@@ -1373,9 +1635,9 @@ namespace retinue::ui::detail
 		{
 			if constexpr (std::same_as<Style, std::monostate>)
 			{
-				bool menu = bool(callbacks.context);
-				auto id = out.listen(std::move(callbacks));
-				return ir::block(Handler{id, role, menu}, std::tuple{std::move(label).bind(out)});
+				auto handler = callbacks.handler(role, out.scale);
+				handler.action = out.listen(std::move(callbacks));
+				return ir::block(handler, std::tuple{std::move(label).bind(out)});
 			}
 			else
 			{
@@ -1386,15 +1648,35 @@ namespace retinue::ui::detail
 		}
 		void keyed(Builder& b, std::size_t site, std::uint64_t key) &&
 		{
-			using Body = std::conditional_t<std::same_as<Style, std::monostate>, Inline, StyledButton>;
-			b.mount<Body>({site, key}, std::tuple{std::move(*this)});
+			if constexpr (std::same_as<Style, InheritedButton>)
+			{
+				Interactive<Label> button{{}, std::move(label), role, std::move(callbacks)};
+				auto const& style = inherited<ControlDefaults<ControlKind::button, Label>>();
+				if (style) (*style)(b, site, key, std::move(button), {});
+				else std::move(button).keyed(b, site, key);
+			}
+			else
+			{
+				if constexpr (std::same_as<Label, Text> && requires { requires Style::inheritedPicker; })
+				{
+					if (auto const& appearance = inherited<ControlDefaults<ControlKind::picker, Label>>())
+					{
+						Interactive<Label> button{{}, std::move(label), role, std::move(callbacks)};
+						(*appearance)(
+							b, site, key, std::move(button), [option = std::move(style)] { return option.selected(); });
+						return;
+					}
+				}
+				using Body = std::conditional_t<std::same_as<Style, std::monostate>, Inline, StyledButton>;
+				b.mount<Body>({site, key}, std::tuple{std::move(*this)});
+			}
 		}
 	};
 
 	template <class F>
 	struct Expression : Modifiers
 	{
-		explicit Expression(F f) : build(std::move(f)) {}
+		constexpr explicit Expression(F f) : build(std::move(f)) {}
 		auto bind(detail::Builder& out) &&
 		{
 			return build(out);
@@ -1447,6 +1729,30 @@ export namespace retinue::ui
 			auto s = entry->scale;
 			callback({bounds.x / s, bounds.y / s, bounds.width / s, bounds.height / s});
 			return true;
+		}
+		void publishAnchors(std::span<std::pair<Action, Rect> const> visible) const
+		{
+			auto& events = *root_->events;
+			using Change = detail::EventTable::AnchorChange;
+			for (auto& [action, bounds] : visible)
+			{
+				auto* notify = events.find<Change>(action);
+				if (!notify) continue;
+				auto [it, added] = events.anchors.try_emplace(action.subject, action, bounds);
+				it->second.seen = true;
+				if (added || std::exchange(it->second.visible, bounds) != bounds) (*notify)(bounds);
+			}
+			for (auto it = events.anchors.begin(); it != events.anchors.end();)
+			{
+				if (std::exchange(it->second.seen, false))
+				{
+					++it;
+					continue;
+				}
+				auto action = it->second.action;
+				it = events.anchors.erase(it);
+				if (auto* notify = events.find<Change>(action)) (*notify)({});
+			}
 		}
 		void keyboardFocus(std::optional<Action> target) const
 		{
@@ -1507,15 +1813,19 @@ export namespace retinue::ui
 			DragValue value;
 			double scale;
 			bool changed{};
+			bool exclusive{};
 			void move(Point point)
 			{
 				value.location = {point.x / scale, point.y / scale};
+				if (exclusive && !changed && value.location == value.startLocation) return;
 				if (!changed && !gesture->reached(value)) return;
 				changed = true;
 				gesture->change(value);
 			}
 			void finish(std::optional<Point> release)
 			{
+				// Some backends coalesce all movement into the release event.
+				if (exclusive && !changed && release) move(*release);
 				if (changed && release)
 				{
 					value.location = {release->x / scale, release->y / scale};
@@ -1530,7 +1840,7 @@ export namespace retinue::ui
 			if (!entry || !entry->drag) return {};
 			auto s = entry->scale;
 			Point start{point.x / s, point.y / s};
-			return Drag{entry->drag, {{origin.x / s, origin.y / s}, start, start}, s};
+			return Drag{entry->drag, {{origin.x / s, origin.y / s}, start, start}, s, false, bool(entry->activate)};
 		}
 		using FocusBinding = std::shared_ptr<detail::FocusLink const>;
 		[[nodiscard]] FocusBinding focusLink(Action action) const

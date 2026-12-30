@@ -20,21 +20,21 @@ namespace retinue::wfgui::views
 
 	inline auto drop_row(Card const& card, unsigned start)
 	{
+		auto w = app();
 		auto& rewards = card.relic->rewards;
 		auto end = std::min(start + 3, unsigned(rewards.size()));
 		return HStack({.spacing = 4})
 		{
-			ForEach(
-				std::views::iota(start, end), [](unsigned i) { return i; },
-				[w = app(), &card, &rewards](unsigned i)
-				{
-					auto& drop = rewards[i];
-					return Drop{.reward = drop,
-						.picture = drop.forma ? ui::ImageResource{} : w->image(drop.image),
-						.observed = card.observed,
-						.highlighted = bool(card.highlighted_rewards & (1u << i)),
-						.favorite = bool(card.favorite_rewards & (1u << i))};
-				});
+			ForEach(std::views::iota(start, end), \.self)
+			{
+				i in
+				auto& drop = rewards[i];
+				Drop{.reward = drop,
+					.picture = drop.forma ? ui::ImageResource{} : w->image(drop.image),
+					.observed = card.observed,
+					.highlighted = bool(card.highlighted_rewards & (1u << i)),
+					.favorite = bool(card.favorite_rewards & (1u << i))};
+			};
 		};
 	}
 
@@ -45,32 +45,30 @@ namespace retinue::wfgui::views
 		Size size;
 		bool owned_only{};
 		Sort sort{};
-		bool operator==(Relic const&) const = default;
+
+		std::pair<std::string, std::string> comparison_label() const
+		{
+			auto& row = *card.relic;
+			if (sort == Sort::missing && row.missing_for_mastery)
+				return {std::format("MR: {}", *row.missing_for_mastery),
+					std::format("{} rewards missing for mastery", *row.missing_for_mastery)};
+			if (!card.refinement_gain) return {};
+			auto gain = std::format("{:+.3f}", *card.refinement_gain);
+			auto unit = sort == Sort::platinum_gain ? "platinum" : "ducats";
+			return {gain, std::format("{} {} per trace to Radiant", gain, unit)};
+		}
+
 		auto body() const
 		{
 			auto& row = *card.relic;
 			auto rows = grades(row, owned_only);
-			auto title = row.name.ends_with(" Relic") ? row.name.substr(0, row.name.size() - 6) : row.name;
 			bool compact = size.width < 405;
 			double spacing = compact ? 6 : 10;
 			double portrait = compact ? 72 : 80;
 			double price = compact ? 28 : 34;
 			auto text_width = std::clamp(size.width - portrait - 2 * spacing - 2 * price - 119 - 12, 92., 152.);
-			auto height = rows.size() >= 4 ? 16. : 18.;
-			auto font = rows.size() >= 4 ? 12. : 13.;
-			std::string comparison, detail;
-			if (sort == Sort::missing && row.missing_for_mastery)
-			{
-				comparison = std::format("MR: {}", *row.missing_for_mastery);
-				detail = std::format("{} rewards missing for mastery", *row.missing_for_mastery);
-			}
-			else if (card.refinement_gain)
-			{
-				comparison = std::format("{:+.3f}", *card.refinement_gain);
-				detail = std::format(
-					"{} {} per trace to Radiant", comparison, sort == Sort::platinum_gain ? "platinum" : "ducats");
-			}
-			return HStack({.spacing = spacing})
+			auto [comparison, detail] = comparison_label();
+			HStack({.spacing = spacing})
 			{
 				target_button(
 					card.target(),
@@ -104,28 +102,29 @@ namespace retinue::wfgui::views
 				{
 					HStack()
 					{
+						auto title = row.name.ends_with(" Relic") ? row.name.substr(0, row.name.size() - 6) : row.name;
 						label(title, 18).frame({.width = text_width, .height = 23, .alignment = Alignment::leading});
 						icon("warframe/platinum", 19).width(price);
 						icon("warframe/ducats", 19).width(price);
 					};
-					ForEach(
-						std::views::iota(0u, unsigned(rows.size())), [](unsigned i) { return i; },
-						[text_width, font, height, price, observed = card.observed, &rows, sort = sort,
-							gain = card.refinement_gain](unsigned i)
+					auto height = rows.size() >= 4 ? 16. : 18.;
+					auto font = rows.size() >= 4 ? 12. : 13.;
+					auto gain = card.refinement_gain;
+					ForEach(rows, byPosition)
+					{
+						grade in
+						auto name = (card.observed ? amount(grade.owned) + "x " : "") + std::string(grade.name);
+						bool selected =
+							gain && gain == (sort == Sort::platinum_gain ? grade.platinum_gain : grade.ducat_gain);
+						HStack()
 						{
-							auto& grade = rows[i];
-							auto name = (observed ? amount(grade.owned) + "x " : "") + std::string(grade.name);
-							bool selected =
-								gain && gain == (sort == Sort::platinum_gain ? grade.platinum_gain : grade.ducat_gain);
-							return HStack()
-							{
-								label(name, font, selected ? gold : ink)
-									.frame({.width = text_width, .alignment = Alignment::leading});
-								label(grade.platinum ? std::to_string(*grade.platinum) : "-", font).width(price);
-								label(grade.ducats ? std::to_string(*grade.ducats) : "-", font).width(price);
-							}
-							.height(height);
-						});
+							label(name, font, selected ? gold : ink)
+								.frame({.width = text_width, .alignment = Alignment::leading});
+							label(grade.platinum ? std::to_string(*grade.platinum) : "-", font).width(price);
+							label(grade.ducats ? std::to_string(*grade.ducats) : "-", font).width(price);
+						}
+						.height(height);
+					};
 				};
 				VStack({.spacing = 4})
 				{

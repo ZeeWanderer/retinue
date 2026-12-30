@@ -21,24 +21,21 @@ namespace retinue::poe2::companion::views
 			auto& model = windowState();
 			auto index = model.comparison();
 			auto& results = model.trade_view.results;
-			return Group()
+			if (index && results && *index < results->listings.size())
 			{
-				if (index && results && *index < results->listings.size())
+				VStack()
 				{
-					VStack()
-					{
-						ItemTitle{.listing = index};
-						ItemBody{.rail = false, .listing = index};
-					}
-					.background(stone)
-						.padding(9)
-						.background({0xff23221d}, {.cornerRadius = 4})
-						.border(edge, {.cornerRadius = 4})
-						.frame({.width = width, .height = height, .alignment = Alignment::topLeading})
-						.clipped()
-						.allowsHitTesting(false);
+					ItemTitle{.listing = index};
+					ItemBody{.rail = false, .listing = index};
 				}
-			};
+				.background(stone)
+					.padding(9)
+					.background({0xff23221d}, {.cornerRadius = 4})
+					.border(edge, {.cornerRadius = 4})
+					.frame({.width = width, .height = height, .alignment = Alignment::topLeading})
+					.clipped()
+					.allowsHitTesting(false);
+			}
 		}
 	};
 } // namespace retinue::poe2::companion::views

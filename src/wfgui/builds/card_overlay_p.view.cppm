@@ -28,7 +28,7 @@ namespace retinue::wfgui::views
 		auto body() const
 		{
 			auto w = app();
-			return HoverPreview(w->card, {std::chrono::milliseconds(180), Curve::ease_out},
+			HoverPreview(w->card, {std::chrono::milliseconds(180), Curve::ease_out},
 				{std::chrono::milliseconds(140), Curve::ease_in_out},
 				[w, area = area](HoverState<CardTarget>::Active const& hit, double amount)
 				{

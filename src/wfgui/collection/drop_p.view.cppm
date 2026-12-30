@@ -22,10 +22,9 @@ namespace retinue::wfgui::views
 		bool observed{};
 		bool highlighted{};
 		bool favorite{};
-		auto body() const
+
+		std::string reward_help() const
 		{
-			auto w = app();
-			auto target = ItemTarget{reward.item, reward.name, reward.slug};
 			auto help = std::format("{} - {:.2f}%", reward.name, reward.chance);
 			if (!reward.rarity.empty()) help += " - " + reward.rarity;
 			if (!reward.forma)
@@ -39,7 +38,14 @@ namespace retinue::wfgui::views
 				}
 				if (reward.equipment_complete == true) help += " - Owned or mastered";
 			}
-			return Button([w, target] { w->prices(target); })
+			return help;
+		}
+
+		auto body() const
+		{
+			auto w = app();
+			auto target = ItemTarget{reward.item, reward.name, reward.slug};
+			Button([w, target] { w->prices(target); })
 			{
 				ZStack()
 				{
@@ -70,7 +76,7 @@ namespace retinue::wfgui::views
 			}
 			.onContextMenu([w, target](Rect box) { w->popup(target, box); })
 				.buttonStyle(Tint{.radius = 18.5})
-				.help(std::move(help));
+				.help(reward_help());
 		}
 	};
 } // namespace retinue::wfgui::views

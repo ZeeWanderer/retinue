@@ -1,5 +1,6 @@
 module;
 #include <algorithm>
+#include <cstdint>
 #include <ctime>
 #include <memory>
 #include <optional>
@@ -37,6 +38,19 @@ namespace retinue::wfgui::views
 	{
 		static constexpr double expanded = 142, compact = 52;
 		Size size;
+
+		static std::string offline_note(std::uint64_t saved)
+		{
+			if (!saved) return {};
+			std::string note = "\nOffline inventory";
+			auto seconds = std::time_t(saved / 1000);
+			std::tm local{};
+			char date[32]{};
+			if (localtime_r(&seconds, &local) && std::strftime(date, sizeof(date), " - %Y-%m-%d %H:%M", &local))
+				note += date;
+			return note;
+		}
+
 		auto body() const
 		{
 			auto w = app();
@@ -47,20 +61,9 @@ namespace retinue::wfgui::views
 			auto loading = !player && feed.loading;
 			auto name = player && !player->name.empty() ? player->name : loading ? "Loading..." : "Player";
 			auto rank = player && player->level ? std::to_string(*player->level) : "-";
-			std::string summary;
-			if (!player) summary = loading ? "Loading player data..." : "Player data unavailable";
-			else if (!player->level) summary = name + " - Mastery Rank unavailable";
-			else summary = name + " - Mastery Rank " + rank;
+			auto summary = !player ? (loading ? "Loading player data..." : "Player data unavailable") :
+			                         name + " - Mastery Rank " + (player->level ? rank : "unavailable");
 			auto saved = feed.value ? feed.value->offline_at_ms : 0;
-			if (saved)
-			{
-				summary += "\nOffline inventory";
-				auto seconds = std::time_t(saved / 1000);
-				std::tm local{};
-				char date[32]{};
-				if (localtime_r(&seconds, &local) && std::strftime(date, sizeof(date), " - %Y-%m-%d %H:%M", &local))
-					summary += date;
-			}
 			auto identity = 49. + 31. * progress;
 			auto gap = 8. + 14. * progress;
 			auto step = std::clamp((size.height - 8 - identity - gap - 60) / 6., 0., 49.);
@@ -104,7 +107,7 @@ namespace retinue::wfgui::views
 				}
 				.buttonStyle(NavigationStyle{current}).help(title);
 			};
-			return VStack()
+			VStack()
 			{
 				Button([w] { w->select(Page::mastery); })
 				{
@@ -148,7 +151,10 @@ namespace retinue::wfgui::views
 						}
 					};
 				}
-				.buttonStyle(Tint{panel, 8}).inspectionID<"player">().help(summary).padding({.top = 8, .bottom = gap});
+				.buttonStyle(Tint{panel, 8})
+					.inspectionID<"player">()
+					.help(summary + offline_note(saved))
+					.padding({.top = 8, .bottom = gap});
 				VStack({.spacing = std::max(0., step - 40.)})
 				{
 					nav(Page::foundry, "Foundry", "ui/nav_foundry");

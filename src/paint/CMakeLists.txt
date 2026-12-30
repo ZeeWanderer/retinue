@@ -9,7 +9,8 @@ add_library(retinue_paint STATIC)
 target_sources(retinue_paint
   PUBLIC FILE_SET CXX_MODULES FILES
     geometry.cppm media.cppm scene.cppm damage.cppm raster.cppm pixels.cppm
-  PRIVATE FILE_SET internals TYPE CXX_MODULES FILES layers_p.cppm stamps_p.cppm
+  PRIVATE FILE_SET internals TYPE CXX_MODULES FILES
+    compiler_p.cppm products_p.cppm stamps_p.cppm run_masks_p.cppm coverage_p.cppm text_batches_p.cppm
   PRIVATE blend.cpp changes.cpp resources.cpp symbols.cpp text.cpp png.cpp)
 target_link_libraries(retinue_paint
   PUBLIC retinue_compute

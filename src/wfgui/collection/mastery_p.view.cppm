@@ -20,7 +20,6 @@ namespace retinue::wfgui::views
 		Card card;
 		ui::ImageResource picture;
 		Size size;
-		bool operator==(Mastery const&) const = default;
 
 		auto body() const
 		{
@@ -28,7 +27,7 @@ namespace retinue::wfgui::views
 			auto middle = size.width - 201;
 			auto xp = (item.rank_limit - item.rank) * item.mastery_per_rank;
 			auto percent = 100 * card.probability;
-			return HStack({.spacing = 4})
+			HStack({.spacing = 4})
 			{
 				target_button(
 					card.target(),

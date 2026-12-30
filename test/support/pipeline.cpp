@@ -146,6 +146,29 @@ namespace
 		return std::move(page).finish();
 	}
 
+	bool present(
+		Executor& pool, paint::Output& output, paint::Buffer& slot, paint::Extent size, paint::Scene const& input)
+	{
+		auto pass = output.prepare(std::move(slot), paint::Damage(size));
+		if (!pass) return false;
+		Graph graph;
+		auto target = std::move(*pass).encode(graph, input);
+		auto image = resolve(pool, std::move(graph), target);
+		if (!image || !output.present(*image, [](auto&, auto&) noexcept { return true; })) return false;
+		slot = std::move(*image).release();
+		return true;
+	}
+
+	bool same_coverage(std::uint32_t a, std::uint32_t b)
+	{
+		for (unsigned shift : {0u, 8u, 16u, 24u})
+		{
+			auto diff = int(a >> shift & 255) - int(b >> shift & 255);
+			if (diff < -1 || diff > 1) return false;
+		}
+		return true;
+	}
+
 	void replay(benchmark::State& state, paint::Extent size, Result<paint::Scene> scene, bool cold,
 		std::vector<paint::Scene> const& warm = {}, bool antialiased_samples = false)
 	{
@@ -155,14 +178,7 @@ namespace
 		if (!slot || !scene) return state.SkipWithError("raster fixture");
 		auto frame = [&](paint::Scene const& input)
 		{
-			auto pass = output.prepare(std::move(*slot), paint::Damage(size));
-			if (!pass) return false;
-			Graph graph;
-			auto target = std::move(*pass).encode(graph, input);
-			auto image = resolve(pool, std::move(graph), target);
-			if (!image || !output.present(*image, [](auto&, auto&) noexcept { return true; })) return false;
-			*slot = std::move(*image).release();
-			return true;
+			return present(pool, output, *slot, size, input);
 		};
 		if (!frame(*scene)) return state.SkipWithError("raster reference");
 		std::vector reference(slot->pixels().begin(), slot->pixels().end());
@@ -173,14 +189,7 @@ namespace
 		// the settled image to stay bit-exact across replays.
 		auto equivalent = [antialiased_samples](std::uint32_t a, std::uint32_t b)
 		{
-			if (a == b) return true;
-			if (!antialiased_samples) return false;
-			for (unsigned shift : {0u, 8u, 16u, 24u})
-			{
-				auto diff = int(a >> shift & 255) - int(b >> shift & 255);
-				if (diff < -1 || diff > 1) return false;
-			}
-			return true;
+			return a == b || (antialiased_samples && same_coverage(a, b));
 		};
 		for (int i = 0; i < 3; ++i)
 			if (!frame(*scene) || !std::ranges::equal(reference, slot->pixels(), equivalent))
@@ -287,6 +296,59 @@ namespace
 	BENCHMARK_CAPTURE(stamps, colors, Variation::tint, false)->UseRealTime()->MeasureProcessCPUTime();
 	BENCHMARK_CAPTURE(stamps, repeated, Variation::none, false)->UseRealTime()->MeasureProcessCPUTime();
 	BENCHMARK_CAPTURE(stamps, repeated_cold, Variation::none, true)->UseRealTime()->MeasureProcessCPUTime();
+
+	// Keep the two arms pixel-identical. Move every pair to a new device
+	// phase each tick; optionally withdraw its second consumer on odd ticks.
+	void stamp_demand(benchmark::State& state, bool tagged)
+	{
+		constexpr paint::Extent size{512, 512};
+		Executor pool(2);
+		paint::Output output(size);
+		auto slot = paint::Buffer::allocate(size);
+		auto reference = paint::Buffer::allocate(size);
+		if (!slot || !reference) return state.SkipWithError("stamp demand buffers");
+		std::vector<paint::Scene> scenes;
+		for (unsigned tick = 0; tick < 32; ++tick)
+		{
+			paint::Recorder page;
+			for (unsigned i = 0; i < 128; ++i)
+			{
+				auto phase = (i * 32 + tick) / 4096.;
+				auto x = 64. * (i % 8) + 2. + phase;
+				auto y = 32. * (i / 8) + 2.;
+				for (unsigned j = 0; j < 2; ++j)
+				{
+					if (j && state.range(0) && tick % 2) continue;
+					auto site = tagged ? paint::DrawSite::mounted(i + 1, j) : paint::DrawSite{};
+					page.draw({{x + j * 32, y, 28, 28}, {0xff204060}, 14, 1.5, site});
+				}
+			}
+			auto scene = std::move(page).finish();
+			if (!scene) return state.SkipWithError("stamp demand scene");
+			paint::Output fresh(size);
+			if (!present(pool, fresh, *reference, size, *scene) || !present(pool, output, *slot, size, *scene) ||
+				!std::ranges::equal(reference->pixels(), slot->pixels(), same_coverage))
+				return state.SkipWithError("stamp prediction changed the sampled ink");
+			scenes.push_back(std::move(*scene));
+		}
+		std::size_t tick{};
+		for (auto _ : state)
+			if (!present(pool, output, *slot, size, scenes[tick++ % scenes.size()]))
+				return state.SkipWithError("stamp demand replay");
+	}
+
+	BENCHMARK_CAPTURE(stamp_demand, untagged, false)
+		->ArgName("withdraw")
+		->Arg(0)
+		->Arg(1)
+		->UseRealTime()
+		->MeasureProcessCPUTime();
+	BENCHMARK_CAPTURE(stamp_demand, tagged, true)
+		->ArgName("withdraw")
+		->Arg(0)
+		->Arg(1)
+		->UseRealTime()
+		->MeasureProcessCPUTime();
 
 	BENCHMARK_CAPTURE(insets, background, false)->UseRealTime()->MeasureProcessCPUTime();
 	BENCHMARK_CAPTURE(insets, shadow, true)->UseRealTime()->MeasureProcessCPUTime();

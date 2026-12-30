@@ -28,24 +28,23 @@ namespace retinue::wfgui::views
 			auto size = Size{200, 12. + 30 * options.size()};
 			auto rect =
 				PopoverPlacement{anchor, HorizontalAlignment::center, 4}.resolve({0, 0, area.width, area.height}, size);
-			return VStack({.spacing = 2})
+			VStack({.spacing = 2})
 			{
-				ForEach(
-					options, [](Ordering option) { return unsigned(option.sort); },
-					[w, m, selected, owner = choice](Ordering option)
+				ForEach(options, \.sort)
+				{
+					[ w, m, selected, owner = choice ] option in
+					auto sort = option.sort;
+					auto on_hover = [w, m, owner, sort](bool inside)
 					{
-						auto sort = option.sort;
-						auto on_hover = [w, m, owner, sort](bool inside)
-						{
-							if (!inside || !w->menu()) return;
-							auto active = std::get_if<SortChoice>(&w->menu()->subject);
-							if (active && *active == owner) m->sortFocus.set(sort);
-						};
-						return Button(std::string(option.label), [w, owner, sort] { w->choose_sort(owner, sort); })
-						    .buttonStyle(Pill{184, selected == sort, 28})
-						    .onHover(on_hover)
-						    .focused(m->sortFocus, sort);
-					});
+						if (!inside || !w->menu()) return;
+						auto active = std::get_if<SortChoice>(&w->menu()->subject);
+						if (active && *active == owner) m->sortFocus.set(sort);
+					};
+					Button(std::string(option.label), [w, owner, sort] { w->choose_sort(owner, sort); })
+						.buttonStyle(Pill{184, selected == sort, 28})
+						.onHover(on_hover)
+						.focused(m->sortFocus, sort);
+				};
 			}
 			.frame({.width = size.width, .height = size.height})
 				.background(canvas, {.cornerRadius = 9})

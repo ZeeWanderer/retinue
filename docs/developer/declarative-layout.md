@@ -11,7 +11,9 @@ boundary rather than multiplying every measurement in a view.
 | `ZStack` | Layered siblings with a shared alignment |
 | `HFlow`, `VFlow` | Wrap into new lines when the current line fills |
 | `ScrollView` | Moving content in a clipped viewport |
+| [`Grid` and `GridRow`](../ui/views.md#align-rows-and-columns) | Shared column widths across a table |
 | `LazyVGrid` | Visible range of a uniform collection |
+| [`ViewThatFits`](../ui/views.md#adapt-to-available-space) | First suitable alternative for the available space |
 | `FittingLayout` | Content whose construction needs the measured size of other children |
 
 ## Measurement and placement
@@ -32,6 +34,35 @@ Here the background covers the padded label, not the full frame. Move it
 after the frame to cover the entire slot. Backgrounds, overlays and masks
 receive the primary view's measured size.
 
+For text in a row, choose `VerticalAlignment::firstTextBaseline` or
+`VerticalAlignment::lastTextBaseline` to align glyphs instead of boxes.
+The row asks its children for those guides. A centered row does not need
+to collect them. If a parent starts asking for baselines after measuring
+a child, the child can derive them from its existing boxes and shaped text.
+
+## What changes between frames
+
+```cpp
+HStack()
+{
+    Rectangle{}.fill({0xff303030}).width(4);
+    Circle{}.fill(selected ? accent : muted).width(12);
+}
+```
+
+The [UI program](../../src/ui/program.cppm) shares the stack structure and
+instruction order across instances. The first fill is constant. The second
+is an input even if the selection has stayed the same for many frames.
+Changing only that color leaves measurement and hit testing alone. Changing
+a width can affect sibling placement. Adding or removing a child also changes
+which identities participate in layout and transitions.
+
+Use ordinary view expressions. The compiler can share scale-independent
+literal fills; anything it cannot prove constant stays bound at runtime.
+Layout scale, inherited styles, fonts and available space are still inputs.
+See [updating a recorded view](render-relocate.md#updating-a-recorded-view)
+for how a change reaches the renderer.
+
 ## Building content in the remaining space
 
 Use a regular stack when all the children can be built independently.
@@ -39,14 +70,20 @@ A lazy grid needs to know its viewport before it can build even the first
 row. Measure the header instead of guessing how tall its controls will be:
 
 ```cpp
-auto content = [rows, scroll](Size size)
+FittingLayout(RemainingColumn{.size = area, .spacing = 8})
 {
+    Header{};
+}
+.content()
+{
+    [rows, scroll] size in
     GridLayout grid{.viewport = size, .minimum_cell = {150, 48}};
-    return LazyVGrid(grid, scroll, rows, &Item::id,
-        [](Item const& item) { return ItemView{.item = item}; });
+    LazyVGrid(grid, scroll, rows)
+    {
+        item in
+        ItemView{.item = item};
+    };
 };
-return FittingLayout(RemainingColumn{.size = area, .spacing = 8},
-    content, Header{});
 ```
 
 The builder receives points, not pixels. Capture by value because the
@@ -58,7 +95,9 @@ uses `AdaptiveRow` to measure both ends before allocating the middle field.
 When the minimum width will not fit, the field and trailing controls wrap
 together without replacing the editor.
 
-Give each grid item a stable, unique key. Keep the collection immutable;
+The grid above uses each item's `id`. Pass an explicit
+[key path](../ui/views.md#collections) before the builder to choose a
+different stable, unique key. Keep the collection immutable;
 publish a new collection for inserts, edits or reordering. Scrolling an
 unchanged grid can reuse overlapping cells without calling their builders.
 Do not rely on a builder running to refresh a label or perform a side effect.

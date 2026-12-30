@@ -3,10 +3,15 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <expected>
+#include <memory>
+#include <span>
 #include <utility>
 #include <variant>
+#include <vector>
+#include <blend2d/blend2d.h>
 
 module retinue.raster;
+import :text_batches_p;
 import retinue.compute;
 
 namespace retinue::paint
@@ -19,11 +24,56 @@ namespace retinue::paint
 			double scale;
 			Damage& pixels;
 
-			void add(Op const& op, Point origin, Rect clip) const
+			void include(Rect r, Point origin, Rect clip) const
 			{
-				auto r = std::visit([](auto const& item) { return item.bounds(); }, op);
 				r = r.offset(origin).intersect(clip);
 				if (!r.empty()) pixels.include({r.x * scale, r.y * scale, r.width * scale, r.height * scale});
+			}
+
+			void add(Op const& op, Point origin, Rect clip) const
+			{
+				include(std::visit([](auto const& item) { return item.bounds(); }, op), origin, clip);
+			}
+
+			// Cutting through a glyph can change antialiasing at the clip edge.
+			// In a rich label, invalidate the whole changed fill, not one digit.
+			bool compareText(Label const& a, Label const& b, Point origin, Rect clip) const
+			{
+				auto& before = a.content->runs;
+				auto& after = b.content->runs;
+				if (a.color.uniform() || a.origin != b.origin || before.size() != after.size()) return false;
+				Rect dirty{};
+				for (std::size_t i = 0; i < before.size(); ++i)
+				{
+					auto& x = before[i];
+					auto& y = after[i];
+					// Independently shaped paragraphs can own distinct BLFont handles.
+					if (x.glyphs.size() != y.glyphs.size() || x.font.face() != y.font.face() ||
+						x.font.size() != y.font.size() || x.font.variation_settings() != y.font.variation_settings() ||
+						x.font.feature_settings() != y.font.feature_settings())
+						return false;
+					auto& m = x.font.metrics();
+					for (std::size_t j = 0; j < x.glyphs.size();)
+					{
+						auto left = detail::next_batch(x, a.color, j);
+						auto right = detail::next_batch(y, b.color, j);
+						if (left.glyphs.size() != right.glyphs.size()) return false;
+						bool changed = left.color != right.color;
+						for (auto const& glyph : left.glyphs)
+						{
+							auto& next = y.glyphs[j++];
+							if (glyph.position.x != next.position.x || glyph.position.y != next.position.y)
+								return false;
+							changed |= glyph.id != next.id;
+						}
+						if (!changed) continue;
+						for (auto const& glyph : left.glyphs)
+							dirty = dirty.enclosing({glyph.position.x + m.x_min, glyph.position.y + m.y_min,
+								m.x_max - m.x_min, m.y_max - m.y_min});
+					}
+				}
+				include(dirty, origin + a.origin, clip);
+				return true;
 			}
 
 			void compare(List const& before, List const& after, Point origin, Rect clip) const
@@ -39,6 +89,9 @@ namespace retinue::paint
 				for (; i < std::min(a.size(), b.size()); ++i)
 				{
 					if (a[i] == b[i]) continue;
+					if (auto old = std::get_if<Label>(&a[i]))
+						if (auto next = std::get_if<Label>(&b[i]); next && compareText(*old, *next, origin, clip))
+							continue;
 					auto x = std::get_if<Placement>(&a[i]), y = std::get_if<Placement>(&b[i]);
 					if (x && y && x->origin == y->origin && x->clip == y->clip && !x->child->mask() &&
 						!y->child->mask() && x->opacity == 1 && y->opacity == 1)
@@ -79,6 +132,9 @@ namespace retinue::paint
 		if (auto result = changes_.status(); !result) return std::unexpected(result.error());
 		repairs_.merge(changes_);
 		if (auto result = repairs_.status(); !result) return std::unexpected(result.error());
+		auto repair = repairs_.boxes();
+		stable_ = accepted == next && repair.size() == 1 && !repair[0].x1 && !repair[0].y1 &&
+		          repair[0].x2 == size.width && repair[0].y2 == size.height;
 		compute::Graph work;
 		auto target = std::move(*this).encode(work, std::move(next));
 		return std::move(work).resolve(team, target);
