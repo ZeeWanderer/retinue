@@ -41,13 +41,28 @@ class ReleaseTests(unittest.TestCase):
                 self.assertFalse((Path(temp) / "runs").exists())
 
     def test_build_cannot_be_published_if_source_changes(self):
-        with tempfile.TemporaryDirectory() as temp, patch("snapshots.release_identity", return_value={"revision": "b"}), \
+        with tempfile.TemporaryDirectory() as temp, patch("snapshots.checkpoint_identity", return_value={"revision": "b"}), \
                 patch("snapshots.subprocess.run") as build, patch("snapshots.freeze"):
             root = Path(temp) / "snapshot"
             with self.assertRaisesRegex(ValueError, "during preparation"):
                 snapshots.prepare({snapshots.SUITE: root}, identity={"revision": "a"})
             self.assertIn("--isolated", build.call_args.args[0])
             self.assertFalse(root.exists())
+
+    def test_checkpoint_needs_a_clean_commit_and_never_claims_a_version(self):
+        with patch("snapshots.output", side_effect=[" M changed"]):
+            with self.assertRaisesRegex(ValueError, "clean checkout"):
+                snapshots.checkpoint_identity()
+        with patch("snapshots.output", side_effect=["", "abc"]):
+            identity = snapshots.checkpoint_identity()
+        self.assertEqual(identity, {"revision": "abc", "dirty": False})
+        with tempfile.TemporaryDirectory() as temp, patch("release.prepare") as prepare, \
+                patch("release.checkpoint_identity", side_effect=[identity, identity]), \
+                patch("release.measure", return_value=["report"]), \
+                patch("release.read_json", return_value={"provenance": identity}), patch("release.archive") as archive:
+            release.record(Path(temp) / "runs", checkpoint=True)
+            self.assertEqual(prepare.call_args.kwargs["identity"], identity)
+            archive.assert_called_once()
 
     def test_only_complete_measurements_of_the_tag_are_archived(self):
         identity = {"revision": "a", "version": "1", "dirty": False}

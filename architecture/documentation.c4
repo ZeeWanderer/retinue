@@ -14,7 +14,7 @@ model {
       metadata { source 'tools/docs/reference.mjs' page 'tools/docs/src/pages/reference/[...api].astro' tests 'tools/docs/test/navigator.browser.mjs' }
     }
     history = component 'Performance browser' {
-      description 'Render checked-in observations, not local timings or narrative checkpoints.'
+      description 'Default to current C++ frame measurements. Keep legacy Rust traces accessible without joining unlike workloads or time boundaries. Show measured spread, provenance and configuration changes within compatible timelines.'
       metadata { source 'tools/benchmarks/timeline.py' tests 'tools/docs/test/history-series.test.mjs' }
     }
     publication = component 'Site validation and publication' {

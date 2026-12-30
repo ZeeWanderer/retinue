@@ -16,7 +16,9 @@ test('measurement summaries fit the pane and session details survive resizing', 
       assert.ok(await controls.count() > 0);
       assert.ok(await plot.locator('.candle-wicks line').count() > 0);
       assert.equal(await plot.locator('.candle-closes path').count(), await controls.count());
-      assert.ok(await plot.locator('.candle-bodies line').count() > 0);
+      if (await controls.count() === 1) {
+        assert.equal(await plot.locator('.candle-bodies line').count(), 0);
+      }
       await controls.first().focus();
       assert.equal(await page.locator('.reading').textContent(), await controls.first().getAttribute('aria-label'));
       await page.keyboard.press('End');
@@ -50,6 +52,23 @@ test('measurement summaries fit the pane and session details survive resizing', 
     }
     await page.keyboard.press('Space');
     assert.ok(await detail.isHidden());
+    const suite = page.locator('select[name="suite"]');
+    const names = await suite.locator('option').allTextContents();
+    if (names.some(name => name.startsWith('C++'))) {
+      assert.equal(await suite.inputValue(), 'desktop-frames');
+      const workload = await page.locator('select[name=workload] option:checked').textContent();
+      assert.match(workload, /^foundry · /);
+      assert.ok((await page.locator('#history [role=status]').textContent()).includes(workload));
+      assert.ok(await detail.getByText('Worker threads', {exact: true}).count());
+      assert.ok(await detail.getByText('Items', {exact: true}).count());
+    }
+    assert.ok(names.includes('Legacy Rust · gui-foundry'));
+    await suite.selectOption('gui-foundry');
+    await page.waitForSelector('.candle-bodies line', {state: 'attached'});
+    assert.match(await page.locator('.suite-description').textContent(), /Legacy Rust/);
+    await page.reload();
+    await page.waitForSelector('.candle-bodies line', {state: 'attached'});
+    assert.equal(await suite.inputValue(), 'gui-foundry');
   } finally {
     await browser.close();
   }

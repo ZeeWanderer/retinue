@@ -30,7 +30,7 @@ export function rowsFor(points, workload, metric) {
     const value = data.values[workload]?.[metric]?.[index];
     let change;
     if (value != null && previous && previous.series !== config.series) {
-      const fields = {compiler: 'Rust', nativeCompiler: 'native compiler', kernel: 'kernel',
+      const fields = {compiler: 'Rust', nativeCompiler: 'native compiler', linker: 'linker', kernel: 'kernel',
         affinity: 'CPU affinity', governors: 'CPU governor', locale: 'locale',
         features: 'build features', fixture: 'fixture'};
       change = Object.entries(fields)
@@ -44,7 +44,7 @@ export function rowsFor(points, workload, metric) {
       open, close: value, low: Math.min(open, range?.[0] ?? value), high: Math.max(open, range?.[1] ?? value),
     };
     previousValue = value;
-    return {...p, config, change, ordinal: i + 1, at: new Date(p.date), value,
+    return {...p, config, change, ordinal: i + 1, at: new Date(p.date), value, work: data.work?.[workload],
       spread: data.spreads?.[workload]?.[metric]?.[index], range, candle};
   });
 }

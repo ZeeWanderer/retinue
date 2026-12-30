@@ -11,6 +11,15 @@ from run import catalog
 
 
 class TimelineTests(unittest.TestCase):
+    def test_frame_buffers_and_warmup_are_not_configuration_drift(self):
+        before = measurement()
+        before["suite"] = "desktop-frames"
+        before["compatibility"].update(adapter="gui", workload=3, config={"buffers": 2, "warmup": 24})
+        for key, value in (("buffers", 1), ("warmup", 0)):
+            after = copy.deepcopy(before)
+            after["compatibility"]["config"][key] = value
+            self.assertNotEqual(trend_dimensions(before), trend_dimensions(after))
+
     def test_trends_follow_the_workload_not_the_toolchain(self):
         before = measurement()
         before["compatibility"].update(adapter="foundry", workload=1, config={"threads": 4})

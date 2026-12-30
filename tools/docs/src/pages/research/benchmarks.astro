@@ -4,7 +4,8 @@ import {repository,url} from '../../../paths.mjs';
 ---
 <StarlightPage frontmatter={{title: 'Performance history', tableOfContents:false}}>
   <p class="intro">Track the same workload on the same machine across code, compiler and system updates.
-    Each candle is a session measured from a clean, linked commit. A commit can have more than one session.</p>
+    Each candle is a session measured from a clean, linked commit. A commit can have more than one session.
+    C++ measures scripted input through frame acceptance. The Rust archive keeps the earlier workloads separate.</p>
   <section id="history" data-index={url('metrics/index.json')} data-repository={repository} aria-label="Benchmark explorer">
     <div class="controls">
       <label>Suite <select name="suite"></select></label>
@@ -31,7 +32,8 @@ import {repository,url} from '../../../paths.mjs';
     <p>Each candle opens at the previous session’s median and closes at this session’s median. Its wick spans the opening value and all runs in this session. The first candle, or the first after a missing value, opens at its own close. Colors indicate direction, not whether performance improved. The table shows the middle 50% for sessions with four or more runs; that spread is not a confidence interval.</p>
     <p>Test setup holds the machine, workload version, requested threads and cadence fixed. The timeline spans compiler and system updates. Select one configuration to also match toolchain, CPU affinity, fixtures and other recorded conditions. A gap means the metric was not measured.</p>
     <p>“Same binary” means the executable matches the selected comparison session. Session details show the median one-minute system load sampled after each run, including the benchmark itself. Where recorded, involuntary switches count how often the scheduler interrupted the benchmark per CPU second. Both describe whole runs, not individual frames. Neither proves the cause of a slowdown.</p>
-    <p>A change in timing does not identify its cause. To test a suspected regression, use the <a href={url('developer/benchmarks/')}>comparison procedure</a>, which checks a confidence interval against a practical tolerance.</p>
+    <p>A single session establishes a starting value, not a trend. Its horizontal tick is the median and its wick shows the run range.
+      A change in timing does not identify its cause. To test a suspected regression, use the <a href={url('developer/benchmarks/')}>comparison procedure</a>, which checks a confidence interval against a practical tolerance.</p>
   </details>
   <p><a href={url('metrics/index.json')}>Series index (JSON)</a> · <a href={url('developer/benchmarks/')}>Run and compare benchmarks</a></p>
   <script>import '../../history-browser.js';</script>
@@ -39,10 +41,22 @@ import {repository,url} from '../../../paths.mjs';
 <style>
   :global(.main-pane:has(#history)) { --sl-content-width: 100%; }
   .intro, details, .suite-description {max-inline-size:74ch}
-  .controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:.75rem; }
+  #history {container-type:inline-size}
+  .controls {display:grid;gap:.75rem;grid-template-columns:minmax(0,1fr)}
+  @container (min-width:44rem) and (width < 62rem) {
+    .controls {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .controls > label:has([name=configuration]) {grid-column:1 / -1}
+  }
+  @container (min-width:62rem) {
+    .controls {grid-template-columns:repeat(12,minmax(0,1fr))}
+    .controls > label {grid-column:span 3}
+    .controls > label:has([name=series]) {grid-column:span 6}
+    .controls > label:has([name=workload]) {grid-column:span 8}
+    .controls > label:has([name=metric]) {grid-column:span 4}
+  }
   #history .controls > label, #history label select {margin:0}
   label { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:.25rem; }
-  select { font:inherit; color:inherit; background:var(--sl-color-bg); border:1px solid var(--sl-color-gray-4); padding:.4rem; min-width:0; width:100%; }
+  select { font:inherit; color:inherit; background:var(--sl-color-bg); border:1px solid var(--sl-color-gray-4); padding:.4rem; min-width:0; width:100%; text-overflow:ellipsis; }
   .chart-header {display:flex;align-items:end;justify-content:space-between;gap:1rem;flex-wrap:wrap}
   .chart-header h2 {font-size:1.25rem;margin:0}
   .chart-header label {font-size:.85rem}

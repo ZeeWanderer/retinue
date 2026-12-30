@@ -27,6 +27,8 @@ def trend_dimensions(report):
                   "hz": config.get("hz", 0)}
     if c.get("adapter") in ("overlay", "quality") or report["suite"].endswith("-frames"):
         dimensions["samples"] = config.get("samples")
+    if report["suite"].endswith("-frames"):
+        dimensions.update({k: config.get(k) for k in ("buffers", "warmup", "cache")})
     return dimensions
 
 
@@ -81,7 +83,11 @@ def export(root, dest):
                 public["runPositions"] = [run["position"] for run in r["runs"]]
             (dest / "records" / (r["id"] + ".json")).write_text(json.dumps(public, separators=(",", ":"), allow_nan=False))
         baseline = accepted.get(key, {}).get("record")
-        (dest / (key + ".json")).write_text(json.dumps({"points": points, "values": values, "spreads": spreads, "ranges": ranges},
+        # These properties participate in the series key, so they are constant
+        # for this workload across every run and session in the file.
+        work = {case: {"threads": row["actual_threads"], **row["work"]}
+                for case, row in reports[0]["runs"][0]["cases"].items()}
+        (dest / (key + ".json")).write_text(json.dumps({"points": points, "values": values, "spreads": spreads, "ranges": ranges, "work": work},
                                                        separators=(",", ":"), allow_nan=False))
         compatibility = reports[0]["compatibility"]
         config = compatibility.get("config", {})
@@ -92,9 +98,11 @@ def export(root, dest):
         dimensions = trend_dimensions(reports[0])
         index.append({"suite": suite, "series": key, "baseline": baseline, "count": len(points),
                       "trend": fingerprint(dimensions), "workload": dimensions["workload"],
+                      "legacy": suite in specs.get("history", {}),
+                      "buffers": dimensions.get("buffers"), "warmup": dimensions.get("warmup"),
                       "description": suites.get(suite, {}).get("description"),
                       "adapter": compatibility.get("adapter"), "compiler": rustc[0] if rustc else None,
-                      "nativeCompiler": native[0] if native else None,
+                      "nativeCompiler": native[0] if native else None, "linker": build.get("linker"),
                       "cpu": machine.get("cpu"), "host": machine.get("host"),
                       "kernel": machine.get("kernel"), "affinity": machine.get("affinity"),
                       "locale": machine.get("locale"), "governors": machine.get("governors"),

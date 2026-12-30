@@ -56,6 +56,27 @@
       "previous": null,
       "reason": "Clean 3742dd6 Relic Planner scroll reference; eight fresh processes, CPUs 4-7, four renderer threads.",
       "selected_at": "2026-11-20T19:20:08.934724+00:00"
+    },
+    "74364c86ececab4f2461ebd5695ea948db3da9a743e0818ea1c6d04d2021391e": {
+      "suite": "desktop-frames",
+      "record": "477082b3b4ea409b829b5491c78f10dc",
+      "previous": null,
+      "reason": "First clean C++ frame baseline",
+      "selected_at": "2026-12-29T01:34:47.180760+00:00"
+    },
+    "030696eb6eecb7b20503861767d9c0cd717c3786849fe02ba4d4d1515edca556": {
+      "suite": "poe2-frames",
+      "record": "308c574b728e4945a58ff7f3f3f6b8f6",
+      "previous": null,
+      "reason": "First clean C++ frame baseline",
+      "selected_at": "2026-12-29T01:34:47.197661+00:00"
+    },
+    "30ab05eed1d02d525e2d41a43c24e92c199a5f1e234a7421720b8f9a5cef0f1d": {
+      "suite": "warframe-frames",
+      "record": "83a8571c4ed24a8086d8f8d75f511443",
+      "previous": null,
+      "reason": "First clean C++ frame baseline",
+      "selected_at": "2026-12-29T01:34:47.218057+00:00"
     }
   }
 }

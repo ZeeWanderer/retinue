@@ -23,7 +23,7 @@ const label = (key) =>
     frame_mean_ms: 'Mean frame time',
   })[key] ?? key.replaceAll('_', ' ');
 const unit = (key) =>
-  key.split('_').includes('ms') ? 'ms' : key.split('_').includes('bytes') ? 'bytes' : '';
+  key.split('_').includes('ms') ? 'ms' : key.endsWith('_kib') ? 'KiB' : key.split('_').includes('bytes') ? 'bytes' : '';
 const get = async (url) => {
   const r = await fetch(url);
   if (!r.ok) throw Error('HTTP ' + r.status);
@@ -191,7 +191,10 @@ function draw() {
   }
   panel.querySelector('tbody').replaceChildren(...rendered.reverse().flat());
   const bins = new Set(rows.filter((d) => d.value != null && d.binary).map((d) => d.binary));
+  for (const select of [suite, group, configuration, workload, metric])
+    select.title = select.selectedOptions[0]?.textContent ?? '';
   status.textContent =
+    workload.title + ' · ' +
     rendered.length +
     ' measured session' +
     (rendered.length !== 1 ? 's' : '') +
@@ -199,7 +202,7 @@ function draw() {
     ' · ' +
     series.cpu;
   const locationURL = new URL(location.href);
-  for (const select of [group, configuration, workload, metric, axis, reference])
+  for (const select of [suite, group, configuration, workload, metric, axis, reference])
     locationURL.searchParams.set(select.name, select.value);
   history.replaceState(null, '', locationURL);
 }
@@ -225,7 +228,9 @@ async function loadSeries(requested) {
   panel.querySelector('tbody').replaceChildren();
   reading.textContent = '';
   status.textContent = 'Loading measurements…';
-  panel.querySelector('.suite-description').textContent = s.description ?? '';
+  panel.querySelector('.suite-description').textContent = (s.legacy
+    ? 'Legacy Rust measurement. Its input trace and timing boundary are not interchangeable with C++ results. '
+    : '') + (s.description ?? '');
   workload.disabled = metric.disabled = reference.disabled = true;
   try {
     const members = s.members.filter(c => configuration.value === 'all' || c.series === configuration.value);
@@ -242,8 +247,13 @@ async function loadSeries(requested) {
     const names = [...values.keys()].sort();
     options(
       workload,
-      names.map((k) => [k, k]),
+      names.map((k) => [k, s.legacy ? k : k.replace(
+        /^case="([^"]+)"\/width=(\d+)\/height=(\d+)\/scale=(\d+)\/mode=\d+$/, '$1 · $2×$3 · $4%')]),
     );
+    if (s.suite === 'desktop-frames') {
+      const foundry = names.find(k => k.startsWith('case="foundry"/'));
+      if (foundry) workload.value = foundry;
+    }
     if (names.includes(requested?.get('workload'))) workload.value = requested.get('workload');
     workload.disabled = metric.disabled = reference.disabled = false;
     cases(requested?.get('metric'));
@@ -254,7 +264,7 @@ async function loadSeries(requested) {
 function configurations(requested) {
   const {members} = trends.find(s => s.series === group.value);
   options(configuration, [['all', 'All configurations'], ...members.map(c => [c.series,
-    [c.compiler?.split(' (')[0], c.last.slice(0, 10), c.series.slice(0, 8)].filter(Boolean).join(' · ')])]);
+    [(c.compiler ?? c.nativeCompiler)?.split(' (')[0], c.last.slice(0, 10), c.series.slice(0, 8)].filter(Boolean).join(' · ')])]);
   const preferred = requested?.get('configuration') ?? requested?.get('series');
   if (members.some(c => c.series === preferred)) configuration.value = preferred;
   configuration.disabled = members.length === 1;
@@ -271,8 +281,9 @@ function groups(requested) {
         'workload v' + s.workload,
         s.threads && s.threads + ' threads',
         s.hz && s.hz + ' Hz',
-        (s.adapter === 'overlay' || s.adapter === 'quality') && s.samples && s.samples + ' samples',
-        s.count + ' sessions',
+        s.buffers && s.buffers + ' buffers',
+        (!s.legacy || s.adapter === 'overlay' || s.adapter === 'quality') && s.samples && s.samples + ' samples',
+        s.count + (s.count === 1 ? ' session' : ' sessions'),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -286,14 +297,12 @@ function groups(requested) {
 try {
   index = await get(base);
   if (!index.length) throw Error('No archived measurements');
-  const suites = [...new Set(index.map((s) => s.suite))].sort();
-  options(
-    suite,
-    suites.map((k) => [k, k]),
-  );
+  const suites = [...new Map(index.map(s => [s.suite, s])).values()]
+    .sort((a, b) => Number(a.legacy) - Number(b.legacy) || a.suite.localeCompare(b.suite));
+  options(suite, suites.map(s => [s.suite, (s.legacy ? 'Legacy Rust' : 'C++') + ' · ' + s.suite]));
   suite.value =
     index.find((s) => [s.series, s.trend].includes(initial.get('series')))?.suite ??
-    (suites.includes('gui-foundry') ? 'gui-foundry' : suites[0]);
+    suites.find(s => s.suite === initial.get('suite'))?.suite ?? suites[0].suite;
   if (initial.get('axis') === 'time') axis.value = 'time';
   groups(initial);
   suite.onchange = () => groups();

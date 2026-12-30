@@ -165,12 +165,21 @@ direction, not benefit. A lower frame time is faster.
 ## Release history
 
 ```bash
-python3 tools/benchmarks/release.py --local measurements/trial
+python3 tools/benchmarks/release.py --local research/measurements/trial
 ```
 
 This runs the three suites in rotating order over eight rounds without
-writing history. For publication, omit `--local` on a clean tagged release.
-The runner builds in isolation and checks identity again before archiving.
-Keep raw trial output local. Commit generated data under `tools/benchmarks/history`
-only for a reproducible release. Older workloads remain visible but their
-numbers are not interchangeable with a new frame boundary.
+writing history. Omit `--local` to publish a clean tagged release. For an
+explicit milestone between releases, use `--checkpoint` instead. It archives
+the exact clean commit without assigning it a release version. Both modes
+build in isolation and recheck source identity before archiving. Use a new
+output directory outside the checkout or under the ignored `research/`
+directory so the measurements themselves don't dirty the source. Commit only
+the generated records and any deliberate baseline selections, not raw trials.
+
+The C++ series measure scripted input through frame acceptance. Legacy Rust
+results remain browsable under their original suite names. A matching metric
+name or window size does not make those measurements comparable. To compare
+implementations, replay the same inputs and fixtures on the same machine,
+time the same boundaries, and verify equivalent visible progress. Do not
+compute a percentage between incompatible histories.

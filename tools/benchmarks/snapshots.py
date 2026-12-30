@@ -21,14 +21,19 @@ def output(command):
     return subprocess.check_output(command, cwd=ROOT, text=True, stderr=subprocess.PIPE).strip()
 
 
-def release_identity():
+def checkpoint_identity():
     if output(["git", "status", "--porcelain", "--ignore-submodules=none"]):
-        raise ValueError("release benchmarks require a clean checkout")
-    revision = output(["git", "rev-parse", "HEAD"])
+        raise ValueError("benchmark publication requires a clean checkout")
+    return {"revision": output(["git", "rev-parse", "HEAD"]), "dirty": False}
+
+
+def release_identity():
+    identity = checkpoint_identity()
+    revision = identity["revision"]
     version = (ROOT / "VERSION").read_text().strip()
     if f"v{version}" not in output(["git", "tag", "--points-at", revision]).splitlines():
         raise ValueError(f"release history requires v{version} on the measured commit; use --local for pre-tag trials")
-    return {"revision": revision, "version": version, "dirty": False}
+    return {**identity, "version": version}
 
 
 def verify_snapshot(root, snapshot):
@@ -83,7 +88,8 @@ def prepare(roots, *, identity=None):
         subprocess.run([*command, "--isolated", build, *targets], cwd=ROOT, check=True)
         for suite in roots:
             freeze(build, build.parent / suite, identity, suite)
-        if release_identity() != identity:
+        current = release_identity if "version" in identity else checkpoint_identity
+        if current() != identity:
             raise ValueError("release source changed during preparation")
         for suite, root in roots.items():
             (build.parent / suite).rename(root)
