@@ -477,6 +477,64 @@ class Player(PlayerClient, unittest.TestCase):
         self.assertEqual(saved["inventory"]["raw"], {"PlayerLevel": 8})
         self.assertNotIn("account", saved)
 
+    def test_offline_restore_distinguishes_missing_damaged_and_repaired_inventory(self):
+        self.game.close()
+        self.stop()
+        self.start()
+        full = "watch_player {view:FULL}"
+        dataset = 'read_dataset {dataset:"player" fields:"data"}'
+        self.assertIn('text: "initial"', self.query(full))
+        self.assertIn("BUSY", self.query(dataset))
+        self.game = self.connect()
+        self.assertIn("game_lease", attach(self.game))
+        http = payload({"raw": {"PlayerLevel": 7}})
+        self.assertIn("published: true", self.query(f'''observe_stock {{
+            sequence:1 baseline:1 inventory_source:"{http}"
+        }}''', self.game))
+        self.game.close()
+        self.assertEqual(self.cli("player")["data"]["inventory"]["raw"]["PlayerLevel"], 7)
+        self.stop()
+        path = self.root / "warframe/inventory.pb"
+        saved = path.read_bytes()
+
+        def snapshot(document=http, observed=1, extra=""):
+            return n.protocol("encode", "SavedInventory", f'''version:1 observed_at_ms:{observed}
+                stock {{ sequence:1 baseline:1 inventory_source:"{document}" }} {extra}'''.encode(),
+                              "warframe/inventory.proto")
+
+        for cause, broken in (("empty", b""), ("future", snapshot(observed=2**62)),
+                              ("packed source", snapshot("broken")), ("sources", snapshot(extra='sources:"["')),
+                              ("directory", None)):
+            with self.subTest(cause=cause):
+                path.unlink(missing_ok=True)
+                if broken is None:
+                    path.mkdir()
+                else:
+                    path.write_bytes(broken)
+                self.start()
+                try:
+                    self.assertIn("STORAGE", self.query(full))
+                    self.assertIn("STORAGE", self.query(dataset))
+                    self.assertIn("STORAGE", self.query('read_dataset {dataset:"instances"}'))
+                    self.assertIn("STORAGE", self.query("watch_foundry {}"))
+                    self.assertIn('fields: "hud"', self.query("watch_player {view:HUD}"))
+                finally:
+                    self.stop()
+                    if broken is None:
+                        path.rmdir()
+
+        path.write_bytes(saved[:3])
+        self.start()
+        self.assertIn("STORAGE", self.query(dataset))
+        self.assertIn("STORAGE", self.query(full))
+        path.write_bytes(saved)
+        deadline = time.monotonic() + 5
+        while "STORAGE" in (reply := self.query(dataset)):
+            self.assertLess(time.monotonic(), deadline, reply)
+            time.sleep(0.05)
+        self.assertIn("PlayerLevel", reply)
+        self.assertEqual(self.cli("player")["data"]["inventory"]["raw"]["PlayerLevel"], 7)
+
     def block_player_flush(self):
         def publish(level):
             http = payload({"raw": {"PlayerLevel": level}})

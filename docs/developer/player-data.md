@@ -36,6 +36,13 @@ A source update can amend the saved snapshot while its complete inventory
 is current. A subsequent count-only report does not replace that snapshot,
 and a later account report cannot attach itself to the old inventory.
 
+If there is no saved file yet, a full player watch starts empty and an
+inventory query returns `BUSY`. An unreadable or damaged file is different:
+full player and Foundry watches and queries that require inventory return
+`STORAGE`. The daemon validates the compressed documents before publishing
+any part of the observation. A new request can retry the read after one
+second. Repairing the file does not require a service restart.
+
 If the daemon cannot replace the archive, it reports a storage error instead
 of returning a previous account's data. It retries the latest complete pair
 up to twice. When the directory is writable, a marker beside the archive

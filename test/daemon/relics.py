@@ -233,8 +233,8 @@ class PublicInventory(MarketFixture):
         self.stop()
         cache.write_bytes(b"invalid")
         self.start()
-        self.assertIn("BUSY", self.query(player))
-        self.assertIn("BUSY", self.query('read_dataset { dataset:"inventory" }'))
+        self.assertIn("STORAGE", self.query(player))
+        self.assertIn("STORAGE", self.query('read_dataset { dataset:"inventory" }'))
 
     def test_arsenal_and_query_share_complete_stock_and_catalog(self):
         self.game.sendall(n.encode(

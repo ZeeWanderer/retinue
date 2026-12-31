@@ -1,5 +1,4 @@
 module;
-#include <cerrno>
 #include <cstdio>
 #include <cstdint>
 #include <expected>
@@ -9,7 +8,6 @@ module;
 #include <stop_token>
 #include <string>
 #include <utility>
-#include <sys/stat.h>
 
 module retinue.daemon.poe2.service;
 import retinue.compute;
@@ -110,20 +108,12 @@ namespace retinue::service::exile
 		if (readers_.empty()) return;
 		if (pending_) return finish_history({}, true);
 		compute::Graph graph;
-		auto bytes = graph.blocking(
-			[path = path_](std::stop_token) -> Result<std::string>
-			{
-				auto data = read_regular(path, max_reply);
-				struct stat st{};
-				if (data.empty() && (!::lstat(path.c_str(), &st) || errno != ENOENT))
-					return fail(Errc::io, "unreadable PoE2 observation history");
-				return data;
-			});
+		auto bytes = graph.blocking([path = path_](std::stop_token) { return read_snapshot(path, max_reply); });
 		auto restore = graph.produce(
-			[](compute::Team&, std::string const& bytes) -> Result<std::optional<ExileSession>>
+			[](compute::Team&, std::optional<std::string> const& bytes) -> Result<std::optional<ExileSession>>
 			{
-				if (bytes.empty()) return std::nullopt;
-				auto saved = decode_history(bytes);
+				if (!bytes) return std::nullopt;
+				auto saved = decode_history(*bytes);
 				if (!saved) return fail(Errc::decode, "invalid PoE2 observation history");
 				return saved;
 			},

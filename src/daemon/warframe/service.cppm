@@ -411,11 +411,13 @@ export namespace retinue::service
 			auto* table = query::dataset(op.dataset);
 			if (!table) return publish_(id, std::unexpected(Fault::invalid));
 			using enum query::Source;
-			bool personal_week = table->source == world && table->access == query::Access::inventory;
-			if (table->source == player || table->source == gear || table->source == captures ||
-				table->source == query::Source::diagnostics || personal_week)
+			using Access = query::Access;
+			bool required = table->access == Access::inventory || table->access == Access::equipment ||
+			                table->access == Access::instances;
+			if (required || table->source == captures)
 			{
 				if (awaiting_inventory(id, op)) return;
+				if (required && player_.storage_failed()) return publish_(id, std::unexpected(Fault::storage));
 			}
 			switch (table->source)
 			{
@@ -427,7 +429,7 @@ export namespace retinue::service
 			case overframe: return imports_.read(id, std::move(op));
 			case market: return market_.read(id, std::move(op));
 			case world:
-				if (personal_week)
+				if (table->access == Access::inventory)
 					return world_.read(id, std::move(op),
 						[this, current = current_loadout()](Ticket ticket, ReadDataset query, compute::Graph graph,
 							compute::Product<World::Document> document)
@@ -438,7 +440,7 @@ export namespace retinue::service
 				return world_.read(id, std::move(op));
 			case gear: return gear_.read(id, std::move(op));
 			case collection:
-				if (table->access != query::Access::catalog) player_.request_inventory();
+				if (table->access == Access::personal) player_.request_inventory();
 				return collection_.read(id, std::move(op));
 			case player:
 			case recipes:

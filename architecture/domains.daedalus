@@ -47,12 +47,12 @@ model {
     }
     cache = component 'Rebuildable resource store' {
       #perspective-implementation #perspective-runtime #perspective-data
-      metadata { source 'src/daemon/files.cppm' }
-      description 'Atomic publication of verified resource generations with source identity, freshness, validators and negative results. Retain prior valid bytes on failure. Separate disk eviction from references to live data. Never store credential material or accepted effects in the cache.'
+      metadata { source 'src/daemon/files.cppm' symbol 'fn retinue::service::read_snapshot_at' }
+      description 'Only a missing path means no snapshot. Distinguish failed opens, invalid files and incomplete reads on the same descriptor. Replaceable cache entries may treat all misses alike. Track source identity, freshness, validators and negative results. Publish resource generations atomically, retaining prior valid bytes on failure. Separate disk eviction from live data. Never store credential material or accepted effects in the cache.'
     }
     assets = component 'Shared artwork resolution' {
       #perspective-implementation #perspective-runtime #perspective-data
-      metadata { source 'src/daemon/assets.cpp' tests 'test/daemon/artwork.py' symbol 'fn retinue::service::Assets::storage' }
+      metadata { source 'src/daemon/assets.cpp' interface 'src/daemon/assets.cppm' wire 'src/protocol/artwork.cpp' tests 'test/daemon/artwork.py' symbol 'fn retinue::service::Assets::storage' }
       description 'Bound simultaneous source, network and decoded metadata before disk read. Deduplicate fetches, return immutable content descriptors. One maintenance job at a time drains admitted acquisitions, holds new ones and visits only owned regular files under sources and objects. Scoped requests name a game, never a path. Preserve shared objects and unknown legacy ownership. Reclaim replaced objects only after outstanding installs finish. Do not follow links. The host owns visible pins and size variants.'
     }
     recovery = component 'State compatibility and import' {
@@ -62,7 +62,7 @@ model {
     }
     query = component 'Bounded dataset and query engine' {
       #perspective-implementation #perspective-runtime #perspective-data
-      metadata { source 'src/daemon/query.cpp' traversal 'src/daemon/documents_p.cppm' execution 'src/daemon/reads.cppm' wire 'src/protocol/datasets.cpp' tests 'test/daemon/foundry.py' offline 'test/daemon/player.py' symbol 'fn retinue::service::query::Scan::matches' }
+      metadata { source 'src/daemon/query.cpp' interface 'src/daemon/query.cppm' traversal 'src/daemon/documents_p.cppm' execution 'src/daemon/reads.cppm' wire 'src/protocol/datasets.cpp' tests 'test/daemon/foundry.py' offline 'test/daemon/player.py' symbol 'fn retinue::service::query::Scan::matches' }
       description 'Bind a named immutable source and compile field IDs, alternatives, typed comparisons and boolean clauses. Bound expression depth, scan work, active scans, projected size and page length. A continuation must match the source revision. For document paths, apply keys across arrays, expand wildcards or select one index. Match any present member, negate once for exclusions, sort by the first member and preserve typed lists on output. Resolve field-specific substring and alias rules before scanning. Player and reference defaults order rows before pagination. Use simple Unicode lowercase for text, not for document paths. Borrow cell values, retain only ordering keys for matches, order ties by stable source position and copy only the requested page. Validate order even for count-only requests but omit sorting and row projection. Superseded player evidence cannot publish.'
     }
     warframe = component 'Warframe data and policy' {
@@ -81,12 +81,12 @@ model {
       }
       catalog = component 'Catalog and identity resolution' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/catalog.cpp' recipes 'src/daemon/warframe/recipes.cpp' exports 'src/daemon/warframe/exports.cpp' shared 'src/daemon/products.cppm' names 'src/daemon/warframe/catalog.cppm' tests 'test/daemon/player.py' }
+        metadata { source 'src/daemon/warframe/catalog.cpp' interface 'src/daemon/warframe/exports.cppm' refresh ['src/protocol/warframe/knowledge.cppm', 'src/protocol/warframe/knowledge.proto'] recipes 'src/daemon/warframe/recipes.cpp' exports 'src/daemon/warframe/exports.cpp' shared 'src/daemon/products.cppm' names 'src/daemon/warframe/catalog.cppm' tests 'test/daemon/player.py' }
         description 'Coalesce recipe and catalog demand. Validate recipes before trusting freshness. During provider backoff accept a repaired local copy without another request or extending the deadline. Pin a package manifest before selecting files. Check size and SHA-256 of each partition; join only one version. Retain immutable typed arrays and indexes into them, not JSON trees. Relic reads need no equipment payload. Pin recipe output, alternate blueprint and ingredient indexes for Foundry, inventory and trading. Preserve distinct blueprint identities when their outputs match.'
       }
       reference = component 'Static reference projections' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/reference/service.cpp' exports 'src/daemon/warframe/reference/codex.cpp' enemy 'src/daemon/warframe/reference/enemies.cpp' tests 'test/daemon/reference.py' symbol 'fn retinue::service::ReferenceData::invalidate' }
+        metadata { source 'src/daemon/warframe/reference/service.cpp' interface 'src/daemon/warframe/reference/service.cppm' rows 'src/daemon/warframe/reference/rows_p.cppm' exports 'src/daemon/warframe/reference/codex.cpp' enemy 'src/daemon/warframe/reference/enemies.cpp' tests 'test/daemon/reference.py' symbol 'fn retinue::service::ReferenceData::invalidate' }
         description 'Items preserves rows across eight default official partitions or an ordered manifest selection. Codex combines missing fields and all contributing files by ID across eleven partitions. Each reader chooses whether to include excluded entries. Validate recipe bytes for Foundry before caching them. Mods retain source order for ties. Prefer official upgrades, including verified same-origin offline files. Fill gaps by exact ID from community data, falling back to the community list only without official upgrades. Both inputs contribute to the page revision. Enemies and reverse drops share one verified partition. Local projections never trigger managed demand.'
       }
       localCatalog = component 'Request-scoped reference inputs' {
@@ -96,13 +96,13 @@ model {
       }
       player = component 'Player revision owner' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/projections.cpp' pins 'src/daemon/warframe/projections.cppm' archive 'src/protocol/warframe/archive.cppm' query 'src/daemon/warframe/player.cpp' tests 'test/daemon/player.py' symbol 'fn retinue::service::Projections::inventory' }
+        metadata { source 'src/daemon/warframe/projections.cpp' datasets 'src/daemon/warframe/datasets.cpp' codec 'src/protocol/warframe/inventory.cpp' pins 'src/daemon/warframe/projections.cppm' archive 'src/protocol/warframe/archive.cppm' query 'src/daemon/warframe/player.cpp' tests 'test/daemon/player.py' symbol 'fn retinue::service::Projections::inventory' }
         description 'Commit complete observations, retaining the sanitized HTTP document, synchronized native fields and typed facts including instances and loadouts. In synchronized stack and pending-recipe collections the update determines membership. Preserve extra fields from exactly one prior match, never restore an omitted update-owned field or a removed row. Unqualified terms can match nested names and scalar values in sanitized records. Collector, account and capture reports revise the source set without invalidating equipment. Persist a private snapshot. Desktop, terminal and authorized tool queries may demand it offline with a fresh revision and the original observation time. Preserve the source envelope and unknown fields independently of typed projection. A new game lease suppresses it before the next sample. Service watches return source and revision without inventory by default. HUD watches ignore inventory-only changes. Full reads opt into the sanitized merge; intermediate revisions may coalesce between credits. Kiosk, rewards and recommendations require live stock.'
       }
       history = component 'Last complete Warframe player observation' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/projections.cpp' archive 'src/protocol/warframe/archive.cppm' tests 'test/daemon/player.py' }
-        description 'Pair the complete stock with its sanitized sources at publication. Coalesce source changes only while the matching stock remains current. A count-only report neither replaces the complete pair nor authorizes attaching later account data to it. Restore on demand with the original observation time, never in place of an active lease. On write failure block offline reads of older data. Retain one replacement candidate for up to two automatic retries. A data-free failure marker extends the block across restarts when the directory is writable. Clear it only after atomic replacement.'
+        metadata { source 'src/daemon/warframe/projections.cpp' archive 'src/protocol/warframe/archive.cppm' admission 'src/daemon/warframe/service.cppm' tests 'test/daemon/player.py' offline 'test/daemon/relics.py' }
+        description 'Pair complete stock with its sanitized sources at publication. Coalesce source changes only for that stock. Count-only reports cannot replace the pair or attach later account data. Restore and validate the entire pair on demand with the original time, never during a live lease. A missing file permits initial state. Failed reads return storage errors to required consumers and retry on later demand after a cooldown. Failed writes instead block older files until replacement. Retry only the latest pair up to twice. A data-free failure marker extends the block across restarts when writable; clear it only after atomic replacement.'
       }
       rotation = component 'Equipment rotation' {
         #perspective-implementation #perspective-runtime #perspective-data
@@ -111,12 +111,12 @@ model {
       }
       gear = component 'Owned instances and configuration snapshots' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/gear.cpp' protocol 'src/protocol/warframe/gear.cpp' tests 'test/daemon/planner.py' }
+        metadata { source 'src/daemon/warframe/gear.cpp' interface 'src/daemon/warframe/gear.cppm' protocol 'src/protocol/warframe/gear.cpp' tests 'test/daemon/planner.py' }
         description 'An equipment baseline owns a distinct revision. Keep counts by definition separate from actual copies, configurations, mod positions, polarity overrides and unlocks. Publish the instance revision separately from stack changes. The planner lists every configuration and one baseline-only option for copies without a configuration. Copy detail yields its own capacity and polarities. Only an explicit configuration materializes a build snapshot. Never bind a previous instance to a new lease.'
       }
       projections = component 'Player projections' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/foundry.cpp' collection 'src/daemon/warframe/collection.cpp' tests 'test/daemon/foundry.py' symbol 'fn retinue::service::project' }
+        metadata { source 'src/daemon/warframe/foundry.cpp' interface 'src/daemon/warframe/collection.cppm' arsenal 'src/protocol/warframe/arsenal.cpp' collection 'src/daemon/warframe/collection.cpp' tests 'test/daemon/foundry.py' symbol 'fn retinue::service::project' }
         description 'Upgrade card lookups pin only requested catalog partitions, not player state. Return rank text only for an explicit exact level, never by title, neighboring rank or last available rank. Advance the inventory revision on complete publication, independently of projection eviction. Identify a projection by stock and pinned releases. Join one player pin and typed catalog for both desktop and queries. Combine stacks with equipment counts for ingredients only; instance details do not add another copy. Allocate stock per recipe slot, retain the total separately and match component drops against owned refinements without pulling the market. Distinguish a known relic source from the probability in currently owned relics. Include matching blueprint drops without double counting a refinement. Ingredient coverage is not craftability. Missing evidence stays optional. Reject stale private outputs. Emit deltas only against the exact predecessor.'
       }
       mastery = component 'Mastery observations and rank progress' {
@@ -136,32 +136,32 @@ model {
       }
       imports = component 'External build snapshots' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/overframe/service.cpp' catalog 'src/daemon/warframe/overframe/catalog.cpp' tests 'test/daemon/planner.py' }
+        metadata { source 'src/daemon/warframe/overframe/service.cpp' interface 'src/daemon/warframe/overframe/service.cppm' snapshot 'src/daemon/warframe/overframe/snapshot.cpp' codec 'src/protocol/warframe/imports.cpp' catalog 'src/daemon/warframe/overframe/catalog.cpp' tests 'test/daemon/planner.py' }
         description 'A manifest identifies equipment and mod catalogs together. Search and list need only equipment. A preview binds external IDs to canonical definitions and equipment slot identities before producing an immutable member. Provider metadata is not revision identity. Only a separate explicit edit saves a preview.'
       }
       buildBrowser = component 'Overframe sign-in window and private reads' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/overframe/browser.cpp' adapter 'src/daemon/warframe/overframe/window.py' protocol 'src/protocol/warframe/builds.proto' symbol 'fn retinue::service::overframe::Browser::launch' }
+        metadata { source 'src/daemon/warframe/overframe/browser.cpp' interface 'src/daemon/warframe/overframe/browser_p.cppm' adapter 'src/daemon/warframe/overframe/window.py' protocol 'src/protocol/warframe/builds.proto' symbol 'fn retinue::service::overframe::Browser::launch' }
         description 'Only desktop leases may connect a dedicated browser profile or request account data. The browser owns its session, not the Market service. One cancellable child at a time. Check the identity around every private read; neither an expired session nor a provider failure can substitute public results. A change invalidates pending products. No browser dependency for public searches or saved groups.'
       }
       builds = component 'Build groups' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/storage/store.cpp' publication 'src/daemon/warframe/builds.cpp' tests 'test/daemon/planner.py' }
+        metadata { source 'src/daemon/storage/store.cpp' contracts ['src/protocol/warframe/builds.cpp', 'src/protocol/warframe/builds.cppm', 'src/protocol/warframe/documents.cpp'] publication 'src/daemon/warframe/builds.cpp' tests 'test/daemon/planner.py' }
         description 'Edit the displayed group revision; never reuse identities after deletion. Creation can seed a member and baseline in one transaction. Each configuration or public source has one immutable member per loadout fingerprint. A repeat keeps the existing snapshot, group revision and plan. Reject a conflicting identity instead of replacing a member. Retain the actual result revision for retry across restart. Advance the directory edition only after a new commit, even if the writer left. A read with the current cursor waits. A continuation names the service epoch, edition and last key; check it again in completion order. Unrelated changes advance the list without invalidating a group revision.'
       }
       statistics = component 'Build statistics' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/stats/service.cpp' rules 'src/daemon/warframe/stats/effects.cpp' math 'src/daemon/warframe/stats/estimate.cpp' protocol 'src/protocol/warframe/stats.cpp' tests 'test/daemon/stats.py' symbol 'fn retinue::service::Statistics::invalidate' }
+        metadata { source 'src/daemon/warframe/stats/service.cpp' interface 'src/daemon/warframe/stats/service.cppm' catalog 'src/daemon/warframe/stats/catalog.cpp' selection 'src/daemon/warframe/stats/selection.cpp' contracts ['src/protocol/warframe/stats.cppm', 'src/protocol/warframe/stats.proto', 'src/protocol/warframe/stats_config.cppm'] rules 'src/daemon/warframe/stats/effects.cpp' math 'src/daemon/warframe/stats/estimate.cpp' protocol 'src/protocol/warframe/stats.cpp' tests 'test/daemon/stats.py' symbol 'fn retinue::service::Statistics::invalidate' }
         description 'Bind a named, inline, revisioned or catalog buildset. Resolve owned copies against one player snapshot. Default only to a single distinct active configuration; retain explicit index zero. Reuse the same official definitions for lookup and calculation. Carry equipment position and authored slot identity separately. Resolve native ability slots from the official catalog, then apply replacement and explicit ability rank before rank defaults. Evaluate each state from the same inputs. Attribute contributions to stable sources; initial combo feeds combo, then Outburst, not the reverse. Return bindings, player-controlled and automatic effects, assumptions and exclusions. Unsupported attacks are not measured zeros. No writes.'
       }
       planner = component 'Build and Forma plans' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/planner/service.cpp' persistence 'src/daemon/warframe/planner/results.cpp' solver 'src/daemon/warframe/planner/solver.cpp' input 'src/daemon/warframe/planner/snapshot.cpp' test 'test/daemon/planner.py' symbol 'fn retinue::service::Planner::submit' }
+        metadata { source 'src/daemon/warframe/planner/service.cpp' interface 'src/daemon/warframe/planner/service.cppm' codec 'src/protocol/warframe/forma.cpp' persistence 'src/daemon/warframe/planner/results.cpp' solver 'src/daemon/warframe/planner/solver.cpp' input 'src/daemon/warframe/planner/snapshot.cpp' test 'test/daemon/planner.py' symbol 'fn retinue::service::Planner::submit' }
         description 'Resolve saved snapshots by canonical identity. For authored builds, resolve only absent values by unambiguous name; retain supplied values with mismatch warnings. A missing source position is free, not a move. A saved solve pins a revision and rechecks it on the ordered store lane after computation. One active search divides bounded candidate work among Taskflow lanes. Keep an incumbent distinct from proof, and unresolved input distinct from infeasibility. Publish both complete boards and the named assignments, including rank and arcanes. Persist derived results separately from authored groups. Prove only consumed sources: group revision, observed copy inputs, ordered equipment digests and optional mods digest. Missing proof suspends use, contradictory proof retires the stamp. A miss cannot discard a future save. Missing inventory cannot demote a verified result. No speculative solve or download on reopening.'
       }
       world = component 'World state and cycles' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/world.cpp' decode 'src/daemon/warframe/fissures.cpp' tests 'test/daemon/world.py' symbol 'fn retinue::service::World::calendar' }
+        metadata { source 'src/daemon/warframe/world.cpp' interface 'src/daemon/warframe/world.cppm' data 'src/daemon/warframe/world_data_p.cppm' contracts ['src/protocol/warframe/world.cpp', 'src/protocol/warframe/world.cppm', 'src/protocol/warframe/world.proto'] decode 'src/daemon/warframe/fissures.cpp' tests 'test/daemon/world.py' symbol 'fn retinue::service::World::calendar' }
         description 'Share one feed among activity, queries, fissures and alerts. Missions, calendar and source bytes have independent revisions. Provider freshness gates HTTP; observed game deadlines drive local changes. A failed provider can supply only a dated, validated last-known document to dataset readers, including after restart. Switching provenance invalidates continuations. Never seed alerts, report a refresh or publish a live feed from an archive. Do not synthesize the Cetus or Cambion phase without an anchor.'
       }
       snapshots = component 'Independent public documents' {
@@ -191,7 +191,7 @@ model {
       }
       market = component 'Market reads and quotes' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/market.cpp' interface 'src/daemon/warframe/market.cppm' resolver 'src/daemon/warframe/kiosk.cpp' listings 'src/daemon/warframe/listings.cpp' protocol 'src/protocol/warframe/trading.proto' tests 'test/daemon/relics.py' }
+        metadata { source 'src/daemon/warframe/market.cpp' contracts ['src/protocol/warframe/trading.cpp', 'src/protocol/warframe/trading.cppm'] interface 'src/daemon/warframe/market.cppm' resolver 'src/daemon/warframe/kiosk.cpp' listings 'src/daemon/warframe/listings.cpp' protocol 'src/protocol/warframe/trading.proto' tests 'test/daemon/relics.py' }
         description 'One item index and quota lane for desktop books, selection, kiosk and rewards. Retire derived indexes together on a listing change. A book may specify one canonical component path in place of a slug. Resolve the path and blueprint alternatives to exactly one non-set listing before quote admission, without a player observation. Share the slug and variant cache; echo the requested path only in the reply. Only stock-dependent replies require a current player pin. Catalog-validated rank and refinement filters key both the compact estimate and its detailed book. Never substitute the unfiltered quote. Look up public item metadata by exact provider IDs in batches of at most 128 without fetching prices or requiring a player. Omit ambiguous IDs. One item description carries display data, limits, subtypes and lot support for both personal orders and public books. Only a detailed book carries named offers. A manual refresh waits for the next published book for that key. Multiple waiters can consume one provider completion. A refresh never bypasses quota or deletes the still-valid book on failure. Keep detailed rows out of the projection price index. Failure is not a successful empty book. Interactive requests outrank speculative work.'
       }
       marketArchive = component 'Last observed public catalog and prices' {
@@ -201,7 +201,7 @@ model {
       }
       account = component 'Market account and orders' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/warframe/account/service.cpp' provider 'src/daemon/warframe/account/provider.cpp' edits 'src/daemon/warframe/account/orders.cpp' protocol 'src/protocol/warframe/account.proto' credential 'src/daemon/storage/credential.cppm' }
+        metadata { source 'src/daemon/warframe/account/service.cpp' interface 'src/daemon/warframe/account/service.cppm' contracts ['src/protocol/warframe/account.cpp', 'src/protocol/warframe/account.cppm'] provider 'src/daemon/warframe/account/provider.cpp' edits 'src/daemon/warframe/account/orders.cpp' protocol 'src/protocol/warframe/account.proto' credential 'src/daemon/storage/credential.cppm' }
         description 'Serialize private profile, rotation and orders per account. Require matching verified identity. Distinguish unverified, expired and unreachable; the last permits local sign-out without exposing orders. Revalidate the full owned order set and cursor before sending. A partial lot permits a visibility-only patch only after comparing all other terms. A dropped client cannot release the mutation slot. Bind the session token to the verified account in private storage outside the resource cache.'
       }
       presence = component 'Account presence and status interest' {
@@ -215,7 +215,7 @@ model {
       metadata { source 'src/daemon/poe2/service.cppm' }
       player = component 'Session and progress' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/poe2/player.cpp' progress 'src/daemon/poe2/progress.cpp' owner 'src/daemon/poe2/service.cppm' codec 'src/protocol/poe2/session.cpp' tests 'test/daemon/exile.py' symbol 'fn retinue::service::exile::Player::restart' }
+        metadata { source 'src/daemon/poe2/player.cpp' contract 'src/protocol/poe2/session.cppm' progress 'src/daemon/poe2/progress.cpp' owner 'src/daemon/poe2/service.cppm' codec 'src/protocol/poe2/session.cpp' tests 'test/daemon/exile.py' symbol 'fn retinue::service::exile::Player::restart' }
         description 'Per-lease ordered observations. An exact retry cannot advance the cursor or repeat an event, but can rearm a failed checkpoint. Confirm the same character name and class before deriving deaths. Distinguish missing balances, partial adapter failures, empty state and withdrawal. Incremental readers request events since a cursor. Progress has a separate lower revision bound at lease, identity, discontinuity and explicit restart boundaries. Restart from the last valid in-game sample without replaying observations or dropping watches, identity, events or live searches.'
       }
       history = component 'Last PoE2 observation and changes' {
@@ -230,7 +230,7 @@ model {
       }
       trade = component 'Trade search and listing fetch' {
         #perspective-implementation #perspective-runtime #perspective-data
-        metadata { source 'src/daemon/poe2/trade/service.cpp' admission 'src/daemon/poe2/trade/admission_p.cppm' json 'src/daemon/poe2/trade/json_p.cppm' query 'src/daemon/poe2/trade/query.cpp' listings 'src/daemon/poe2/trade/listings.cpp' wire 'src/protocol/poe2/trade.proto' tests 'test/daemon/trade.py' symbol 'fn retinue::service::Trade::Trade' }
+        metadata { source 'src/daemon/poe2/trade/service.cpp' interface 'src/daemon/poe2/trade/service.cppm' contracts ['src/protocol/poe2/trade.cpp', 'src/protocol/poe2/trade.cppm'] admission 'src/daemon/poe2/trade/admission_p.cppm' json 'src/daemon/poe2/trade/json_p.cppm' query 'src/daemon/poe2/trade/query.cpp' listings 'src/daemon/poe2/trade/listings.cpp' wire 'src/protocol/poe2/trade.proto' tests 'test/daemon/trade.py' symbol 'fn retinue::service::Trade::Trade' }
         description 'Rank normalized base and unique names before paging. Match all lookup terms across name, group and supported IDs. Preserve exact metadata lookups independently of text search. Construct searches and restore links. Evaluate restoration is a distinct local request. Compile against resident identities only, resolve the same normalized provider key, and return completed consecutive pages within the result freshness window and reply limit. A miss never joins a pending provider request or reports a filter diagnosis. Map item level to the type filters and unique cultivation and identification to independent miscellaneous filters. Keep the opaque, URL-bounded search ID separate from short listing IDs. Share equivalent reads by league, realm, provider sort, normalized filters and authorization scope. Exchange requests omit sort: preserve seller groups and all eligible lots in provider order. A local display order does not change request identity. An in-flight search owns the provider request and worker decode through publication of one immutable result handle. A reader leaving does not withdraw the search. Tag results with the initiating revision. Return a fresh budget observation on every reply, including hits and errors. Order observations independently across connections by a strictly increasing local monotonic timestamp. Measure the cooldown and active window lifetimes from that stamp.'
       }
       prices = component 'Estimates, currency and exchange' {
@@ -642,12 +642,17 @@ views {
     #perspective-runtime #perspective-data
     title 'Last observed inventory survives a producer lease without becoming a live game observation'
     broker.domains -> broker.warframe.player 'Commit all parts together and advance the revision'
-    broker.warframe.player -> broker.jobs 'Coalesce pending saves, retaining the last complete source pin'
+    broker.warframe.player -> broker.warframe.history 'Pair the last complete stock and its source pin'
+    broker.warframe.history -> broker.jobs 'Coalesce and order pending saves'
     broker.jobs -> broker.cache 'Check compressed sources and atomically replace the private snapshot'
     broker.sessions -> broker.warframe.player 'Withdraw live stock, instances and pending observations'
     broker.domains -> broker.warframe.player 'Desktop interest or a player read demands the last observation'
-    broker.warframe.player -> broker.cache 'Wait behind any pending write and read one bounded snapshot'
-    broker.cache -> broker.warframe.player 'Validate again; reject a changed lease or corrupt file'
+    broker.warframe.player -> broker.warframe.history 'Wait behind any pending write'
+    broker.warframe.history -> broker.jobs 'Schedule a bounded read followed by validation'
+    broker.jobs -> broker.cache 'Read one snapshot; only absence permits initial state'
+    broker.jobs -> broker.warframe.history 'Return absence, a complete validated pair or a failure'
+    broker.warframe.history -> broker.warframe.player 'Accept a completion only for the requesting lease generation'
+    broker.warframe.player -> broker.domains 'On restore failure reject required readers with STORAGE; catalog-only reads remain independent'
     broker.warframe.projections -> broker.warframe.player 'Join inventory with source time and offline status'
     broker.query -> broker.warframe.player 'Pin the source revision independently of desktop demand'
     broker.warframe.player -> broker.warframe.worldLabels 'If a typed name participates, request the cached node dictionary'

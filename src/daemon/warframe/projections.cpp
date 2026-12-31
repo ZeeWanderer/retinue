@@ -240,12 +240,12 @@ namespace retinue::service
 			std::mutex gate;
 			bool finalized{};
 
-			Result<std::string> read() const
+			Result<std::optional<std::string>> read() const
 			{
 				struct stat st{};
 				if (::lstat((path + ".failed").c_str(), &st) == 0 || errno != ENOENT)
 					return fail(Errc::io, "uncommitted player inventory");
-				return read_regular(path, max_inventory_file);
+				return read_snapshot(path, max_inventory_file);
 			}
 
 			// Shutdown must submit its last save before Jobs stops delivering callbacks.
@@ -268,6 +268,24 @@ namespace retinue::service
 				return true;
 			}
 		};
+
+		Result<CachedPlayer> restore_player(std::optional<std::string> const& bytes, Cursor mark)
+		{
+			if (!bytes) return CachedPlayer{};
+			auto saved = decode_inventory(*bytes);
+			Observation copy;
+			if (!saved || saved->observed_at_ms > wall_time() ||
+				!copy.accept(std::move(saved->stock), mark, saved->observed_at_ms))
+				return fail(Errc::decode, "invalid saved inventory");
+
+			// Validate the entire pair before publishing even its compact projections.
+			auto& stock = *copy.published;
+			auto sources = player::archive::sanitize(saved->sources);
+			if ((stock.http && stock.http->packed().empty()) || (stock.native && stock.native->packed().empty()) ||
+				(!saved->sources.empty() && sources.empty()))
+				return fail(Errc::decode, "invalid saved player sources");
+			return CachedPlayer{copy.published, std::make_shared<std::string const>(std::move(sources))};
+		}
 
 		// Retain the two independently versioned source documents, not an expanded
 		// query tree. Epochs and delivery cursors are local to the new daemon.
@@ -328,8 +346,16 @@ namespace retinue::service
 		std::uint64_t updated_at{}, hud_revision{};
 		std::string source{"initial"}, hud_source{"initial"};
 		std::map<std::uint64_t, WatchPlayer> watchers;
-		bool game{}, desktop{}, requested{}, loaded{}, io{}, save_failed{};
-		std::uint64_t demand{}, last_request{};
+		enum class Restore
+		{
+			idle,
+			pending,
+			ready,
+			failed
+		};
+		Restore restore{};
+		bool game{}, desktop{}, io{}, save_failed{};
+		std::uint64_t demand{}, last_request{}, retry_after{};
 		std::map<std::uint64_t, Cursor> waiting;
 		std::shared_ptr<Page const> page;
 		std::uint64_t last_use{}, refresh{}, generation{}, catalog_revision{}, observation_revision{1};
@@ -338,12 +364,12 @@ namespace retinue::service
 
 		void publish_player()
 		{
-			if (stopping || (requested && !loaded)) return;
+			if (stopping || restore == Restore::pending) return;
 			using enum WatchPlayer::View;
 			for (auto it = watchers.begin(); it != watchers.end();)
 			{
 				auto [id, watch] = *it;
-				if (!game && save_failed && watch.view == full)
+				if (restore == Restore::failed && watch.view == full)
 				{
 					it = watchers.erase(it);
 					send(id, std::unexpected(Fault::storage));
@@ -413,6 +439,22 @@ namespace retinue::service
 			save_after = uv_now(loop) + (game ? 5000 : 1000);
 		}
 
+		void finish_restore(Result<CachedPlayer> data)
+		{
+			restore = data ? Restore::ready : Restore::failed;
+			if (!data) retry_after = uv_now(loop) + 1000;
+			else if (data->pin)
+			{
+				restored = std::move(data->pin);
+				sources = std::move(data->sources);
+				++cursor.revision;
+				advance({"restore", true}, restored->observed_at_ms);
+			}
+			if (!restored) publish_player();
+			changed();
+			pump();
+		}
+
 		// A disconnect cannot read yesterday's file ahead of today's write.
 		void cache_work()
 		{
@@ -435,7 +477,8 @@ namespace retinue::service
 							warn("Unable to cache player inventory");
 							failed_save(save, lease, saved.error().code != Errc::decode);
 						}
-						else if (std::exchange(save_failed, false) && !game) loaded = false;
+						else if (std::exchange(save_failed, false) && restore == Restore::failed)
+							restore = Restore::pending;
 						cache_work();
 					});
 				if (job)
@@ -446,56 +489,27 @@ namespace retinue::service
 				warn("Unable to schedule inventory save");
 				failed_save(save, demand, true);
 			}
-			if (stopping || !requested || loaded || game) return;
+			if (stopping || restore != Restore::pending || game) return;
 			// The pending pair is write-only. Release blocked readers with an
 			// error until a successful replacement can be decoded normally.
-			if (save_failed)
-			{
-				loaded = true;
-				publish_player();
-				changed();
-				pump();
-				return;
-			}
+			if (save_failed) return finish_restore(fail(Errc::io, "uncommitted player inventory"));
 			if (pending.pin) return;
 			compute::Graph graph;
 			auto bytes = graph.blocking([file = cache](std::stop_token) { return file->read(); });
-			auto data = graph.produce(
-				[mark = Cursor{cursor.epoch, observation_revision}](
-					compute::Team&, std::string const& bytes) -> Result<CachedPlayer>
-				{
-					auto saved = decode_inventory(bytes);
-					if (!saved || saved->observed_at_ms > wall_time()) return CachedPlayer{};
-					Observation copy;
-					if (!copy.accept(std::move(saved->stock), mark, saved->observed_at_ms)) return CachedPlayer{};
-					return CachedPlayer{
-						copy.published, std::make_shared<std::string const>(player::archive::sanitize(saved->sources))};
-				},
-				bytes);
+			auto data =
+				graph.produce([mark = Cursor{cursor.epoch, observation_revision}](compute::Team&,
+								  std::optional<std::string> const& bytes) { return restore_player(bytes, mark); },
+					bytes);
 			auto job = jobs->submit(std::move(graph), data,
 				[this, token = demand](Result<CachedPlayer> data)
 				{
 					io = false;
 					if (stopping) return;
 					if (token != demand) return cache_work();
-					loaded = true;
-					if (!data && data.error().code == Errc::io) save_failed = true;
-					if (data)
-					{
-						restored = std::move(data->pin);
-						sources = std::move(data->sources);
-					}
-					if (restored)
-					{
-						++cursor.revision;
-						advance({"restore", true}, restored->observed_at_ms);
-					}
-					else publish_player();
-					changed();
-					pump();
+					finish_restore(std::move(data));
 				});
-			io = bool(job);
-			loaded = !io;
+			if (job) io = true;
+			else finish_restore(std::unexpected(job.error()));
 		}
 
 		void reject(Fault failure)
@@ -512,8 +526,8 @@ namespace retinue::service
 
 		void pump()
 		{
-			if (running || stopping || waiting.empty() || (requested && !loaded)) return;
-			if (!game && save_failed) return reject(Fault::storage);
+			if (running || stopping || waiting.empty() || restore == Restore::pending) return;
+			if (restore == Restore::failed) return reject(Fault::storage);
 			last_use = uv_now(loop);
 			if (page && page->cursor == cursor)
 			{
@@ -657,12 +671,12 @@ namespace retinue::service
 			++s.demand;
 			if (game)
 			{
-				bool invalidate = s.requested;
+				bool invalidate = s.restore != State::Restore::idle;
 				bool clear = bool(s.restored);
 				if (clear) ++s.cursor.revision;
 				s.restored.reset();
 				s.sources.reset();
-				s.requested = s.loaded = false;
+				s.restore = State::Restore::idle;
 				if (clear) s.advance({"clear", true}, wall_time());
 				else s.publish_player();
 				if (invalidate) s.changed();
@@ -677,18 +691,23 @@ namespace retinue::service
 		auto& s = *state_;
 		if (s.game || s.stopping) return;
 		s.last_request = uv_now(s.loop);
-		if (std::exchange(s.requested, true)) return;
+		// Retry a failed read on fresh demand, never on a background timer.
+		// A failed write instead requires a committed replacement.
+		if (s.restore != State::Restore::idle &&
+			(s.restore != State::Restore::failed || s.save_failed || s.last_request < s.retry_after))
+			return;
+		s.restore = State::Restore::pending;
 		s.cache_work();
 	}
 
 	bool Projections::restoring() const
 	{
-		return state_->requested && !state_->loaded;
+		return state_->restore == State::Restore::pending;
 	}
 
 	bool Projections::storage_failed() const
 	{
-		return !state_->game && state_->save_failed;
+		return state_->restore == State::Restore::failed;
 	}
 
 	std::shared_ptr<Stock const> Projections::inventory() const
@@ -735,11 +754,12 @@ namespace retinue::service
 		auto& s = *state_;
 		auto now = uv_now(s.loop);
 		if (s.pending.pin && now >= s.save_after) s.cache_work();
-		if (!s.desktop && s.waiting.empty() && s.watchers.empty() && s.loaded && now - s.last_request >= 60000)
+		if (!s.desktop && s.waiting.empty() && s.watchers.empty() && s.restore == State::Restore::ready &&
+			now - s.last_request >= 60000)
 		{
 			s.restored.reset();
 			s.sources.reset();
-			s.requested = s.loaded = false;
+			s.restore = State::Restore::idle;
 		}
 		if (s.running || !s.page) return;
 		if (now >= s.refresh || (s.waiting.empty() && now - s.last_use >= 5000))

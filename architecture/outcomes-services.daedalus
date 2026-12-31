@@ -97,7 +97,7 @@ model {
         interaction 'nestedMembers' surface 'Dataset queries' target 'Select all values through nested arrays or wildcard segments, including in offline player records'
         evidence ['test surface test/daemon/world.py#L1041-L1044@fb3903087c01d498',
                   'test target test/daemon/world.py#L1033-L1061@d27eeebebc1bc2d4',
-                  'test target test/daemon/player.py#L544-L559@7ab452091779ac6b']
+                  'test target test/daemon/player.py#L602-L617@7ab452091779ac6b']
       }
       -[implementedBy]-> datasetSchema 'Validate dotted keys, numeric indexes and whole wildcard segments'
       -[implementedBy]-> broker.query 'Filter members, order by the first present value and project a typed list'
@@ -274,7 +274,7 @@ model {
         interaction 'playerDelta' surface 'Warframe player' target 'Keep extra fields only for a unique surviving row and never resurrect removals'
         evidence ['test surface test/daemon/player.py#L360-L365@990f55699618cd2f',
                   'test target test/daemon/player.py#L331-L390@4ef51062d145acec',
-                  'test target test/daemon/player.py#L657-L681@4b7a6572bce9dc0a']
+                  'test target test/daemon/player.py#L715-L739@4b7a6572bce9dc0a']
       }
       -[implementedBy]-> broker.warframe.player 'Merge item counts by type and pending recipes by instance ID, including after restart'
     }
@@ -314,25 +314,26 @@ model {
       }
       -[implementedBy]-> broker.query 'Uses'
     }
-    archiveFailure = component 'Recover from a failed archive replacement' {
+    archiveFailure = component 'Recover from an unreadable archive or failed replacement' {
       #perspective-ux #perspective-implementation
       metadata {
         constraint ['requireIncoming realization productContract.archiveFailure', 'require realization']
-        interaction 'archiveFailure' surface 'Warframe player' target 'Report a storage error rather than exposing an older account before a verified replacement'
-        evidence ['test surface test/daemon/player.py#L488-L491@6631f6d5e72091f2',
-                  'test target test/daemon/player.py#L480-L542@10fb9dd09417a46c']
+        interaction 'archiveFailure' surface 'Warframe player' target 'Report storage failure instead of an empty or older account; allow first use without a file and recover after repair or verified replacement'
+        evidence ['test surface test/daemon/player.py#L546-L549@6631f6d5e72091f2',
+                  'test target test/daemon/player.py#L538-L600@10fb9dd09417a46c',
+                  'test target test/daemon/player.py#L480-L536@2f6d86950165ef83']
       }
       -[implementedBy]-> broker.warframe.history 'Retry one latest pair and reject a marked archive after restart'
-      -[implementedBy]-> broker.warframe.player 'Resume offline reads only after a successful write and decode'
+      -[implementedBy]-> broker.warframe.player 'Distinguish missing from failed reads and publish only a fully validated pair'
     }
     personalNames = component 'Resolve names before matching' {
       #perspective-ux #perspective-implementation
       metadata {
         constraint ['requireIncoming realization productContract.personalNames', 'require realization']
         interaction 'personalNames' surface 'Warframe player' target 'Resolve available labels without discarding asset IDs or explicit names'
-        evidence ['test surface test/daemon/player.py#L582-L585@f833df0607b76445',
-                  'test target test/daemon/player.py#L569-L632@fb1fa400e022c545',
-                  'test target test/daemon/player.py#L635-L655@50898fb87b230fde']
+        evidence ['test surface test/daemon/player.py#L640-L643@f833df0607b76445',
+                  'test target test/daemon/player.py#L627-L690@fb1fa400e022c545',
+                  'test target test/daemon/player.py#L693-L713@50898fb87b230fde']
       }
       -[implementedBy]-> broker.warframe.player 'Uses'
       -[implementedBy]-> broker.warframe.worldLabels 'Uses'

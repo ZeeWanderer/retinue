@@ -103,9 +103,9 @@ namespace retinue::service
 			return reads.submit(id, std::move(graph), output, current);
 		}
 		auto output = graph.produce(
-			[op = std::move(op), stock, failed = player.storage_failed()](compute::Team& team) -> Answer
+			[op = std::move(op), stock](compute::Team& team) -> Answer
 			{
-				if (!stock) return std::unexpected(failed ? Fault::storage : Fault::busy);
+				if (!stock) return std::unexpected(Fault::busy);
 				if (op.dataset != "inventory" && op.dataset != "equipment") return std::unexpected(Fault::invalid);
 				if (op.dataset == "inventory")
 					return query::read(team, op, stock->cursor, stock->counts,

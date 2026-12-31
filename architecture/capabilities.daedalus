@@ -453,9 +453,9 @@ model {
         target 'Transfer keyboard focus to Foundry search or Settings refresh from a sidebar click or keyboard action'
       }
     }
-    archiveFailure = component 'Recover from a failed archive replacement' {
+    archiveFailure = component 'Recover from an unreadable archive or failed replacement' {
       #perspective-ux
-      metadata { constraint 'require realization productRoutes.archiveFailure' interaction 'archiveFailure' surface 'Warframe player' target 'Report a storage error rather than exposing an older account before a verified replacement' }
+      metadata { constraint 'require realization productRoutes.archiveFailure' interaction 'archiveFailure' surface 'Warframe player' target 'Report storage failure instead of an empty or older account; allow first use without a file and recover after repair or verified replacement' }
     }
     tradeScope = component 'Restart the session without deleting offers' {
       #perspective-ux
