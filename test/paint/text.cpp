@@ -155,8 +155,7 @@ TEST_CASE("publishing run evidence keeps live layer products but never pins thei
 	auto layer = take(std::move(tile).finish());
 	constexpr auto layer_bytes = 80 * 80 * 4;
 	Output output(size);
-	Executor pool(3);
-	auto show = [&](unsigned count)
+	auto show = [&](Executor& pool, unsigned count)
 	{
 		Recorder rec;
 		if (layer) rec.place(layer, {}, {}, 0.5);
@@ -169,15 +168,22 @@ TEST_CASE("publishing run evidence keeps live layer products but never pins thei
 		REQUIRE(output.present(frame, [](auto const&, auto const&) noexcept { return true; }));
 		return output.layer_bytes();
 	};
-	CHECK(show(4) == layer_bytes);
-	auto bytes = show(4);
-	REQUIRE(bytes > layer_bytes);
-	CHECK(show(1) == bytes);
-	CHECK(show(1) == bytes);
+	std::size_t bytes;
+	{
+		Executor pool(3);
+		CHECK(show(pool, 4) == layer_bytes);
+		bytes = show(pool, 4);
+		REQUIRE(bytes > layer_bytes);
+		CHECK(show(pool, 1) == bytes);
+		CHECK(show(pool, 1) == bytes);
+		// Result delivery precedes task teardown. Join before testing whether
+		// the output itself keeps the source alive.
+	}
 	std::weak_ptr<List const> owner = layer;
 	layer.reset();
 	CHECK(owner.expired());
-	CHECK(show(1) == bytes - layer_bytes);
+	Executor next(3);
+	CHECK(show(next, 1) == bytes - layer_bytes);
 }
 
 TEST_CASE("new run phases cannot grow past their share of a small output budget")

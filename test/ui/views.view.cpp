@@ -1189,7 +1189,7 @@ namespace
 		REQUIRE(ops.size() == 1);
 		auto group = std::get_if<retinue::paint::Placement>(&ops.front());
 		REQUIRE(group);
-		auto mask = group->child->mask();
+		auto mask = group->child()->mask();
 		REQUIRE(mask);
 		REQUIRE(mask->circle);
 		CHECK(mask->circle->rect == (Rect{0, 18, 48, 12}));
@@ -2948,6 +2948,82 @@ namespace
 		REQUIRE(same);
 		CHECK(same->target == second->target);
 		CHECK(moved->pick({70, 70}).control.has_value());
+	}
+
+	TEST_CASE("flexible stacks and columns retain negotiated metrics for ink but not sibling size changes")
+	{
+		struct Cell : View
+		{
+			Observable<Color> color;
+			auto body() const
+			{
+				return Rectangle{}.fill(color()).height(20);
+			}
+		};
+		struct Fixed : View
+		{
+			Observable<double> width;
+			auto body() const
+			{
+				return Rectangle{}.fill({0xffffffff}).frame({.width = width(), .height = 20});
+			}
+		};
+		struct Row : View
+		{
+			Cell cell;
+			Fixed fixed;
+			auto body() const
+			{
+				HStack({.spacing = 0})
+				{
+					cell.flexible();
+					fixed;
+				};
+			}
+		};
+		struct Table : View
+		{
+			Cell cell;
+			Fixed fixed;
+			auto body() const
+			{
+				Grid({.flexibleColumn = 0})
+				{
+					GridRow()
+					{
+						cell;
+						fixed;
+					};
+				};
+			}
+		};
+		Harness h;
+		auto exercise = [&]<class Container>()
+		{
+			Observable color(Color{0xffff0000});
+			Observable width(40.);
+			auto tree = Container{.cell = Cell{.color = color}, .fixed = Fixed{.width = width}}.mount();
+			auto first = h.solve(tree);
+			color.set({0xff00ff00});
+			auto ink = h.solve(tree, first);
+			CHECK(ink->ink != first->ink);
+			CHECK(ink->metrics == first->metrics);
+			CHECK(ink->routes == first->routes);
+			width.set(80);
+			auto changed = h.solve(tree, ink);
+			auto fresh = h.solve(tree);
+			CHECK(changed->metrics != ink->metrics);
+			CHECK(changed->children.at(0)->size.width < ink->children.at(0)->size.width);
+			CHECK(changed->children.at(0)->size == fresh->children.at(0)->size);
+			REQUIRE(changed->metrics->boxes.size() == fresh->metrics->boxes.size());
+			for (std::size_t i = 0; i < changed->metrics->boxes.size(); ++i)
+			{
+				CHECK(changed->metrics->boxes[i].size == fresh->metrics->boxes[i].size);
+				CHECK(changed->metrics->boxes[i].offset == fresh->metrics->boxes[i].offset);
+			}
+		};
+		exercise.operator()<Row>();
+		exercise.operator()<Table>();
 	}
 
 } // namespace

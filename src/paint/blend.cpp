@@ -346,7 +346,7 @@ namespace retinue::paint
 		}
 		BLResult replay(BLContext& ctx, List const& list, Point origin, Rect clip, Rect crop,
 			detail::TargetPlan const& program, detail::Samples samples, detail::StampTrial* stamps, BLRectI pixels,
-			detail::CoverageTrial* coverage)
+			detail::CoverageTrial* coverage, detail::ReplayRanges* ranges)
 		{
 			auto start = detail::first_visible(list, origin, crop, program.view.scale,
 				[&](double x, double y, double right, double bottom)
@@ -354,112 +354,118 @@ namespace retinue::paint
 					return x <= pixels.x && y <= pixels.y && right >= pixels.x + pixels.w &&
 					       bottom >= pixels.y + pixels.h;
 				});
-			for (auto const& op : list.ops().subspan(start))
+			auto boxes = ranges ? ranges->ranges(list, start) : std::span<Rect const>{};
+			while (start < list.ops().size())
 			{
-				if (auto shape = std::get_if<Shape>(&op))
+				auto span = detail::ReplayRanges::next(list.ops(), start, boxes, origin, clip);
+				for (auto const& op : span)
 				{
-					BL_PROPAGATE(primitive(ctx, stamps, shape->site,
-						{shape->rect.offset(origin), shape->color, shape->radius, shape->stroke, 0, 0}, clip, crop,
-						program.view.scale,
-						[shape](BLContext& target, Rect box, Color tint) { return draw(target, *shape, box, tint); }));
-					continue;
-				}
-				if (auto fade = std::get_if<VerticalFade>(&op))
-				{
-					auto r = fade->rect.offset(origin);
-					if (r.intersect(clip).empty()) continue;
-					BLGradient gradient;
-					BL_PROPAGATE(gradient.create(BLLinearGradientValues(
-						r.x, fade->from_bottom ? r.bottom() : r.y, r.x, fade->from_bottom ? r.y : r.bottom())));
-					BL_PROPAGATE(gradient.add_stop(0, BLRgba32(fade->color.argb)));
-					BL_PROPAGATE(gradient.add_stop(1, BLRgba32(fade->color.argb & 0x00ffffff)));
-					BL_PROPAGATE(ctx.fill_rect(rect(r), gradient));
-					continue;
-				}
-				if (auto shadow = std::get_if<InnerShadow>(&op))
-				{
-					if (shadow->blur > 0 && shadow->radius * 2 == shadow->rect.width &&
-						shadow->rect.width == shadow->rect.height)
+					if (auto shape = std::get_if<Shape>(&op))
 					{
-						BL_PROPAGATE(primitive(ctx, stamps, shadow->site,
-							{shadow->rect.offset(origin), shadow->color, shadow->radius, 0, shadow->blur,
-								shadow->spread},
-							clip, crop, program.view.scale,
-							[shadow, scale = program.view.scale](BLContext& target, Rect box, Color)
-							{
-								auto ink = *shadow;
-								ink.rect = box;
-								return draw(target, ink, {}, box, scale);
-							}));
+						BL_PROPAGATE(primitive(ctx, stamps, shape->site,
+							{shape->rect.offset(origin), shape->color, shape->radius, shape->stroke, 0, 0}, clip, crop,
+							program.view.scale, [shape](BLContext& target, Rect box, Color tint)
+							{ return draw(target, *shape, box, tint); }));
+						continue;
 					}
-					else BL_PROPAGATE(draw(ctx, *shadow, origin, clip, program.view.scale, stamps, crop));
-					continue;
-				}
-				if (auto text = std::get_if<Label>(&op))
-				{
-					if (coverage) BL_PROPAGATE(coverage->label(ctx, *text, origin, clip));
-					else if (stamps) BL_PROPAGATE(stamps->label(ctx, *text, origin, clip, program.view.scale));
-					else BL_PROPAGATE(detail::draw(ctx, *text, origin, clip, program.view.scale));
-					continue;
-				}
-				if (auto picture = std::get_if<Picture>(&op))
-				{
-					BL_PROPAGATE(paint_picture(ctx, *picture, origin, clip, crop, program.view.scale, stamps));
-					continue;
-				}
-				if (auto path = std::get_if<VectorPath>(&op))
-				{
-					auto pos = origin + path->origin;
-					if (path->ink.offset(pos).intersect(clip).empty()) continue;
-					auto color = BLRgba32(path->color.argb);
-					if (path->stroke)
+					if (auto fade = std::get_if<VerticalFade>(&op))
 					{
-						BL_PROPAGATE(ctx.save());
-						BL_PROPAGATE(ctx.set_stroke_join(BL_STROKE_JOIN_ROUND));
-						BL_PROPAGATE(ctx.set_stroke_width(path->stroke));
-						BL_PROPAGATE(ctx.stroke_path(BLPoint(pos.x, pos.y), path->path.native(), color));
-						BL_PROPAGATE(ctx.restore());
+						auto r = fade->rect.offset(origin);
+						if (r.intersect(clip).empty()) continue;
+						BLGradient gradient;
+						BL_PROPAGATE(gradient.create(BLLinearGradientValues(
+							r.x, fade->from_bottom ? r.bottom() : r.y, r.x, fade->from_bottom ? r.y : r.bottom())));
+						BL_PROPAGATE(gradient.add_stop(0, BLRgba32(fade->color.argb)));
+						BL_PROPAGATE(gradient.add_stop(1, BLRgba32(fade->color.argb & 0x00ffffff)));
+						BL_PROPAGATE(ctx.fill_rect(rect(r), gradient));
+						continue;
 					}
-					else BL_PROPAGATE(ctx.fill_path(BLPoint(pos.x, pos.y), path->path.native(), color));
-					continue;
+					if (auto shadow = std::get_if<InnerShadow>(&op))
+					{
+						if (shadow->blur > 0 && shadow->radius * 2 == shadow->rect.width &&
+							shadow->rect.width == shadow->rect.height)
+						{
+							BL_PROPAGATE(primitive(ctx, stamps, shadow->site,
+								{shadow->rect.offset(origin), shadow->color, shadow->radius, 0, shadow->blur,
+									shadow->spread},
+								clip, crop, program.view.scale,
+								[shadow, scale = program.view.scale](BLContext& target, Rect box, Color)
+								{
+									auto ink = *shadow;
+									ink.rect = box;
+									return draw(target, ink, {}, box, scale);
+								}));
+						}
+						else BL_PROPAGATE(draw(ctx, *shadow, origin, clip, program.view.scale, stamps, crop));
+						continue;
+					}
+					if (auto text = std::get_if<Label>(&op))
+					{
+						if (coverage) BL_PROPAGATE(coverage->label(ctx, *text, origin, clip));
+						else if (stamps) BL_PROPAGATE(stamps->label(ctx, *text, origin, clip, program.view.scale));
+						else BL_PROPAGATE(detail::draw(ctx, *text, origin, clip, program.view.scale));
+						continue;
+					}
+					if (auto picture = std::get_if<Picture>(&op))
+					{
+						BL_PROPAGATE(paint_picture(ctx, *picture, origin, clip, crop, program.view.scale, stamps));
+						continue;
+					}
+					if (auto path = std::get_if<VectorPath>(&op))
+					{
+						auto pos = origin + path->origin;
+						if (path->ink.offset(pos).intersect(clip).empty()) continue;
+						auto color = BLRgba32(path->color.argb);
+						if (path->stroke)
+						{
+							BL_PROPAGATE(ctx.save());
+							BL_PROPAGATE(ctx.set_stroke_join(BL_STROKE_JOIN_ROUND));
+							BL_PROPAGATE(ctx.set_stroke_width(path->stroke));
+							BL_PROPAGATE(ctx.stroke_path(BLPoint(pos.x, pos.y), path->path.native(), color));
+							BL_PROPAGATE(ctx.restore());
+						}
+						else BL_PROPAGATE(ctx.fill_path(BLPoint(pos.x, pos.y), path->path.native(), color));
+						continue;
+					}
+					auto const& part = std::get<Placement>(op);
+					auto const position = origin + part.origin;
+					auto visible = clip;
+					if (part.clip) visible = clip.intersect(part.clip->offset(origin));
+					if (part.child()->bounds().offset(position).intersect(visible).empty()) continue;
+					bool isolated = part.requires_isolation();
+					// The same placement can be reached under different ancestor clips.
+					// Demand culls this replay but must not change the compiled binding.
+					auto child_crop = part.clip ? crop.intersect(part.clip->offset(origin)) : crop;
+					auto found = !program.bindings.empty() && (isolated || detail::Policy::candidate(part)) ?
+					                 program.binding(part, origin, child_crop) :
+					                 nullptr;
+					if (!found && isolated) return BL_ERROR_INVALID_STATE;
+					auto read = found ? std::get_if<detail::Read>(&found->execution) : nullptr;
+					if (part.clip || read) BL_PROPAGATE(ctx.save());
+					// The device damage clip is already active. Only apply the authored
+					// clip here; visible is the logical culling bound, not a new mask.
+					if (part.clip) BL_PROPAGATE(ctx.clip_to_rect(rect(part.clip->offset(origin))));
+					if (!found)
+					{
+						BL_PROPAGATE(replay(ctx, part.replay_target(), position, visible, child_crop, program, samples,
+							stamps, pixels, coverage, ranges));
+					}
+					else if (read)
+					{
+						BL_PROPAGATE(ctx.reset_transform());
+						BL_PROPAGATE(ctx.set_global_alpha(part.opacity));
+						// BLPointI clips to an integer box, even if the inherited
+						// viewport ends halfway through the outside pixel.
+						BL_PROPAGATE(ctx.blit_image(BLPoint(read->offset), samples[read->index].pixels));
+					}
+					else
+					{
+						auto& circle = *std::get<Picture const*>(found->execution);
+						BL_PROPAGATE(
+							paint_picture(ctx, circle, position, visible, child_crop, program.view.scale, stamps));
+					}
+					if (part.clip || read) BL_PROPAGATE(ctx.restore());
 				}
-				auto const& part = std::get<Placement>(op);
-				auto const position = origin + part.origin;
-				auto visible = clip;
-				if (part.clip) visible = clip.intersect(part.clip->offset(origin));
-				if (part.child->bounds().offset(position).intersect(visible).empty()) continue;
-				bool isolated = part.opacity != 1 || part.child->mask();
-				// The same placement can be reached under different ancestor clips.
-				// Demand culls this replay but must not change the compiled binding.
-				auto child_crop = part.clip ? crop.intersect(part.clip->offset(origin)) : crop;
-				auto found = !program.bindings.empty() && (isolated || detail::Policy::candidate(*part.child)) ?
-				                 program.binding(part, origin, child_crop) :
-				                 nullptr;
-				if (!found && isolated) return BL_ERROR_INVALID_STATE;
-				auto read = found ? std::get_if<detail::Read>(&found->execution) : nullptr;
-				if (part.clip || read) BL_PROPAGATE(ctx.save());
-				// The device damage clip is already active. Only apply the authored
-				// clip here; visible is the logical culling bound, not a new mask.
-				if (part.clip) BL_PROPAGATE(ctx.clip_to_rect(rect(part.clip->offset(origin))));
-				if (!found)
-				{
-					BL_PROPAGATE(replay(
-						ctx, *part.child, position, visible, child_crop, program, samples, stamps, pixels, coverage));
-				}
-				else if (read)
-				{
-					BL_PROPAGATE(ctx.reset_transform());
-					BL_PROPAGATE(ctx.set_global_alpha(part.opacity));
-					// BLPointI clips to an integer box, even if the inherited
-					// viewport ends halfway through the outside pixel.
-					BL_PROPAGATE(ctx.blit_image(BLPoint(read->offset), samples[read->index].pixels));
-				}
-				else
-				{
-					auto& circle = *std::get<Picture const*>(found->execution);
-					BL_PROPAGATE(paint_picture(ctx, circle, position, visible, child_crop, program.view.scale, stamps));
-				}
-				if (part.clip || read) BL_PROPAGATE(ctx.restore());
 			}
 			return BL_SUCCESS;
 		}
@@ -484,7 +490,7 @@ namespace retinue::paint
 				if (part->clip) crop = crop.intersect(part->clip->offset(origin));
 				if (!program.bindings.empty() && program.binding(*part, origin, crop)) break;
 				origin = origin + part->origin;
-				list = part->child.get();
+				list = part->child().get();
 			}
 			return {};
 		}
@@ -505,6 +511,8 @@ namespace retinue::paint
 				BL_PROPAGATE(bl_retinue_context_begin(&ctx, &image, &options, &executor));
 				auto scale = program.view.scale;
 				auto cover = initial_coverage(program);
+				std::optional<detail::ReplayRanges> ranges;
+				if (repairs.boxes().size() >= detail::ReplayRanges::minimum_repairs) ranges.emplace();
 				for (auto box : repairs.boxes())
 				{
 					if (team.cancelled()) break;
@@ -520,7 +528,7 @@ namespace retinue::paint
 					BL_PROPAGATE(ctx.scale(scale));
 					Rect clip{pixels.x / scale, pixels.y / scale, pixels.w / scale, pixels.h / scale};
 					BL_PROPAGATE(replay(ctx, *program.scene, program.view.origin, clip, program.view.bounds(), program,
-						samples, stamps, pixels, coverage));
+						samples, stamps, pixels, coverage, ranges ? &*ranges : nullptr));
 					BL_PROPAGATE(ctx.restore());
 				}
 				if (program.scene->mask())

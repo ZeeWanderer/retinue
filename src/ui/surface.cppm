@@ -29,9 +29,13 @@ export namespace retinue::ui
 
 	private:
 		friend class Surface;
-		Frame(Presentation sample, paint::Candidate pixels) : sample_(std::move(sample)), pixels_(std::move(pixels)) {}
+		Frame(Presentation sample, paint::Candidate pixels, RootSnapshot root)
+			: sample_(std::move(sample)), pixels_(std::move(pixels)), root_(std::move(root))
+		{
+		}
 		Presentation sample_;
 		paint::Candidate pixels_;
+		RootSnapshot root_;
 	};
 
 	// The event owner has one publication point. Graphs pin their inputs and
@@ -67,13 +71,15 @@ export namespace retinue::ui
 		}
 
 		[[nodiscard]] Result<compute::Product<Frame>> draw(compute::Graph& graph, paint::Buffer buffer,
-			ir::Snapshot tree, Proposal proposal, Fonts fonts = {}, Transaction transaction = {})
+			RootSnapshot tree, Proposal proposal, Fonts fonts = {}, Transaction transaction = {})
 		{
+			if (!tree) return fail(Errc::invalid, "missing view root");
 			auto lease = output_.prepare(std::move(buffer), {});
 			if (!lease) return std::unexpected(lease.error());
-			auto placed = arrange(graph, std::move(tree), proposal, std::move(fonts), last_.destination);
+			if (auto owner = tree->owner.lock()) owner->managed = true;
+			auto placed = arrange(graph, tree, proposal, std::move(fonts), last_.destination);
 			return graph.produce(
-				[lease = std::move(*lease), previous = last_, transaction](
+				[lease = std::move(*lease), previous = last_, transaction, root = std::move(tree)](
 					compute::Team& team, Layout const& layout) mutable -> Result<Frame>
 				{
 					auto next = sample(previous, layout, transaction);
@@ -81,7 +87,7 @@ export namespace retinue::ui
 					auto before = previous.visible ? previous.visible->ink : paint::Scene{};
 					auto pixels = std::move(lease).render(team, before, next->visible->ink);
 					if (!pixels) return std::unexpected(pixels.error());
-					return Frame(std::move(*next), std::move(*pixels));
+					return Frame(std::move(*next), std::move(*pixels), std::move(root));
 				},
 				placed);
 		}
@@ -90,6 +96,7 @@ export namespace retinue::ui
 		[[nodiscard]] bool present(Frame& frame, Commit&& commit)
 		{
 			if (!output_.present(frame.pixels_, std::forward<Commit>(commit))) return false;
+			if (auto owner = frame.root_->owner.lock()) owner->publish(frame.root_->publication);
 			last_ = std::move(frame.sample_);
 			input_.publish(last_.visible);
 			return true;

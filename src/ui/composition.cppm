@@ -389,10 +389,88 @@ namespace retinue::ui::detail
 		std::unordered_map<std::uint64_t, FocusEntry> focus;
 		bool focus_changed{};
 
+		// Keep closures on the event owner. A render job sees only the root
+		// revision; callbacks for the displayed revision remain callable.
+		struct Edit
+		{
+			Entry entry;
+			std::shared_ptr<FocusLink const> link;
+		};
+		using Edits = std::unordered_map<std::uint64_t, Edit>;
+		struct Batch
+		{
+			std::uint64_t revision;
+			std::weak_ptr<ir::Region const> root;
+			Edits edits;
+		};
+		bool managed{};
+		std::uint64_t revision{}, published{};
+		Edits draft;
+		std::vector<Batch> waiting;
+
+		void install(std::uint64_t id, Edit edit)
+		{
+			if (edit.link)
+			{
+				Action action{UINT64_MAX - edit.entry.index(), id};
+				focus.insert_or_assign(id, FocusEntry{action, std::move(edit.link)});
+				focus_changed = true;
+			}
+			else if (!focus.empty() && focus.erase(id)) focus_changed = true;
+			entries.insert_or_assign(id, std::move(edit.entry));
+		}
+
+		void publish(std::uint64_t through)
+		{
+			published = through;
+			auto first = waiting.begin();
+			while (first != waiting.end() && first->revision <= through)
+			{
+				for (auto& [id, edit] : first->edits) install(id, std::move(edit));
+				++first;
+			}
+			waiting.erase(waiting.begin(), first);
+		}
+
+		void finish(ir::Snapshot const& root, bool changed)
+		{
+			if (changed) ++revision;
+			if (waiting.empty() && draft.empty()) return;
+			// A label can change without rebinding its control. An empty queue
+			// does not mean the latest root has reached the display.
+			if (revision == published)
+			{
+				for (auto& [id, edit] : draft) install(id, std::move(edit));
+				draft.clear();
+				return;
+			}
+			if (waiting.empty() || waiting.back().revision != revision)
+			{
+				waiting.push_back({revision, root, std::move(draft)});
+				// A superseded root can no longer be presented. Carry only
+				// edits not overwritten by its next surviving successor.
+				for (std::size_t i = 0; i + 1 < waiting.size();)
+				{
+					if (!waiting[i].root.expired())
+					{
+						++i;
+						continue;
+					}
+					waiting[i + 1].edits.merge(waiting[i].edits);
+					waiting.erase(waiting.begin() + i);
+				}
+			}
+			else
+				for (auto& [id, edit] : draft) waiting.back().edits.insert_or_assign(id, std::move(edit));
+			draft.clear();
+		}
+
 		void erase(std::uint64_t token)
 		{
 			if (attachment && attachment->subject == token) attach({});
 			if (!anchors.empty()) anchors.erase(token);
+			if (!draft.empty()) draft.erase(token);
+			for (auto& batch : waiting) batch.edits.erase(token);
 			entries.erase(token);
 			if (!focus.empty() && focus.erase(token)) focus_changed = true;
 		}
@@ -413,6 +491,12 @@ namespace retinue::ui::detail
 		Time now{};
 		std::unordered_map<Observer*, Wake> clocks;
 		std::unordered_set<Observer*> frames;
+	};
+
+	struct MountedRegion final : ir::Region
+	{
+		std::weak_ptr<EventTable> owner;
+		std::uint64_t publication{};
 	};
 
 	using TransactionMutation = std::function<void(ViewTransaction&)>;
@@ -530,7 +614,7 @@ namespace retinue::ui::detail
 		virtual void evaluate(Builder&) const = 0;
 		virtual void const* type() const = 0;
 		virtual TransactionMutation const* mutation() const = 0;
-		Result<ir::Snapshot> update(MotionContext motion = {});
+		Result<ir::Snapshot> update(MotionContext motion = {}, std::shared_ptr<ir::Region> draft = {});
 		Observer observer;
 		Address address{};
 		double layout_scale = 1;
@@ -712,17 +796,15 @@ namespace retinue::ui::detail
 			}
 			if (!id) id = EventTable::next.fetch_add(1, std::memory_order_relaxed);
 			Action action{kind, id};
+			std::shared_ptr<FocusLink const> focus;
 			if ((callbacks && callbacks->activate) || std::holds_alternative<EditorBinding>(event))
 			{
-				if (auto link = inherited<FocusKey>())
-				{
-					link->selected(); // Subscribe this control, not its entire container.
-					table.focus.insert_or_assign(id, EventTable::FocusEntry{action, std::move(link)});
-					table.focus_changed = true;
-				}
-				else if (!table.focus.empty() && table.focus.erase(id)) table.focus_changed = true;
+				focus = inherited<FocusKey>();
+				if (focus) focus->selected(); // Subscribe this control, not its entire container.
 			}
-			table.entries.insert_or_assign(id, std::move(event));
+			EventTable::Edit edit{std::move(event), std::move(focus)};
+			if (table.managed) table.draft.insert_or_assign(id, std::move(edit));
+			else table.install(id, std::move(edit));
 			return action;
 		}
 		std::size_t cursor() const
@@ -898,13 +980,13 @@ namespace retinue::ui::detail
 		Status status_;
 	};
 
-	inline Result<ir::Snapshot> Instance::update(MotionContext motion)
+	inline Result<ir::Snapshot> Instance::update(MotionContext motion, std::shared_ptr<ir::Region> draft)
 	{
 		if (!observer.pending) return current;
 		observer.pending = false;
 		TransactionScope local{motion.scope, mutation()};
 		if (local.mutate) motion.scope = &local;
-		auto draft = std::make_shared<ir::Region>();
+		if (!draft) draft = std::make_shared<ir::Region>();
 		draft->identity = identity;
 		draft->key = {address, type()};
 		auto update_child = [&](std::size_t index) -> Status
@@ -1707,6 +1789,8 @@ namespace retinue::ui::detail
 
 export namespace retinue::ui
 {
+	using RootSnapshot = std::shared_ptr<detail::MountedRegion const>;
+
 	class ViewTree
 	{
 	public:
@@ -1894,7 +1978,7 @@ export namespace retinue::ui
 				&detail::environment_key<DisplayScale>, [=] { return Observable(scale); });
 			density.set(scale);
 		}
-		[[nodiscard]] Result<ir::Snapshot> update(
+		[[nodiscard]] Result<RootSnapshot> update(
 			Time now = std::chrono::steady_clock::now(), bool reduced_motion = false)
 		{
 			auto& table = *root_->events;
@@ -1907,11 +1991,24 @@ export namespace retinue::ui
 				if (!owner->dirty) owner->invalidate();
 			for (auto& [owner, wake] : table.clocks)
 				if (wake.due <= now) owner->invalidate();
-			return root_->update();
+			if (!root_->observer.pending) return snapshot_;
+			auto draft = std::make_shared<detail::MountedRegion>();
+			auto result = root_->update({}, draft);
+			if (!result) return std::unexpected(result.error());
+			bool changed = *result != snapshot_;
+			table.finish(*result, changed);
+			if (changed)
+			{
+				draft->owner = root_->events;
+				draft->publication = table.revision;
+				snapshot_ = std::move(draft);
+			}
+			return snapshot_;
 		}
 
 	private:
 		std::unique_ptr<detail::Instance> root_;
+		RootSnapshot snapshot_;
 	};
 
 } // namespace retinue::ui

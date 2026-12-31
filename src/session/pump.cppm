@@ -16,7 +16,7 @@ export namespace retinue::session
 
 	struct Intent
 	{
-		ui::ir::Snapshot tree;
+		ui::RootSnapshot tree;
 		ui::Proposal proposal;
 		ui::Fonts fonts;
 		bool reduced_motion{};

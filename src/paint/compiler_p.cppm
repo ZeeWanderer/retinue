@@ -31,11 +31,10 @@ namespace retinue::paint::detail
 		{
 			return work.fills + 4 * std::size_t(work.outlines) + work.glyphs;
 		}
-		static bool candidate(List const& list)
+		static bool candidate(Placement const& part)
 		{
-			auto const& facts = list.facts();
-			// Flattening transparent edges first changes compositing rounding.
-			return !facts.isolation && facts.opaque_base && cost(facts.local) >= threshold;
+			auto const& facts = part.child()->facts();
+			return part.allows_capture() && !facts.isolation && cost(facts.local) >= threshold;
 		}
 		static bool descend(List const& list)
 		{
@@ -121,6 +120,55 @@ namespace retinue::paint::detail
 		auto bounds = std::visit([](auto const& item) { return item.bounds(); }, op).offset(at).intersect(crop);
 		return covered(bounds.x * scale, bounds.y * scale, bounds.right() * scale, bounds.bottom() * scale) ? index : 0;
 	}
+
+	// Issue-local, in list coordinates: placements can share the index
+	// without sharing their clips, layer bindings or restart decisions.
+	class ReplayRanges
+	{
+		static constexpr std::size_t block = 16;
+		std::unordered_map<List const*, std::vector<Rect>> index_;
+
+	public:
+		static constexpr std::size_t minimum_repairs = 8;
+
+		std::span<Rect const> ranges(List const& list, std::size_t first)
+		{
+			auto ops = list.ops();
+			if (ops.size() - first < 4 * block) return {};
+			// Many child lists only intersect one repair. Index on revisit.
+			auto [it, fresh] = index_.try_emplace(&list);
+			if (fresh) return {};
+			auto& boxes = it->second;
+			if (boxes.empty())
+			{
+				boxes.resize((ops.size() + block - 1) / block);
+				for (std::size_t i = 0; i < ops.size(); ++i)
+				{
+					auto ink = std::visit([](auto const& item) { return item.bounds(); }, ops[i]);
+					boxes[i / block] = boxes[i / block].enclosing(ink);
+				}
+			}
+			return boxes;
+		}
+
+		static std::span<Op const> next(
+			std::span<Op const> ops, std::size_t& cursor, std::span<Rect const> boxes, Point origin, Rect clip)
+		{
+			if (boxes.empty()) return ops.subspan(std::exchange(cursor, ops.size()));
+			auto hits = [&](std::size_t i)
+			{
+				return !boxes[i / block].offset(origin).intersect(clip).empty();
+			};
+			auto advance = [&]
+			{
+				cursor = std::min(ops.size(), (cursor / block + 1) * block);
+			};
+			while (cursor < ops.size() && !hits(cursor)) advance();
+			auto first = cursor;
+			while (cursor < ops.size() && hits(cursor)) advance();
+			return ops.subspan(first, cursor - first);
+		}
+	};
 
 	struct TargetPlan
 	{
@@ -260,7 +308,7 @@ namespace retinue::paint::detail
 			{
 				auto n = group.uses.size();
 				if (n < 3) continue;
-				auto const& scene = group.uses.front().part->child;
+				auto const& scene = group.uses.front().part->child();
 				auto size = group.view.size;
 				auto area = std::size_t(size.width) * size.height;
 				// One build and a graph join versus N avoided replays. Each
@@ -276,10 +324,10 @@ namespace retinue::paint::detail
 
 		void offer(Occurrence use, Sampling view)
 		{
-			if (Policy::descend(*use.part->child)) return;
+			if (Policy::descend(*use.part->child())) return;
 			for (auto& group : candidates_)
 			{
-				if (group.uses.front().part->child == use.part->child && group.view == view)
+				if (group.uses.front().part->child() == use.part->child() && group.view == view)
 				{
 					group.uses.push_back(use);
 					return;
@@ -292,7 +340,7 @@ namespace retinue::paint::detail
 		// and avoid creating a temporary for a single tiny repair.
 		bool promote(Occurrence use, Sampling sampling, Damage const& demand, Suffix const& tail)
 		{
-			auto const& scene = use.part->child;
+			auto const& scene = use.part->child();
 			auto [x, y] = use.offset;
 			auto [width, height] = sampling.size;
 			auto pixels = std::size_t(width) * height;
@@ -375,12 +423,13 @@ namespace retinue::paint::detail
 				tail.later = tail.later.subspan(1);
 				auto* part = std::get_if<Placement>(&op);
 				if (!part) continue;
-				bool optional = part->opacity == 1 && !part->child->mask();
-				bool candidate = optional && demand && !dest.program.scene->mask() && Policy::candidate(*part->child);
-				if (optional && !candidate && !Policy::descend(*part->child)) continue;
+				auto const& child = part->child();
+				bool optional = !part->requires_isolation();
+				bool candidate = optional && demand && !dest.program.scene->mask() && Policy::candidate(*part);
+				if (optional && !candidate && !Policy::descend(*child)) continue;
 				auto position = parent + part->origin;
 				auto visible = part->clip ? clip.intersect(part->clip->offset(parent)) : clip;
-				auto bounds = part->child->bounds().offset(position);
+				auto bounds = child->bounds().offset(position);
 				auto ink = bounds.intersect(visible);
 				if (ink.empty()) continue;
 				auto scale = dest.program.view.scale;
@@ -396,8 +445,8 @@ namespace retinue::paint::detail
 				// A repair scissor is an integer device crop. It cannot affect
 				// this decision. An authored crop can partially cover an edge,
 				// so keep it outside the group unless the full footprint fits.
-				if (auto mask = part->child->mask(); mask && mask->circle && contained && part->opacity == 1 &&
-													 independent_edges(*mask->circle, position, scale))
+				if (auto mask = child->mask(); mask && mask->circle && contained && part->opacity == 1 &&
+											   independent_edges(*mask->circle, position, scale))
 				{
 					dest.program.bindings.emplace(part, Binding{parent, visible, &*mask->circle});
 					continue;
@@ -407,10 +456,10 @@ namespace retinue::paint::detail
 									bounds.right() * scale != x2 || bounds.bottom() * scale != y2 ||
 									!promote(occurrence, sampling, *demand, tail)))
 				{
-					if (Policy::descend(*part->child)) walk(dest, *part->child, position, visible, demand, &tail);
+					if (Policy::descend(*child)) walk(dest, *child, position, visible, demand, &tail);
 					continue;
 				}
-				bind(dest, occurrence, resolve(part->child, sampling));
+				bind(dest, occurrence, resolve(child, sampling));
 			}
 		}
 	};

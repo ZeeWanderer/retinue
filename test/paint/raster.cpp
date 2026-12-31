@@ -7,8 +7,8 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <doctest/doctest.h>
 
@@ -54,6 +54,17 @@ namespace
 		rec.draw({{1, 2, 23, 21}, {0x80ffffff}, 5});
 		rec.draw({{4, 4, 18, 16}, {0xff20ff20}, 3, 2});
 		return take(std::move(rec).finish());
+	}
+
+	Scene wrap(Scene child, unsigned depth = 1)
+	{
+		for (unsigned i = 0; i < depth; ++i)
+		{
+			Recorder parent;
+			parent.place(std::move(child));
+			child = take(std::move(parent).finish());
+		}
+		return child;
 	}
 
 	Scene page(Scene const& child, int step)
@@ -380,6 +391,91 @@ TEST_CASE("a changed digit repairs its glyph ink without repainting a stable pre
 			if (scene == moved) CHECK(digitDamage < submitted);
 			buffer = std::move(repaired).release();
 			prior = scene;
+		}
+	}
+}
+
+TEST_CASE("a replay link skips only identity mounts and keeps the original child alive")
+{
+	auto first = [](Scene const& scene) -> Placement const&
+	{
+		return std::get<Placement>(scene->ops().front());
+	};
+	// Even cheap opaque ink must keep its placement in case admission changes.
+	auto opaque = wrap(tile());
+	auto chain = wrap(opaque, 7);
+	auto root = wrap(chain);
+	CHECK(first(root).child() == chain);
+	CHECK(&first(root).replay_target() == opaque.get());
+	auto copy = take(Recorder::editing(*root).finish());
+	CHECK(first(root) == first(copy));
+	root.reset();
+	chain.reset();
+	auto expected = opaque.get();
+	opaque.reset();
+	CHECK(&first(copy).replay_target() == expected);
+
+	auto content = tile();
+	Recorder shifted, clipped, faded, masked, siblings;
+	shifted.place(copy, {0.25, 1.5});
+	clipped.place(copy, {}, Rect{1, 3, 20, 21});
+	faded.place(copy, {}, {}, .48);
+	masked.masked(copy, content, {1, 1});
+	siblings.place(copy);
+	siblings.place(copy, {10, 10});
+	Executor pool(2);
+	for (auto* recorder : {&shifted, &clipped, &faded, &masked, &siblings})
+	{
+		auto barrier = take(std::move(*recorder).finish());
+		auto deep = wrap(barrier, 3);
+		CHECK(&first(deep).replay_target() == barrier.get());
+		Output output(size, 1.2);
+		auto actual = draw(pool, output.prepare(allocate(), {}), deep);
+		auto reference = draw(pool, output.prepare(allocate(), {}), barrier);
+		CHECK(std::ranges::equal(actual.buffer().pixels(), reference.buffer().pixels()));
+	}
+}
+
+TEST_CASE("shared replay links repair three backing ages against the last accepted scene")
+{
+	Executor pool(3);
+	auto card = wrap(tile(), 4);
+	for (double scale : {1., 1.2, 1.25})
+	{
+		Output target(size, scale);
+		Buffer buffers[]{allocate(), allocate(), allocate()};
+		Scene prior;
+		for (int n = 0; n < 21; ++n)
+		{
+			Recorder group;
+			group.place(card, {n % 7 + .5, 4.25}, Rect{0, 0, 24. + n % 4, 28.5}, n % 3 ? 1. : .625);
+			auto shared = wrap(take(std::move(group).finish()), 2);
+			Recorder row;
+			row.place(shared, {7.125, 9});
+			row.place(shared, {50.375, 45});
+			auto scene = wrap(take(std::move(row).finish()), 5);
+			auto& slot = buffers[n % 3];
+			auto pass = take(target.prepare(std::move(slot), {}));
+			Graph graph;
+			auto root = graph.produce([&](Team& team) { return std::move(pass).render(team, prior, scene); });
+			auto frame = take(test::run(pool, std::move(graph), root).second.get());
+			Output full(size, scale);
+			auto reference = draw(pool, full.prepare(allocate(), {}), scene);
+			REQUIRE(std::ranges::equal(reference.buffer().pixels(), frame.buffer().pixels()));
+			bool accept = n % 5 != 3;
+			auto presented = target.present(frame,
+				[&](Buffer const&, Damage const& changes) noexcept
+				{
+					if (prior)
+					{
+						CHECK(area(changes) > 0);
+						CHECK(area(changes) < size.width * size.height);
+					}
+					return accept;
+				});
+			REQUIRE(presented == accept);
+			slot = std::move(frame).release();
+			if (presented) prior = std::move(scene);
 		}
 	}
 }
@@ -1314,12 +1410,18 @@ TEST_CASE("an opaque capture needs an unobscured repair through every ancestor")
 
 TEST_CASE("the runtime only promotes repeatedly repaired dense ink and tracks accepted sampling")
 {
-	auto dense = [](Color color)
+	unsigned depth = 0;
+	SUBCASE("direct placement") {}
+	SUBCASE("behind replay links")
+	{
+		depth = 8;
+	}
+	auto dense = [depth](Color color)
 	{
 		Recorder rec;
 		rec.draw({{0, 0, 48, 24}, color});
 		for (int i = 0; i < 8; ++i) rec.draw({{2. + i * 5, 2, 4, 20}, {0xff20ff20}, 1});
-		return take(std::move(rec).finish());
+		return wrap(take(std::move(rec).finish()), depth);
 	};
 	Output output(size);
 	Executor pool(2);
@@ -1360,4 +1462,40 @@ TEST_CASE("the runtime only promotes repeatedly repaired dense ink and tracks ac
 	CHECK(output.layer_bytes() == 0);
 	paint(4, {}, 1, 1);
 	paint(4, Damage(size), 1, 1);
+}
+
+TEST_CASE("fragmented replay selects painter ranges inside each translated and clipped occurrence")
+{
+	Executor pool(3);
+	auto scene = [](bool changed)
+	{
+		Recorder stripes;
+		for (int i = 0; i < 96; ++i)
+			stripes.draw(Shape{{double(i), 0, 1, 8}, {changed && i % 3 == 0 ? 0xff00ff00u : 0xffff0000u}});
+		stripes.draw(Shape{{3, 1, 90, 6}, {0x660000ff}});
+		stripes.draw(Shape{{15, 0, 3, 8}, {0xffffffff}});
+		auto list = take(std::move(stripes).finish());
+		Recorder page;
+		page.place(list, {8, 4}, Rect{9, 4, 86, 8});
+		page.place(list, {18, 22}, Rect{20, 22, 86, 8});
+		return take(std::move(page).finish());
+	};
+	Output output(size), reference(size);
+	auto before = scene(false), after = scene(true);
+	auto initial = draw(pool, output.prepare(allocate(), {}), before);
+	REQUIRE(output.present(initial, attach));
+	auto pass = take(output.prepare(std::move(initial).release(), {}));
+	Graph graph;
+	auto product = graph.produce([&](Team& team) { return std::move(pass).render(team, before, after); });
+	auto repaired = take(test::run(pool, std::move(graph), product).second.get());
+	auto full = draw(pool, reference.prepare(allocate(), {}), after);
+	check_pixels(repaired.buffer(), full.buffer());
+	std::size_t boxes{};
+	REQUIRE(output.present(repaired,
+		[&](Buffer const&, Damage const& damage) noexcept
+		{
+			boxes = damage.boxes().size();
+			return true;
+		}));
+	CHECK(boxes >= 32);
 }

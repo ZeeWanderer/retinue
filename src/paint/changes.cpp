@@ -93,11 +93,11 @@ namespace retinue::paint
 						if (auto next = std::get_if<Label>(&b[i]); next && compareText(*old, *next, origin, clip))
 							continue;
 					auto x = std::get_if<Placement>(&a[i]), y = std::get_if<Placement>(&b[i]);
-					if (x && y && x->origin == y->origin && x->clip == y->clip && !x->child->mask() &&
-						!y->child->mask() && x->opacity == 1 && y->opacity == 1)
+					if (x && y && x->origin == y->origin && x->clip == y->clip && !x->requires_isolation() &&
+						!y->requires_isolation())
 					{
 						auto visible = x->clip ? clip.intersect(x->clip->offset(origin)) : clip;
-						compare(*x->child, *y->child, origin + x->origin, visible);
+						compare(*x->child(), *y->child(), origin + x->origin, visible);
 					}
 					else
 					{

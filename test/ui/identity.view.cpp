@@ -271,7 +271,7 @@ namespace
 		                .multiline()
 		                .multilineTextAlignment(HorizontalAlignment::trailing)
 		                .mount();
-		auto node = take(tree.update());
+		ir::Snapshot node = take(tree.update());
 		while (node->children.size() == 1) node = node->children.front();
 		REQUIRE(node->body->size() == 4);
 		auto wrapped = (*node->body)[1].op.label();

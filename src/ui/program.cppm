@@ -1592,6 +1592,17 @@ export namespace retinue::ui
 	namespace detail
 	{
 		std::vector<bool> proposals(ir::Body const&, Proposal, std::span<Proposal>);
+		bool same_geometry(ir::Snapshot const&, ir::Snapshot const&);
+		inline void reuse_offers(ir::Snapshot const& tree, Proposal proposal, Fonts const& fonts, auto const& prior,
+			std::span<Proposal> slots, std::vector<bool>& deferred)
+		{
+			if (deferred.empty() || !prior || prior->children.size() != slots.size() || prior->fonts != fonts ||
+				prior->proposal != proposal || !same_geometry(tree, prior->program))
+				return;
+			for (std::size_t i = 0; i < slots.size(); ++i)
+				if (deferred[i]) slots[i] = prior->children[i]->proposal;
+			deferred.clear();
+		}
 		using ResolveMount = std::function<Status(std::size_t, Proposal)>;
 		using ChildDimensions = std::function<ir::Dimensions const&(std::size_t)>;
 		inline bool same_measurement(ir::Dimensions const& a, ir::Dimensions const& b)

@@ -551,6 +551,7 @@ namespace retinue::ui
 						}
 					deferred.clear();
 				}
+				else detail::reuse_offers(program, proposal, fonts, prior, slots, deferred);
 				return deferred;
 			}
 

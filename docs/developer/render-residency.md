@@ -18,6 +18,26 @@ texels needs independent image and mask coverage. A viewport cutting the
 group also needs the general operation: apply the mask, then composite
 through the viewport. A narrow repair alone does not change that choice.
 
+## Direct replay
+
+A view can wrap a single child without changing its drawing. When recording
+a placement, the recorder inherits the child's replay target if the intervening
+placement has no offset, clip, mask, opacity change or possible capture.
+Each placement needs only one link, even for a deep stack of wrappers.
+
+The [renderer](../../src/paint/blend.cpp) checks for a compiled binding
+before following that link. The original child still owns the drawing.
+[Damage comparison](../../src/paint/changes.cpp) and product selection
+see the full hierarchy, so an opaque child can become a cached image on a
+later frame without recording its parents again.
+
+When many disjoint rectangles need repair, the renderer can revisit a long
+list under several clips. On a repeat visit it groups consecutive operations
+by their combined bounds. Each clip skips groups it cannot touch, without
+reordering translucent draws or changing which pixels need repair. This
+[range index](../../src/paint/compiler_p.cppm) lasts for one target, not
+for the lifetime of the artwork.
+
 ## Eligibility
 
 The compiler combines local work and

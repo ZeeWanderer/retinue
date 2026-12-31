@@ -41,6 +41,18 @@ the latest size when it can submit again. Only released slots can change size.
 The first frame at the new extent repaints the whole backing; the old hit
 regions stay active until that frame is accepted.
 
+For a flexible row or grid, an ink-only change can reuse the space already
+negotiated with its siblings. A different proposal, font collection, child
+order or geometry input makes [layout](../../src/ui/measure.cpp) negotiate
+again. This applies to fitting measurements as well as the displayed layout.
+
+A button keeps its displayed action until the [surface](../../src/ui/surface.cppm)
+accepts the new frame. This also applies when the label changes first and the
+button captures a new value while that frame is pending. Rejecting the frame
+keeps the old action. When the latest frame is already displayed, changing
+only the callback takes effect immediately without a redraw. Removing or
+disabling the button revokes it immediately.
+
 See [layout](declarative-layout.md), [state](../ui/state.md) and
 [buffer repair](render-relocate.md). For a suspected regression, record the
 changed inputs, affected geometry and actual repair separately.

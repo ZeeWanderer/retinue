@@ -96,7 +96,7 @@ namespace retinue::bench
 		constexpr unsigned warmup = 24;
 		std::clock_t cpu{};
 		std::uint32_t corner{};
-		ui::ir::Snapshot displayed;
+		ui::RootSnapshot displayed;
 		std::vector<paint::Damage> history(buffers);
 		unsigned presented{};
 		for (unsigned n = 0; n <= count + warmup; ++n)

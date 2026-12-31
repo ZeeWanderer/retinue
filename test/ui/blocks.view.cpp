@@ -676,7 +676,7 @@ namespace
 			}
 		};
 		auto tree = Caption{}.mount();
-		auto node = take(tree.update());
+		ir::Snapshot node = take(tree.update());
 		while (node->children.size() == 1) node = node->children.front();
 		REQUIRE(node->body->size() == 4);
 		auto a = (*node->body)[2].op.label();

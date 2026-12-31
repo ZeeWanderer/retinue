@@ -231,4 +231,140 @@ namespace
 		}
 	}
 
+	TEST_CASE("rebound controls follow the attached frame, not the most recent evaluation")
+	{
+		struct Swatch : View
+		{
+			Observable<unsigned> id;
+			unsigned* clicked;
+			auto body() const
+			{
+				auto n = id();
+				return Button([n, dest = clicked] { *dest = n; })
+				{
+					Rectangle{}.fill(Color{n < 3 ? 0xffff0000u : 0xff00ff00u}).frame({.width = 40, .height = 40});
+				}
+				.disabled(n == 6);
+			}
+		};
+		Executor pool(2);
+		Surface surface(pixels, 1.25);
+		unsigned clicked{};
+		Observable id(1u);
+		auto tree = Swatch{.id = id, .clicked = &clicked}.mount();
+		auto draw = [&]
+		{
+			return take(request(pool, surface, tree, fresh()).get());
+		};
+		auto first = draw();
+		REQUIRE(surface.present(first, attach));
+		auto target = surface.accepted()->hit({8, 10});
+		REQUIRE(target);
+		auto check = [&](unsigned expected)
+		{
+			clicked = 0;
+			CHECK(surface.accepted()->hit({8, 10}) == target);
+			REQUIRE(tree.activate(*target));
+			CHECK(clicked == expected);
+		};
+		check(1);
+		id.set(2);
+		CHECK(take(tree.update()) == surface.accepted()->program);
+		check(2);
+		id.set(3);
+		auto refused = draw();
+		check(2);
+		CHECK_FALSE(surface.present(refused, [](auto const&, auto const&) noexcept { return false; }));
+		check(2);
+		id.set(4);
+		auto retry = draw();
+		check(2);
+		id.set(1);
+		auto later = take(tree.update());
+		REQUIRE(surface.present(retry, attach));
+		check(4);
+		auto next = draw();
+		REQUIRE(surface.present(next, attach));
+		check(1);
+		id.set(5);
+		auto obsolete = draw();
+		id.set(6);
+		REQUIRE(tree.update());
+		CHECK_FALSE(tree.activate(*target));
+		REQUIRE(surface.present(obsolete, attach));
+		CHECK_FALSE(tree.activate(*target));
+	}
+
+	TEST_CASE("callback-only edits follow a pending label even when the label has its own observer")
+	{
+		struct Swatch : View
+		{
+			Observable<Color> ink;
+			auto body() const
+			{
+				return Rectangle{}.fill(ink()).frame({.width = 40, .height = 40});
+			}
+		};
+		struct Control : View
+		{
+			Swatch label;
+			Observable<unsigned> id;
+			unsigned* clicked;
+			bool observeInk;
+			auto body() const
+			{
+				if (observeInk) (void)label.ink();
+				return Button([n = id(), dest = clicked] { *dest = n; })
+				{
+					label;
+				};
+			}
+		};
+		bool observe = false;
+		SUBCASE("label alone observes ink") {}
+		SUBCASE("button also observes ink")
+		{
+			observe = true;
+		}
+		Executor pool(2);
+		Surface surface(pixels, 1.25);
+		Observable ink(Color{0xffff0000});
+		Observable id(1u);
+		unsigned clicked{};
+		auto tree = Control{.label = Swatch{.ink = ink}, .id = id, .clicked = &clicked, .observeInk = observe}.mount();
+		auto draw = [&]
+		{
+			return take(request(pool, surface, tree, fresh()).get());
+		};
+		auto first = draw();
+		REQUIRE(surface.present(first, attach));
+		auto check = [&](unsigned expected)
+		{
+			auto hit = surface.accepted()->hit({8, 10});
+			REQUIRE(hit);
+			clicked = 0;
+			REQUIRE(tree.activate(*hit));
+			CHECK(clicked == expected);
+		};
+		check(1);
+		ink.set(Color{0xff00ff00});
+		auto pending = take(tree.update());
+		auto refused = draw();
+		REQUIRE(refused.layout()->ink != surface.accepted()->ink);
+		id.set(2);
+		REQUIRE(take(tree.update()) == pending);
+		check(1);
+		CHECK_FALSE(surface.present(refused, [](auto const&, auto const&) noexcept { return false; }));
+		check(1);
+		id.set(3);
+		REQUIRE(take(tree.update()) == pending);
+		check(1);
+		auto retry = draw();
+		REQUIRE(surface.present(retry, attach));
+		check(3);
+		id.set(4);
+		REQUIRE(take(tree.update()) == pending);
+		check(4);
+	}
+
 } // namespace

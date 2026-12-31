@@ -694,6 +694,19 @@ namespace retinue::ui::detail
 
 	// Structural proposals flow down before any child measurements are available.
 	// A whole set of ready siblings belongs to one batch, not one task per label.
+	// Deferred offers may depend on any sibling (including other flexible
+	// cells). Prove the entire negotiation unchanged, pruning shared subtrees.
+	bool same_geometry(ir::Snapshot const& tree, ir::Snapshot const& old)
+	{
+		if (tree == old) return true;
+		if (tree->identity != old->identity || tree->children.size() != old->children.size() ||
+			(tree->difference(*old).mask & (ir::measure | ir::place | ir::mounts)))
+			return false;
+		for (std::size_t i = 0; i < tree->children.size(); ++i)
+			if (!same_geometry(tree->children[i], old->children[i])) return false;
+		return true;
+	}
+
 	std::vector<bool> proposals(ir::Body const& body, Proposal root, std::span<Proposal> slots)
 	{
 		std::vector<bool> deferred;
@@ -814,6 +827,7 @@ namespace retinue::ui::detail
 			auto decoration = body[0].op.get<ir::Decoration>();
 			std::vector<Proposal> slots(tree->children.size());
 			auto deferred = proposals(body, proposal, slots);
+			reuse_offers(tree, proposal, fonts, old, slots, deferred);
 			node->children.resize(slots.size());
 			if (!deferred.empty())
 			{

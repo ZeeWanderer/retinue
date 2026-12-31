@@ -50,14 +50,37 @@ export namespace retinue::paint
 	class List;
 	using Scene = std::shared_ptr<List const>;
 
-	struct Placement
+	class Placement
 	{
-		Scene child;
+		Scene child_;
+
+	public:
 		Point origin;
 		std::optional<Rect> clip; // In the parent's coordinate system.
 		double opacity;
+
+		[[nodiscard]] Scene const& child() const
+		{
+			return child_;
+		}
+		[[nodiscard]] List const& replay_target() const
+		{
+			return *replay_;
+		}
 		[[nodiscard]] Rect bounds() const;
-		bool operator==(Placement const&) const = default;
+		[[nodiscard]] bool requires_isolation() const;
+		[[nodiscard]] bool allows_capture() const;
+		bool operator==(Placement const& other) const
+		{
+			return child_ == other.child_ && origin == other.origin && clip == other.clip && opacity == other.opacity;
+		}
+
+	private:
+		friend class Recorder;
+		Placement(Scene child, Point origin, std::optional<Rect> clip, double opacity);
+
+		// Borrowed through the immutable child chain. Only unbound replay uses this link.
+		List const* replay_;
 	};
 
 	// Overrides use logical UTF-8 byte ranges. Color belongs to the scene,
@@ -227,10 +250,34 @@ export namespace retinue::paint
 		InkFacts facts_;
 	};
 
+	inline Placement::Placement(Scene child, Point origin, std::optional<Rect> clip, double opacity)
+		: child_(std::move(child)), origin(origin), clip(clip), opacity(opacity), replay_(child_.get())
+	{
+		// A sole identity mount has the same bounds and crop. Inherit its already
+		// resolved link, but never bypass a possible binding, even on a cold frame.
+		auto ops = child_->ops();
+		if (ops.size() != 1 || child_->mask()) return;
+		auto next = std::get_if<Placement>(&ops.front());
+		if (next && !next->clip && next->origin == Point{} && !next->requires_isolation() && !next->allows_capture())
+			replay_ = next->replay_;
+	}
+
 	inline Rect Placement::bounds() const
 	{
-		auto ink = child->bounds().offset(origin);
+		auto ink = child_->bounds().offset(origin);
 		return clip ? ink.intersect(*clip) : ink;
+	}
+
+	inline bool Placement::requires_isolation() const
+	{
+		return opacity != 1 || child_->mask();
+	}
+
+	inline bool Placement::allows_capture() const
+	{
+		// Flattening transparent edges first changes compositing rounding.
+		// Cost, nested producers and device coverage are checked by the compiler.
+		return opacity == 1 && child_->facts().opaque_base;
 	}
 
 	// Only the recorder mutates a local list. Moving an instance changes a placement
@@ -315,7 +362,7 @@ export namespace retinue::paint
 			Placement part{std::move(child), origin, clip, opacity};
 			auto ink = part.bounds();
 			if (ink.empty()) return;
-			auto const& childFacts = part.child->facts();
+			auto const& childFacts = part.child()->facts();
 			list_.facts_.isolation |= opacity != 1 || childFacts.isolation;
 			list_.facts_.descendants.include(childFacts.local);
 			list_.facts_.descendants.include(childFacts.descendants);
@@ -380,7 +427,7 @@ export namespace retinue::paint
 				if (!mount) return op;
 				if (mount->clip || mount->opacity != 1) break;
 				origin = origin + mount->origin;
-				current = mount->child.get();
+				current = mount->child().get();
 			}
 			return nullptr;
 		}
