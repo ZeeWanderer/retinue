@@ -83,6 +83,11 @@ model {
       description 'Build tar and zip independently of local activation. Preserve executable permissions and relative links. Verify contents against a clean CMake install and smoke-test that same prefix on an emulated baseline CPU.'
     }
   }
+  jsonDocuments = library 'JSON document construction' {
+    #perspective-implementation #perspective-data
+    metadata { source 'src/document.cppm' symbol 'class retinue::json::Document' }
+    description 'A document owns the mutable arena. Object handles borrow it until encoding. Each caller owns its keys, disclosure policy and persistence.'
+  }
   arguments = library 'Command declarations and help' {
     #perspective-implementation
     metadata { source 'src/arguments.cppm' build 'src/CMakeLists.txt' }
@@ -99,6 +104,12 @@ model {
     description 'Shell, page and rail models, build editing and per-view actions. Keep GUI favourites and scale in the client configuration.'
   }
 
+  broker.query -[dependsOn]-> jsonDocuments 'Construct projected query values'
+  workbench.preferences -[dependsOn]-> jsonDocuments 'Merge changed preferences with the loaded document'
+  observerWF.health -[dependsOn]-> jsonDocuments 'Encode player source reports'
+  observerPOE.continuity -[dependsOn]-> jsonDocuments 'Encode state for a replacement generation'
+  toolOperations -[dependsOn]-> jsonDocuments 'Write structured tool output'
+  inspector.commands -[dependsOn]-> jsonDocuments 'Build inspection records'
   clientBuild.checks -[dependsOn]-> clientBuild.compile 'Select the configured compile commands and prepare the requested objects'
   clientBuild.viewUnits -[communicatesWith]-> clientBuild.checks 'Map authored views to the actual compiler inputs'
   clientBuild.compile -[dependsOn]-> clientBuild.ports 'Resolve the selected configuration'

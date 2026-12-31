@@ -14,7 +14,7 @@ model {
     }
     suggestions = component 'Owned relics, top right' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/wfcompanion/views/suggestions_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/suggestions_p.view.cppm' card 'src/wfcompanion/views/relic_card_p.view.cppm' }
       description 'Wait for the era and recommendations without a reward loader. Empty ownership has its own message; failures are diagnostic, not an empty list. Rank complete prices first, then partial estimates. A dismissed panel remains closed across repeat signals. On rapid re-entry after rewards, failed recognition may use the last successful era.'
     }
     reading = component 'Reward pulse below choices' {
@@ -29,7 +29,7 @@ model {
     }
     rewards = component 'One card per reward slot' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/wfcompanion/views/rewards_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/rewards_p.view.cppm' card 'src/wfcompanion/views/reward_card_p.view.cppm' slot 'src/wfcompanion/views/part_slot_p.view.cppm' }
       description 'Preserve screen order, duplicate parts and partial squads. Resolve prices, stock, badges and artwork in place. Recognize close reward labels only without a competing match. Crafted includes previously mastered equipment and pending recipes. Selection dismissal cannot close the rewards.'
     }
     pointer = component 'Interaction on the current relic panel' {
@@ -39,7 +39,7 @@ model {
     }
     tooltip = component 'Ducat tooltip additions' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/wfcompanion/views/kiosk_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/kiosk_p.view.cppm' tooltip 'src/wfcompanion/views/tooltip_p.view.cppm' }
       description 'Use the measured game tooltip. Show known parent badges even without a Market listing. Keep a matching price during a failed refresh. A changed hover never borrows the old price. Discard stale geometry.'
     }
   }
@@ -78,7 +78,7 @@ model {
     }
     item = component 'Evaluate or Inspect in front' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/poe2companion/views/evaluate_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/poe2companion/views/evaluate_p.view.cppm' titleBar 'src/poe2companion/views/item_title_p.view.cppm' search 'src/poe2companion/views/search_p.view.cppm' }
       description 'Reading item, then an item card or a service error. An empty copy, interrupted read or unrecognized item retires only the pending item. Evaluate may show estimates and search results. Measure the actual title, controls and footer before allocating the scrolling areas, including for a saved Market item. Let short items or result sets yield space to the other. Protect the item and results from tall details by scrolling the details only on overflow. Escape in Inspect dismisses its inline warning editor before the item. F9 and Inspect can edit the same threshold without sharing input text. Alt+E and Alt+Q replace the item, not Market, and restore distinct remembered Evaluate and Inspect positions.'
     }
     previous = component 'Evaluate: look up a prior comparison' {
@@ -93,7 +93,7 @@ model {
     }
     modifiers = component 'Modifier display: compact, expanded or exact' {
       #perspective-ui #perspective-ux
-      metadata { constraint ['requireIncoming composition poeTradeUX.item', 'require realization'] source 'src/poe2companion/views/item_body_p.view.cppm' }
+      metadata { constraint ['requireIncoming composition poeTradeUX.item', 'require realization'] source 'src/poe2companion/views/item_body_p.view.cppm' rangeInput 'src/poe2companion/views/range_input_p.view.cppm' choices 'src/poe2companion/views/choices_p.view.cppm' }
       description 'Show Hidden Mods reveals unselected contributions. Swap arrows switch ordinary copies to their exact types. Skip unavailable steps. Return with Hide Extra Mods or, for exact alternatives alone, Show as Explicit. A selected line stays visible with its chosen type and bounds. Changing display does not run a search.'
     }
     pendingPrice = component 'Reserved price area' {
@@ -113,7 +113,7 @@ model {
     }
     saved = component 'Market: saved searches' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/poe2companion/views/saved_searches_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/poe2companion/views/saved_searches_p.view.cppm' folders 'src/poe2companion/views/folder_picker_p.view.cppm' }
       description 'Retinue keeps one draggable Market position across library, finder and exchange. Without a saved library and without an open item, Alt+M goes straight to the finder. With an item present, the library is visible above the item.'
     }
     manage = component 'Name, folder and confirmation pages' {
@@ -142,7 +142,7 @@ model {
     }
     results = component 'Results on their owning window' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/poe2companion/views/listings_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/poe2companion/views/listings_p.view.cppm' comparison 'src/poe2companion/views/comparison_p.view.cppm' }
       description 'Search opens results; refresh and sort retain the last valid rows. A failed fetch leaves those rows in place and shows a header error until an explicit retry or edit. A temporarily empty page with more listings pending is not a no-results state. A row hover shows a passive comparison. A changed filter retires only the search belonging to that window. Both tables can finish loading in the background without taking focus. Moving a window or switching focus never changes which results appear in it.'
     }
     lots = component 'Market: Exchange offers by seller' {
@@ -280,7 +280,7 @@ model {
     }
     page = component 'Preferences page or editor' {
       #perspective-ui #perspective-ux
-      metadata { constraint ['requireIncoming composition poeOverlayUX.settings', 'require realization'] source 'src/poe2companion/views/preferences_p.view.cppm' }
+      metadata { constraint ['requireIncoming composition poeOverlayUX.settings', 'require realization'] source 'src/poe2companion/views/preferences_p.view.cppm' profiles 'src/poe2companion/views/profiles_p.view.cppm' offers 'src/poe2companion/views/offer_preferences_p.view.cppm' }
       description 'Escape unwinds the active editor before its page. Reply and window pages return to Offers. A rejected save reports the failure without publishing a new preference. Session and Trade offers titles distinguish waiting, missing and unreadable game logs when that page subscribes. The saved choices stay enabled.'
     }
     warnings = component 'Waystone warning draft' {
@@ -329,7 +329,7 @@ model {
     }
     inbox = component 'Trade offers' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/poe2companion/inbox.cpp' viewport 'src/poe2companion/views/inbox_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/poe2companion/inbox.cpp' details 'src/poe2companion/views/offer_details_p.view.cppm' viewport 'src/poe2companion/views/inbox_p.view.cppm' }
       description 'Visible when enabled, alive, active and outside blocking panels. Pinning removes only the title drag. Holding an action key acts once even if the selected trader changes. Companion windows layer over the inbox. A shortcut wheel suppresses it temporarily without discarding pending whispers. Keyboard navigation reveals the selected trader in arrival order. Manual scroll or an unrelated removal never retargets a command. Removing the selection advances within the same direction, wrapping first and switching only when empty. Done records a trade; dismiss does not.'
     }
     pendingReset = component 'Clear offers' {

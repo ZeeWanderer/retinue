@@ -50,7 +50,7 @@ model {
     }
     overlays = component 'Warframe overlay views' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { constraint 'require dependency presentation.recipe' source 'src/wfcompanion/views/overlay_model.cppm' projection 'src/wfcompanion/projection.cpp' recipes 'src/wfcompanion/views/overlay_view_p.view.cppm' checks 'test/wfcompanion/overlays.cpp' symbol 'declaration retinue::wf::Overlay::compose' }
+      metadata { constraint 'require dependency presentation.recipe' source 'src/wfcompanion/views/overlay_model.cppm' interface 'src/wfcompanion/overlay.cppm' composition 'src/wfcompanion/views.cpp' styling 'src/wfcompanion/views/style_p.view.cppm' cards ['src/wfcompanion/views/part_slot_p.view.cppm', 'src/wfcompanion/views/relic_card_p.view.cppm', 'src/wfcompanion/views/reward_card_p.view.cppm'] tooltip 'src/wfcompanion/views/tooltip_p.view.cppm' projection 'src/wfcompanion/projection.cpp' recipes 'src/wfcompanion/views/overlay_view_p.view.cppm' checks 'test/wfcompanion/overlays.cpp' symbol 'declaration retinue::wf::Overlay::compose' }
       description 'Project typed changes into immutable display values. Validate the opening and full label sequence before resolving reward details by slug. Forma uses inventory counts independently of tradable components. The reward band follows game height; the centered cards retain a four-player width even for a partial squad. Position badges in the measured game coordinate system, not an assumed desktop size. Interactive and passive presentation share the same view. The recommendation grid scrolls its insets inside the framed viewport. Pending recommendations never create a reward panel.'
     }
     previews = component 'Warframe preview scenarios' {
@@ -96,7 +96,7 @@ model {
   }
   arcStatus = library 'ARC installation and capabilities' {
     #perspective-implementation #perspective-runtime
-    metadata { source 'src/arc/status.cppm' tests 'test/installation/locations.py' symbol 'fn retinue::arc::status' }
+    metadata { source 'src/arc/status.cppm' build 'src/arc/CMakeLists.txt' tests 'test/installation/locations.py' symbol 'fn retinue::arc::status' }
     description 'Report the launch-only capability and Steam installation locally. No session, overlay controls or invented service state.'
   }
   launcherARC = application 'arccompanion' {
@@ -106,7 +106,7 @@ model {
   extend observerPOE {
     runtime = component 'PoE event owner' {
       #perspective-implementation #perspective-runtime
-      metadata { source 'src/poe2companion/main.cpp' loop 'src/poe2companion/host.cpp' symbol 'fn main' }
+      metadata { source 'src/poe2companion/main.cpp' client 'src/poe2companion/client.cppm' loop 'src/poe2companion/host.cpp' symbol 'fn main' }
       description 'Join game activation, shortcuts, ordered observations, timers and accepted service revisions in the event loop. Deliver input against accepted geometry before dispatching effects, independent of presentation credit. Active panels, pending effects and live trading can hold replacement; the passive XP display and corner control do not. Retain preferences independently from provider identities.'
     }
     hud = component 'HUD and session alerts' {
@@ -121,17 +121,17 @@ model {
     }
     workspace = component 'Independent windows, focus and temporary controls' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { constraint 'require dependency presentation.windows' source 'src/poe2companion/model.cpp' state 'src/poe2companion/presentation.cppm' windows 'src/poe2companion/views/root_p.view.cppm' layers 'src/poe2companion/views/floating_panel_p.view.cppm' auxiliary 'src/poe2companion/views/auxiliary_p.view.cppm' controls 'src/poe2companion/views/window_title_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::toggle_estimate' }
+      metadata { constraint 'require dependency presentation.windows' source 'src/poe2companion/model.cpp' interface 'src/poe2companion/overlay.cppm' form 'src/poe2companion/views/form_p.view.cppm' styling 'src/poe2companion/views/panel_style_p.cppm' state 'src/poe2companion/presentation.cppm' windows 'src/poe2companion/views/root_p.view.cppm' layers 'src/poe2companion/views/floating_panel_p.view.cppm' auxiliary 'src/poe2companion/views/auxiliary_p.view.cppm' controls 'src/poe2companion/views/window_title_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::toggle_estimate' }
       description 'The item and Market each own a draft, fields, scroll, request revisions, transport and currency artwork. Raising a peer preserves the original press and does not retire its generation. Actions and paging must still match the owning pane. The ordered window list controls presentation, input and Escape. Settings and the saved library are peers. Only an option popover consumes an outside click. Library fields are local and the opening trade pane owns import and save criteria regardless of stacking order. Closing or replacing a task retires only its requests. Both feed one quota display. Settings has its own framed window. Row comparison is passive. See the player journeys under poeTradeUX.'
     }
     preferences = component 'Preference editors and binding capture' {
       #perspective-implementation #perspective-runtime #perspective-data #perspective-ui
-      metadata { source 'src/poe2companion/settings.cpp' rules 'src/poe2companion/preferences.cpp' replies 'src/poe2companion/replies.cpp' completion 'src/poe2companion/presentation.cpp' screen 'src/poe2companion/views/preferences_p.view.cppm' defaults 'src/poe2companion/views/default_filter_p.view.cppm' current 'src/poe2companion/views/current_filters_p.view.cppm' keys 'src/session/controls.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::save_warnings' }
+      metadata { source 'src/poe2companion/settings.cpp' interface 'src/poe2companion/preferences.cppm' profiles 'src/poe2companion/views/profiles_p.view.cppm' trades 'src/poe2companion/views/offer_preferences_p.view.cppm' rules 'src/poe2companion/preferences.cpp' replies 'src/poe2companion/replies.cpp' completion 'src/poe2companion/presentation.cpp' screen 'src/poe2companion/views/preferences_p.view.cppm' defaults 'src/poe2companion/views/default_filter_p.view.cppm' current 'src/poe2companion/views/current_filters_p.view.cppm' keys 'src/session/controls.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::save_warnings' }
       description 'Own profile, search defaults, binding, reply and Waystone editors. Build effective bindings from accepted preferences only. A command or stash draft belongs to its utility window, not to the focused Settings page. Carry the list identity through reordering. Route gear actions by origin. Current search controls edit the underlying task, not the persisted defaults. Exclusive keyboard only during capture; release on cancel, accepted chord or focus loss. A draft closes or changes index only after the workspace accepts the write. Dismissing the editor cancels its pending UI action, not the file write.'
     }
     library = component 'Player workspace' {
       #perspective-implementation #perspective-runtime
-      metadata { source 'src/poe2companion/workspace.cpp' drafts 'src/poe2companion/library.cpp' notebook 'src/poe2companion/views/notes_p.view.cppm' settings 'src/poe2companion/views/preferences_p.view.cppm' storage 'src/session/settings.cpp' symbol 'fn retinue::poe2::companion::Workspace::accept_notes' }
+      metadata { source 'src/poe2companion/workspace.cpp' interface 'src/poe2companion/workspace.cppm' encoding 'src/poe2companion/document_p.cppm' folders 'src/poe2companion/folders.cpp' drafts 'src/poe2companion/library.cpp' notebook 'src/poe2companion/views/notes_p.view.cppm' settings 'src/poe2companion/views/preferences_p.view.cppm' storage 'src/session/settings.cpp' symbol 'fn retinue::poe2::companion::Workspace::accept_notes' }
       description 'Own local preferences, presets, bindings, warnings, notes, folders and saved searches. Retain unknown fields when editing. Validate and atomically replace only the selected document against its last accepted contents. Inspect owns one inline warning and its write completion. Settings owns a separate draft and submits the enabled set on Save. A failed load does not authorize overwriting a document. Reopening Notes requests only that notebook and its compare-before-write stamp. Resolve after any pending workspace save; cancel the read if the notebook closes, switches to a reader or opens a draft.'
     }
     utilities = component 'Quick wheels and notebook' {
@@ -141,7 +141,7 @@ model {
     }
     host = component 'Exile overlay and shortcuts' {
       #perspective-implementation #perspective-runtime
-      metadata { source 'src/poe2companion/host.cpp' scene 'src/poe2companion/views/root_p.view.cppm' preview 'src/poe2companion/preview.cpp' symbol 'fn retinue::poe2::companion::Host::advance' }
+      metadata { source 'src/poe2companion/host.cpp' interface 'src/poe2companion/host.cppm' scene 'src/poe2companion/views/root_p.view.cppm' preview 'src/poe2companion/preview.cpp' symbol 'fn retinue::poe2::companion::Host::advance' }
       description 'An activation owns window shortcuts, item copy and temporary keyboard. A visible panel owns its accepted actions. End interaction on blur, keep the item and local draft. The same scene is used by previews. Never show a response after its owner was retired.'
     }
     continuity = component 'PoE2 replacement state' {
@@ -151,7 +151,7 @@ model {
     }
     offers = component 'Session log and offers' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/poe2companion/journal.cpp' reader 'src/poe2companion/client.cpp' delivery 'src/poe2companion/presentation.cpp' model 'src/poe2companion/inbox.cpp' rows 'src/poe2companion/views/inbox_p.view.cppm' replies 'src/poe2companion/replies.cpp' manager 'src/poe2companion/views/offer_manager_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Log::resume' }
+      metadata { source 'src/poe2companion/journal.cpp' interface 'src/poe2companion/journal.cppm' details 'src/poe2companion/views/offer_details_p.view.cppm' reader 'src/poe2companion/client.cpp' delivery 'src/poe2companion/presentation.cpp' model 'src/poe2companion/inbox.cpp' rows 'src/poe2companion/views/inbox_p.view.cppm' replies 'src/poe2companion/replies.cpp' manager 'src/poe2companion/views/offer_manager_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Log::resume' }
       description 'One log cursor, independent line-start boundaries for live AFK and trade messages. Panels follow the reader even on polls with no entries. The client projects one state into diagnostics and the relevant Settings titles. Missing and unreadable logs invalidate current area and away evidence without rewriting preferences. Only area discovery may scan recent history. Reconfiguring a subscriber keeps unread records for existing subscribers. Bound partial records and invalidate the cursor on file replacement or truncation. Keep ordered offers separate from coalescible observations. Address commands by offer identity, not row index. Completion differs from dismissal. Only explicit user actions hand off an offer or copy a reply. Arrivals do not switch panels. Gate the inbox on game, character and panel state. Persist position, pin and direction independently. Expand configured replies once against the original offer and current area.'
     }
     sounds = component 'Notification sound queue' {
@@ -171,7 +171,7 @@ model {
     }
     observation = component 'Process observation and service lease' {
       #perspective-implementation #perspective-runtime
-      metadata { source 'src/poe2companion/observation.cpp' producer 'src/poe2companion/client.cpp' }
+      metadata { source 'src/poe2companion/observation.cpp' interface 'src/poe2companion/observation.cppm' producer 'src/poe2companion/client.cpp' }
       description 'Pin one executable and validated layout per game lifetime. Submit finite sampling work, never per frame. Publish ordered changed evidence with one pending credit. Sequence gaps cannot imply a death. On a fresh lease restore the latest reading and enabled live interests. Do not replay controls.'
     }
     tradeBudget = component 'Shared trade countdown' {
@@ -181,7 +181,7 @@ model {
     }
     evaluate = component 'Evaluate request and presentation owner' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/poe2companion/trade.cpp' model 'src/poe2companion/model.cpp' item 'src/poe2companion/views/evaluate_p.view.cppm' selection 'src/poe2companion/views/variant_choices_p.view.cppm' warnings 'src/poe2companion/views/waystone_modifiers_p.view.cppm' estimate 'src/poe2companion/views/estimate_p.view.cppm' pending 'src/poe2companion/views/skeleton_p.cppm' quote 'src/poe2companion/views/exchange_quote_p.view.cppm' filters 'src/poe2companion/views/filters_p.view.cppm' listings 'src/poe2companion/views/listings_p.view.cppm' row 'src/poe2companion/views/listing_row_p.view.cppm' tests 'test/poe2companion/trade.cpp' symbol 'fn retinue::poe2::companion::Trade::deliver' }
+      metadata { source 'src/poe2companion/trade.cpp' interface 'src/poe2companion/trade.cppm' itemStyle 'src/poe2companion/views/item_style_p.cppm' itemTitle 'src/poe2companion/views/item_title_p.view.cppm' comparison 'src/poe2companion/views/comparison_p.view.cppm' choices 'src/poe2companion/views/choices_p.view.cppm' rangeInput 'src/poe2companion/views/range_input_p.view.cppm' search 'src/poe2companion/views/search_p.view.cppm' model 'src/poe2companion/model.cpp' item 'src/poe2companion/views/evaluate_p.view.cppm' selection 'src/poe2companion/views/variant_choices_p.view.cppm' warnings 'src/poe2companion/views/waystone_modifiers_p.view.cppm' estimate 'src/poe2companion/views/estimate_p.view.cppm' pending 'src/poe2companion/views/skeleton_p.cppm' quote 'src/poe2companion/views/exchange_quote_p.view.cppm' filters 'src/poe2companion/views/filters_p.view.cppm' listings 'src/poe2companion/views/listings_p.view.cppm' row 'src/poe2companion/views/listing_row_p.view.cppm' tests 'test/poe2companion/trade.cpp' symbol 'fn retinue::poe2::companion::Trade::deliver' }
       description 'Identify item, draft and result publication separately. Ambiguous unidentified uniques expose only their candidates; one explicit choice enters the draft and starts one quota-controlled search. Late item details cannot replace the choice. Inspect groups warning lines by affix without opening a trade interest. Main and comparison cards consume the same ordered property data and value ranges. Only the main card binds editors to modifier indices. Revealing extra modifiers cannot change active filters. Compute exchange totals from editable demand and a unit quote independently of the copied stock. The header and visible rows share a column plan. A passive row region selects the comparison independently of cell actions or Market detail navigation. Accepted scroll geometry re-picks even a stationary pointer and drives demand for the next range. Pages append unique listing identities; replacements retire row identities. Sort only the grid projection when every loaded price can be compared in one base. Rates never replace the ask, transfer actions between sellers or delay initial display. An eligible inspected item starts an independent estimate or exchange interest. Its pending view reserves the final summary height and retires its clock on replacement, cancellation or failure. Keep the item estimate mounted through search and paging. Only its disclosure requests factors, without replacing the original quote. Keep the last valid same-item rows through sorting or result-filter refresh. Only mounted age labels schedule their next change.'
     }
     currencies = component 'Listing artwork demand' {
@@ -191,7 +191,7 @@ model {
     }
     market = component 'Market and saved searches' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/poe2companion/library.cpp' editor 'src/poe2companion/views/saved_searches_p.view.cppm' filters 'src/poe2companion/views/market_p.view.cppm' groups 'src/poe2companion/views/stat_group_p.view.cppm' exchange 'src/poe2companion/exchange.cpp' lots 'src/poe2companion/views/exchange_row_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::accept_search' }
+      metadata { source 'src/poe2companion/library.cpp' folders 'src/poe2companion/views/folder_picker_p.view.cppm' choices 'src/poe2companion/views/choices_p.view.cppm' search 'src/poe2companion/views/search_p.view.cppm' editor 'src/poe2companion/views/saved_searches_p.view.cppm' filters 'src/poe2companion/views/market_p.view.cppm' groups 'src/poe2companion/views/stat_group_p.view.cppm' exchange 'src/poe2companion/exchange.cpp' lots 'src/poe2companion/views/exchange_row_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::accept_search' }
       description 'Select and edit one stat group at a time. Append a new group only on selection of its first stat. Typing cancels stale choices immediately, retaining only a row count while waiting. Resolve saved IDs including both sides of Exchange from the daemon index on a separate request revision, independent of menu paging and search. Re-inspect a saved item in the Market request scope before applying Edit, Run or Live. Keep identity and profile metadata with the local favorite, not the share format. Never reapply automatic defaults or consume the primary item. Own the editor, saved library, local folder identities and explicit import acceptance. Preserve visible results and focus independently of remote search handles. Folder mutations preserve descendants and update membership atomically. Import is preview-only until acceptance. Copy links and live destinations have independent lifetimes.'
     }
     listingAlerts = component 'Session listing notices' {

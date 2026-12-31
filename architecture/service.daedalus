@@ -1,7 +1,7 @@
 model {
   commands = application 'C++ command front end' {
     #perspective-implementation #perspective-runtime #perspective-deployment
-    metadata { source 'src/cli/main.cpp' }
+    metadata { source 'src/cli/main.cpp' build 'src/cli/CMakeLists.txt' }
     description 'Install user units, inspect daemon and game health, dispatch companion controls, query datasets and watch Warframe projections. Help, completion and dataset discovery are local. MCP shares typed invocations, not the command parser or shell access.'
   }
   vocabulary = library 'Service and data vocabulary' {
@@ -11,7 +11,7 @@ model {
   }
   messages = library 'Transport-independent C++ contracts' {
     #perspective-implementation #perspective-runtime #perspective-data
-    metadata { architectureState 'implemented' constraint 'require dependency vocabulary' source 'src/protocol/operations.cppm' codec 'src/protocol/operations.cpp' types 'src/protocol/types.cppm' domains 'src/protocol/codec_p.cppm' }
+    metadata { architectureState 'implemented' constraint 'require dependency vocabulary' source 'src/protocol/operations.cppm' common 'src/protocol/common.cppm' mutation 'src/protocol/mutation.cppm' session 'src/protocol/sessions.cpp' codec 'src/protocol/operations.cpp' types 'src/protocol/types.cppm' domains 'src/protocol/codec_p.cppm' }
     description 'Small named modules own capability types and borrowed or owned message values. A common envelope owns framing, size, version and exhaustive variant routing. Domain codecs privately translate generated messages. The CLI links installed-file analysis for doctor, not rendering or the service runtime. Preserve optional fields and lossless query types. Borrow only during decode; retained commands own their inputs.'
   }
   channel = library 'Local transport' {
@@ -35,7 +35,7 @@ model {
     }
     requests = component 'Operation lifetimes' {
       #perspective-implementation #perspective-runtime #perspective-data
-      metadata { source 'src/daemon/runtime.cpp' symbol 'fn retinue::service::Runtime::submit' }
+      metadata { source 'src/daemon/runtime.cpp' interface 'src/daemon/runtime.cppm' symbol 'fn retinue::service::Runtime::submit' }
       description 'Assign an internal ticket to each accepted asynchronous operation. Wire IDs belong to a connection only. Hold one bounded reply credit, not a worker, while waiting. Completion, deadline and disconnect compete for one retirement. Drop stale completions before routing to a socket. A durable command loses only its reply, never its place in the writer.'
     }
     writes = component 'Ordered local transactions and reads' {
@@ -70,7 +70,7 @@ model {
     }
     store = component 'Versioned local state' {
       #perspective-implementation #perspective-runtime #perspective-data
-      metadata { source 'src/daemon/storage/store.cpp' }
+      metadata { source 'src/daemon/storage/store.cpp' interface 'src/daemon/storage/store.cppm' }
       description 'A dedicated serialized storage owner applies SQLite transactions off the reactor. Couple local writes to request identity, intent digest, receipt and revision. Reuse of an ID with different intent is an error. Delimit deduplication lifetime explicitly. Reconstructible caches have no authority over durable data.'
     }
   }

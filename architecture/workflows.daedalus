@@ -1,7 +1,7 @@
 model {
   toolOperations = library 'Tool operations and bounded invocation' {
     #perspective-implementation #perspective-runtime #perspective-data
-    metadata { source 'src/tools/operations.cppm' runtime 'src/tools/operations.cpp' groups 'src/tools/search.cppm' exile 'src/tools/exile.cpp' tests 'test/daemon/tools.py' symbol 'class retinue::tools::Subscription' }
+    metadata { source 'src/tools/operations.cppm' build 'src/tools/CMakeLists.txt' buildOutput 'src/tools/builds.cppm' runtime 'src/tools/operations.cpp' groups 'src/tools/search.cppm' exile 'src/tools/exile.cpp' tests 'test/daemon/tools.py' symbol 'class retinue::tools::Subscription' }
     description 'Share typed read, refresh and watch operations between terminal, MCP and explicit Inspect requests. Discovery reports the same world projections and default columns used to form requests, filtered by audience. One PoE2 snapshot writer serves Inspect and daemon tools. Event-only watchers advance silently across quiet observations but expose disconnects and lost history. Bind each invocation to its deadline, delivery policy and cancellation. No argument grammar, process inspection, terminal rendering or domain logic.'
   }
   incidentHistory = library 'Read-only incident projection' {
@@ -22,12 +22,12 @@ model {
   extend commands {
     terminal = component 'Terminal command tree' {
       #perspective-implementation #perspective-runtime
-      metadata { source 'src/cli/main.cpp' parser 'src/arguments.cppm' symbol 'fn CommandsFor::execute' }
+      metadata { source 'src/cli/main.cpp' display 'src/cli/terminal.cppm' parser 'src/arguments.cppm' symbol 'fn CommandsFor::execute' }
       description 'Resolve executable aliases, arguments, help and completion locally. Render text, JSON or an update stream only at the output edge. Keep diagnostics separate from machine output. For managed lifetime changes show the effective timeout and its source. Reset means use the unit setting, not a fixed thirty seconds.'
     }
     forma = component 'Forma documents and comparison' {
       #perspective-implementation #perspective-runtime
-      metadata { source 'src/cli/forma/command.cpp' reader 'src/cli/forma/documents.cpp' report 'src/cli/forma/visualization.cpp' tests 'test/daemon/planner.py' }
+      metadata { source 'src/cli/forma/command.cpp' interface 'src/cli/forma/command.cppm' reader 'src/cli/forma/documents.cpp' report 'src/cli/forma/visualization.cpp' tests 'test/daemon/planner.py' }
       description 'The terminal owns paths. Plan each equipment configuration independently; never send paths to the solver. Save only successful results, retaining before and after, unchanged slots, named assignments and arcanes. Visualize a configuration or reopen a saved result offline. Earlier plans have no starting board: show it as unknown. Treat embedded paths as labels, never instructions to fetch data.'
     }
     local = component 'Local administration and reports' {
@@ -52,7 +52,7 @@ model {
     }
     requests = component 'Remote command vocabulary' {
       #perspective-implementation #perspective-runtime
-      metadata { constraint 'require dependency toolOperations' source 'src/cli/main.cpp' output 'src/tools/output.cppm' batch 'src/cli/market.cppm' }
+      metadata { constraint 'require dependency toolOperations' source 'src/cli/main.cpp' statistics 'src/cli/stats.cppm' output 'src/tools/output.cppm' batch 'src/cli/market.cppm' }
       description 'Describe typed operations once. A terminal invocation owns cancellation and output encoding. An MCP invocation has its own deadline and correlation, not a shell subprocess.'
     }
     worldFiles = component 'World and trader snapshot files' {

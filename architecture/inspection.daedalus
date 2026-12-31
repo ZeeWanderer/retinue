@@ -103,7 +103,7 @@ model {
     #perspective-implementation #perspective-data
     file = component 'PE image index' {
       #perspective-implementation #perspective-data
-      metadata { source 'src/image/pe.cppm' }
+      metadata { source 'src/image/pe.cppm' build 'src/image/CMakeLists.txt' }
       description 'Borrow bounded section ranges and validated function limits from one immutable file version. No loaded process required.'
     }
     patterns = component 'Candidate sites' {
@@ -282,7 +282,7 @@ model {
   }
   wfScripts = library 'Warframe Luau dialect' {
     #perspective-implementation #perspective-runtime
-    metadata { source 'src/warframe/scripts.cppm' reader 'src/warframe/bytecode.cpp' profile 'src/warframe/dialect.cpp' features 'assets/warframe/luau/features.json' dialects 'assets/warframe/luau/profiles' }
+    metadata { source 'src/warframe/scripts.cppm' build 'src/warframe/CMakeLists.txt' template 'src/warframe/data.inc.in' reader 'src/warframe/bytecode.cpp' profile 'src/warframe/dialect.cpp' features 'assets/warframe/luau/features.json' dialects 'assets/warframe/luau/profiles' }
     description 'Bounded structural parser over owned bytes. A validated dialect maps primary opcodes only. Auxiliary words, constants and offsets refer to the source data.'
   }
   wfCache = library 'Warframe resources' {

@@ -2,12 +2,12 @@ model {
   extend workbench {
     subscriptions = component 'Page and rail interests' {
       #perspective-implementation #perspective-runtime #perspective-data
-      metadata { source 'src/wfgui/domain/session.cpp' tests 'test/wfgui/session.cpp' symbol 'fn retinue::wfgui::VisibleReads::advance' }
+      metadata { source 'src/wfgui/domain/session.cpp' interface 'src/wfgui/domain/session.cppm' tests 'test/wfgui/session.cpp' symbol 'fn retinue::wfgui::VisibleReads::advance' }
       description 'Apply the typed baseline before returning credit, rebase on explicit refresh or reconnect. Page activation owns large projections. Player, account and notification policy are shared; only visible activity owns world watches. Policy edits replace the watch and resume from the accepted revision.'
     }
     editing = component 'Local drafts and edits' {
       #perspective-implementation #perspective-runtime #perspective-data
-      metadata { source 'src/wfgui/shell/model.cpp' orders 'src/wfgui/market/orders.cpp' drafts 'src/wfgui/market/orders.cppm' tests 'test/wfgui/workbench.cpp' symbol 'fn retinue::wfgui::Workbench::receive' }
+      metadata { source 'src/wfgui/shell/model.cpp' model 'src/wfgui/shell/model.cppm' orders 'src/wfgui/market/orders.cpp' drafts 'src/wfgui/market/orders.cppm' tests 'test/wfgui/workbench.cpp' symbol 'fn retinue::wfgui::Workbench::receive' }
       description 'Keep transient selection and edits locally. Bind Market edits to the displayed account, order ID, provider item, revision and catalog limits. A listing refresh can suggest prices only for an untouched field and an offer of the same side and lot. A conflict is not a successful edit. Look up an uncertain order by mutation identity; never replay it on reconnect.'
     }
   }
@@ -34,17 +34,17 @@ model {
     }
     shell = component 'Desktop event owner' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/main.cpp' symbol 'fn run' }
+      metadata { source 'src/wfgui/main.cpp' interface 'src/wfgui/app.cppm' composition 'src/wfgui/views.cpp' styling 'src/wfgui/shell/style_p.view.cppm' titleBar 'src/wfgui/shell/title_p.view.cppm' symbol 'fn run' }
       description 'Own one desktop surface, local UI state and the display clock. Deliver accepted input before handling effects. Apply completed work, bind visible content and present with its input map. Sleep on descriptors and the nearest deadline. Close drains local preferences, not provider queries.'
     }
     navigation = component 'Workspace and transient layers' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/shell/navigation.cppm' workspace 'src/wfgui/shell/workspace_p.view.cppm' tests 'test/wfgui/navigation.cpp' symbol 'fn retinue::wfgui::Navigation::interests' }
+      metadata { source 'src/wfgui/shell/navigation.cppm' sidebar 'src/wfgui/shell/sidebar_p.view.cppm' workspace 'src/wfgui/shell/workspace_p.view.cppm' tests 'test/wfgui/navigation.cpp' symbol 'fn retinue::wfgui::Navigation::interests' }
       description 'Select one persistent page model. Keep side rail and drawer separate from page selection. The shell declares focus sections; accepted routes determine the active control and viewport without a second navigation cursor. Cancel obsolete presses and transient layers on navigation. A cross-page action carries its canonical target, never the row number, active hover or abbreviated label.'
     }
     preferences = component 'Desktop preferences' {
       #perspective-implementation #perspective-runtime #perspective-data
-      metadata { source 'src/wfgui/domain/preferences.cpp' tests 'test/wfgui/preferences.cpp' symbol 'fn retinue::wfgui::Preferences::flush' }
+      metadata { source 'src/wfgui/domain/preferences.cpp' interface 'src/wfgui/domain/preferences.cppm' tests 'test/wfgui/preferences.cpp' symbol 'fn retinue::wfgui::Preferences::flush' }
       description 'Load scale and stable favourite identities before first layout. Accepted edits update all views immediately. Coalesce changes under a bounded deadline and merge only changed keys under a file lock. Preserve unknown settings. Captures and command line overrides do not change stored preferences.'
     }
     lease = component 'Session and account channels' {
@@ -54,37 +54,37 @@ model {
     }
     rail = component 'Activity and Market rail' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/rail/rail_p.view.cppm' lookup 'src/wfgui/market/lookup.cpp' book 'src/wfgui/market/book_p.view.cppm' offer 'src/wfgui/market/offer_p.view.cppm' symbol 'struct retinue::wfgui::views::RightRail' }
+      metadata { source 'src/wfgui/rail/rail_p.view.cppm' lookupModel 'src/wfgui/market/lookup.cppm' activity ['src/wfgui/rail/missions_p.view.cppm', 'src/wfgui/rail/timers_p.view.cppm'] lookup 'src/wfgui/market/lookup.cpp' book 'src/wfgui/market/book_p.view.cppm' offer 'src/wfgui/market/offer_p.view.cppm' symbol 'struct retinue::wfgui::views::RightRail' }
       description 'Activity aligns equal-width Resurgence and Baro capsules with the two cycle columns. Earth and Cetus have distinct artwork. Activity groups expiring fissures by tier, listens for notification policy and updates visible clocks at their display deadlines. Retire missions independently of watch recovery and reject expired actions from an older frame. Prime Resurgence uses a minimum content width. Baro fits its current label and changes at the next displayed boundary. The pair shares extra space evenly. Market owns an independent lookup, side, variant, order book and posting draft. Hidden rails do not tick or own focus.'
     }
     alerts = component 'Fissure picker and rule draft' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/rail/alerts.cppm' symbol 'struct retinue::wfgui::AlertChoice' }
+      metadata { source 'src/wfgui/rail/alerts.cppm' implementation 'src/wfgui/rail/alerts.cpp' symbol 'struct retinue::wfgui::AlertChoice' }
       description 'Anchor the menu to logical button bounds. Temporarily capture navigation keys; retire the picker on dismissal, resize or revision replacement. Keep incomplete rule changes out of the service. Only confirmed rules participate in highlighting.'
     }
     collection = component 'Foundry, Mastery and Inventory' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/collection/catalog.cpp' tests 'test/wfgui/catalog.cpp' symbol 'fn retinue::wfgui::project' }
+      metadata { source 'src/wfgui/collection/catalog.cpp' interface 'src/wfgui/collection/catalog.cppm' model 'src/wfgui/collection/model.cppm' page 'src/wfgui/collection/page_p.view.cppm' mastery 'src/wfgui/collection/mastery_p.view.cppm' setPart 'src/wfgui/collection/set_part_p.view.cppm' tests 'test/wfgui/catalog.cpp' symbol 'fn retinue::wfgui::project' }
       description 'Use the service Arsenal snapshot for shared identity, slot allocations, mastery, progress and owned relic estimates. Mastery does not subscribe to the planner. Carry material and recipe identities across page jumps. Each page owns its filters, selection, anchored scroll and sort order. Equipment copies count once toward weapon recipes. Foundry prioritizes favorites; Inventory and Mastery respect the chosen order. Unknown player evidence differs from a known zero. Visible cells bind display records by key.'
     }
     planner = component 'Relic Planner' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/collection/relic_p.view.cppm' }
+      metadata { source 'src/wfgui/collection/relic_p.view.cppm' drop 'src/wfgui/collection/drop_p.view.cppm' }
       description 'Use planner families, refinements and ordered drops, not the companion recommendation list. Group inventory paths by grade for display only; preserve unpriced cards and withhold conflicting grade values. Scope late quotes by variant, not current page. Family tabs retain the reward and filters. Opening a relic directly matches its family or refinement, not just a reward. Favorites-first is optional. An Activity jump starts a new query even on the same family.'
     }
     orders = component 'Orders and account' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/market/account_p.view.cppm' row 'src/wfgui/market/order_p.view.cppm' }
+      metadata { source 'src/wfgui/market/account_p.view.cppm' desk 'src/wfgui/market/desk.cpp' picker 'src/wfgui/market/picker_p.view.cppm' row 'src/wfgui/market/order_p.view.cppm' }
       description 'Checking, provider error, sign in and authenticated orders are distinct. A local filtered projection, selection and mounted comparison demand belong to one account. Keep confirmed edits separate from the mutable filter state. Only a matching receipt and exact authoritative readback unlock another step.'
     }
     builds = component 'Build Planner' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/builds/model.cpp' symbol 'fn retinue::wfgui::PlanModel::active_member' }
+      metadata { source 'src/wfgui/builds/model.cpp' interface 'src/wfgui/builds/model.cppm' placement 'src/wfgui/builds/slots.cpp' snapshot 'src/wfgui/builds/snapshot_p.cppm' picker 'src/wfgui/builds/build_item_p.view.cppm' symbol 'fn retinue::wfgui::PlanModel::active_member' }
       description 'Peer tabs own their selection, page and scroll state. Selecting a tab or sort key requests a model change; changing the stat comparison writes the local selection without another provider request. Cross-tab commands name a definition. Query, preview, plan and edit belong to the planner model. Discard superseded reads; finish a submitted write even when hidden. Plan and loadout comparisons belong to one saved revision. A new result stamp renews only that comparison, without resetting selection, draft or statistics. Inventory refreshes do not cancel solves or discard an unchanged comparison. Loss of inventory proof withdraws an owned comparison; renewed proof permits an exact retry.'
     }
     cards = component 'Read-only card projection and animation' {
       #perspective-implementation #perspective-runtime #perspective-ui
-      metadata { source 'src/wfgui/builds/model.cpp' tests 'test/wfgui/session.cpp' ui 'src/wfgui/builds/card_overlay_p.view.cppm' illustration 'src/wfgui/builds/mod_card_p.view.cppm' }
+      metadata { source 'src/wfgui/builds/model.cpp' face 'src/wfgui/builds/card_face_p.view.cppm' arcane 'src/wfgui/builds/arcane_card_p.view.cppm' slot 'src/wfgui/builds/upgrade_slot_p.view.cppm' tests 'test/wfgui/session.cpp' ui 'src/wfgui/builds/card_overlay_p.view.cppm' illustration 'src/wfgui/builds/mod_card_p.view.cppm' }
       description 'The active member owns a bounded exact definition and rank lookup, independent of edits or calculation. Late detail cannot attach after a change of member. Missing artwork, rank or definition leaves the saved card usable. One window layer follows the accepted slot; retiring cards never own input.'
     }
     valuation = component 'Visible valuation interests' {
@@ -139,7 +139,7 @@ model {
     }
     filters = component 'Search, categories and optional filters' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/wfgui/collection/toolbar_p.view.cppm' keyboard 'src/wfgui/collection/filters.cpp' search 'src/wfgui/shell/search_p.view.cppm' tests 'test/wfgui/workbench.cpp' }
+      metadata { constraint 'require realization' source 'src/wfgui/collection/toolbar_p.view.cppm' categories 'src/wfgui/collection/category_tabs_p.view.cppm' ordering 'src/wfgui/collection/order_menu_p.view.cppm' keyboard 'src/wfgui/collection/filters.cpp' search 'src/wfgui/shell/search_p.view.cppm' tests 'test/wfgui/workbench.cpp' }
       description 'Animate between category captions without rewrapping. Reserve search and tools on a second row if the whole strip cannot fit. Search expands to the left on focus, grows with text within its slot and preserves the query on blur. Ctrl+F selects, Escape leaves the field, Clear empties it and keeps focus. Draft input does not filter until committed. Inventory places sorting next to search. Inventory and Relics open the sort cursor at the active field. Moving it does not commit. Enter or Space confirms; Escape, Tab or outside press dismisses. Restore the surviving trigger. Inventory preserves direction; Relics defaults a new field to descending except for Name. Relics exposes Owned, traces and refresh independently of advanced refinement controls.'
     }
     filterSheet = component 'Positive, negative or unspecified' {
@@ -154,7 +154,7 @@ model {
     }
     activity = component 'Events, cycles and Void fissures' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/wfgui/rail/activity_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/wfgui/rail/activity_p.view.cppm' missions 'src/wfgui/rail/missions_p.view.cppm' clocks 'src/wfgui/rail/timers_p.view.cppm' }
       description 'Show an event strip, four phase clocks and a fixed fissure toolbar above scrolling missions. Hover an event for its schedule and location when known. Group by tier with planet and countdown visible; hover for the complete node. All, Normal and Steel Path filter the list only. A tier click opens the matching relic family, including All for Omnia. A compact drawer closes on navigation, not when dismissing the menu.'
     }
     alertChoice = component 'Fissure alert choices' {
@@ -204,7 +204,7 @@ model {
     }
     orderFilters = component 'Filter, sort and select' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/wfgui/market/toolbar_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/wfgui/market/toolbar_p.view.cppm' picker 'src/wfgui/market/picker_p.view.cppm' }
       description 'Filter personal orders locally by item, side, visibility, category or stock. The public rail has its own search. Keep checked identities when sorting and filtering. Unknown quantities are not shortages. The accepted viewport requests comparisons by exact variant, side and lot.'
     }
     orderReview = component 'Review changes to multiple orders' {
@@ -228,7 +228,7 @@ model {
     }
     equipment = component 'Equipment: item, owned copy and configuration' {
       #perspective-ui #perspective-ux
-      metadata { constraint 'require realization' source 'src/wfgui/builds/build_equipment_p.view.cppm' catalog 'src/wfgui/builds/build_picker_p.view.cppm' }
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_equipment_p.view.cppm' item 'src/wfgui/builds/build_item_p.view.cppm' catalog 'src/wfgui/builds/build_picker_p.view.cppm' }
       description 'Search and filter equipment independently of public builds. Keep controls fixed over a continuous virtual grid. Back restores the matching tab and scroll. Rebind the definition by canonical ID when the inventory changes. Show a custom name and distinguishing ID suffix alongside the configuration. Restore a selected copy and optional configuration by their keys, never list position. A copy with no configuration can supply capacity and polarities but never a build. A draft retains its reviewed snapshot. Unowned equipment can still have groups and public builds.'
     }
     discover = component 'Discover: search and paged results' {
