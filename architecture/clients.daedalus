@@ -1,0 +1,201 @@
+model {
+  clientBuild = library 'C++ build and activation' {
+    #perspective-implementation #perspective-build
+    metadata { source 'Makefile' configure 'CMakePresets.json' tests 'scripts/tests/build.sh' }
+    compile = component 'Clang and Ninja build graph' {
+      #perspective-implementation #perspective-build
+      metadata { constraint ['require dependency clientBuild.ports', 'require dependency clientBuild.viewSource'] source 'scripts/build-clients' graph 'CMakeLists.txt' targets 'src/CMakeLists.txt' schemas 'src/protocol/schemas.cmake' tests 'test/installation/protocol.py' }
+      description 'Configure per compiler and flavor. Ninja reads module and protoc import dependencies. Invalidate stale module consumers after interruption and recheck the completed graph before staging. Use LLD for first-party tools, modules and executables. Limit simultaneous debug links independently of compilation to avoid competing reads of shared DWARF inputs.'
+    }
+    profiles = component 'Release profile training' {
+      #perspective-implementation #perspective-build
+      metadata { source 'scripts/train-pgo.py' configuration 'cmake/ReleaseProfiles.cmake' profile 'cmake/profiles/render.json' tests 'scripts/tests/test_train_pgo.py' }
+      description 'Offscreen replays train shared UI, paint, compute, session and static Blend2D including AsmJit. Weight each product equally. Publish only the merged profile with project-relative keys. Release consumes matching counts by Clang major, architecture and checksum without training; otherwise use plain Release. Explicit trials require identical source and compiler inputs. Full LTO is independent.'
+    }
+    checks = component 'Source formatting and static analysis' {
+      #perspective-implementation #perspective-build
+      metadata { source 'scripts/cxx.py' format '.clang-format' diagnostics '.clang-tidy' tests 'scripts/tests/test_cxx.py' }
+      description 'Format owned source including view declarations, never generated files or vendor checkouts. Analyze both generated halves of a component against the selected preset and compiled module graph. Analyze the Proton helper against its own target and sysroot. No implicit fixes, installations or running process changes.'
+    }
+    dialect = component 'SDK authoring contract' {
+      #perspective-implementation #perspective-build
+      metadata { source 'src/ui/dialect.cppm' hooks 'src/ui/views.cppm' declarations 'src/ui/composition.cppm' symbol 'struct retinue::ui::dialect::Attribute' }
+      description 'A standalone C++23 module defines source attributes, result-builder operations and typed declaration roles. Both build tools and the UI import it. No Clang dependency in the runtime and no registry of controls in the compiler.'
+    }
+    viewSource = component 'View block lowering' {
+      #perspective-implementation #perspective-build
+      metadata { source 'tools/viewc/syntax.cppm' driver 'tools/viewc/main.cpp' editor 'scripts/clangd-views' tests 'test/ui/blocks.view.cpp' symbol ['fn retinue::viewc::Blocks::prepare_component', 'fn retinue::viewc::Blocks::operand'] }
+      description 'Use the same Clang token edits before module scanning and in the editor. Infer builders for the SDK entry body unless it returns explicitly. Named helpers opt in by attribute. A trailing block with an in clause supplies the final callable argument; parameter types can be explicit or inferred. Without that clause a block supplies children to the returned container. Borrow for immediate construction; use an explicit capture list for a retained builder. Clang deduces concrete results. Relative key paths become typed selectors; Clang resolves member names against the inferred root. Lower a single implicit result directly and multiple results to sibling spans. Sequence interleaved declarations and children before invoking the receiver, preserving arity, scope and layout slots. Branches consume only selected inputs. No control registry or runtime builder object. Use native switch dispatch to select one factory, without changing the structural slots of its siblings. Projected properties and relative paths resolve to the same SDK handles in the editor and the build.'
+    }
+    viewUnits = component 'Named view compilation boundary' {
+      #perspective-implementation #perspective-build
+      metadata { constraint 'require dependency clientBuild.viewSema' source 'cmake/Views.cmake' compiler 'tools/viewc/syntax.cppm' tests 'test/ui/source.py' poe 'src/poe2companion/CMakeLists.txt' wf 'src/wfcompanion/CMakeLists.txt' }
+      description 'One authored component yields an internal partition with input types and a projection declaration, plus a separate module implementation containing the typed body. Publish changes per output. A body edit does not invalidate an unchanged partition. Helpers and generic views keep ordinary lowering. Editor buffers remain one source. Generate the same memberwise comparison in the component and editor unless supplied by the author. A deleted default comparison means rebind, never assume equality.'
+    }
+    viewSema = component 'View semantics in Clang' {
+      #perspective-implementation #perspective-build
+      metadata { source 'tools/viewc/semantic.cpp' build 'cmake/Views.cmake' tests 'test/ui/semantic.py' symbol ['class ViewConsumer', 'class ViewPlugin'] }
+      description 'Read SDK role annotations on resolved types and parameters across module imports. Check results, model storage ownership and retained captures, including references hidden behind local aliases, copied closures and standard forwarding calls, on the typed AST before code generation. No second parse, runtime reflection, inferred moves or mutation of a finished AST. Property declarations name typed handles and native accessors before parsing; the same module language flags apply to importers.'
+    }
+    ports = component 'Pinned dependencies' {
+      #perspective-implementation #perspective-build
+      metadata { source 'vcpkg.json' triplet 'cmake/triplets/x64-retinue-linux.cmake' }
+      description 'vcpkg resolves libraries, scanner and protocol data using a checkout-local binary archive unless overridden. Build Blend2D and AsmJit from pinned sources; only these non-module objects use checkout-local ccache. The decompiler is a separate Cargo workspace shared between configurations.'
+    }
+    artwork = component 'Packaged artwork' {
+      #perspective-implementation #perspective-build #perspective-data
+      metadata { source 'cmake/Artwork.cmake' shared 'cmake/warframe-art.cmake' desktop 'src/wfgui/CMakeLists.txt' launcher 'tools/artwork/main.cpp' tests 'test/installation/gui.py' }
+      description 'Keep original textures, generate bounded raster derivatives and launcher sizes, and deliver static vector geometry to the clients. Only the desktop catalog selects desktop icons. Ship the reward preview samples separately with the companion, not as live fallback art. Provider data never enters this catalog.'
+    }
+    install = component 'Component installation' {
+      #perspective-implementation #perspective-build #perspective-deployment
+      metadata { source 'scripts/stage-clients' registration 'cmake/completions.cmake' art 'cmake/warframe-art.cmake' bridge 'cmake/debug-bridge.cmake' bridgeTest 'scripts/tests/bridge.py' tests 'test/installation/clients.py' }
+      description 'Install only the selected executable group and runtime dependencies into the inactive prefix. Generate shell registrations using the installed commands, including development names in debug. Exercise lookup relative to the installed executable before publication.'
+    }
+    activate = component 'Prefix activation and launch links' {
+      #perspective-implementation #perspective-build #perspective-deployment
+      metadata { source 'scripts/lib/staging.sh' exchange 'tools/staging/exchange.c' tests 'scripts/tests/staging.sh' }
+      description 'Serialize local staging by prefix. Exchange a complete tree. Reconcile links for installed commands without replacing correct links or unrelated files.'
+    }
+    timing = component 'Frozen performance workloads' {
+      #perspective-implementation #perspective-build
+      metadata { source 'tools/benchmarks/snapshots.py' execution 'tools/benchmarks/run.py' release 'tools/benchmarks/release.py' tests 'tools/benchmarks/test_release.py' }
+      description 'Build all replays first, then rotate the order of the suites. Launch each scenario, scale and size in a separate process with verified assets and private preferences. Publish only isolated clean builds. Release records require a matching tag; explicit checkpoints identify a commit without claiming a version.'
+    }
+    replay = component 'Accepted frame measurement' {
+      #perspective-implementation #perspective-build
+      metadata { source 'test/support/frames.cpp' contract 'test/support/frames.cppm' build 'test/CMakeLists.txt' symbol 'fn retinue::bench::measure' }
+      description 'Link a separate replay executable per application. Time input, update, submission, wait and acceptance before checking progress. Rotate released buffers. Account for missed changes and explicit unstamped repaint controls separately from damage to the last presentation. No instrumentation in installed programs.'
+    }
+    probes = component 'Pipeline experiments' {
+      #perspective-implementation #perspective-build
+      metadata { source 'test/support/pipeline.cpp' build 'test/CMakeLists.txt' }
+      description 'Separate Google Benchmark executable. Vary the number of arriving rows without changing viewport or proposal. Compare replay and retained layer demand after checking pixels. Account for the executor round trip. These numbers are not end-to-end frame times.'
+    }
+    gameCases = component 'Overlay scenarios' {
+      #perspective-implementation #perspective-build
+      metadata { source 'test/wfcompanion/frames.cpp' exile 'test/poe2companion/frames.cpp' }
+      description 'Use synthetic session inputs, production views and game-specific controls. Check actual geometry and hover selection. No game, private data, requests, compositor or frame-rate estimate.'
+    }
+    archives = component 'Portable release' {
+      #perspective-implementation #perspective-build #perspective-deployment
+      metadata { source 'scripts/stage-clients' tests 'test/installation/archives.py' }
+      description 'Build tar and zip independently of local activation. Preserve executable permissions and relative links. Verify contents against a clean CMake install and smoke-test that same prefix on an emulated baseline CPU.'
+    }
+  }
+  arguments = library 'Command declarations and help' {
+    #perspective-implementation
+    metadata { source 'src/arguments.cppm' build 'src/CMakeLists.txt' }
+    description 'Use the same exception-free args parser for typed options and nested help. Each executable owns its command vocabulary. Preserve the command after the launch separator byte for byte; private exec handoffs are not commands.'
+  }
+  shellRegistration = library 'Shell completion registration' {
+    #perspective-implementation #perspective-build #perspective-deployment
+    metadata { source 'src/completion.cppm' tests 'test/installation/clients.py' }
+    description 'Only CLI and Inspect link the shell adapters. Each registration asks the invoked parser for candidates without activating a service.'
+  }
+  workbench = application 'wfgui' {
+    #perspective-implementation #perspective-runtime #perspective-deployment #perspective-ui
+    metadata { architectureState 'implemented' constraint ['require dependency presentation.recipe', 'forbid dependency broker.store'] source 'src/wfgui/main.cpp' }
+    description 'Shell, page and rail models, build editing and per-view actions. Keep GUI favourites and scale in the client configuration.'
+  }
+
+  clientBuild.checks -[dependsOn]-> clientBuild.compile 'Select the configured compile commands and prepare the requested objects'
+  clientBuild.viewUnits -[communicatesWith]-> clientBuild.checks 'Map authored views to the actual compiler inputs'
+  clientBuild.compile -[dependsOn]-> clientBuild.ports 'Resolve the selected configuration'
+  clientBuild.profiles -[communicatesWith]-> clientBuild.compile 'Configure an isolated instrumented release'
+  clientBuild.profiles -[dependsOn]-> clientBuild.replay 'Train on distinct deterministic desktop and overlay cases'
+  clientBuild.compile -[dependsOn]-> clientBuild.profiles 'Validate and import the selected merged profile'
+  clientBuild.ports -[dependsOn]-> unoodle 'Pin packaged decoder'
+  clientBuild.compile -[dependsOn]-> decompiler 'Build the independent Inspect tool'
+  clientBuild.compile -[dependsOn]-> wfEvents.feed 'Cross-build the shared helper for Inspect and Warframe'
+  clientBuild.compile -[communicatesWith]-> clientBuild.install 'Select distribution or component'
+  clientBuild.compile -[dependsOn]-> clientBuild.artwork 'Derive the selected presentation resources'
+  clientBuild.artwork -[communicatesWith]-> clientBuild.install 'Install source vectors and runtime rasters by owner'
+  clientBuild.artwork -[dependsOn]-> paint.assets 'Generate desktop exports and bounded raster originals with the same decoder'
+  clientBuild.install -[communicatesWith]-> session.catalog 'Select packaged artwork by component'
+  clientBuild.artwork -[dependsOn]-> paint.assets 'Prepare launcher sizes with the same asset reader as the application'
+  clientBuild.timing -[dependsOn]-> clientBuild.compile 'Build isolated performance executables and assets without staging'
+  clientBuild.timing -[dependsOn]-> clientBuild.gameCases 'Select an overlay scenario, resolution and scale'
+  clientBuild.gameCases -[dependsOn]-> observerPOE.evaluate 'Populate Evaluate and verify the accepted comparison'
+  clientBuild.gameCases -[dependsOn]-> observerWF.overlays 'Supply relic and tooltip state and verify mounted suggestions'
+  clientBuild.gameCases -[dependsOn]-> clientBuild.replay 'Submit a mounted tree, controller, resources and input trace'
+  clientBuild.probes -[dependsOn]-> presentation.layout 'Submit mounted grid updates and check action ownership across crossings'
+  clientBuild.probes -[dependsOn]-> paint.repair 'Compare identical full demands with retained or cleared history'
+  clientBuild.probes -[dependsOn]-> compute.pool 'Measure elapsed and process CPU on the actual team'
+  clientBuild.replay -[dependsOn]-> session.controls 'Supply the replay timestamp for both input delivery and presentation reconciliation'
+  clientBuild.replay -[dependsOn]-> session.pacing 'Wait for completion and publish the frame'
+  clientBuild.replay -[communicatesWith]-> clientBuild.timing 'Distinguish no-frame ticks, accepted frames, logical changes, reconstructed repair, CPU and memory'
+  clientBuild.install -[communicatesWith]-> clientBuild.activate 'Only publish a verified tree'
+  clientBuild.install -[communicatesWith]-> clientBuild.archives 'Fresh prefix after executable checks, never the local installation'
+  clientBuild.activate -[communicatesWith]-> session.lifetime 'Stable launch path, replaceable executable'
+  clientBuild.compile -[dependsOn]-> inspector.compatibility 'Embed the analyzer build ID in each linked executable'
+  clientBuild.dialect -[dependsOn]-> clientBuild.viewSource 'Source forms and generated builder operations'
+  clientBuild.dialect -[dependsOn]-> clientBuild.viewSema 'Typed declaration roles'
+  clientBuild.dialect -[dependsOn]-> presentation.recipe 'Implement hooks and mark declarations'
+  clientBuild.compile -[dependsOn]-> clientBuild.viewSource 'Lower declared view sources before scanning'
+  clientBuild.viewSource -[communicatesWith]-> clientBuild.viewUnits 'Isolate concrete view bodies before scanning'
+  clientBuild.viewUnits -[dependsOn]-> clientBuild.viewSema 'Parse changed C++ units with real module imports'
+  clientBuild.viewSema -[communicatesWith]-> presentation.recipe 'Check typed view roles and retained callbacks during compilation'
+  clientBuild.install -[communicatesWith]-> commands.terminal 'Generate registration from the installed CLI'
+  clientBuild.install -[communicatesWith]-> inspector.commands 'Generate registration from the two installed Inspect names'
+  clientBuild.timing -[dependsOn]-> workbench.measurements 'Run a frozen executable with its matching resources'
+}
+
+views {
+  dynamic view sourceChecks {
+    #perspective-runtime #perspective-build
+    title 'Analyze a view with its real imports, not a guessed standalone command'
+    clientBuild.checks -> clientBuild.compile 'Select the preset, compiler and authored files'
+    clientBuild.compile -> clientBuild.viewSource 'Lower any changed view syntax'
+    clientBuild.viewSource -> clientBuild.viewUnits 'Generate partitions and implementations'
+    clientBuild.viewUnits -> clientBuild.checks 'Analyze each mapped unit with the preset database, plugin and imports'
+  }
+
+  dynamic view clientProfiles {
+    #perspective-runtime #perspective-build
+    title 'Refresh shared rendering counts offline and reuse them in Release'
+    clientBuild.profiles -> clientBuild.compile 'Instrument runtime sources with portable names and atomic IR counters'
+    clientBuild.profiles -> clientBuild.replay 'Collect independent profiles for desktop, Warframe and PoE2'
+    clientBuild.compile -> clientBuild.profiles 'Select compatible merged counts by digest or use plain Release'
+    clientBuild.timing -> clientBuild.compile 'Build separate evaluation binaries'
+    clientBuild.replay -> clientBuild.timing 'Evaluate held-out cases without updating training data'
+  }
+
+  dynamic view clientInstallation {
+    #perspective-runtime #perspective-build
+    title 'Build, verify and activate Warframe without replacing launch links'
+    clientBuild.compile -> clientBuild.ports 'Resolve the triplet and compiler dependencies'
+    clientBuild.compile -> wfEvents.feed 'Track Windows SDK dependencies separately from Linux modules'
+    clientBuild.compile -> clientBuild.install 'Warframe client, bridge and artwork'
+    clientBuild.install -> clientBuild.activate 'Preview succeeded in the inactive prefix'
+    clientBuild.activate -> session.lifetime 'Resolve the release on launch or compatible replacement'
+  }
+}
+
+views {
+  view toolchain {
+    #perspective-implementation #perspective-build
+    title 'Authoring and executable inputs'
+    include clientBuild.compile, clientBuild.dialect, clientBuild.viewSource, clientBuild.viewUnits, clientBuild.viewSema, clientBuild.checks, clientBuild.ports, clientBuild.artwork,
+            presentation.recipe,
+            vocabulary
+  }
+
+  view measurement {
+    #perspective-implementation #perspective-build
+    title 'Measurement, regression evidence and PGO'
+    include clientBuild.timing, clientBuild.replay, clientBuild.probes, clientBuild.gameCases, clientBuild.profiles, clientBuild.compile,
+            workbench.measurements,
+            documentation.history
+  }
+
+  view distribution {
+    #perspective-implementation #perspective-build
+    title 'Installation and component activation'
+    include clientBuild.compile, clientBuild.install, clientBuild.activate, clientBuild.archives,
+            shellRegistration,
+            session.runtime, session.installation, session.catalog,
+            commands.local, commands.steamSetup,
+            activation
+  }
+}

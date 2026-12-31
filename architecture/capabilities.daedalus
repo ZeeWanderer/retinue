@@ -1,0 +1,697 @@
+// Keep the user contract independent of the current implementation and its tests.
+// A route records one tested outcome, not parity of an entire screen or service.
+model {
+  productContract = boundary 'User outcomes to preserve' {
+    #perspective-ux
+    fieldDefaults = component 'Find partial names and compare typed fields' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.fieldDefaults' interaction 'fieldDefaults' surface 'Warframe queries' target 'Distinguish partial matches, aliases and exact filters without allowing numeric operators on labels' }
+    }
+    stablePages = component 'Browse a sorted catalog' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.stablePages' interaction 'stablePages' surface 'Warframe queries' target 'Page by the source default order even if the displayed columns omit the sort key' }
+    }
+    scalarFilters = component 'Query a player document by value' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.scalarFilters' interaction 'scalarFilters' surface 'Warframe queries' target 'Match text in projected data while retaining numeric comparisons for typed counters' }
+    }
+    abilitySlot = component 'Keep ability identity and rank' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.abilitySlot' interaction 'abilitySlot' surface 'Warframe loadouts' target 'Use the selected replacement slot and explicit ranks for an owned, saved or inline build' }
+    }
+    effectTrace = component 'Explain the bounds of a build' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.effectTrace' interaction 'effectTrace' surface 'Warframe CLI' target 'Trace a combo or critical chance contribution back to its originating equipment' }
+    }
+    automaticBuff = component 'Inspect automatic effects without overriding them' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.automaticBuff' interaction 'automaticBuff' surface 'Warframe build statistics' target 'Account for equipment-dependent effects in every state and prevent manual activation' }
+    }
+    revealChoice = component 'Find a row beyond the current clip' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.revealChoice' interaction 'revealChoice' surface 'Shared UI' target 'Bring a mounted row into view without turning decorations into controls or granting focus before acceptance' }
+    }
+    desktopChooser = component 'Confirm or dismiss an open choice' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.desktopChooser'
+        interaction 'desktopChooser'
+        gesture 'Open with Enter and move the choice with Down'
+        guard 'Movement alone leaves the committed ordering unchanged'
+        recovery 'Escape returns focus to the invoking control'
+        surface 'wfgui'
+        target 'Navigate a sort menu or long alert rule without changing the committed selection until confirmation'
+      }
+    }
+    marketSuggestions = component 'Choose a match and keep typing' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.marketSuggestions' interaction 'marketSuggestions' surface 'PoE2 Market' target 'Navigate suggestions with the keyboard, keep disjoint currencies and preserve unrelated draft errors on cancel' }
+    }
+    cancelPosition = component 'Cancel a window drag' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.cancelPosition' interaction 'cancelPosition' surface 'PoE2 windows' target 'Discard provisional movement on cancellation and commit the requested origin only on release' }
+    }
+    exitEffect = component 'Reverse an animated change' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.exitEffect' interaction 'exitEffect' surface 'Shared UI' target 'A removed view immediately stops receiving input but completes its own visual effect' }
+    }
+    fitEvaluate = component 'Reach item and result rows in a short window' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.fitEvaluate' interaction 'fitEvaluate' surface 'PoE2 Evaluate' target 'Measure the item and result list together, keep scrolling independent and retain controls in a short restored window' }
+    }
+    versionedMembers = component 'Save revisions without overwriting older builds' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.versionedMembers' interaction 'versionedMembers' surface 'Warframe planner' target 'Keep changed configurations and imports separately, disambiguate names and preserve a plan on duplicate additions' }
+    }
+    baselinePicker = component 'Choose a configuration from the saved copy' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.baselinePicker' interaction 'baselinePicker' surface 'Warframe planner' target 'Find the named instance across pages and report a missing copy without selecting another' }
+    }
+    refreshNotes = component 'Reopen externally edited notes' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.refreshNotes' interaction 'refreshNotes' surface 'PoE2' target 'Refresh the notebook without replacing an open reader or draft and reject conflicting writes' }
+    }
+    dismissHint = component 'Dismiss a contextual tip' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.dismissHint'
+        interaction 'dismissHint'
+        gesture 'Dismiss the inventory tip'
+        guard 'A conflicting write must not trigger a save loop'
+        recovery 'Carry the dismissal to the next explicit settings write'
+        surface 'PoE2'
+        target 'Keep a dismissed hint hidden on write failure until a later save or an explicit reset'
+      }
+    }
+    scrollEdges = component 'Read the boundaries of a clipped list' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.scrollEdges' interaction 'scrollEdges' surface 'Relic selection' target 'Show which edges conceal more content without moving the cue with the list or changing input' }
+    }
+    controlPolicy = component 'Use a setting during a pending write' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.controlPolicy' interaction 'controlPolicy' surface 'Shared UI' target 'Block covered input, cancel stale actions and show only accepted preference values' }
+    }
+    fieldPrompt = component 'Compose text over an empty field' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.fieldPrompt' interaction 'fieldPrompt' surface 'Shared UI' target 'Hide the prompt during marked input and restore it on cancel without replacing the field or committing text' }
+    }
+    adaptiveControls = component 'Keep editing during toolbar reflow' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.adaptiveControls' interaction 'adaptiveControls' surface 'wfgui' target 'Preserve the editor, traversal order and visible range as controls wrap and the sidebar moves' }
+    }
+    motionPreference = component 'Respect reduced motion on first presentation' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.motionPreference' interaction 'motionPreference' surface 'Shared UI' target 'Keep decorative effects still without suspending functional deadlines on initial mount, update or remap' }
+    }
+    liveLifetime = component 'Change worker lifetime during a subscription' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.liveLifetime' interaction 'liveLifetime' surface 'CLI' target 'Choose resident, idle or the unit default without dropping current clients and retain the choice through worker reload only' }
+    }
+    workerLifetime = component 'Choose steady or on-demand service' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.workerLifetime' interaction 'workerLifetime' surface 'Installation' target 'Keep a managed worker resident after a quiet login or choose the idle delay without changing socket ownership' }
+    }
+    prefixRestore = component 'Recover from a failed prefix switch' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.prefixRestore' interaction 'prefixRestore' surface 'Installation' target 'Resume prior managed units and activity without undoing writes from a failed replacement' }
+    }
+    loginPolicy = component 'Keep a socket-only install' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.loginPolicy' interaction 'loginPolicy' surface 'Installation' target 'Preserve disabled login startup on reinstall with the socket enabled, without changing fresh install defaults' }
+    }
+    idleCommand = component 'Verify the idle service and listener' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.idleCommand' interaction 'idleCommand' surface 'CLI' target 'Verify the registered binary and the client socket before reporting healthy idle without waking a worker' }
+    }
+    idleStatus = component 'Observe without renewing demand' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.idleStatus' interaction 'idleStatus' surface 'CLI' target 'Repeated status checks permit idle retirement and queued work still activates the next generation' }
+    }
+    partHistory = component 'Show crafting history, not just current ownership' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.partHistory' interaction 'partHistory' surface 'Relic rewards' target 'Recognize a mastered or pending item without counting spare parts as crafted' }
+    }
+    vaultEvidence = component 'Honor explicit equipment vault status' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.vaultEvidence' interaction 'vaultEvidence' surface 'Relic rewards' target 'Use family drop availability only when the equipment record is silent' }
+    }
+    labelTolerance = component 'Resolve close reward labels without guessing' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.labelTolerance' interaction 'labelTolerance' surface 'Relic rewards' target 'Keep exact identity first and refuse ambiguous OCR corrections' }
+    }
+    kioskBadges = component 'Separate collection badges from prices' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.kioskBadges' interaction 'kioskBadges' surface 'Ducat kiosk' target 'Show known progress without Market membership and price only a unique matching item' }
+    }
+    partialRefinements = component 'Estimate a partially priced refinement' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.partialRefinements' interaction 'partialRefinements' surface 'Relic Planner' target 'Keep unquoted probability in the estimate but compare upgrades only from complete prices' }
+    }
+    partialValue = component 'Use partial prices during enrichment' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.partialValue' interaction 'partialValue' surface 'Relic selection' target 'Prefer fully priced choices, then rank partial estimates without assigning a seller to unknown drops' }
+    }
+    dismissSelection = component 'Keep a dismissed panel closed' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.dismissSelection'
+        interaction 'dismissSelection'
+        gesture 'Dismiss the active recommendations'
+        guard 'Ignore a repeated open signal and late prices for the dismissed opening'
+        recovery 'A close or reward boundary permits a fresh selection'
+        surface 'Relic selection'
+        target 'Repeating a selection signal cannot undo dismissal until an actual boundary'
+      }
+    }
+    recoverEra = component 'Reopen the same era after rewards' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.recoverEra' interaction 'recoverEra' surface 'Relic selection' target 'Reuse a successful prior era only during the post-reward recovery window after unsuccessful recognition' }
+    }
+    rescanRewards = component 'Recover a failed reward scan' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.rescanRewards' interaction 'rescanRewards' surface 'Relic rewards' target 'Unrecognized labels are not unavailable sellers and failed scans must allow a fresh trigger' }
+    }
+    rewardReplay = component 'Run interactive rewards from a saved image' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.rewardReplay' interaction 'rewardReplay' surface 'Relic rewards' target 'Exercise the interactive reward workflow without waiting for a game event' }
+    }
+    gemReplay = component 'Replay saved gem searches' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.gemReplay' interaction 'gemReplay' surface 'PoE2 Market' target 'Apply a legacy gem category without sending a nonexistent rarity option' }
+    }
+    saveIsolation = component 'Save results alongside a pending edit' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.saveIsolation' interaction 'saveIsolation' surface 'PoE2 Market' target 'Never commit a different editor draft when saving the current result' }
+    }
+    profileDefaults = component 'Switch item profile' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.profileDefaults'
+        interaction 'profileDefaults'
+        gesture 'Change a status, currency or indexing filter in the popup'
+        result 'Restart with price order without modifying saved defaults'
+        surface 'PoE2 Evaluate'
+        target 'Reapply configured defaults and item rarity with a reset sort while preserving explicit saved criteria on replay'
+      }
+    }
+    gearDestination = component 'Use feature preferences' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.gearDestination'
+        interaction 'gearDestination'
+        gesture 'Open the gear from Market or Evaluate with Settings already open'
+        result 'Retarget Settings without replacing the current Market draft'
+        surface 'PoE2 preferences'
+        target 'Each gear targets its own settings even with another settings page visible and no copied item'
+      }
+    }
+    countOnly = component 'Count matches without exporting records' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.countOnly' interaction 'countOnly' surface 'Warframe query' target 'Request zero rows through CLI or MCP and receive the filtered total without paginating rows' }
+    }
+    offlineLogs = component 'Read local logs without the service' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.offlineLogs' interaction 'offlineLogs' surface 'Warframe CLI' target 'Read a selected local log while the service is unavailable; distinguish absent, empty and unreadable files' }
+    }
+    officialExports = component 'Query export rows by source' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.officialExports' interaction 'officialExports' surface 'Warframe CLI' target 'Read official rows and recipe fields without Codex deduplication, retaining community mod details when available' }
+    }
+    logDamage = component 'Read events across a corrupt line' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.logDamage' interaction 'logDamage' surface 'Warframe logs' target 'Redact a malformed structured entry without losing other records or leaking the damaged text' }
+    }
+    logSource = component 'Use the actual companion journal' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.logSource' interaction 'logSource' surface 'Warframe logs' target 'Report unavailable sources or include custom companion log events and rotation without unsafe file access' }
+    }
+    playerRevision = component 'Watch revision changes without exporting inventory' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.playerRevision' interaction 'playerRevision' surface 'Inspect' target 'Report initial and changed player revisions and their sources; larger projections only when requested' }
+    }
+    personalNames = component 'Find a mission by display name' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.personalNames' interaction 'personalNames' surface 'Warframe player' target 'Resolve available labels without discarding asset IDs or explicit names' }
+    }
+    progressDefaults = component 'Filter personal progress by zero' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.progressDefaults' interaction 'progressDefaults' surface 'Warframe player' target 'Match typed zero values on incomplete records without synthesizing fields in raw data' }
+    }
+    announcementLanguage = component 'Choose an announcement language' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.announcementLanguage' interaction 'announcementLanguage' surface 'Warframe query' target 'Use the requested message before filtering or watching; do not continue a page in another language' }
+    }
+    legacyWriter = component 'Upgrade without overlapping writers' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.legacyWriter' interaction 'legacyWriter' surface 'Installation' target 'Refuse the first import while a legacy daemon might still write and use the same XDG roots for service and clients' }
+    }
+    unattendedUpdate = component 'Adopt a changed daemon while resident' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.unattendedUpdate' interaction 'unattendedUpdate' surface 'Installation' target 'Replace changed managed workers without waking idle services or disconnecting clients on identical restaging' }
+    }
+    packageReload = component 'Adopt an installed package update' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.packageReload' interaction 'packageReload' surface 'Installation' target 'Follow the stable executable alias on explicit reload and report failure without losing a healthy worker' }
+    }
+    statusRead = component 'Diagnose a stopped service' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.statusRead' interaction 'statusRead' surface 'CLI' target 'Report a missing service manager without activating a socket or confusing it with healthy idle' }
+    }
+    controlDelivery = component 'Control visibility during startup' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.controlDelivery'
+        interaction 'controlDelivery'
+        gesture 'Choose an overlay or HUD visibility command'
+        result 'Wait for a reader before dispatch, then report the applied outcome'
+        surface 'Companion controls'
+        target 'Await the first listener without sending a control to a replacement lease or retrying a sent command'
+      }
+    }
+    arcInstall = component 'Check ARC installation' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.arcInstall' interaction 'arcInstall' surface 'ARC Raiders' target 'Report local installation and launch-only capability without a game session or overlay controls' }
+    }
+    marketRailPost = component 'Verify an order from any page' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.marketRailPost' interaction 'marketRailPost' surface 'Warframe desktop' target 'Renew account identity on listing navigation and report rejected or unverifiable posts without repeating a write' }
+    }
+    modCard = component 'Inspect a mod in Build Planner' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.modCard' interaction 'modCard' surface 'Warframe desktop' target 'Read rank, effects and compatibility without moving neighboring slots or losing the active hover target' }
+    }
+    plannerFind = component 'Find within Build Planner' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.plannerFind' interaction 'plannerFind' surface 'Warframe desktop' target 'Focus and select the active equipment or title field without redirecting input into the rail or a draft' }
+    }
+    favoriteReplay = component 'Use existing Evaluate favorites' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.favoriteReplay' interaction 'favoriteReplay' surface 'PoE2 Market' target 'Preserve item conditions, explicit unrestricted rarity and currency stock when restoring a saved search' }
+    }
+    favoriteCommit = component 'Retry or abandon a saved search edit' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.favoriteCommit' interaction 'favoriteCommit' surface 'PoE2 Market' target 'Confirm only the original filters and retain unsaved edits or import previews on write failure' }
+    }
+    weaponComponents = component 'Use owned weapons as recipe ingredients' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.weaponComponents' interaction 'weaponComponents' surface 'Warframe planner' target 'Count equipment alongside stacks, allocating each copy once per recipe in Foundry and Mastery' }
+    }
+    relicSelf = component 'Follow a relic from its own context menu' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.relicSelf' interaction 'relicSelf' surface 'Warframe desktop' target 'Reveal the selected relic family and refinements without treating the relic as its own reward' }
+    }
+    tabOrdering = component 'Restore a temporarily unavailable sort' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.tabOrdering' interaction 'tabOrdering' surface 'Inventory' target 'Show the active order on each tab and restore the chosen field and direction when supported' }
+    }
+    vaultEligibility = component 'Filter Prime vault status' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.vaultEligibility' interaction 'vaultEligibility' surface 'Foundry' target 'Require a Prime item with known vault status for both Yes and No' }
+    }
+    linkedIngredient = component 'Identify each matching ingredient' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.linkedIngredient' interaction 'linkedIngredient' surface 'Inventory' target 'Show in Foundry marks every linked slot separately from text search' }
+    }
+    sortAuthority = component 'Retain favorites without overriding explicit rank order' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.sortAuthority' interaction 'sortAuthority' surface 'Warframe desktop' target 'Keep unknown prices last in both directions and respect the selected Mastery method after favoriting an item' }
+    }
+    exileMcp = component 'Read one private PoE2 session and changes' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.exileMcp' interaction 'exileMcp' surface 'PoE2 MCP' target 'Expose only in player scope and distinguish live observations from saved evidence after exit and restart' }
+    }
+    exileRetry = component 'Survive a failed PoE2 history checkpoint' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.exileRetry' interaction 'exileRetry' surface 'PoE2 history' target 'Retry the latest observation without losing evidence on identical input, double recording or unbounded shutdown' }
+    }
+    exileClass = component 'Recognize a different PoE2 class' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.exileClass' interaction 'exileClass' surface 'PoE2 session' target 'Track class as well as name without manufacturing a death at a character boundary' }
+    }
+    planResult = component 'Recover the latest applicable Forma plan' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.planResult' interaction 'planResult' surface 'Warframe planner' target 'Reopen a calculated plan here and in another window, rejecting changes to the group, owned target or catalog' }
+    }
+    equipmentRefresh = component 'Update selected equipment' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.equipmentRefresh' interaction 'equipmentRefresh' surface 'Warframe planner' target 'Reconcile ownership, copy and configuration selection after inventory or identity changes without discarding edits' }
+    }
+    emptyBaseline = component 'Choose an unconfigured owned copy' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.emptyBaseline' interaction 'emptyBaseline' surface 'Warframe planner' target 'Retarget to an owned copy without a configuration and preserve the starting capacity and polarities' }
+    }
+    buildNoteLinks = component 'Follow a build note' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.buildNoteLinks' interaction 'buildNoteLinks' surface 'Warframe planner' target 'Open valid Overframe note destinations and refuse unrelated or malformed links' }
+    }
+    searchDefaults = component 'Set distinct search defaults' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.searchDefaults' interaction 'searchDefaults' surface 'PoE2 preferences' target 'Apply independent Evaluate and Market defaults to new drafts while respecting saved overrides and the owning window' }
+    }
+    marketRecovery = component 'Consult prices after idle or restart' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.marketRecovery' interaction 'marketRecovery' surface 'Warframe Market' target 'Last known catalog, basic and variant quotes retain source time without a new order request' }
+    }
+    marketAvailability = component 'Publish status only while playing' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.marketAvailability' interaction 'marketAvailability' surface 'Warframe Market' target 'Save any visibility choice with the game closed; publish only during a Warframe session and withdraw on exit' }
+    }
+    accountRecovery = component 'Recover access without exposing other orders' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.accountRecovery' interaction 'accountRecovery' surface 'Warframe Market' target 'Distinguish unverified, expired and unavailable sessions and permit safe local sign-out when offline' }
+    }
+    orderLots = component 'Preserve the terms of an existing order' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.orderLots' interaction 'orderLots' surface 'Warframe Market' target 'Allow only visibility to change on a partial lot, enforce whole trades and preserve variant fields when metadata is absent' }
+    }
+    imageStorage = component 'Clear one measured Warframe cache' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.imageStorage' interaction 'imageStorage' surface 'Warframe Settings' target 'Cancel without mutation, preserve other games and never repeat a cleanup after losing its receipt' }
+    }
+    thumbnailStorage = component 'Reuse thumbnails across launches' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.thumbnailStorage' interaction 'thumbnailStorage' surface 'Warframe Settings' target 'Verify resized copies before use, retry failed pins on refresh and clean up offline without invalidating mounted pixels' }
+    }
+    presenceUpgrade = component 'Recover a saved visibility preference' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.presenceUpgrade' interaction 'presenceUpgrade' surface 'Warframe Market' target 'Recognize a previously saved mode without publishing it for an unconfirmed account or replacing an existing account preference' }
+    }
+    resolutionRecovery = component 'Recover outstanding resolution findings' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.resolutionRecovery' interaction 'resolutionRecovery' surface 'Warframe diagnostics' target 'Restore outstanding failures and replace only the scope that was completely audited' }
+    }
+    serviceEvidence = component 'Diagnose service load' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.serviceEvidence' interaction 'serviceEvidence' surface 'Service status' target 'Inspect uptime, outstanding work and cache state from the terminal and MCP' }
+    }
+    worldSchema = component 'Discover public world projections' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.worldSchema' interaction 'worldSchema' surface 'Warframe queries' target 'Identify typed views, available and default fields without disclosing personal datasets' }
+    }
+    worldOffline = component 'Inspect the last world response' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.worldOffline' interaction 'worldOffline' surface 'Warframe queries' target 'Identifiable stale data after refresh failure and daemon restart' }
+    }
+    localSources = component 'Query a selected local snapshot' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.localSources' interaction 'localSources' surface 'Warframe query' target 'Use chosen local exports and community data without replacing the managed sources or requiring a provider' }
+    }
+    catalogFields = component 'Query typed catalog properties' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.catalogFields' interaction 'catalogFields' surface 'Warframe query' target 'Compare weapon, Warframe and recipe properties, inspect mod effects by rank and identify the enemy source version' }
+    }
+    nestedMembers = component 'Filter and project repeated document fields' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.nestedMembers' interaction 'nestedMembers' surface 'Dataset queries' target 'Select all values through nested arrays or wildcard segments, including in offline player records' }
+    }
+    worldSnapshot = component 'Choose and reuse an independent world or trader file' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.worldSnapshot' interaction 'worldSnapshot' surface 'Warframe query and maintenance' target 'Save validated world and trader sources outside managed storage and reuse them independently for queries and watches' }
+    }
+    refreshScope = component 'Choose knowledge to refresh' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.refreshScope' interaction 'refreshScope' surface 'Warframe maintenance' target 'Refresh selected inventories, exports and names with per-source outcomes' }
+    }
+    formaSources = component 'Open authored loadout files' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.formaSources' interaction 'formaSources' surface 'Warframe CLI' target 'Existing independent source configurations, named mods and ranked arcanes' }
+    }
+    namedLoadout = component 'Choose equipment for statistics' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.namedLoadout' interaction 'namedLoadout' surface 'Warframe CLI' target 'Select targets by exact name, path or owned instance and choose configurations' }
+    }
+    playerDelta = component 'Preserve fields on a synchronized update' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.playerDelta' interaction 'playerDelta' surface 'Warframe player' target 'Keep extra fields only for a unique surviving row and never resurrect removals' }
+    }
+    sourcePair = component 'Restore late account data' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.sourcePair'
+        interaction 'sourcePair'
+        result 'Preserve the last complete inventory when a counts-only update arrives'
+        surface 'Warframe player'
+        target 'Retain sources paired to the last complete inventory across count updates and shutdown'
+      }
+    }
+    playerDiscovery = component 'Find unfamiliar fields' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.playerDiscovery' interaction 'playerDiscovery' surface 'Warframe queries' target 'Search sanitized nested field names and scalar values from the CLI and authorized MCP' }
+    }
+    railContinuity = component 'Keep public events during a disconnection' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.railContinuity' interaction 'railContinuity' surface 'wfgui' target 'Retire expired missions even during a failed watch and reconnect without reusing a private snapshot' }
+    }
+    sidebarFocus = component 'Use a destination immediately after navigation' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.sidebarFocus'
+        interaction 'sidebarFocus'
+        gesture 'Activate a sidebar destination by pointer or keyboard'
+        result 'Foundry accepts typing immediately; Settings focuses refresh instead'
+        surface 'wfgui'
+        target 'Transfer keyboard focus to Foundry search or Settings refresh from a sidebar click or keyboard action'
+      }
+    }
+    archiveFailure = component 'Recover from a failed archive replacement' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.archiveFailure' interaction 'archiveFailure' surface 'Warframe player' target 'Report a storage error rather than exposing an older account before a verified replacement' }
+    }
+    tradeScope = component 'Restart the session without deleting offers' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.tradeScope' interaction 'tradeScope' surface 'PoE2 Sessions and Trade offers' target 'Reset the recap only after confirmation, retain older offer outcomes and omit trades lacking current conversions' }
+    }
+    alertOwnership = component 'Stop or replace listing alerts' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.alertOwnership' interaction 'alertOwnership' surface 'PoE2 Market and Settings' target 'Retire pending sounds and late registration effects without muting trade offers or delaying a replacement' }
+    }
+    sessionLogHealth = component 'See when an enabled reader cannot follow the game log' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.sessionLogHealth' interaction 'sessionLogHealth' surface 'PoE2 Session and Trade offers' target 'Report a missing or unreadable log, clear stale presence and recover without waiting for a chat message' }
+    }
+    shortcutScope = component 'Use available shortcuts without changing the active draft' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.shortcutScope' interaction 'shortcutScope' surface 'PoE2 keyboard shortcuts' target 'Keep working chords active on a conflict and apply multiple edited keys only after a successful save' }
+    }
+    utilityEditor = component 'Keep a notebook or preset edit independent of Settings' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.utilityEditor' interaction 'utilityEditor' surface 'PoE2 Notes and presets' target 'Advance fields with Enter, edit multiline text and save into the intended list across peer window changes' }
+    }
+    tradeCountdown = component 'Share the trade countdown' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.tradeCountdown' interaction 'tradeCountdown' surface 'PoE2 Evaluate and Market' target 'Keep one current countdown and reschedule pending pages across window changes' }
+    }
+    restoreComparison = component 'Restore a previous comparison' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.restoreComparison' interaction 'restoreComparison' surface 'PoE2 Evaluate' target 'Restore a matching result without submitting a new trade query on a miss' }
+    }
+    offlinePlan = component 'Plan without a live character' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.offlinePlan' interaction 'offlinePlan' surface 'Warframe CLI' target 'Solve a saved snapshot at the requested revision without a provider' }
+    }
+    conditionalBuild = component 'Compare conditional effects' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.conditionalBuild' interaction 'conditionalBuild' surface 'Warframe planner' target 'Compare selected, inactive and lower and upper equipment outcomes' }
+    }
+    repeatTrade = component 'Repeat a search and fetch listings' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.repeatTrade' interaction 'repeatTrade' surface 'PoE2 trade' target 'Reuse a search within its league and respect explicit refresh' }
+    }
+    exchangeRates = component 'Convert session earnings' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.exchangeRates' interaction 'exchangeRates' surface 'PoE2 trade' target 'Use the correct league for conversions and omit missing instruments' }
+    }
+    tradeLinks = component 'Open a filter link' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.tradeLinks' interaction 'tradeLinks' surface 'PoE2 Market' target 'Keep groups, disabled filters and numeric or string options without running a search' }
+    }
+    tradeShare = component 'Review a shared folder' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.tradeShare' interaction 'tradeShare' surface 'PoE2 Market' target 'Preview hierarchy, order and values before importing or searching' }
+    }
+    rankProgress = component 'Mastery rank and favorite XP' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.rankProgress' interaction 'rankProgress' surface 'Mastery Helper' target 'Current rank progress and projected XP from favorites' }
+    }
+    starProgress = component 'Star Chart progress' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.starProgress' interaction 'starProgress' surface 'Mastery Helper' target 'Normal and Steel Path nodes and junctions' }
+    }
+    intrinsics = component 'Intrinsics progress' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.intrinsics' interaction 'intrinsics' surface 'Mastery Helper' target 'Railjack and Duviri progression' }
+    }
+    launchSetup = component 'Companion launch setup' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.launchSetup' interaction 'launchSetup' surface 'Warframe installation' target 'Configure Steam launch options and restore the prior command' }
+    }
+    paths = component 'Find managed files' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.paths' interaction 'paths' surface 'Maintenance' target 'Per-application data, settings and cache locations' }
+    }
+    collectorWatch = component 'Diagnose inventory collection' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.collectorWatch' interaction 'collectorWatch' surface 'Warframe diagnostics' target 'Observe collector throughput and stop monitoring' }
+    }
+    eraImage = component 'Read selection image' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.eraImage' interaction 'eraImage' surface 'Warframe tools' target 'Determine relic era from a saved screenshot' }
+    }
+    rewardImage = component 'Read reward image' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.rewardImage' interaction 'rewardImage' surface 'Warframe tools' target 'Ordered reward labels from a saved screenshot' }
+    }
+    playerExport = component 'Player data after shutdown' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.playerExport' interaction 'playerExport' surface 'Warframe CLI' target 'Saved non-secret player document marked offline' }
+    }
+    playerQuery = component 'Player queries across restart' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.playerQuery' interaction 'playerQuery' surface 'Warframe CLI' target 'Typed records and source fields before and after restart' }
+    }
+    privateTools = component 'Limit private queries to Warframe' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.privateTools' interaction 'privateTools' surface 'MCP' target 'Read private Warframe data without granting PoE2 access and receive typed results and errors' }
+    }
+    resumeTools = component 'Continue a grouped or single query' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.resumeTools' interaction 'resumeTools' surface 'MCP' target 'Read remaining matches in the same order and reject continuation across a source change' }
+    }
+    archiveTools = component 'Bind world data for a tool session' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.archiveTools' interaction 'archiveTools' surface 'MCP' target 'Read a chosen snapshot with source age but never let tool arguments choose paths or write files' }
+    }
+    playerTools = component 'Player access by consent' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.playerTools' interaction 'playerTools' surface 'MCP' target 'Opt-in typed queries with filtering and projection' }
+    }
+    alerts = component 'Recover alert policy' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.alerts' interaction 'alerts' surface 'Upgrade' target 'Fissure mode and filters without replacing current policy' }
+    }
+    builds = component 'Recover personal builds' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.builds' interaction 'builds' surface 'Upgrade' target 'Build groups with revisions and snapshots without old runtime' }
+    }
+    buildChanges = component 'Observe edits from another window' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.buildChanges' interaction 'buildChanges' surface 'Warframe planner' target 'Update the group list and selected detail after a peer edits or deletes a group' }
+    }
+    desktop = component 'Reopen desktop' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.desktop' interaction 'desktop' surface 'wfgui' target 'Restore favorites and preferred zoom, including after a constrained window or an ingredient edit' }
+    }
+    settings = component 'Reopen Settings' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.settings' interaction 'settings' surface 'PoE2' target 'Settings retained without overwriting other keys' }
+    }
+    searches = component 'Reopen saved searches' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.searches' interaction 'searches' surface 'PoE2' target 'Saved item and filter limits retained' }
+    }
+    personalNotes = component 'Reopen notes' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.personalNotes' interaction 'notes' surface 'PoE2' target 'Notes restored independently of Market' }
+    }
+    progress = component 'Inspect live session' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.progress' interaction 'progress' surface 'PoE2 CLI' target 'Connected progress and incremental changes' }
+    }
+    lastSession = component 'Read last observation' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.lastSession' interaction 'lastSession' surface 'PoE2 CLI' target 'Dated historical observation after game and daemon exit' }
+    }
+    lastEvents = component 'Read recent changes' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.lastEvents' interaction 'lastEvents' surface 'PoE2 CLI' target 'Bounded event history after game and daemon exit' }
+    }
+    publicBuild = component 'Preview a public build' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.publicBuild' interaction 'publicBuild' surface 'Warframe planner' target 'Review provider snapshot before applying it' }
+    }
+    exileReload = component 'Continue PoE2 monitoring through replacement' {
+      #perspective-ux
+      metadata {
+        constraint 'require realization productRoutes.exileReload'
+        interaction 'exileReload'
+        result 'Restore HUD and overlay visibility independently'
+        surface 'PoE2 companion'
+        target 'Keep hidden state and resume private subscriptions and unread whispers only for the same character'
+      }
+    }
+    accountBuild = component 'Open account builds' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.accountBuild' interaction 'accountBuild' surface 'Warframe planner' target 'Signed-in Overframe builds independent of Market' }
+    }
+    unifiedSearch = component 'Search across sources' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.unifiedSearch' interaction 'unifiedSearch' surface 'Warframe CLI' target 'Combined matches from selected datasets' }
+    }
+    resolution = component 'Inspect resolution issues' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.resolution' interaction 'resolution' surface 'Warframe CLI' target 'Queryable unresolved identities' }
+    }
+    incidents = component 'Query incident history' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.incidents' interaction 'incidents' surface 'Warframe CLI' target 'Filtered diagnostic records' }
+    }
+    retainedLogs = component 'Investigate an event, not just an outstanding check' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.retainedLogs' interaction 'retainedLogs' surface 'Warframe diagnostics' target 'Query retained companion and service events by time, level, message and source, including rotated records and events without timestamps' }
+    }
+    captures = component 'Query captured records' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.captures' interaction 'captures' surface 'Warframe CLI' target 'Filtered capture records' }
+    }
+    captureLifetime = component 'Tell when evidence expires or was last usable' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.captureLifetime' interaction 'captureLifetime' surface 'Warframe diagnostics' target 'Inspect request expiry and the age, revision and last read error of cached equipment even when a previous result remains available' }
+    }
+    quotes = component 'Quote a batch' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.quotes' interaction 'quotes' surface 'Warframe CLI' target 'Guarded bulk quotes' }
+    }
+    forma = component 'Visualize a Forma plan' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.forma' interaction 'forma' surface 'Warframe CLI' target 'Standalone visualization of builds and slot changes' }
+    }
+    worldWatch = component 'Follow multiple world queries' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.worldWatch' interaction 'worldWatch' surface 'Warframe CLI' target 'Per-query changes without combining different editions of a feed' }
+    }
+    worldViews = component 'Read world activities' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.worldViews' interaction 'worldViews' surface 'Warframe queries' target 'Announcements, season days, mission details and additional source fields' }
+    }
+    vendorStock = component 'Inspect trader stock' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.vendorStock' interaction 'vendorStock' surface 'Warframe queries' target 'Offer identity, currencies, local rotation and stock availability' }
+    }
+    equipmentChoices = component 'Plan weekly equipment' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.equipmentChoices' interaction 'equipmentChoices' surface 'Warframe queries' target 'Filter weekly risks and private equipment together or by slot, live and after exit without live authority' }
+    }
+    worldNames = component 'Resolve world labels' {
+      #perspective-ux
+      metadata { constraint 'require realization productRoutes.worldNames' interaction 'worldNames' surface 'Warframe queries' target 'Localized event, mission, reward and modifier descriptions' }
+    }
+  }
+
+  productRoutes = boundary 'User outcomes with implementation evidence' { #perspective-ux #perspective-implementation }
+}
+
+views {
+  view capabilityReview of productContract {
+    #perspective-ux
+    title 'User workflows and expected outcomes'
+    description 'Expected behavior. Compare each key with its independent productRoutes entry. Focused outcome views connect to the implementation without adding execution edges.'
+    include productContract.*
+  }
+
+  view capabilityOwners of productRoutes {
+    #perspective-implementation
+    title 'Implementation outcome index'
+    description 'Use the owners views for dispatch to code and the outcomes views to compare expected behavior by workflow.'
+    include productRoutes.*
+  }
+}

@@ -1,0 +1,683 @@
+// Implementation features and their owners. Expected outcomes live in capabilities.daedalus.
+model {
+  extend productRoutes {
+    // Warframe in-game panels
+    partHistory = component 'Show crafting history, not just current ownership' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.partHistory', 'require realization']
+        interaction 'partHistory' surface 'Relic rewards' target 'Recognize a mastered or pending item without counting spare parts as crafted'
+        evidence ['test surface test/daemon/relics.py#L903-L905@757954df14841c32',
+                  'test target test/daemon/relics.py#L894-L906@a032cd11ca6d7818']
+      }
+      -[communicatesWith]-> wfOverlayUX.rewards 'Show the parent history'
+      -[implementedBy]-> broker.warframe.relics 'Resolve the exact parent and its recipes'
+    }
+    vaultEvidence = component 'Honor explicit equipment vault status' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.vaultEvidence', 'require realization']
+        interaction 'vaultEvidence' surface 'Relic rewards' target 'Use family drop availability only when the equipment record is silent'
+        evidence ['test surface test/daemon/relics.py#L915-L918@6a93064f8c379310',
+                  'test target test/daemon/relics.py#L908-L926@3d0f00ccf6905260',
+                  'test target test/daemon/relics.py#L928-L934@75c76dd2da8ac55a']
+      }
+      -[communicatesWith]-> wfOverlayUX.rewards 'Display the vault badge'
+      -[implementedBy]-> broker.warframe.relics 'Look up missing evidence only on demand'
+    }
+    labelTolerance = component 'Resolve close reward labels without guessing' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.labelTolerance', 'require realization']
+        interaction 'labelTolerance' surface 'Relic rewards' target 'Keep exact identity first and refuse ambiguous OCR corrections'
+        evidence ['test surface test/daemon/relics.py#L930-L932@904666beda17484d',
+                  'test target test/daemon/relics.py#L928-L934@75c76dd2da8ac55a',
+                  'test target test/daemon/relics.py#L936-L945@a68db1d16477aca1',
+                  'test target test/wfcompanion/overlays.cpp#L561-L590@d9ba7de1c9d4f599']
+      }
+      -[implementedBy]-> observerWF.recognition 'Recognize Forma outside Market'
+      -[implementedBy]-> broker.warframe.relics 'Reject ties before requesting a book'
+    }
+    rescanRewards = component 'Retire failed recognition without suppressing a retry' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.rescanRewards', 'require realization']
+        interaction 'rescanRewards' surface 'Relic rewards' target 'Unrecognized labels are not unavailable sellers and failed scans must allow a fresh trigger'
+        evidence ['test surface test/wfcompanion/overlays.cpp#L532-L537@c8e35511e0e9ce53',
+                  'test target test/wfcompanion/overlays.cpp#L532-L559@bdc30574f3a2c62d',
+                  'test target test/wfcompanion/overlays.cpp#L592-L645@4e2a79a90284dc19',
+                  'test target test/wfcompanion/overlays.cpp#L647-L658@c80b22c2535499bb',
+                  'test target test/wfcompanion/overlays.cpp#L660-L673@6874cadab42e07e0']
+      }
+      -[implementedBy]-> observerWF.screens 'Uses'
+      -[implementedBy]-> observerWF.recognition 'Uses'
+      -[implementedBy]-> observerWF.panels 'Uses'
+    }
+    rewardReplay = component 'Replay the captured frame with local interaction and no game lease' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.rewardReplay', 'require realization']
+        interaction 'rewardReplay' surface 'Relic rewards' target 'Exercise the interactive reward workflow without waiting for a game event'
+        evidence ['test surface test/daemon/relics.py#L1018-L1023@711aef4943b353ef',
+                  'test target test/daemon/relics.py#L1014-L1038@68108c1e3ba0688e']
+      }
+      -[implementedBy]-> observerWF.previews 'Uses'
+      -[implementedBy]-> session.window 'Uses'
+    }
+    kioskBadges = component 'Separate collection badges from prices' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.kioskBadges', 'require realization']
+        interaction 'kioskBadges' surface 'Ducat kiosk' target 'Show known progress without Market membership and price only a unique matching item'
+        evidence ['test surface test/daemon/relics.py#L873-L875@8c43e3857f2700d8',
+                  'test target test/daemon/relics.py#L868-L892@97af780422bb5e9d']
+      }
+      -[communicatesWith]-> wfOverlayUX.tooltip 'Keep badges without price'
+      -[implementedBy]-> broker.warframe.relics 'Keep blueprints separate from crafted parts'
+    }
+    partialValue = component 'Retain drop probability for the best of four rolls' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.partialValue', 'require realization']
+        interaction 'partialValue' surface 'Relic selection' target 'Prefer fully priced choices, then rank partial estimates without assigning a seller to unknown drops'
+        evidence ['test surface test/daemon/relics.py#L847-L851@101148d0bf4d545c',
+                  'test target test/daemon/relics.py#L837-L855@ef13fa9afc2b88f7']
+      }
+      -[implementedBy]-> broker.warframe.market 'Uses'
+      -[implementedBy]-> observerWF.panels 'Uses'
+    }
+    dismissSelection = component 'Bind dismissal to the opening' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.dismissSelection', 'require realization']
+        interaction 'dismissSelection'
+        gesture 'Dismiss the active recommendations'
+        guard 'Ignore a repeated open signal and late prices for the dismissed opening'
+        recovery 'A close or reward boundary permits a fresh selection'
+        surface 'Relic selection'
+        target 'Repeating a selection signal cannot undo dismissal until an actual boundary'
+        evidence ['test surface test/wfcompanion/overlays.cpp#L499-L506@f888c45b3f25ae20',
+                  'test gesture test/wfcompanion/overlays.cpp#L507-L511@972cdef9cb451a28',
+                  'test guard test/wfcompanion/overlays.cpp#L512-L517@a9aa619bebe63b8f',
+                  'test recovery test/wfcompanion/overlays.cpp#L518-L529@5fd94d2611637214',
+                  'test target test/wfcompanion/overlays.cpp#L499-L530@9a962216cd2513ef']
+      }
+      -[implementedBy]-> observerWF.screens 'Uses'
+      -[implementedBy]-> observerWF.overlays 'Uses'
+    }
+    recoverEra = component 'Consume era evidence only within its lifecycle' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.recoverEra', 'require realization']
+        interaction 'recoverEra' surface 'Relic selection' target 'Reuse a successful prior era only during the post-reward recovery window after unsuccessful recognition'
+        evidence ['test surface test/wfcompanion/overlays.cpp#L461-L468@4aad9543c280fe4f',
+                  'test target test/wfcompanion/overlays.cpp#L461-L497@02503bd23f0e125e']
+      }
+      -[implementedBy]-> observerWF.screens 'Uses'
+      -[implementedBy]-> observerWF.health 'Uses'
+    }
+    eraImage = component 'Read selection image' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.eraImage', 'require realization']
+        interaction 'eraImage' surface 'Warframe tools' target 'Determine relic era from a saved screenshot'
+        evidence ['test surface test/wfcompanion/recognition.py#L24-L28@d70d008f40f4b201',
+                  'test target test/wfcompanion/recognition.py#L24-L30@a8ae555b48ed187a']
+      }
+      -[implementedBy]-> observerWF.recognition 'Uses'
+    }
+    rewardImage = component 'Read reward image' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.rewardImage', 'require realization']
+        interaction 'rewardImage' surface 'Warframe tools' target 'Ordered reward labels from a saved screenshot'
+        evidence ['test surface test/wfcompanion/recognition.py#L38-L40@1bb47f9c7c634a70',
+                  'test target test/wfcompanion/recognition.py#L32-L40@e1336bcb9a04ed00']
+      }
+      -[implementedBy]-> observerWF.recognition 'Uses'
+    }
+
+    // PoE2 evaluation and search
+    fitEvaluate = component 'Bound scroll proposals before first mounting the lazy result table' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.fitEvaluate', 'require realization']
+        interaction 'fitEvaluate' surface 'PoE2 Evaluate' target 'Measure the item and result list together, keep scrolling independent and retain controls in a short restored window'
+        evidence ['test surface test/poe2companion/panels.cpp#L1737-L1743@df0027111e48e3ed',
+                  'test target test/ui/views.view.cpp#L2386-L2434@0df1d3a6678d6a00',
+                  'test target test/poe2companion/panels.cpp#L1737-L1832@39fdf40b9da7339d',
+                  'test target test/poe2companion/panels.cpp#L1834-L1956@f69f5604b8a268fb']
+      }
+      -[implementedBy]-> presentation.measuredSlots 'Give unused height to the next dependent section'
+      -[communicatesWith]-> poeTradeUX.item 'Keep presets and price details available when they overflow'
+      -[communicatesWith]-> poeTradeUX.results 'Place the lazy grid within the remaining space on each item window'
+    }
+    profileDefaults = component 'Rebuild from profile, item and preference inputs' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.profileDefaults', 'require realization']
+        interaction 'profileDefaults'
+        gesture 'Change a status, currency or indexing filter in the popup'
+        result 'Restart with price order without modifying saved defaults'
+        surface 'PoE2 Evaluate'
+        target 'Reapply configured defaults and item rarity with a reset sort while preserving explicit saved criteria on replay'
+        evidence ['test surface test/poe2companion/panels.cpp#L5632-L5638@0494f966a97b2625',
+                  'test gesture test/poe2companion/panels.cpp#L5677-L5683@4ad51992caf733d4',
+                  'test result test/poe2companion/panels.cpp#L5684-L5694@de9b2a8ef1fdd6de',
+                  'test target test/poe2companion/panels.cpp#L5632-L5725@80522f0e34b34027']
+      }
+      -[implementedBy]-> observerPOE.evaluate 'Uses'
+      -[implementedBy]-> observerPOE.preferences 'Uses'
+    }
+    restoreComparison = component 'Recall the matching completed comparison' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.restoreComparison', 'require realization']
+        interaction 'restoreComparison' surface 'PoE2 Evaluate' target 'Restore a matching result without submitting a new trade query on a miss'
+        evidence ['test surface test/poe2companion/trade.cpp#L923-L929@257b5b7c29c105ee',
+                  'test target test/daemon/trade.py#L987-L1025@f90e631c4af718da',
+                  'test target test/daemon/trade.py#L1027-L1043@c9e6ccb2f4f79c31',
+                  'test target test/poe2companion/trade.cpp#L923-L986@be5e8b72756f8562']
+      }
+      -[communicatesWith]-> poeTradeUX.previous 'A miss keeps the draft editable and does not request a search'
+      -[implementedBy]-> observerPOE.evaluate 'Settle edits, supersede stale replies and keep explicit search independent'
+      -[implementedBy]-> broker.exile.trade 'Use only local metadata and a matching current prefix with its provider offset'
+    }
+    repeatTrade = component 'Reuse eligible query results' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.repeatTrade', 'require realization']
+        interaction 'repeatTrade' surface 'PoE2 trade' target 'Reuse a search within its league and respect explicit refresh'
+        evidence ['test surface test/daemon/trade.py#L768-L771@0cb6c22b704d540b',
+                  'test target test/daemon/trade.py#L768-L781@261b0941737df2c0']
+      }
+      -[implementedBy]-> broker.exile.trade 'Uses'
+    }
+    exchangeRates = component 'Resolve and scope conversion rates' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.exchangeRates', 'require realization']
+        interaction 'exchangeRates' surface 'PoE2 trade' target 'Use the correct league for conversions and omit missing instruments'
+        evidence ['test surface test/daemon/trade.py#L922-L926@d8b7a57b7eb3fd97',
+                  'test target test/daemon/trade.py#L922-L935@1e1f54c8319bf888']
+      }
+      -[implementedBy]-> broker.exile.prices 'Uses'
+    }
+    searchDefaults = component 'Apply persisted preferences only to fresh drafts' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.searchDefaults', 'require realization']
+        interaction 'searchDefaults' surface 'PoE2 preferences' target 'Apply independent Evaluate and Market defaults to new drafts while respecting saved overrides and the owning window'
+        evidence ['test surface test/poe2companion/panels.cpp#L5540-L5545@62e688743f79da4f',
+                  'test target test/poe2companion/panels.cpp#L5540-L5630@934fdd7662a78a05',
+                  'test target test/poe2companion/panels.cpp#L5727-L5851@47da7b2d584923d7']
+      }
+      -[implementedBy]-> observerPOE.evaluate 'Uses'
+      -[implementedBy]-> observerPOE.market 'Uses'
+      -[implementedBy]-> observerPOE.preferences 'Uses'
+    }
+    gearDestination = component 'Select the settings page for the requesting pane' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.gearDestination', 'require realization']
+        interaction 'gearDestination'
+        gesture 'Open the gear from Market or Evaluate with Settings already open'
+        result 'Retarget Settings without replacing the current Market draft'
+        surface 'PoE2 preferences'
+        target 'Each gear targets its own settings even with another settings page visible and no copied item'
+        evidence ['test surface test/poe2companion/panels.cpp#L5748-L5754@a83172214f0be53b',
+                  'test gesture test/poe2companion/panels.cpp#L5750-L5756@cef2af3ffcd86331',
+                  'test result test/poe2companion/panels.cpp#L5753-L5759@7ee0b9b73c67c4b0',
+                  'test target test/poe2companion/panels.cpp#L5727-L5851@47da7b2d584923d7']
+      }
+      -[implementedBy]-> observerPOE.workspace 'Uses'
+      -[implementedBy]-> observerPOE.preferences 'Uses'
+    }
+    cancelPosition = component 'Separate gesture state from saved panel placement' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.cancelPosition', 'require realization']
+        interaction 'cancelPosition' surface 'PoE2 windows' target 'Discard provisional movement on cancellation and commit the requested origin only on release'
+        evidence ['source surface src/poe2companion/views/root_p.view.cppm#L83-L94@7880f69a7d6bd406',
+                  'test target test/ui/input.view.cpp#L17-L39@ff176776369b6ad4']
+      }
+      -[communicatesWith]-> poeTradeUX.preferences 'Keep settings independent of the item while dragging'
+      -[implementedBy]-> presentation.actions 'Preview in captured logical coordinates and persist only the final origin'
+    }
+    tradeCountdown = component 'Show the latest observation to both windows' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.tradeCountdown', 'require realization']
+        interaction 'tradeCountdown' surface 'PoE2 Evaluate and Market' target 'Keep one current countdown and reschedule pending pages across window changes'
+        evidence ['test surface test/poe2companion/panels.cpp#L6010-L6015@899aa036d3f57030',
+                  'test target test/poe2companion/trade.cpp#L987-L1034@7642d7e390763b73',
+                  'test target test/poe2companion/panels.cpp#L6010-L6126@64ead53a72309228',
+                  'test target test/daemon/trade.py#L783-L810@4b650c898c6bac93',
+                  'test target test/builds_protocol.cpp#L140-L162@825c0a9490418a58']
+      }
+      -[communicatesWith]-> poeTradeUX.countdown 'Keep showing the remaining time after closing a peer'
+      -[implementedBy]-> observerPOE.tradeBudget 'Observe in clock order and recheck next-page eligibility before dispatch'
+      -[implementedBy]-> broker.exile.trade 'Annotate every reply, including hits that require no new provider request'
+    }
+
+    // PoE2 saved searches and links
+    marketSuggestions = component 'Route finder commands to the owning editor before generic scrolling' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.marketSuggestions', 'require realization']
+        interaction 'marketSuggestions' surface 'PoE2 Market' target 'Navigate suggestions with the keyboard, keep disjoint currencies and preserve unrelated draft errors on cancel'
+        evidence ['test surface test/poe2companion/panels.cpp#L133-L140@98df9e542e7de293',
+                  'test target test/poe2companion/panels.cpp#L133-L180@9de81563a898172c',
+                  'test target test/poe2companion/panels.cpp#L956-L1200@cadedd73e4caabfc']
+      }
+      -[communicatesWith]-> poeTradeUX.editor 'Keep Market drafts separate from the highlight and the active item'
+      -[implementedBy]-> session.controls 'Do not steal modified keyboard commands or active composition'
+      -[implementedBy]-> presentation.reveal 'Use row keys instead of inferred line heights'
+    }
+    favoriteReplay = component 'Validate saved criteria before opening or running' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.favoriteReplay', 'require realization']
+        interaction 'favoriteReplay' surface 'PoE2 Market' target 'Preserve item conditions, explicit unrestricted rarity and currency stock when restoring a saved search'
+        evidence ['test surface test/poe2companion/panels.cpp#L3415-L3420@37d342e54b2b6784',
+                  'test target test/poe2companion/workspace.cpp#L122-L154@10e15eb0662ffc53',
+                  'test target test/poe2companion/panels.cpp#L3415-L3486@b684f4f12615170b',
+                  'test target test/poe2companion/panels.cpp#L3488-L3526@f6c33797a950bd1c',
+                  'test target test/poe2companion/panels.cpp#L3528-L3555@abbc1113d0ec9f2f']
+      }
+      -[implementedBy]-> observerPOE.market 'Uses'
+      -[implementedBy]-> observerPOE.library 'Uses'
+    }
+    favoriteCommit = component 'Bind confirmation to the draft and navigate only on successful commit' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.favoriteCommit', 'require realization']
+        interaction 'favoriteCommit' surface 'PoE2 Market' target 'Confirm only the original filters and retain unsaved edits or import previews on write failure'
+        evidence ['test surface test/poe2companion/panels.cpp#L3875-L3880@878ab77d30b9b575',
+                  'test target test/poe2companion/panels.cpp#L3875-L3936@edc82b50b46e53f9',
+                  'test target test/poe2companion/panels.cpp#L3985-L4029@e511e7a68082376f',
+                  'test target test/poe2companion/panels.cpp#L4031-L4128@10612345fd69838e']
+      }
+      -[implementedBy]-> observerPOE.market 'Uses'
+      -[implementedBy]-> observerPOE.workspace 'Uses'
+    }
+    gemReplay = component 'Map saved rarity into the valid request domain' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.gemReplay', 'require realization']
+        interaction 'gemReplay' surface 'PoE2 Market' target 'Apply a legacy gem category without sending a nonexistent rarity option'
+        evidence ['test surface test/poe2companion/panels.cpp#L5452-L5456@538f1d4d2b92707e',
+                  'test target test/poe2companion/panels.cpp#L5452-L5538@67004213758a35c6']
+      }
+      -[implementedBy]-> observerPOE.library 'Uses'
+      -[implementedBy]-> observerPOE.evaluate 'Uses'
+    }
+    saveIsolation = component 'Separate result saves from editor commits' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.saveIsolation', 'require realization']
+        interaction 'saveIsolation' surface 'PoE2 Market' target 'Never commit a different editor draft when saving the current result'
+        evidence ['test surface test/poe2companion/panels.cpp#L5337-L5341@a0bca38ee8a89797',
+                  'test target test/poe2companion/panels.cpp#L5337-L5450@62f961eab79a250a']
+      }
+      -[implementedBy]-> observerPOE.library 'Uses'
+      -[implementedBy]-> observerPOE.workspace 'Uses'
+    }
+    tradeLinks = component 'Reconstruct draft filters' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.tradeLinks', 'require realization']
+        interaction 'tradeLinks' surface 'PoE2 Market' target 'Keep groups, disabled filters and numeric or string options without running a search'
+        evidence ['source surface src/poe2companion/views/saved_searches_p.view.cppm#L136-L149@0d897d2e2b51c69d',
+                  'test target test/daemon/trade.py#L838-L860@9ed9fb90e5d0e206']
+      }
+      -[implementedBy]-> broker.exile.market 'Uses'
+    }
+    tradeShare = component 'Validate and return a preview' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.tradeShare', 'require realization']
+        interaction 'tradeShare' surface 'PoE2 Market' target 'Preview hierarchy, order and values before importing or searching'
+        evidence ['source surface src/poe2companion/views/saved_searches_p.view.cppm#L123-L131@d0c7c5a997be73ae',
+                  'test target test/daemon/trade.py#L937-L957@e99f40fe29fcd596',
+                  'test target test/daemon/trade.py#L959-L974@d7529f9dbc01e1ed']
+      }
+      -[implementedBy]-> broker.exile.market 'Uses'
+    }
+    searches = component 'Reopen saved searches' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.searches', 'require realization']
+        interaction 'searches' surface 'PoE2' target 'Saved item and filter limits retained'
+        evidence ['test surface test/poe2companion/workspace.cpp#L93-L100@e2788793bf77b99e',
+                  'test target test/poe2companion/workspace.cpp#L93-L119@a730c7f96503c982']
+      }
+      -[implementedBy]-> observerPOE.library 'Uses'
+    }
+    alertOwnership = component 'Distinguish user intent from the registration on the producer connection' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.alertOwnership', 'require realization']
+        interaction 'alertOwnership' surface 'PoE2 Market and Settings' target 'Retire pending sounds and late registration effects without muting trade offers or delaying a replacement'
+        evidence ['test surface test/poe2companion/panels.cpp#L3812-L3833@17309536ec3e3e9c',
+                  'test target test/poe2companion/panels.cpp#L3812-L3873@b05ea0a6f7cda707',
+                  'test target test/poe2companion/reload.cpp#L203-L289@e8722c0126103300']
+      }
+      -[communicatesWith]-> poeOverlayUX.listings 'Stop all live searches'
+      -[implementedBy]-> observerPOE.observation 'Reconcile the accepted set without attributing a stale reply to the latest interests'
+      -[implementedBy]-> observerPOE.listingAlerts 'Keep notices and chimes scoped to the subscribed searches'
+    }
+
+    // PoE2 shortcuts, state and session
+    refreshNotes = component 'Tie the notebook reload to the list lifetime and publish the write precondition with the new rows' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.refreshNotes', 'require realization']
+        interaction 'refreshNotes' surface 'PoE2' target 'Refresh the notebook without replacing an open reader or draft and reject conflicting writes'
+        evidence ['test surface test/poe2companion/panels.cpp#L5853-L5862@d49fb13851cd07c9',
+                  'test target test/poe2companion/panels.cpp#L5853-L5957@6fe9e246877ff7d2']
+      }
+      -[implementedBy]-> observerPOE.library 'Read only the notebook outside the frame; serialize with workspace saves'
+      -[communicatesWith]-> poeOverlayUX.notebook 'Keep the active note or edit stable and report a conflict'
+    }
+    dismissHint = component 'Separate in-session dismissal from durable settings' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.dismissHint', 'require realization']
+        interaction 'dismissHint'
+        gesture 'Dismiss the inventory tip'
+        guard 'A conflicting write must not trigger a save loop'
+        recovery 'Carry the dismissal to the next explicit settings write'
+        surface 'PoE2'
+        target 'Keep a dismissed hint hidden on write failure until a later save or an explicit reset'
+        evidence ['test surface test/poe2companion/panels.cpp#L5964-L5969@38c1e883ccc79e9c',
+                  'test gesture test/poe2companion/panels.cpp#L5968-L5970@ee52873d8840a714',
+                  'test guard test/poe2companion/panels.cpp#L5971-L5978@6f2a7430dd0ed8d6',
+                  'test recovery test/poe2companion/panels.cpp#L5980-L5997@619a986c3f66fc94',
+                  'test target test/poe2companion/panels.cpp#L5959-L6008@d762affdbba247f5']
+      }
+      -[implementedBy]-> observerPOE.hud 'Respect dismissal immediately without a retry timer'
+      -[communicatesWith]-> poeOverlayUX.hint 'Explicitly resetting Tips clears the suppression'
+    }
+    settings = component 'Reopen Settings' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.settings', 'require realization']
+        interaction 'settings' surface 'PoE2' target 'Settings retained without overwriting other keys'
+        evidence ['test surface test/poe2companion/workspace.cpp#L34-L40@5e40543344df606e',
+                  'test target test/poe2companion/workspace.cpp#L34-L53@06debf5484f0e7fc']
+      }
+      -[implementedBy]-> observerPOE.library 'Uses'
+    }
+    personalNotes = component 'Reopen notes' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.personalNotes', 'require realization']
+        interaction 'notes' surface 'PoE2' target 'Notes restored independently of Market'
+        evidence ['source surface src/poe2companion/views/notes_p.view.cppm#L17-L31@98c0ca8977335dff',
+                  'test target test/poe2companion/workspace.cpp#L82-L90@a885911a80962725']
+      }
+      -[implementedBy]-> observerPOE.library 'Uses'
+    }
+    tradeScope = component 'Keep session metrics separate from the bounded offer list' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.tradeScope', 'require realization']
+        interaction 'tradeScope' surface 'PoE2 Sessions and Trade offers' target 'Reset the recap only after confirmation, retain older offer outcomes and omit trades lacking current conversions'
+        evidence ['test surface test/poe2companion/panels.cpp#L4667-L4679@3eacd9b5fcf2909e',
+                  'test target test/poe2companion/panels.cpp#L3021-L3089@9aa493e8d7d601fc',
+                  'test target test/poe2companion/panels.cpp#L4667-L4711@4e96b03adc492449',
+                  'test target test/poe2companion/panels.cpp#L2420-L2565@5c044c136577bceb']
+      }
+      -[communicatesWith]-> poeOverlayUX.recorded 'Clear past offers only on an explicit history clear'
+      -[implementedBy]-> observerPOE.ledger 'Count completions separately from fully valued baskets'
+      -[implementedBy]-> observerPOE.hud 'Show only trades in the current session'
+    }
+    sessionLogHealth = component 'Publish reader status independently of log traffic' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.sessionLogHealth', 'require realization']
+        interaction 'sessionLogHealth' surface 'PoE2 Session and Trade offers' target 'Report a missing or unreadable log, clear stale presence and recover without waiting for a chat message'
+        evidence ['test surface test/poe2companion/panels.cpp#L6139-L6163@1e8d33a9849f819a',
+                  'test target test/poe2companion/panels.cpp#L6129-L6207@4d8761c81d3524c1']
+      }
+      -[implementedBy]-> observerPOE.offers 'Keep subscriptions and the last read outcome separate'
+      -[communicatesWith]-> poeOverlayUX.dashboard 'Reflect reader availability for active subscribers only'
+    }
+    shortcutScope = component 'Scope global grabs and publish the accepted binding set' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.shortcutScope', 'require realization']
+        interaction 'shortcutScope' surface 'PoE2 keyboard shortcuts' target 'Keep working chords active on a conflict and apply multiple edited keys only after a successful save'
+        evidence ['test surface test/poe2companion/panels.cpp#L6209-L6218@da541ee6b1319c52',
+                  'test target test/poe2companion/panels.cpp#L6209-L6258@946388ddc0e99b2f',
+                  'test target test/poe2companion/panels.cpp#L6260-L6313@639c61c1e2724f4c',
+                  'test target test/session/game_input.cpp#L54-L91@ec59eac07198dda6']
+      }
+      -[communicatesWith]-> poeOverlayUX.capture 'Listen for a chord without changing active settings'
+      -[implementedBy]-> observerPOE.preferences 'Keep rejected drafts available for correction'
+      -[implementedBy]-> observerPOE.host 'Check current eligibility before executing a shortcut'
+      -[implementedBy]-> session.gameInput 'Identify unavailable bindings without losing the other grabs'
+    }
+    utilityEditor = component 'Retain the originating list and distinguish peer focus from editor replacement' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.utilityEditor', 'require realization']
+        interaction 'utilityEditor' surface 'PoE2 Notes and presets' target 'Advance fields with Enter, edit multiline text and save into the intended list across peer window changes'
+        evidence ['test surface test/poe2companion/panels.cpp#L6447-L6462@3c056f16b7961e95',
+                  'test target test/poe2companion/panels.cpp#L6315-L6372@ea1a4d6d7709fdc7',
+                  'test target test/poe2companion/panels.cpp#L6374-L6445@5260b5a7454ae846',
+                  'test target test/poe2companion/panels.cpp#L6447-L6556@aaa9fed5440aeaa7',
+                  'test target test/poe2companion/workspace.cpp#L286-L439@beefd988e37281af']
+      }
+      -[communicatesWith]-> poeOverlayUX.presets 'Keep typed fields across F9 and retire them on category changes'
+      -[communicatesWith]-> poeOverlayUX.edit 'Move between note fields before editing the multiline body'
+      -[implementedBy]-> observerPOE.library 'Validate the whole notebook before replacing it'
+      -[implementedBy]-> observerPOE.utilities 'Follow the accepted note only while its editor is attached'
+    }
+    exileReload = component 'Replace without replaying accepted whispers or losing the game' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.exileReload', 'require realization']
+        interaction 'exileReload'
+        result 'Restore HUD and overlay visibility independently'
+        surface 'PoE2 companion'
+        target 'Keep hidden state and resume private subscriptions and unread whispers only for the same character'
+        evidence ['test surface test/poe2companion/reload.cpp#L90-L98@184a720cf4129ac9',
+                  'test result test/poe2companion/reload.cpp#L76-L83@92333914f682f984',
+                  'test target test/session/replacement.cpp#L14-L37@6b2e40e299c50ae0',
+                  'test target test/poe2companion/reload.cpp#L70-L88@4b90d935604d85fa',
+                  'test target test/poe2companion/reload.cpp#L90-L202@a8ac0d99b0c73b1c',
+                  'test target test/poe2companion/reload.py#L27-L69@1fcd7cabac44610f']
+      }
+      -[implementedBy]-> session.lifetime 'Reject an invalid candidate and preserve the original launched child'
+      -[implementedBy]-> observerPOE.continuity 'Restore visibility independently of process and account confirmation'
+      -[implementedBy]-> observerPOE.offers 'Resume the previous file without replay and reject rotated or shortened logs'
+    }
+  }
+
+  productContract.partHistory -[implementedBy]-> productRoutes.partHistory
+  productContract.vaultEvidence -[implementedBy]-> productRoutes.vaultEvidence
+  productContract.labelTolerance -[implementedBy]-> productRoutes.labelTolerance
+  productContract.rescanRewards -[implementedBy]-> productRoutes.rescanRewards
+  productContract.rewardReplay -[implementedBy]-> productRoutes.rewardReplay
+  productContract.kioskBadges -[implementedBy]-> productRoutes.kioskBadges
+  productContract.partialValue -[implementedBy]-> productRoutes.partialValue
+  productContract.dismissSelection -[implementedBy]-> productRoutes.dismissSelection
+  productContract.recoverEra -[implementedBy]-> productRoutes.recoverEra
+  productContract.eraImage -[implementedBy]-> productRoutes.eraImage
+  productContract.rewardImage -[implementedBy]-> productRoutes.rewardImage
+
+  productContract.fitEvaluate -[implementedBy]-> productRoutes.fitEvaluate
+  productContract.profileDefaults -[implementedBy]-> productRoutes.profileDefaults
+  productContract.restoreComparison -[implementedBy]-> productRoutes.restoreComparison
+  productContract.repeatTrade -[implementedBy]-> productRoutes.repeatTrade
+  productContract.exchangeRates -[implementedBy]-> productRoutes.exchangeRates
+  productContract.searchDefaults -[implementedBy]-> productRoutes.searchDefaults
+  productContract.gearDestination -[implementedBy]-> productRoutes.gearDestination
+  productContract.cancelPosition -[implementedBy]-> productRoutes.cancelPosition
+  productContract.tradeCountdown -[implementedBy]-> productRoutes.tradeCountdown
+
+  productContract.marketSuggestions -[implementedBy]-> productRoutes.marketSuggestions
+  productContract.favoriteReplay -[implementedBy]-> productRoutes.favoriteReplay
+  productContract.favoriteCommit -[implementedBy]-> productRoutes.favoriteCommit
+  productContract.gemReplay -[implementedBy]-> productRoutes.gemReplay
+  productContract.saveIsolation -[implementedBy]-> productRoutes.saveIsolation
+  productContract.tradeLinks -[implementedBy]-> productRoutes.tradeLinks
+  productContract.tradeShare -[implementedBy]-> productRoutes.tradeShare
+  productContract.searches -[implementedBy]-> productRoutes.searches
+  productContract.alertOwnership -[implementedBy]-> productRoutes.alertOwnership
+
+  productContract.refreshNotes -[implementedBy]-> productRoutes.refreshNotes
+  productContract.dismissHint -[implementedBy]-> productRoutes.dismissHint
+  productContract.settings -[implementedBy]-> productRoutes.settings
+  productContract.personalNotes -[implementedBy]-> productRoutes.personalNotes
+  productContract.tradeScope -[implementedBy]-> productRoutes.tradeScope
+  productContract.sessionLogHealth -[implementedBy]-> productRoutes.sessionLogHealth
+  productContract.shortcutScope -[implementedBy]-> productRoutes.shortcutScope
+  productContract.utilityEditor -[implementedBy]-> productRoutes.utilityEditor
+  productContract.exileReload -[implementedBy]-> productRoutes.exileReload
+}
+
+views {
+  view outcomesRelics {
+    #perspective-ux
+    title 'Warframe in-game panels'
+    include productContract.partHistory, productRoutes.partHistory,
+            productContract.vaultEvidence, productRoutes.vaultEvidence,
+            productContract.labelTolerance, productRoutes.labelTolerance,
+            productContract.rescanRewards, productRoutes.rescanRewards,
+            productContract.rewardReplay, productRoutes.rewardReplay,
+            productContract.kioskBadges, productRoutes.kioskBadges,
+            productContract.partialValue, productRoutes.partialValue,
+            productContract.dismissSelection, productRoutes.dismissSelection,
+            productContract.recoverEra, productRoutes.recoverEra,
+            productContract.eraImage, productRoutes.eraImage,
+            productContract.rewardImage, productRoutes.rewardImage
+  }
+
+  view outcomesEvaluate {
+    #perspective-ux
+    title 'PoE2 evaluation and search'
+    include productContract.fitEvaluate, productRoutes.fitEvaluate,
+            productContract.profileDefaults, productRoutes.profileDefaults,
+            productContract.restoreComparison, productRoutes.restoreComparison,
+            productContract.repeatTrade, productRoutes.repeatTrade,
+            productContract.exchangeRates, productRoutes.exchangeRates,
+            productContract.searchDefaults, productRoutes.searchDefaults,
+            productContract.gearDestination, productRoutes.gearDestination,
+            productContract.cancelPosition, productRoutes.cancelPosition,
+            productContract.tradeCountdown, productRoutes.tradeCountdown
+  }
+
+  view outcomesMarket {
+    #perspective-ux
+    title 'PoE2 saved searches and links'
+    include productContract.marketSuggestions, productRoutes.marketSuggestions,
+            productContract.favoriteReplay, productRoutes.favoriteReplay,
+            productContract.favoriteCommit, productRoutes.favoriteCommit,
+            productContract.gemReplay, productRoutes.gemReplay,
+            productContract.saveIsolation, productRoutes.saveIsolation,
+            productContract.tradeLinks, productRoutes.tradeLinks,
+            productContract.tradeShare, productRoutes.tradeShare,
+            productContract.searches, productRoutes.searches,
+            productContract.alertOwnership, productRoutes.alertOwnership
+  }
+
+  view outcomesOverlay {
+    #perspective-ux
+    title 'PoE2 shortcuts, state and session'
+    include productContract.refreshNotes, productRoutes.refreshNotes,
+            productContract.dismissHint, productRoutes.dismissHint,
+            productContract.settings, productRoutes.settings,
+            productContract.personalNotes, productRoutes.personalNotes,
+            productContract.tradeScope, productRoutes.tradeScope,
+            productContract.sessionLogHealth, productRoutes.sessionLogHealth,
+            productContract.shortcutScope, productRoutes.shortcutScope,
+            productContract.utilityEditor, productRoutes.utilityEditor,
+            productContract.exileReload, productRoutes.exileReload
+  }
+
+  view ownersRelics {
+    #perspective-implementation
+    title 'Owners: Warframe in-game panels'
+    include productRoutes.partHistory -> broker.warframe.relics,
+            productRoutes.vaultEvidence -> broker.warframe.relics,
+            productRoutes.labelTolerance -> observerWF.recognition,
+            productRoutes.labelTolerance -> broker.warframe.relics,
+            productRoutes.rescanRewards -> observerWF.screens,
+            productRoutes.rescanRewards -> observerWF.recognition,
+            productRoutes.rescanRewards -> observerWF.panels,
+            productRoutes.rewardReplay -> observerWF.previews,
+            productRoutes.rewardReplay -> session.window,
+            productRoutes.kioskBadges -> broker.warframe.relics,
+            productRoutes.partialValue -> broker.warframe.market,
+            productRoutes.partialValue -> observerWF.panels,
+            productRoutes.dismissSelection -> observerWF.screens,
+            productRoutes.dismissSelection -> observerWF.overlays,
+            productRoutes.recoverEra -> observerWF.screens,
+            productRoutes.recoverEra -> observerWF.health,
+            productRoutes.eraImage -> observerWF.recognition,
+            productRoutes.rewardImage -> observerWF.recognition
+  }
+
+  view ownersEvaluate {
+    #perspective-implementation
+    title 'Owners: PoE2 evaluation and search'
+    include productRoutes.fitEvaluate -> presentation.measuredSlots,
+            productRoutes.profileDefaults -> observerPOE.evaluate,
+            productRoutes.profileDefaults -> observerPOE.preferences,
+            productRoutes.restoreComparison -> observerPOE.evaluate,
+            productRoutes.restoreComparison -> broker.exile.trade,
+            productRoutes.repeatTrade -> broker.exile.trade,
+            productRoutes.exchangeRates -> broker.exile.prices,
+            productRoutes.searchDefaults -> observerPOE.evaluate,
+            productRoutes.searchDefaults -> observerPOE.market,
+            productRoutes.searchDefaults -> observerPOE.preferences,
+            productRoutes.gearDestination -> observerPOE.workspace,
+            productRoutes.gearDestination -> observerPOE.preferences,
+            productRoutes.cancelPosition -> presentation.actions,
+            productRoutes.tradeCountdown -> observerPOE.tradeBudget,
+            productRoutes.tradeCountdown -> broker.exile.trade
+  }
+
+  view ownersMarket {
+    #perspective-implementation
+    title 'Owners: PoE2 saved searches and links'
+    include productRoutes.marketSuggestions -> session.controls,
+            productRoutes.marketSuggestions -> presentation.reveal,
+            productRoutes.favoriteReplay -> observerPOE.market,
+            productRoutes.favoriteReplay -> observerPOE.library,
+            productRoutes.favoriteCommit -> observerPOE.market,
+            productRoutes.favoriteCommit -> observerPOE.workspace,
+            productRoutes.gemReplay -> observerPOE.library,
+            productRoutes.gemReplay -> observerPOE.evaluate,
+            productRoutes.saveIsolation -> observerPOE.library,
+            productRoutes.saveIsolation -> observerPOE.workspace,
+            productRoutes.tradeLinks -> broker.exile.market,
+            productRoutes.tradeShare -> broker.exile.market,
+            productRoutes.searches -> observerPOE.library,
+            productRoutes.alertOwnership -> observerPOE.observation,
+            productRoutes.alertOwnership -> observerPOE.listingAlerts
+  }
+
+  view ownersOverlay {
+    #perspective-implementation
+    title 'Owners: PoE2 shortcuts, state and session'
+    include productRoutes.refreshNotes -> observerPOE.library,
+            productRoutes.dismissHint -> observerPOE.hud,
+            productRoutes.settings -> observerPOE.library,
+            productRoutes.personalNotes -> observerPOE.library,
+            productRoutes.tradeScope -> observerPOE.ledger,
+            productRoutes.tradeScope -> observerPOE.hud,
+            productRoutes.sessionLogHealth -> observerPOE.offers,
+            productRoutes.shortcutScope -> observerPOE.preferences,
+            productRoutes.shortcutScope -> observerPOE.host,
+            productRoutes.shortcutScope -> session.gameInput,
+            productRoutes.utilityEditor -> observerPOE.library,
+            productRoutes.utilityEditor -> observerPOE.utilities,
+            productRoutes.exileReload -> session.lifetime,
+            productRoutes.exileReload -> observerPOE.continuity,
+            productRoutes.exileReload -> observerPOE.offers
+  }
+}

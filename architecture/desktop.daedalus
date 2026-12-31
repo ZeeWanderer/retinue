@@ -1,0 +1,593 @@
+model {
+  extend workbench {
+    subscriptions = component 'Page and rail interests' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wfgui/domain/session.cpp' tests 'test/wfgui/session.cpp' symbol 'fn retinue::wfgui::VisibleReads::advance' }
+      description 'Apply the typed baseline before returning credit, rebase on explicit refresh or reconnect. Page activation owns large projections. Player, account and notification policy are shared; only visible activity owns world watches. Policy edits replace the watch and resume from the accepted revision.'
+    }
+    editing = component 'Local drafts and edits' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wfgui/shell/model.cpp' orders 'src/wfgui/market/orders.cpp' drafts 'src/wfgui/market/orders.cppm' tests 'test/wfgui/workbench.cpp' symbol 'fn retinue::wfgui::Workbench::receive' }
+      description 'Keep transient selection and edits locally. Bind Market edits to the displayed account, order ID, provider item, revision and catalog limits. A listing refresh can suggest prices only for an untouched field and an offer of the same side and lot. A conflict is not a successful edit. Look up an uncertain order by mutation identity; never replay it on reconnect.'
+    }
+  }
+  fissureRules = component 'Shared Warframe fissure predicate' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/protocol/warframe/alerts.cppm' }
+    description 'The display and notification delivery use one interpretation of wildcard, tier, mission, location and difficulty. Delivery and its lifetime stay with the service.'
+  }
+  extend workbench {
+    examples = component 'Isolated example data' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfgui/examples.cppm' }
+      description 'Share the example catalog between preview and measurement. No private account, provider requests, local preferences or gameplay dependencies.'
+    }
+    measurements = component 'Desktop frame replay' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'test/wfgui/frames.cpp' }
+      description 'Separate opt-in executable, never a correctness test or shipped runtime. Drive a mounted desktop using timestamped input. Rotate known backings and wait for the normal completion descriptor. Measure wall time through publication, not compositor or network time. Keep the first frame separate and verify accepted movement during scroll.'
+    }
+    capture = component 'Inspect a desktop frame' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfgui/capture.cppm' entry 'src/wfgui/main.cpp' tests 'test/wfgui/capture.py' }
+      description 'Use isolated preferences, example data by default and explicit read-only service data on request. Resolve examples and hover from the accepted composition. Save visible regions, offsets and a crop of that same frame, never text field contents or a second approximation of the layout.'
+    }
+    shell = component 'Desktop event owner' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/main.cpp' symbol 'fn run' }
+      description 'Own one desktop surface, local UI state and the display clock. Deliver accepted input before handling effects. Apply completed work, bind visible content and present with its input map. Sleep on descriptors and the nearest deadline. Close drains local preferences, not provider queries.'
+    }
+    navigation = component 'Workspace and transient layers' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/shell/navigation.cppm' workspace 'src/wfgui/shell/workspace_p.view.cppm' tests 'test/wfgui/navigation.cpp' symbol 'fn retinue::wfgui::Navigation::interests' }
+      description 'Select one persistent page model. Keep side rail and drawer separate from page selection. The shell declares focus sections; accepted routes determine the active control and viewport without a second navigation cursor. Cancel obsolete presses and transient layers on navigation. A cross-page action carries its canonical target, never the row number, active hover or abbreviated label.'
+    }
+    preferences = component 'Desktop preferences' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wfgui/domain/preferences.cpp' tests 'test/wfgui/preferences.cpp' symbol 'fn retinue::wfgui::Preferences::flush' }
+      description 'Load scale and stable favourite identities before first layout. Accepted edits update all views immediately. Coalesce changes under a bounded deadline and merge only changed keys under a file lock. Preserve unknown settings. Captures and command line overrides do not change stored preferences.'
+    }
+    lease = component 'Session and account channels' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfgui/domain/session.cpp' tests 'test/wfgui/session.cpp' symbol 'fn retinue::wfgui::Desktop::images' }
+      description 'The window holds a desktop lease even if the player is signed out or the game is closed. Only desktop sockets can issue Market account operations. The presence watch cannot block an order edit. Detect owner loss while idle and invalidate private snapshots. Preserve only public event data across owner changes; restart subscriptions without carrying cursors across epochs. Reconnect with backoff, not frame polling.'
+    }
+    rail = component 'Activity and Market rail' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/rail/rail_p.view.cppm' lookup 'src/wfgui/market/lookup.cpp' book 'src/wfgui/market/book_p.view.cppm' offer 'src/wfgui/market/offer_p.view.cppm' symbol 'struct retinue::wfgui::views::RightRail' }
+      description 'Activity aligns equal-width Resurgence and Baro capsules with the two cycle columns. Earth and Cetus have distinct artwork. Activity groups expiring fissures by tier, listens for notification policy and updates visible clocks at their display deadlines. Retire missions independently of watch recovery and reject expired actions from an older frame. Prime Resurgence uses a minimum content width. Baro fits its current label and changes at the next displayed boundary. The pair shares extra space evenly. Market owns an independent lookup, side, variant, order book and posting draft. Hidden rails do not tick or own focus.'
+    }
+    alerts = component 'Fissure picker and rule draft' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/rail/alerts.cppm' symbol 'struct retinue::wfgui::AlertChoice' }
+      description 'Anchor the menu to logical button bounds. Temporarily capture navigation keys; retire the picker on dismissal, resize or revision replacement. Keep incomplete rule changes out of the service. Only confirmed rules participate in highlighting.'
+    }
+    collection = component 'Foundry, Mastery and Inventory' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/collection/catalog.cpp' tests 'test/wfgui/catalog.cpp' symbol 'fn retinue::wfgui::project' }
+      description 'Use the service Arsenal snapshot for shared identity, slot allocations, mastery, progress and owned relic estimates. Mastery does not subscribe to the planner. Carry material and recipe identities across page jumps. Each page owns its filters, selection, anchored scroll and sort order. Equipment copies count once toward weapon recipes. Foundry prioritizes favorites; Inventory and Mastery respect the chosen order. Unknown player evidence differs from a known zero. Visible cells bind display records by key.'
+    }
+    planner = component 'Relic Planner' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/collection/relic_p.view.cppm' }
+      description 'Use planner families, refinements and ordered drops, not the companion recommendation list. Group inventory paths by grade for display only; preserve unpriced cards and withhold conflicting grade values. Scope late quotes by variant, not current page. Family tabs retain the reward and filters. Opening a relic directly matches its family or refinement, not just a reward. Favorites-first is optional. An Activity jump starts a new query even on the same family.'
+    }
+    orders = component 'Orders and account' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/market/account_p.view.cppm' row 'src/wfgui/market/order_p.view.cppm' }
+      description 'Checking, provider error, sign in and authenticated orders are distinct. A local filtered projection, selection and mounted comparison demand belong to one account. Keep confirmed edits separate from the mutable filter state. Only a matching receipt and exact authoritative readback unlock another step.'
+    }
+    builds = component 'Build Planner' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/builds/model.cpp' symbol 'fn retinue::wfgui::PlanModel::active_member' }
+      description 'Peer tabs own their selection, page and scroll state. Selecting a tab or sort key requests a model change; changing the stat comparison writes the local selection without another provider request. Cross-tab commands name a definition. Query, preview, plan and edit belong to the planner model. Discard superseded reads; finish a submitted write even when hidden. Plan and loadout comparisons belong to one saved revision. A new result stamp renews only that comparison, without resetting selection, draft or statistics. Inventory refreshes do not cancel solves or discard an unchanged comparison. Loss of inventory proof withdraws an owned comparison; renewed proof permits an exact retry.'
+    }
+    cards = component 'Read-only card projection and animation' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/builds/model.cpp' tests 'test/wfgui/session.cpp' ui 'src/wfgui/builds/card_overlay_p.view.cppm' illustration 'src/wfgui/builds/mod_card_p.view.cppm' }
+      description 'The active member owns a bounded exact definition and rank lookup, independent of edits or calculation. Late detail cannot attach after a change of member. Missing artwork, rank or definition leaves the saved card usable. One window layer follows the accepted slot; retiring cards never own input.'
+    }
+    valuation = component 'Visible valuation interests' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfgui/domain/session.cpp' tests 'test/wfgui/session.cpp' }
+      description 'Bind the accepted grid interval to the displayed snapshot, after filtering and sorting. Submit one due path after a short settling delay. Withdraw a hidden target before requesting the next. Keep usable values while refreshing. Family, inventory revision, valuation scope, squad and service generation changes invalidate pending work. Keep the first visible key on reordering after a price refresh. Scrolling, top position, new filters and page changes take precedence. Only visible expiries wake the desktop.'
+    }
+    media = component 'Visible image demand' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfgui/shell/model.cpp' demand 'src/session/artwork.cpp' tests 'test/wfgui/preview.py' }
+      description 'Use canonical identity and visible range, not paint frequency. Keep known values while refreshing. Receive shared renditions by digest, recipe and physical size. Collapse repeated interests and reject an obsolete generation after clearing. The desktop reports rejected thumbnails without losing the row or stopping later decodes; scheduling failures remain fatal.'
+    }
+    settings = component 'Storage and diagnostic actions' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfgui/shell/settings_p.view.cppm' state 'src/wfgui/domain/session.cpp' tests 'test/wfgui/session.cpp' symbol 'struct retinue::wfgui::views::Settings' }
+      description 'Measure Warframe originals through the current service lease and local thumbnails independently on blocking workers. Show live image pins and reusable layers separately. A confirmation owns one measurement. After a lost receipt measure again and keep the warning. Never replay a clear.'
+    }
+  }
+  desktopUX = boundary 'Player experience: Warframe desktop' {
+    #perspective-ui #perspective-ux
+    metadata { source 'src/wfgui/shell/root_p.view.cppm' }
+    description 'A single desktop window. Page switches preserve page drafts and scrolling, not old presses. Collapse and expansion change available space. A focused text field does not swallow a click on another control. The backdrop catches transient dismissals even between controls. An outside press dismisses one layer only; a modal blocks navigation. Without a transient layer keep the title and resize edges available to the desktop.'
+    launcher = component 'Applications menu and desktop status' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/cli/gui.cppm' }
+      description 'After installation open Retinue for Warframe from the desktop. Status reports the launcher, application path, icons and saved preferences when offline. Removing the shortcut leaves player data and the daemon alone.'
+    }
+    window = component 'Title, player and navigation' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/shell/root_p.view.cppm' }
+      description 'Start in Foundry. Move or double click the title, resize, minimize, maximize or close. A floating window shows the matching edge or diagonal cursor before a resize drag. The grid follows the latest size; a resize does not dismiss the page. Scale in 5 percent steps from 75 to 200. A floating window grows to fit the compact layout. For a smaller compositor allocation show the fitted percentage without losing the preferred scale. Restore it when space permits. Collapse each rail independently over 170 ms; the page takes the vacated space. The player badge opens Mastery. The active page has a trailing marker; other pages show a dimmer marker immediately on hover. At narrow widths replace the left labels with icons and open the requested right rail as a drawer. Tab traverses controls, F6 jumps sections, Shift reverses either. Scroll the page by default or the focused section with arrows, Page Up or Down, Home and End. Ctrl+F opens collection search or the Market rail. Escape dismisses the top layer first.'
+    }
+    foundry = component 'Equipment and ingredients' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/collection/equipment_p.view.cppm' ingredients 'src/wfgui/collection/part_p.view.cppm' tests 'test/wfgui/workbench.cpp' }
+      description 'A secondary click anywhere on a collection card opens item actions. Nested component menus take precedence. Blank card space has no primary action or Tab stop. Card hints expose mastery, vault and subsumption state. Part hints distinguish the stack total, recipe quantity, blueprint and owned relics. A primary click on a priced component goes straight to listings. The separate relic badge opens the matching reward; right click on either target opens the same part actions.'
+    }
+    mastery = component 'Mastery progress and missing ranks' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/collection/progress_p.view.cppm' projection 'src/wfgui/collection/catalog.cpp' }
+      description 'Rank and favorite potential share one track. Show content, normal and Steel Path missions and junctions, and both Intrinsics. Choose a panel at narrow widths. Filters do not change account progress. The price indicator describes visible requests, not acquisition of the account snapshot.'
+    }
+    inventory = component 'Inventory stacks, sorting and values' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/collection/stock_p.view.cppm' tests 'test/wfgui/workbench.cpp' }
+      description 'Inventory cards separate the item menu from WTS and WTB. Each quote opens that side of the exact book, including rank or refinement. Keep absent prices distinct from zero. Sets show the sell quote, complete count, ducats and individually actionable tradable components even when incomplete. Sort completion by covered tradable slots, not total units. Component clicks choose buyers for surplus and sellers for missing quantities. Ranked tabs distinguish rank zero, unknown rank, and equipment use. Changing tabs cancels offscreen reads, not search or sort. Project Name in the selected direction when a field is unavailable. Restore the original field on a supporting tab unless the user chooses another order.'
+    }
+    relics = component 'Relic families and refinements' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/collection/relic_p.view.cppm' }
+      description 'Changing squad size recalculates expected values for one to four rolls without resetting era, search or sort. A glow means at least one copy of the reward, a tick means owned or mastered equipment, and the gold ring identifies a match. The hint and completion filter use the full required quantity. Stars include favourite parents. Filter by copies, completion, favourites or grade. Sort by visible grade values, missing mastery rewards or gain per trace to Radiant. An outside press closes the order menu without changing results. Unknown comparisons stay last in both directions. Visible families update without blocking the reward grid.'
+    }
+    filters = component 'Search, categories and optional filters' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/collection/toolbar_p.view.cppm' keyboard 'src/wfgui/collection/filters.cpp' search 'src/wfgui/shell/search_p.view.cppm' tests 'test/wfgui/workbench.cpp' }
+      description 'Animate between category captions without rewrapping. Reserve search and tools on a second row if the whole strip cannot fit. Search expands to the left on focus, grows with text within its slot and preserves the query on blur. Ctrl+F selects, Escape leaves the field, Clear empties it and keeps focus. Draft input does not filter until committed. Inventory places sorting next to search. Inventory and Relics open the sort cursor at the active field. Moving it does not commit. Enter or Space confirms; Escape, Tab or outside press dismisses. Restore the surviving trigger. Inventory preserves direction; Relics defaults a new field to descending except for Name. Relics exposes Owned, traces and refresh independently of advanced refinement controls.'
+    }
+    filterSheet = component 'Positive, negative or unspecified' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/collection/filter_menu_p.view.cppm' }
+      description 'In Foundry, Inventory and Mastery, show a popover anchored to the filter button without moving or resizing results. Each row has two mutually exclusive choices. Pressing a selected choice removes that constraint. Both Foundry vault choices require a known status on Prime equipment. Unknown mastery level disables the rank requirement. Keep Close and Clear filters fixed around a scrollable list. Tab and arrows reveal the next available choice. Escape or outside press restores the surviving opener without undoing changes; Clear resets the shown filters only.'
+    }
+    item = component 'Actions for the chosen item or part' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/shell/item_menu_p.view.cppm' commands 'src/wfgui/collection/actions.cpp' }
+      description 'Keep the accepted parent, ingredient identity and duplicate occurrence. Reconcile against replaced data; do not act on the next item in a vacated slot. Show counts only when observed. Favourite stays open while the part is present. Show in Foundry clears unrelated filters. From a component, select its full name for editing. From Inventory, use its identity and highlight each linked slot, including repeated parts. Text search can add its own matches. Offer relics when a source exists even without an owned copy. For a tradable part without a listing slug request the book by exact path, never through a guessed text search. Escape, Tab and outside press dismiss.'
+    }
+    activity = component 'Events, cycles and Void fissures' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/rail/activity_p.view.cppm' }
+      description 'Show an event strip, four phase clocks and a fixed fissure toolbar above scrolling missions. Hover an event for its schedule and location when known. Group by tier with planet and countdown visible; hover for the complete node. All, Normal and Steel Path filter the list only. A tier click opens the matching relic family, including All for Omnia. A compact drawer closes on navigation, not when dismissing the menu.'
+    }
+    alertChoice = component 'Fissure alert choices' {
+      #perspective-ui #perspective-ux
+      metadata { constraint ['requireIncoming composition desktopUX.activity', 'require realization'] source 'src/wfgui/rail/alert_menu_p.view.cppm' }
+      description 'Open on the current mode. Off disables alerts, GUI limits them to the desktop session, On keeps them active after the GUI closes. Move the highlight independently of the saved value. Reveal long rule choices by stable row keys. Pointer or keyboard confirmation commits once. Escape, outside press or a superseding policy revision dismiss without editing. Do not infer Off from missing policy. A rule draft must be applied or cancelled before switching modes.'
+    }
+    rules = component 'Fissure notification rules' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/rail/alert_rules_p.view.cppm' }
+      description 'When alerts are enabled show ordered rules above missions. Select tier, mission, location and difficulty. Keep one or more rows. Add, change or remove locally. Cancel restores confirmed settings; Apply sends the whole list once. Acknowledgement or replacement retires the draft. A rejected edit stays available for retry while its revision is current.'
+    }
+    alertPolicy = component 'Confirmed alert policy' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/domain/session.cpp' }
+      description 'Settings and the rail display the same confirmed mode. A mode-only edit preserves the ordered alert filters. Show a pending edit without duplicate writes and keep the last confirmed state on failure.'
+    }
+    prices = component 'Market search and listings' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/book_p.view.cppm' }
+      description 'Open the right rail on buy orders when the requested stack covers the part, sell orders otherwise. Keep the controls while replacing offers on a variant change. Scroll offers independently. Switching sides uses the same book. Suggest only a matching side and lot price. Retire that suggestion with the book; preserve typed or stepped amounts through refresh. Quantity arrows move by whole lots. Post opens a confirmation, never a direct trade.'
+    }
+    suggestions = component 'Look up an item without closing its book' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/search_p.view.cppm' }
+      description 'An edit supersedes the prior lookup. Debounce two or more characters; Enter can search immediately. Suggestions cover listings, not the search field. Up and Down select; Enter or click opens that exact item. Dismiss suggestions before closing a drawer. A displayed item name is not a new query.'
+    }
+    whisper = component 'Copy a trade whisper' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/offer_p.view.cppm' }
+      description 'Activate a listing to copy its player, opposing trade direction, lot, item variant and price. Never send chat or an order. Neither focus nor subsequent book changes change the recipient.'
+    }
+    account = component 'Check account, sign in or retry' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/account_p.view.cppm' }
+      description 'An unreachable saved session offers Retry and local Sign out. Do not show orders or a login prompt in that state. An expired or unverified session returns to sign in with a specific explanation. When another desktop signs out or changes account, discard the old orders and drafts before requesting the new identity.'
+    }
+    visibility = component 'Review previous Market visibility' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/account_p.view.cppm' tests 'test/daemon/account.py' }
+      description 'A valid unassigned prior mode appears above the orders only for the displayed account. Keep invisible is an explicit decision even though it is already the default. Save preferences without publishing until Warframe runs. Distinguish confirmed visibility from a saved but inactive mode. Failure leaves the choice visible for retry.'
+    }
+    orders = component 'Personal buy and sell orders' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/account_p.view.cppm' }
+      description 'Show the provider name and variant, side, visibility, available quantity, platinum and lot size. Public name lookup must not block the account snapshot or hide orders without a match. Browse opens the exact variant on the rail without leaving the order list. Row actions carry order ID and account revision, not focus or list index.'
+    }
+    orderFilters = component 'Filter, sort and select' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/toolbar_p.view.cppm' }
+      description 'Filter personal orders locally by item, side, visibility, category or stock. The public rail has its own search. Keep checked identities when sorting and filtering. Unknown quantities are not shortages. The accepted viewport requests comparisons by exact variant, side and lot.'
+    }
+    orderReview = component 'Review changes to multiple orders' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/batch.cpp' }
+      description 'Distinguish all, selected, filtered and insufficient sell orders. Show affected items and quantities before submitting. Cancel and Escape abandon the proposal; an outside press cannot dismiss or confirm a modal. A confirmed sequence stops on a changed owner, interruption, stale inventory, rejection or unexpected order set. Never replay a write.'
+    }
+    edit = component 'Post, edit, close or delete an order' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/editor_p.view.cppm' }
+      description 'Capture the item, variant, account revision and permitted edits when the dialog opens. An existing order can change its price, quantity, visibility, lot, rank, charges, stars and subtype within the known limits. Without a unique catalog match preserve the original variant. Type a draft freely or step within the limits. Quantity steps use the edited lot size, or the original lot and available quantity when completing. Check whole lots and account revision on confirmation. Opening, outside press and Escape do not send a mutation.'
+    }
+    review = component 'Reconcile uncertain order state' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/market/review_p.view.cppm' }
+    }
+    groups = component 'Groups: saved members and baseline' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_groups_p.view.cppm' navigation 'src/wfgui/builds/planner_p.view.cppm' }
+      description 'Retinue-original workspace. Groups, Equipment and Discover are peer tabs. The empty list offers both browsing paths without requiring a group. Keep the selected group separate from equipment search and public browsing. Show the baseline, selected member, plan options and any missing prerequisites. A tab change is not a save. Choose config opens the group baseline copy by identity, never a replacement copy at the same index. Number repeated member names in group order. Resolve removal against the clicked member ID, show its matching label and reject changes to the reviewed group.'
+    }
+    equipment = component 'Equipment: item, owned copy and configuration' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_equipment_p.view.cppm' catalog 'src/wfgui/builds/build_picker_p.view.cppm' }
+      description 'Search and filter equipment independently of public builds. Keep controls fixed over a continuous virtual grid. Back restores the matching tab and scroll. Rebind the definition by canonical ID when the inventory changes. Show a custom name and distinguishing ID suffix alongside the configuration. Restore a selected copy and optional configuration by their keys, never list position. A copy with no configuration can supply capacity and polarities but never a build. A draft retains its reviewed snapshot. Unowned equipment can still have groups and public builds.'
+    }
+    discover = component 'Discover: search and paged results' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_discover_p.view.cppm' tests 'test/wfgui/session.cpp' }
+      description 'Browse by equipment without owning it or open Account builds directly from the Discover picker. Account builds lists My builds and My favorites across equipment; signed out stays in the account view, never a public fallback. Resolve a private preview against its selected row before offering compatible destinations. Explicit search, scope or ordering changes start at the first page. Keep committed query, selected item, page, scroll and results behind detail. Distinguish not started, loading, empty, failure with retry and showing results. Late answers cannot replace a newer search.'
+    }
+    overframe = component 'Overframe connection and source choice' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_discover_p.view.cppm' state 'src/wfgui/builds/model.cpp' }
+      description 'Public is independent of sign-in. Connect in a dedicated window, cancel or close without changing the public query. My favorites and My builds use the shown account. On sign-out, expiry or identity change discard the private page, preview and unsaved import; never clear already saved groups or silently present public results.'
+    }
+    sourceDetail = component 'Build preview and notes' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_discover_p.view.cppm' }
+      description 'Show source, author, title, mod slots and notes. Back returns to the same results. Opening a validated Overframe link does not leave the planner. After saving, stay on the preview with an explicit jump to the destination group.'
+    }
+    member = component 'Build preview and slots' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/member_p.view.cppm' }
+      description 'Current uses the source snapshot including its slot order, equipped shards and ability overrides. Use the baseline as a fallback only for older records without a layout. Keep special, regular and arcane slots separate. Hover focuses one card in place, leave restores it. Preserve original notes. Only explicit Overframe links are actionable, both in Discover and for a saved member. Preview, scroll and comparison mode never modify the saved build.'
+    }
+    statistics = component 'Member statistics and effect scenarios' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_statistics_p.view.cppm' model 'src/wfgui/builds/analysis.cpp' tests 'test/wfgui/session.cpp' }
+      description 'Stats uses one saved member, independent of Forma placement. Only offer armor for a weapon. Only player-controlled, applicable conditions are editable. Automatic effects reflect equipment context and are never resubmitted as choices. Editing a condition or armor makes the displayed estimates stale; calculate explicitly. Compare the selected state with inactive, lower or upper effects from the same reply. Unsupported profiles and excluded effects stay visible. A different member, group revision or connection retires the old inputs and results.'
+    }
+    expanded = component 'Inspect rank-specific effects' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/card_overlay_p.view.cppm' tests 'test/wfgui/capture.py' }
+      description 'Expand around the hovered slot in the window, not inside its scroll clip. Keep rank, compatibility and effects readable. Moving directly across cards starts the next one while the previous closes. Returning during a close reverses without jumping. Exiting the preview leaves the plan, selection and scroll position unchanged.'
+    }
+    buildEdit = component 'Group edit or snapshot destination' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_editor_p.view.cppm' }
+      description 'Create, rename, delete and add are explicit actions. Capture the source and compatible destinations. A new group can include a configuration and baseline together. A peer edit or reconnect keeps a local draft bound to its original revision. Hide confirmation if superseded. Cancel or Escape returns to the latest saved version without writing. An import can choose another destination. Never retain private imports across loss of identity.'
+    }
+    plan = component 'Compare current and planned polarities' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/builds/build_plan_p.view.cppm' options 'src/wfgui/builds/build_options_p.view.cppm' }
+      description 'Show missing inputs before calculation. Preserve source slots, Omni and Umbral options on the group. Separate pending, incomplete, impossible, budget-limited, feasible and optimal. Display Forma cost and operations; Current and Planned toggle the same member and its capacity. Current uses the authored snapshot. Planned uses the result topology, including an updated owned target. Replacing the baseline, members or options invalidates that comparison.'
+    }
+    storage = component 'Storage usage and cache cleanup' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/shell/storage_p.view.cppm' }
+      description 'Refresh sizes without a data reload. Release reusable layers immediately. Mounted images are read-only. Only the downloaded images row requires the service. Each clear is unavailable while its measurement is pending or empty.'
+    }
+    confirm = component 'Confirm disk cleanup' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/shell/confirm_cleanup_p.view.cppm' }
+      description 'Identify Warframe originals or generated thumbnails and explain what is kept. Cancel and Escape change nothing. Confirm once. On a service restart discard the old decision and read usage again.'
+    }
+    offline = component 'Service unavailable, reconnecting' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfgui/domain/session.cpp' }
+      description 'Keep local controls and drafts usable. Do not present unknown ownership as zero, network failure as sign-out, a pending edit as applied or a missing quote as a free item.'
+    }
+  }
+
+  workbench -[dependsOn]-> presentation.recipe 'Describe desktop content'
+  workbench.subscriptions -[dependsOn]-> channel 'Subscribe to player, world, settings and account scopes'
+  workbench.editing -[dependsOn]-> channel 'Submit durable changes separately from supersedable reads'
+  workbench.subscriptions -[communicatesWith]-> presentation.updates 'Publish accepted revisions to the desktop model'
+  workbench.subscriptions -[dependsOn]-> session.service 'Activate the shell and page-specific interests separately'
+  workbench.shell -[dependsOn]-> session.window 'Set a logical minimum from preferred zoom; adapt to the actual Wayland allocation'
+  workbench.shell -[dependsOn]-> workbench.navigation 'Coordinate page, rail, drawer and modal lifetime'
+  workbench.shell -[dependsOn]-> workbench.preferences 'Start from stored values and drain on close'
+  workbench.preferences -[dependsOn]-> session.operation 'Merge edited keys off the event owner'
+  workbench.shell -[dependsOn]-> workbench.lease 'Maintain desktop intent until close'
+  workbench.lease -[dependsOn]-> channel 'AttachDesktop on each private channel'
+  channel -[communicatesWith]-> workbench.lease 'Lease epoch, presence, account, receipt or disconnect'
+  workbench.lease -[communicatesWith]-> workbench.subscriptions 'Start reads and rebase after daemon replacement'
+  workbench.navigation -[communicatesWith]-> workbench.subscriptions 'Change active demand without resetting page models'
+  workbench.navigation -[dependsOn]-> presentation.region 'Animate independent rail openings before projecting the available space'
+  workbench.navigation -[communicatesWith]-> workbench.collection 'Mount a distinct grid per page; retain its own filter and position, never interpolate tabs across pages'
+  workbench.navigation -[communicatesWith]-> workbench.planner 'Era or canonical reward target'
+  workbench.navigation -[communicatesWith]-> workbench.orders 'Manage orders'
+  workbench.navigation -[communicatesWith]-> workbench.builds 'Manage local and imported builds'
+  workbench.navigation -[communicatesWith]-> workbench.rail 'Reveal Activity or a Market item, docked or drawn over the page'
+  workbench.navigation -[communicatesWith]-> workbench.settings 'Open storage settings'
+  workbench.collection -[dependsOn]-> workbench.preferences 'Match equipment or starred ingredients in Foundry; only equipment stars count towards Mastery filters and XP'
+  workbench.collection -[dependsOn]-> workbench.media 'Visible items and ingredient slots'
+  workbench.planner -[dependsOn]-> workbench.media 'Visible relics and reward slots'
+  workbench.planner -[dependsOn]-> workbench.valuation 'Map displayed rows to canonical family identities'
+  workbench.collection -[dependsOn]-> workbench.valuation 'Request visible market values for stacks, sets or missing equipment'
+  workbench.valuation -[communicatesWith]-> workbench.collection 'Apply only matching Arsenal and scope; render unavailable prices separately from zero'
+  workbench.subscriptions -[communicatesWith]-> workbench.valuation 'Replace baseline on generation, squad or inventory change'
+  workbench.valuation -[dependsOn]-> channel 'Acquire a valuation for one visible row, not the full catalog'
+  workbench.valuation -[communicatesWith]-> workbench.planner 'Join refreshed values to the current snapshot'
+  workbench.orders -[dependsOn]-> workbench.media 'Visible order variants'
+  workbench.rail -[dependsOn]-> workbench.media 'Hold the asset for the selected market identity'
+  workbench.rail -[dependsOn]-> session.controls 'Offer a single trade whisper during explicit activation'
+  workbench.rail -[dependsOn]-> session.tools 'Open a validated item link on Warframe.market'
+  workbench.builds -[dependsOn]-> workbench.media 'Visible equipment thumbnails'
+  workbench.builds -[dependsOn]-> workbench.cards 'Select a snapshot independently of planned slot placement'
+  workbench.cards -[dependsOn]-> channel 'Resolve mod and arcane ranks without reading or updating a player'
+  workbench.cards -[dependsOn]-> presentation.canvas 'Measure wrapped effects before drawing the cap, side rails and rank footer'
+  workbench.cards -[dependsOn]-> workbench.media 'Only selected card renditions'
+  workbench.builds -[dependsOn]-> session.tools 'Open a public build by ID or a validated same-origin note link on explicit activation; preserve planner navigation'
+  workbench.media -[dependsOn]-> session.artwork 'Identify provider and artwork, not pixel size'
+  workbench.media -[dependsOn]-> presentation.images 'Supply a resource to Image or Canvas'
+  workbench.settings -[dependsOn]-> workbench.media 'Report mounted image bytes without breaking active views'
+  workbench.settings -[dependsOn]-> session.window 'Measure or release only this window’s retained render layers'
+  workbench.settings -[dependsOn]-> channel 'Request Warframe originals under this service epoch'
+  workbench.settings -[dependsOn]-> session.pictures 'Measure or clear local thumbnail files even offline'
+  channel -[communicatesWith]-> workbench.settings 'Return measured size, cleanup receipt or failure'
+  workbench.subscriptions -[communicatesWith]-> workbench.collection 'Publish one immutable Arsenal revision'
+  workbench.subscriptions -[communicatesWith]-> workbench.planner 'Publish only the requested relic family set'
+  workbench.subscriptions -[communicatesWith]-> workbench.rail 'World state, filters and lookup results have independent lifetimes'
+  workbench.rail -[dependsOn]-> workbench.subscriptions 'Submit literal search and selected item or exact variant independently'
+  workbench.subscriptions -[communicatesWith]-> workbench.orders 'Resolve public names and edit limits by exact ID in batches for the displayed account independently of rail search'
+  workbench.subscriptions -[communicatesWith]-> workbench.builds 'Publish only complete group editions. Keep the prior list through a pagination restart.'
+  workbench.builds -[dependsOn]-> channel 'Request owned copies with optional configs, source details, group documents, statistics, plans and versioned edits'
+  workbench.lease -[communicatesWith]-> workbench.orders 'Account state and presence for the active identity'
+  workbench.orders -[dependsOn]-> workbench.editing 'Capture owner, order identity and expected cursor'
+  workbench.rail -[dependsOn]-> workbench.editing 'Draft a concrete variant for the displayed side, with a whole lot. Confirm separately'
+  workbench.rail -[dependsOn]-> workbench.lease 'Renew the account when opening a listing; share a pending read'
+  workbench.lease -[communicatesWith]-> workbench.rail 'Reconcile against the original account, mutation identity and newly observed order ID'
+  workbench.rail -[dependsOn]-> workbench.alerts 'Choose alert lifetime or edit a rule'
+  workbench.alerts -[dependsOn]-> workbench.editing 'Submit a single revision-bound edit'
+  workbench.rail -[dependsOn]-> fissureRules 'Mark matches of confirmed rules, not drafts'
+  broker.warframe.world -[dependsOn]-> fissureRules 'Match new missions before delivery'
+  workbench.editing -[communicatesWith]-> workbench.lease 'Account changes use an attached channel, never an ordinary query socket'
+  workbench.capture -[dependsOn]-> workbench.examples 'Obtain fixture data when live mode is off'
+  workbench.measurements -[dependsOn]-> workbench.examples 'Use the same isolated catalog as previews'
+  workbench.measurements -[dependsOn]-> workbench.shell 'Mount a full desktop, including the rails'
+  workbench.measurements -[dependsOn]-> session.controls 'Deliver input against the last displayed frame'
+  workbench.measurements -[dependsOn]-> clientBuild.replay 'Drive the same acceptance boundary as the overlays'
+  workbench.capture -[dependsOn]-> workbench.navigation 'Prepare the requested page, search, category and rails'
+  workbench.capture -[dependsOn]-> workbench.builds 'Resolve a saved group, equipment or public detail through the same read operations'
+  workbench.capture -[dependsOn]-> workbench.orders 'Inspect an order draft without submitting it'
+  workbench.capture -[dependsOn]-> workbench.rail 'Open a public listing independently of the page'
+  workbench.capture -[dependsOn]-> session.preview 'Drive the actual view and animation clock without a window'
+  workbench.capture -[dependsOn]-> presentation.routes 'Pick a named region in the accepted frame'
+  workbench.capture -[dependsOn]-> presentation.layout 'Inspect named placements for capture and reports'
+  desktopUX.window -[transitionsTo]-> desktopUX.foundry 'Launch, or activate Foundry in the sidebar to focus search'
+  desktopUX.window -[transitionsTo]-> desktopUX.mastery 'Mastery Helper or player'
+  desktopUX.window -[transitionsTo]-> desktopUX.inventory 'Inventory'
+  desktopUX.window -[transitionsTo]-> desktopUX.relics 'Relic Planner'
+  desktopUX.window -[transitionsTo]-> desktopUX.account 'Market'
+  desktopUX.window -[transitionsTo]-> desktopUX.groups 'Build Planner'
+  desktopUX.window -[transitionsTo]-> desktopUX.storage 'Activate Settings in the sidebar to focus Refresh'
+  desktopUX.launcher -[transitionsTo]-> desktopUX.window 'Launch the same desktop app as the wfgui command'
+  desktopUX.window -[transitionsTo]-> desktopUX.activity 'Expand right rail or select Activity'
+  desktopUX.window -[transitionsTo]-> desktopUX.offline 'Connection lost'
+  desktopUX.activity -[transitionsTo]-> desktopUX.offline 'Keep the last public events marked as cached and remove expired missions'
+  desktopUX.offline -[transitionsTo]-> desktopUX.activity 'Reopen public watches from fresh baselines, without reviving expired actions'
+  desktopUX.offline -[transitionsTo]-> desktopUX.window 'Reconnect into the same workspace and issue current reads'
+  desktopUX.foundry -[transitionsTo]-> desktopUX.filters 'Type, filter or select a category'
+  desktopUX.mastery -[transitionsTo]-> desktopUX.filters 'Choose progress or equipment filters'
+  desktopUX.inventory -[transitionsTo]-> desktopUX.filters 'Sort, search or filter'
+  desktopUX.relics -[transitionsTo]-> desktopUX.filters 'Select family, sort or find a reward'
+  desktopUX.filters -[transitionsTo]-> desktopUX.filterSheet 'Open filters for this category'
+  desktopUX.filterSheet -[transitionsTo]-> desktopUX.filters 'Apply or clear constraints without replacing search, category or sort'
+  desktopUX.filterSheet -[implementedBy]-> workbench.collection 'Change the page filter and reset its result offset on change only'
+  desktopUX.filters -[transitionsTo]-> desktopUX.window 'Escape or outside press dismisses only the popup'
+  desktopUX.foundry -[transitionsTo]-> desktopUX.item 'Secondary click, keyboard menu or no market listing'
+  desktopUX.foundry -[transitionsTo]-> desktopUX.prices 'Primary click on a marketable part'
+  desktopUX.foundry -[transitionsTo]-> desktopUX.relics 'Owned relic badge opens the reward in the planner'
+  desktopUX.mastery -[transitionsTo]-> desktopUX.item 'Inspect equipment and acquisition options'
+  desktopUX.relics -[transitionsTo]-> desktopUX.item 'Select a reward'
+  desktopUX.item -[transitionsTo]-> desktopUX.foundry 'Show the matching equipment or mark a favourite'
+  desktopUX.inventory -[transitionsTo]-> desktopUX.item 'Retain the chosen stack identity for actions independently of the label'
+  desktopUX.filters -[implementedBy]-> workbench.collection 'Apply the active tab order without losing a temporarily unavailable preference'
+  desktopUX.item -[transitionsTo]-> desktopUX.relics 'Find by full reward identity'
+  desktopUX.item -[transitionsTo]-> desktopUX.prices 'Buy or sell the item without changing page'
+  desktopUX.activity -[transitionsTo]-> desktopUX.relics 'Select a fissure, clear search and refilter. Omnia means All, not Vanguard'
+  desktopUX.activity -[transitionsTo]-> desktopUX.prices 'Market tab'
+  desktopUX.prices -[transitionsTo]-> desktopUX.suggestions 'Edit the Market field'
+  desktopUX.suggestions -[transitionsTo]-> desktopUX.prices 'Choose a match or dismiss without losing the current item'
+  desktopUX.prices -[transitionsTo]-> desktopUX.whisper 'Activate a listing'
+  desktopUX.whisper -[implementedBy]-> workbench.rail 'Format from the accepted offer, never its index'
+  desktopUX.activity -[transitionsTo]-> desktopUX.alertChoice 'Inspect all three modes without changing one'
+  desktopUX.alertChoice -[transitionsTo]-> desktopUX.activity 'Dismiss or pick the same mode: no write'
+  desktopUX.alertChoice -[transitionsTo]-> desktopUX.alertPolicy 'Confirm a different mode'
+  desktopUX.activity -[transitionsTo]-> desktopUX.rules 'Alerts enabled: edit ordered rules'
+  desktopUX.rules -[transitionsTo]-> desktopUX.activity 'Cancel edits or inspect the current matches'
+  desktopUX.rules -[transitionsTo]-> desktopUX.alertPolicy 'Apply a complete draft against the displayed revision'
+  desktopUX.rules -[implementedBy]-> workbench.alerts 'Own unconfirmed rule edits'
+  desktopUX.alertChoice -[implementedBy]-> workbench.alerts 'Select once or cancel'
+  desktopUX.storage -[transitionsTo]-> desktopUX.alertPolicy 'Change the same policy in Settings'
+  desktopUX.alertPolicy -[transitionsTo]-> desktopUX.activity 'Reflect confirmed status or report failure'
+  desktopUX.prices -[transitionsTo]-> desktopUX.activity 'Activity tab'
+  desktopUX.prices -[transitionsTo]-> desktopUX.edit 'Explicit Buy or Sell opens an order draft for the exact variant'
+  desktopUX.prices -[transitionsTo]-> desktopUX.account 'Manage orders or sign in'
+  desktopUX.edit -[transitionsTo]-> desktopUX.prices 'Rail post: show verification here even if the page is Foundry'
+  desktopUX.prices -[implementedBy]-> workbench.rail 'Read again after an interrupted verification; do not resubmit the post'
+  desktopUX.account -[transitionsTo]-> desktopUX.orders 'Authenticated read'
+  desktopUX.orders -[transitionsTo]-> desktopUX.account 'Sign out'
+  desktopUX.orders -[transitionsTo]-> desktopUX.visibility 'Account has no preference and a prior choice is available'
+  desktopUX.visibility -[implementedBy]-> workbench.orders 'Use this mode, select another or keep invisible for the named account'
+  desktopUX.visibility -[transitionsTo]-> desktopUX.orders 'Retire the suggestion after acceptance; keep existing orders and filters'
+  desktopUX.orders -[transitionsTo]-> desktopUX.orderFilters 'Filter or select independent rows'
+  desktopUX.orderFilters -[transitionsTo]-> desktopUX.orders 'Only visible cards need price comparisons'
+  desktopUX.orderFilters -[transitionsTo]-> desktopUX.orderReview 'Freeze the affected orders for review'
+  desktopUX.orderReview -[transitionsTo]-> desktopUX.orders 'Cancel or apply to the captured scope'
+  desktopUX.orderReview -[transitionsTo]-> desktopUX.review 'Stop at the first uncertain result'
+  desktopUX.orders -[transitionsTo]-> desktopUX.prices 'Browse matching listing'
+  desktopUX.orders -[transitionsTo]-> desktopUX.edit 'Change a row or selected orders'
+  desktopUX.edit -[transitionsTo]-> desktopUX.orders 'Cancel or confirm and refresh'
+  desktopUX.edit -[transitionsTo]-> desktopUX.review 'No definitive receipt'
+  desktopUX.review -[transitionsTo]-> desktopUX.orders 'Read current state before explicit acknowledgement'
+  desktopUX.equipment -[transitionsTo]-> desktopUX.filters 'Ctrl+F selects the equipment picker filter when mounted'
+  desktopUX.discover -[transitionsTo]-> desktopUX.filters 'Ctrl+F selects the picker or reveals the title field; leave a preview or draft intact'
+  desktopUX.groups -[transitionsTo]-> desktopUX.equipment 'Equipment tab or add a configuration for the selected definition'
+  desktopUX.groups -[transitionsTo]-> desktopUX.discover 'Discover tab or find builds for this definition'
+  desktopUX.equipment -[transitionsTo]-> desktopUX.groups 'Groups tab keeps the saved selection'
+  desktopUX.equipment -[transitionsTo]-> desktopUX.discover 'Find builds for this equipment'
+  desktopUX.equipment -[transitionsTo]-> desktopUX.buildEdit 'Create a group or set a baseline from any supported copy. Adding a member requires a configuration'
+  desktopUX.discover -[transitionsTo]-> desktopUX.groups 'Groups tab'
+  desktopUX.discover -[transitionsTo]-> desktopUX.equipment 'Equipment tab'
+  desktopUX.equipment -[transitionsTo]-> desktopUX.member 'Select a configuration'
+  desktopUX.discover -[transitionsTo]-> desktopUX.sourceDetail 'Choose a result'
+  desktopUX.discover -[transitionsTo]-> desktopUX.overframe 'Connect, select a source or sign out without changing Market'
+  desktopUX.overframe -[transitionsTo]-> desktopUX.discover 'Explicit source selection starts a new query; cancel keeps public context'
+  desktopUX.sourceDetail -[transitionsTo]-> desktopUX.discover 'Back to results'
+  desktopUX.sourceDetail -[transitionsTo]-> desktopUX.member 'Inspect the selected snapshot and slots'
+  desktopUX.sourceDetail -[transitionsTo]-> desktopUX.buildEdit 'Add to a matching group or create one'
+  desktopUX.sourceDetail -[transitionsTo]-> desktopUX.groups 'Open the group just updated'
+  desktopUX.groups -[transitionsTo]-> desktopUX.buildEdit 'Rename or confirm deletion'
+  desktopUX.buildEdit -[transitionsTo]-> desktopUX.groups 'Refresh saved revision or review after conflict'
+  desktopUX.buildEdit -[transitionsTo]-> desktopUX.equipment 'Return to configuration'
+  desktopUX.buildEdit -[transitionsTo]-> desktopUX.sourceDetail 'Cancel or show added state on receipt'
+  desktopUX.groups -[transitionsTo]-> desktopUX.member 'Choose a saved member'
+  desktopUX.member -[transitionsTo]-> desktopUX.groups 'Add snapshot, remove member or return'
+  desktopUX.member -[transitionsTo]-> desktopUX.expanded 'Hover a populated slot'
+  desktopUX.member -[transitionsTo]-> desktopUX.statistics 'Stats: calculate for the saved member and current revision'
+  desktopUX.statistics -[transitionsTo]-> desktopUX.member 'Return to the current or planned slots without changing the saved build'
+  desktopUX.expanded -[transitionsTo]-> desktopUX.member 'Leave the preview or switch to another slot'
+  desktopUX.expanded -[implementedBy]-> workbench.cards 'One interactive preview, independent exit animations'
+  desktopUX.groups -[transitionsTo]-> desktopUX.plan 'Calculate for the saved revision'
+  desktopUX.plan -[transitionsTo]-> desktopUX.member 'Compare the selected member'
+  desktopUX.storage -[transitionsTo]-> desktopUX.confirm 'Clear Warframe downloads or thumbnails'
+  desktopUX.confirm -[transitionsTo]-> desktopUX.storage 'Cancel, Escape or confirm once and refresh usage'
+  desktopUX.window -[implementedBy]-> workbench.navigation 'Window commands and focus groups'
+  desktopUX.foundry -[implementedBy]-> workbench.collection 'Equipment display'
+  desktopUX.mastery -[implementedBy]-> workbench.collection 'Progress display'
+  desktopUX.inventory -[implementedBy]-> workbench.collection 'Stack display'
+  desktopUX.relics -[implementedBy]-> workbench.planner 'Planning display'
+  desktopUX.activity -[implementedBy]-> workbench.rail 'World demand'
+  desktopUX.prices -[implementedBy]-> workbench.rail 'Book and draft'
+  desktopUX.prices -[implementedBy]-> workbench.navigation 'Choose the target and initial listing side'
+  desktopUX.orders -[implementedBy]-> workbench.orders 'Account owner'
+  desktopUX.edit -[implementedBy]-> workbench.editing 'Capture the account and displayed terms on open'
+  desktopUX.groups -[implementedBy]-> workbench.builds 'Group owner'
+  desktopUX.equipment -[implementedBy]-> workbench.builds 'Selected equipment and pinned configuration'
+  desktopUX.discover -[implementedBy]-> workbench.builds 'Committed search and paging'
+  desktopUX.buildEdit -[implementedBy]-> workbench.editing 'One explicit mutation with a fixed destination'
+  desktopUX.plan -[implementedBy]-> workbench.builds 'Revision-bound calculation and comparison'
+  desktopUX.storage -[implementedBy]-> workbench.settings 'Storage owner'
+  desktopUX.offline -[implementedBy]-> workbench.lease
+  desktopUX.confirm -[implementedBy]-> workbench.settings
+  desktopUX.statistics -[implementedBy]-> workbench.builds
+  desktopUX.member -[implementedBy]-> workbench.builds
+  desktopUX.sourceDetail -[implementedBy]-> workbench.builds
+  desktopUX.overframe -[implementedBy]-> workbench.builds
+  desktopUX.review -[implementedBy]-> workbench.orders
+  desktopUX.edit -[implementedBy]-> workbench.orders
+  desktopUX.orderReview -[implementedBy]-> workbench.orders
+  desktopUX.orderFilters -[implementedBy]-> workbench.orders
+  desktopUX.account -[implementedBy]-> workbench.orders
+  desktopUX.suggestions -[implementedBy]-> workbench.rail
+  desktopUX.alertPolicy -[implementedBy]-> workbench.alerts
+  desktopUX.item -[implementedBy]-> workbench.navigation
+  desktopUX.launcher -[implementedBy]-> commands.launcher
+
+  // Co-visible controls are distinct from the gestures and transitions below.
+  desktopUX.window -[contains]-> desktopUX.activity 'Activity rail when expanded'
+  desktopUX.window -[contains]-> desktopUX.prices 'Market rail when expanded'
+  desktopUX.activity -[contains]-> desktopUX.alertChoice 'Three-state alert selector'
+  desktopUX.orders -[contains]-> desktopUX.orderFilters 'Order filters'
+}
+
+views {
+  dynamic view desktopFrames {
+    #perspective-runtime #perspective-build
+    title 'Measure accepted desktop frames independently of gameplay and compositor load'
+    clientBuild.timing -> clientBuild.compile 'Clean tagged tree for publication or local build for comparison'
+    clientBuild.timing -> workbench.measurements 'Freeze the binary and its resources, then launch a process per case and scale'
+    workbench.measurements -> workbench.examples 'Load a repeatable catalog'
+    workbench.measurements -> workbench.shell 'Mount, present and warm the chosen page at a known size and scale'
+    workbench.measurements -> clientBuild.replay 'Hand off the attached desktop, input script and progress checks'
+    clientBuild.replay -> session.controls 'Submit timestamped input against accepted geometry'
+    clientBuild.replay -> session.pacing 'Offer the next intent and released buffer'
+    clientBuild.replay -> session.pacing 'Take the completed frame and publish the new input map'
+    clientBuild.replay -> session.controls 'Reconcile hover, keyboard and visibility; verify progress'
+    clientBuild.replay -> clientBuild.timing 'Check phase totals, digests and machine state before accepting the run'
+  }
+
+  dynamic view overlayFrames {
+    #perspective-runtime #perspective-build
+    title 'Measure overlay work on released buffers without a game or compositor'
+    clientBuild.timing -> clientBuild.compile 'Freeze independent overlays, driver and art'
+    clientBuild.timing -> clientBuild.gameCases 'Start a fresh process for a single scenario'
+    clientBuild.gameCases -> observerWF.overlays 'Warframe case: mount a relic panel or kiosk tag'
+    clientBuild.gameCases -> observerPOE.evaluate 'PoE2 case instead: mount Evaluate with a populated book'
+    clientBuild.gameCases -> clientBuild.replay 'Select known-content cycling or forced repair'
+    clientBuild.replay -> session.controls 'Drive input and update the mounted tree'
+    clientBuild.replay -> session.pacing 'Request, wait and accept, then validate the resulting state'
+    clientBuild.replay -> clientBuild.timing 'Verify frame counts and phase totals before archival'
+  }
+
+  dynamic view desktopCapture {
+    #perspective-runtime
+    title 'Reproduce and inspect the displayed state without changing preferences'
+    workbench.capture -> workbench.navigation 'Select page and initial filters'
+    workbench.capture -> workbench.builds 'If requested, wait for the selected build and its mod data'
+    workbench.capture -> workbench.orders 'For an order preview, open only the editor or review sheet'
+    workbench.capture -> workbench.rail 'For a listing preview, load the selected book'
+    workbench.capture -> session.preview 'Accept a baseline frame, including visible scroll ranges'
+    session.preview -> presentation.region 'Bind the same view program as the interactive window'
+    workbench.capture -> presentation.layout 'Resolve named regions after scale, clipping and scrolling'
+    workbench.capture -> presentation.routes 'Dispatch optional hover or menu interaction against accepted bounds'
+    workbench.capture -> session.preview 'Sample the transition at the requested time'
+    workbench.capture -> presentation.layout 'Describe the accepted result without recording private text'
+    session.preview -> paint.raster 'Encode the selected extent from that frame'
+  }
+
+  dynamic view desktopLauncher {
+    #perspective-ux #perspective-runtime
+    title 'Launch from the desktop without requiring a terminal'
+    commands.terminal -> commands.launcher 'warframe gui install, status or uninstall'
+    commands.launcher -> session.entries 'Manage the menu entry and icons only on request'
+    commands.launcher -> desktopUX.launcher 'Report whether the installed shortcut matches this release'
+    desktopUX.launcher -> desktopUX.window 'Select Retinue for Warframe'
+    workbench.shell -> session.window 'Match the wfgui desktop file by application ID'
+  }
+
+  view desktopOwners of workbench {
+    #perspective-implementation
+    title 'Warframe desktop ownership and shared host boundaries'
+    include workbench.*, session.window, session.artwork, session.pictures, presentation.images, presentation.updates, channel
+  }
+}
+
+views {
+  view collectionSurfaces {
+    #perspective-ui
+    title 'Collections and their shared controls'
+    include desktopUX.window, desktopUX.foundry, desktopUX.mastery, desktopUX.inventory, desktopUX.relics, desktopUX.filters, desktopUX.filterSheet, desktopUX.item, desktopUX.prices
+  }
+
+  view railSurfaces {
+    #perspective-ui
+    title 'Activity, alerts and quote surfaces'
+    include desktopUX.activity, desktopUX.alertChoice, desktopUX.rules, desktopUX.alertPolicy, desktopUX.prices, desktopUX.suggestions, desktopUX.whisper, desktopUX.offline
+  }
+
+  view orderSurfaces {
+    #perspective-ui
+    title 'Orders and account state'
+    include desktopUX.account, desktopUX.visibility, desktopUX.orders, desktopUX.orderFilters, desktopUX.orderReview, desktopUX.edit, desktopUX.review, desktopUX.prices, desktopUX.offline
+  }
+
+  view desktopDemand {
+    #perspective-implementation #perspective-data
+    title 'Desktop interests, feeds and edit destinations'
+    include workbench.navigation, workbench.subscriptions, workbench.lease, workbench.editing, workbench.orders, workbench.builds, workbench.valuation, workbench.media, workbench.settings,
+            session.service, session.pictures,
+            channel
+  }
+}

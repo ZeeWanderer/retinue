@@ -1,0 +1,867 @@
+// Implementation features and their owners. Expected outcomes live in capabilities.daedalus.
+model {
+  extend productRoutes {
+    // Search and page catalogs
+    fieldDefaults = component 'Apply each field definition in CLI, MCP and daemon' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.fieldDefaults', 'require realization']
+        interaction 'fieldDefaults' surface 'Warframe queries' target 'Distinguish partial matches, aliases and exact filters without allowing numeric operators on labels'
+        evidence ['test surface test/daemon/reference.py#L778-L782@b9d337b262e16ebf',
+                  'test target test/daemon/reference.py#L778-L807@0c77b7c6bdac362a',
+                  'test target test/daemon/reference.py#L885-L914@d19439b23617b083',
+                  'test target test/daemon/reference.py#L916-L929@749d89a38b486785',
+                  'test target test/daemon/tools.py#L944-L963@ac526a0f6b83f68a']
+      }
+      -[implementedBy]-> broker.query 'Keep text matching separate from JSON key spelling and numeric comparisons'
+      -[implementedBy]-> toolOperations 'Use the same rules in CLI and tool requests'
+    }
+    stablePages = component 'Compare case-insensitive text with deterministic source ties before applying page bounds' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.stablePages', 'require realization']
+        interaction 'stablePages' surface 'Warframe queries' target 'Page by the source default order even if the displayed columns omit the sort key'
+        evidence ['test surface test/daemon/reference.py#L177-L179@62879777946e99ee',
+                  'test target test/daemon/reference.py#L173-L181@4b80d8d54d9776e5',
+                  'test target test/daemon/reference.py#L809-L833@13db55637d2c689b',
+                  'test target test/daemon/world.py#L1064-L1080@774c6f4935db990d']
+      }
+      -[implementedBy]-> broker.query 'Order matching keys and copy only selected columns'
+      -[implementedBy]-> broker.warframe.reference 'Use names for catalog records and item then enemy for drops'
+    }
+    scalarFilters = component 'Keep dynamic scalar spelling distinct from field-specific types and use type then name by default' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.scalarFilters', 'require realization']
+        interaction 'scalarFilters' surface 'Warframe queries' target 'Match text in projected data while retaining numeric comparisons for typed counters'
+        evidence ['test surface test/daemon/player.py#L217-L220@3636ec65450e3429',
+                  'test target test/daemon/player.py#L209-L235@43c2d0efc115b1e2']
+      }
+      -[implementedBy]-> broker.query 'Use text for exact and substring expressions on dynamic values; compare inequalities as numbers'
+      -[implementedBy]-> broker.warframe.player 'Keep typed counters and raw member names independent'
+    }
+    countOnly = component 'Distinguish absent limit from explicit zero' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.countOnly', 'require realization']
+        interaction 'countOnly' surface 'Warframe query' target 'Request zero rows through CLI or MCP and receive the filtered total without paginating rows'
+        evidence ['test surface test/daemon/tools.py#L857-L860@32d8a847b9e16cd2',
+                  'test target test/daemon/tools.py#L852-L870@4033afe86c3fd739']
+      }
+      -[implementedBy]-> broker.query 'Uses'
+    }
+    catalogFields = component 'Expose typed catalog properties through normal query operations' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.catalogFields', 'require realization']
+        interaction 'catalogFields' surface 'Warframe query' target 'Compare weapon, Warframe and recipe properties, inspect mod effects by rank and identify the enemy source version'
+        evidence ['test surface test/daemon/reference.py#L887-L893@5543d353dfba14fe',
+                  'test target test/daemon/reference.py#L885-L914@d19439b23617b083',
+                  'test target test/daemon/reference.py#L916-L929@749d89a38b486785']
+      }
+      -[implementedBy]-> broker.warframe.reference 'Pin the same row values for ordering, filters and selected fields'
+      -[implementedBy]-> broker.warframe.catalog 'Borrow the rank data used for mod descriptions'
+      -[implementedBy]-> toolOperations 'Discover optional fields without expanding default rows'
+    }
+    unifiedSearch = component 'Ordered groups and partial failures' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.unifiedSearch', 'require realization']
+        interaction 'unifiedSearch' surface 'Warframe CLI' target 'Combined matches from selected datasets'
+        evidence ['test surface test/daemon/reference.py#L213-L219@46b4ad9f726ed091',
+                  'test target test/daemon/reference.py#L208-L223@a91907f7b91bf1c7',
+                  'test target test/daemon/tools.py#L629-L685@89a2e47538e5348e']
+      }
+      -[implementedBy]-> toolOperations 'Select and aggregate'
+    }
+    localSources = component 'Read only the requested catalog files' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.localSources', 'require realization']
+        interaction 'localSources' surface 'Warframe query' target 'Use chosen local exports and community data without replacing the managed sources or requiring a provider'
+        evidence ['test surface test/daemon/reference.py#L789-L794@5adc300822a9bef3',
+                  'test target test/daemon/reference.py#L778-L807@0c77b7c6bdac362a',
+                  'test target test/daemon/reference.py#L835-L843@25f00640587c577c',
+                  'test target test/daemon/reference.py#L845-L870@5f26bf09b1fc8e96',
+                  'test target test/daemon/reference.py#L872-L883@ae94674771e8fb80',
+                  'test target test/daemon/tools.py#L965-L980@1e43f5adadf70f27']
+      }
+      -[implementedBy]-> toolOperations 'Select source per dataset; only the launcher can bind MCP directories'
+      -[implementedBy]-> broker.warframe.localCatalog 'Reject unsafe files, with no fallback or managed writes'
+      -[implementedBy]-> broker.warframe.reference 'Use source-bound pagination and independent failure reporting'
+    }
+    nestedMembers = component 'Apply a path to all members of a collection' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.nestedMembers', 'require realization']
+        interaction 'nestedMembers' surface 'Dataset queries' target 'Select all values through nested arrays or wildcard segments, including in offline player records'
+        evidence ['test surface test/daemon/world.py#L1041-L1044@fb3903087c01d498',
+                  'test target test/daemon/world.py#L1033-L1061@d27eeebebc1bc2d4',
+                  'test target test/daemon/player.py#L544-L559@7ab452091779ac6b']
+      }
+      -[implementedBy]-> datasetSchema 'Validate dotted keys, numeric indexes and whole wildcard segments'
+      -[implementedBy]-> broker.query 'Filter members, order by the first present value and project a typed list'
+    }
+    playerDiscovery = component 'Find unfamiliar fields' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.playerDiscovery', 'require realization']
+        interaction 'playerDiscovery' surface 'Warframe queries' target 'Search sanitized nested field names and scalar values from the CLI and authorized MCP'
+        evidence ['test surface test/daemon/player.py#L203-L206@29974926db0aec4b',
+                  'test target test/daemon/player.py#L188-L207@16cad947aa28b885',
+                  'test target test/daemon/tools.py#L1073-L1101@34fa6f73435ff926']
+      }
+      -[implementedBy]-> broker.query 'Keep the projected view and the requested collection'
+      -[implementedBy]-> broker.warframe.player 'Match keys and values without indexing removed credentials'
+    }
+    officialExports = component 'Separate identity lookup from export row visibility' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.officialExports', 'require realization']
+        interaction 'officialExports' surface 'Warframe CLI' target 'Read official rows and recipe fields without Codex deduplication, retaining community mod details when available'
+        evidence ['test surface test/daemon/reference.py#L453-L458@9642ba5094715788',
+                  'test target test/daemon/reference.py#L448-L472@1dbd873a2b6e1910',
+                  'test target test/daemon/reference.py#L474-L514@1135189373eda6e3',
+                  'test target test/daemon/reference.py#L516-L564@211dd42f968b57fd',
+                  'test target test/daemon/reference.py#L566-L605@68fe3551befb2ea7',
+                  'test target test/daemon/reference.py#L607-L650@edb15cf600a7efc3',
+                  'test target test/daemon/reference.py#L835-L843@25f00640587c577c']
+      }
+      -[implementedBy]-> broker.warframe.reference 'Keep official source rows, joining optional details by identity'
+      -[implementedBy]-> broker.warframe.catalog 'Validate recipe input before publication'
+    }
+    refreshScope = component 'Check requested sources and report independent outcomes' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.refreshScope', 'require realization']
+        interaction 'refreshScope' surface 'Warframe maintenance' target 'Refresh selected inventories, exports and names with per-source outcomes'
+        evidence ['test surface test/daemon/reference.py#L64-L71@6bad18e7a867a34c',
+                  'test target test/daemon/reference.py#L62-L83@660eb90c73764d54',
+                  'test target test/daemon/reference.py#L656-L685@14ac0818d6a84bca',
+                  'test target test/daemon/reference.py#L687-L707@58eeb6ef682a897c',
+                  'test target test/daemon/reference.py#L710-L739@fbc1cf9b94dc4e70',
+                  'test target test/daemon/reference.py#L742-L755@6599472dac45d585',
+                  'test target test/daemon/world.py#L830-L849@3a37d47771e26c33',
+                  'test target test/daemon/world.py#L851-L872@4391e868d1575ee1',
+                  'test target test/daemon/world.py#L133-L160@ec2a9b75abc635ca',
+                  'test target test/daemon/mastery.py#L110-L119@561f0fe57633bf5d',
+                  'test target test/daemon/tools.py#L496-L519@b3fdf4a41ecd509a']
+      }
+      -[implementedBy]-> toolOperations 'Validate all selectors before dispatch. Require explicit refresh permission on MCP.'
+      -[implementedBy]-> broker.warframe.catalog 'Validate the selected release and coalesce only identical checks'
+      -[implementedBy]-> broker.warframe.reference 'Share verified files with queries across restart and provider loss'
+      -[implementedBy]-> broker.warframe.mastery 'Recheck the star chart independently'
+      -[implementedBy]-> broker.warframe.world 'Reproject names or refresh the requested world or trader source'
+    }
+
+    // World state, clocks and saved feeds
+    worldSchema = component 'Read the public per-view projection from the request field definitions' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.worldSchema', 'require realization']
+        interaction 'worldSchema' surface 'Warframe queries' target 'Identify typed views, available and default fields without disclosing personal datasets'
+        evidence ['test surface test/daemon/tools.py#L728-L734@8c26435ef66d6f02',
+                  'test target test/daemon/tools.py#L728-L753@f57adc88063c9a29']
+      }
+      -[implementedBy]-> toolOperations 'Uses'
+    }
+    worldNames = component 'Resolve optional labels while preserving raw identity' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.worldNames', 'require realization']
+        interaction 'worldNames' surface 'Warframe queries' target 'Localized event, mission, reward and modifier descriptions'
+        evidence ['test surface test/daemon/world.py#L712-L715@fdb477a5d58ea54d',
+                  'test target test/daemon/world.py#L691-L734@297702cbd3ccb431',
+                  'test target test/daemon/world.py#L736-L769@f64937b674480796',
+                  'test target test/daemon/world.py#L771-L810@8f7938e176be6c14',
+                  'test target test/daemon/reference.py#L347-L367@d015a6f28714d837',
+                  'test target test/daemon/world.py#L812-L827@c39aef7501669d10']
+      }
+      -[implementedBy]-> broker.warframe.worldLabels 'Uses'
+    }
+    worldOffline = component 'Return dated observations to one-shot readers' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.worldOffline', 'require realization']
+        interaction 'worldOffline' surface 'Warframe queries' target 'Identifiable stale data after refresh failure and daemon restart'
+        evidence ['test surface test/daemon/world.py#L627-L632@6bd3fc252e6e9b02',
+                  'test target test/daemon/world.py#L622-L689@a89d6e3e0182f05c',
+                  'test target test/daemon/tools.py#L701-L725@8c340477ecef4a07']
+      }
+      -[implementedBy]-> broker.warframe.world 'Reads'
+    }
+    worldViews = component 'Project named activities against a pinned source' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.worldViews', 'require realization']
+        interaction 'worldViews' surface 'Warframe queries' target 'Announcements, season days, mission details and additional source fields'
+        evidence ['test surface test/daemon/world.py#L421-L424@7d8396aff6809616',
+                  'test target test/daemon/world.py#L400-L438@ddd38db55dd97907',
+                  'test target test/daemon/world.py#L480-L502@a9a49b14141300ae']
+      }
+      -[implementedBy]-> broker.warframe.worldRecords 'Reads'
+    }
+    worldWatch = component 'Compare complete filtered snapshots' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.worldWatch', 'require realization']
+        interaction 'worldWatch' surface 'Warframe CLI' target 'Per-query changes without combining different editions of a feed'
+        evidence ['test surface test/daemon/world.py#L506-L508@cc23c9f6d3607fcd',
+                  'test target test/daemon/world.py#L504-L600@3e96d0e1d01b7d2c',
+                  'test target test/daemon/tools.py#L271-L306@32e40a3c7dbfb48a']
+      }
+      -[implementedBy]-> commands.worldWatch 'Uses'
+    }
+    worldSnapshot = component 'Save and query independent public documents' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.worldSnapshot', 'require realization']
+        interaction 'worldSnapshot' surface 'Warframe query and maintenance' target 'Save validated world and trader sources outside managed storage and reuse them independently for queries and watches'
+        evidence ['test surface test/daemon/world.py#L895-L901@a16ca8fa111c1af6',
+                  'test target test/daemon/world.py#L876-L906@dc188eef44201147',
+                  'test target test/daemon/world.py#L908-L956@cc0d2ce3fb811c3c',
+                  'test target test/daemon/world.py#L958-L978@bd38571f2f25bd8f',
+                  'test target test/daemon/world.py#L980-L1004@bdc9c8d6bd4a0f50',
+                  'test target test/daemon/world.py#L1006-L1030@7e0c28448873c408',
+                  'test target test/daemon/world.py#L1082-L1093@f7fb6ac1c1975e13',
+                  'test target test/daemon/tools.py#L984-L991@920251735d996910']
+      }
+      -[implementedBy]-> commands.worldFiles 'Validate terminal paths and atomically publish successful downloads'
+      -[implementedBy]-> commands.worldWatch 'Report a gap, not removal, on a stale or invalid document'
+      -[implementedBy]-> broker.warframe.snapshots 'Bind the selected file, clock and stored references independently of live demand'
+    }
+    vendorStock = component 'Read inventories independently of visit schedules' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.vendorStock', 'require realization']
+        interaction 'vendorStock' surface 'Warframe queries' target 'Offer identity, currencies, local rotation and stock availability'
+        evidence ['test surface test/daemon/world.py#L451-L456@35d37b54500dc4d5',
+                  'test target test/daemon/world.py#L440-L478@1b090b271eecc704',
+                  'test target test/daemon/reference.py#L246-L254@4f17a28eb262a196']
+      }
+      -[implementedBy]-> broker.warframe.worldRecords 'Reads'
+    }
+    equipmentChoices = component 'Reconstruct from synchronized, authorized evidence' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.equipmentChoices', 'require realization']
+        interaction 'equipmentChoices' surface 'Warframe queries' target 'Filter weekly risks and private equipment together or by slot, live and after exit without live authority'
+        evidence ['test surface test/daemon/reference.py#L268-L274@c30116911198abcb',
+                  'test target test/daemon/reference.py#L256-L345@9ef90cfb772bd784',
+                  'test target test/daemon/tools.py#L688-L699@e901b8a716f63d35',
+                  'test target test/daemon/world.py#L602-L620@b0d7dda4aca135be']
+      }
+      -[implementedBy]-> broker.warframe.loadouts 'Reads'
+    }
+    announcementLanguage = component 'Resolve the announcement projection' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.announcementLanguage', 'require realization']
+        interaction 'announcementLanguage' surface 'Warframe query' target 'Use the requested message before filtering or watching; do not continue a page in another language'
+        evidence ['test surface test/daemon/world.py#L1103-L1107@d47d797ec3ce5019',
+                  'test target test/daemon/world.py#L1096-L1127@5cd19e48c28eb9d2',
+                  'test target test/daemon/tools.py#L1007-L1022@abd194711b2f616d']
+      }
+      -[implementedBy]-> broker.warframe.worldRecords 'Uses'
+      -[implementedBy]-> commands.worldWatch 'Uses'
+    }
+
+    // Live and offline inventory
+    playerDelta = component 'Preserve fields on a synchronized update' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.playerDelta', 'require realization']
+        interaction 'playerDelta' surface 'Warframe player' target 'Keep extra fields only for a unique surviving row and never resurrect removals'
+        evidence ['test surface test/daemon/player.py#L360-L365@990f55699618cd2f',
+                  'test target test/daemon/player.py#L331-L390@4ef51062d145acec',
+                  'test target test/daemon/player.py#L657-L681@4b7a6572bce9dc0a']
+      }
+      -[implementedBy]-> broker.warframe.player 'Merge item counts by type and pending recipes by instance ID, including after restart'
+    }
+    sourcePair = component 'Restore late account data' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.sourcePair', 'require realization']
+        interaction 'sourcePair'
+        result 'Preserve the last complete inventory when a counts-only update arrives'
+        surface 'Warframe player'
+        target 'Retain sources paired to the last complete inventory across count updates and shutdown'
+        evidence ['test surface test/daemon/player.py#L440-L447@666f6255d89acfc7',
+                  'test result test/daemon/player.py#L440-L456@0106cee975552913',
+                  'test target test/daemon/player.py#L431-L478@b03739f17ad6da3b']
+      }
+      -[implementedBy]-> broker.warframe.player 'Distinguish a complete observation from new counts'
+      -[implementedBy]-> broker.warframe.history 'Flush the final matching pair without mixing leases'
+    }
+    playerExport = component 'Player data after shutdown' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.playerExport', 'require realization']
+        interaction 'playerExport' surface 'Warframe CLI' target 'Saved non-secret player document marked offline'
+        evidence ['test surface test/daemon/player.py#L414-L417@d7a50d2a4635e050',
+                  'test target test/daemon/player.py#L180-L186@da6485383e974e8f',
+                  'test target test/daemon/player.py#L405-L423@9b79276b27ffdf0d']
+      }
+      -[implementedBy]-> broker.warframe.player 'Uses'
+    }
+    playerQuery = component 'Player queries across restart' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.playerQuery', 'require realization']
+        interaction 'playerQuery' surface 'Warframe CLI' target 'Typed records and source fields before and after restart'
+        evidence ['test surface test/daemon/player.py#L304-L308@014b9ac7f72d99cc',
+                  'test target test/daemon/player.py#L272-L315@b746a365346ef5ff']
+      }
+      -[implementedBy]-> broker.query 'Uses'
+    }
+    archiveFailure = component 'Recover from a failed archive replacement' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.archiveFailure', 'require realization']
+        interaction 'archiveFailure' surface 'Warframe player' target 'Report a storage error rather than exposing an older account before a verified replacement'
+        evidence ['test surface test/daemon/player.py#L488-L491@6631f6d5e72091f2',
+                  'test target test/daemon/player.py#L480-L542@10fb9dd09417a46c']
+      }
+      -[implementedBy]-> broker.warframe.history 'Retry one latest pair and reject a marked archive after restart'
+      -[implementedBy]-> broker.warframe.player 'Resume offline reads only after a successful write and decode'
+    }
+    personalNames = component 'Resolve names before matching' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.personalNames', 'require realization']
+        interaction 'personalNames' surface 'Warframe player' target 'Resolve available labels without discarding asset IDs or explicit names'
+        evidence ['test surface test/daemon/player.py#L582-L585@f833df0607b76445',
+                  'test target test/daemon/player.py#L569-L632@fb1fa400e022c545',
+                  'test target test/daemon/player.py#L635-L655@50898fb87b230fde']
+      }
+      -[implementedBy]-> broker.warframe.player 'Uses'
+      -[implementedBy]-> broker.warframe.worldLabels 'Uses'
+    }
+    progressDefaults = component 'Project game defaults into typed records only' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.progressDefaults', 'require realization']
+        interaction 'progressDefaults' surface 'Warframe player' target 'Match typed zero values on incomplete records without synthesizing fields in raw data'
+        evidence ['test surface test/daemon/player.py#L260-L262@866c3a01cc1a2810',
+                  'test target test/daemon/player.py#L237-L270@efa5a710d917219b']
+      }
+      -[implementedBy]-> broker.warframe.player 'Uses'
+    }
+    playerRevision = component 'Subscribe to coalesced revision metadata; opt in to HUD or sanitized full content' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.playerRevision', 'require realization']
+        interaction 'playerRevision' surface 'Inspect' target 'Report initial and changed player revisions and their sources; larger projections only when requested'
+        evidence ['test surface test/inspect/daemon.py#L41-L46@0571280c18dd161e',
+                  'test target test/daemon/player.py#L55-L90@662894d8795df54a',
+                  'test target test/daemon/player.py#L92-L96@e339d9ca11adbbf7',
+                  'test target test/inspect/daemon.py#L41-L64@d429fe123d33bc37',
+                  'test target test/inspect/daemon.py#L66-L91@34a32bab3301ea97',
+                  'test target test/inspect/daemon.py#L93-L119@01427de984bcb5d4']
+      }
+      -[implementedBy]-> inspector.commands 'Choose revision metadata by default, HUD or full by request'
+      -[implementedBy]-> toolOperations 'Project the selected reply without implicit inventory export'
+      -[implementedBy]-> broker.warframe.player 'Publish revision and contributing sources with watch credit'
+    }
+    logSource = component 'Retain new local events across rotation and log overrides; report inaccessible sources' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.logSource', 'require realization']
+        interaction 'logSource' surface 'Warframe logs' target 'Report unavailable sources or include custom companion log events and rotation without unsafe file access'
+        evidence ['test surface test/wfcompanion/companion.py#L256-L258@157711cf7a52c945',
+                  'test target test/wfcompanion/companion.py#L219-L269@58d7478c9432f03c',
+                  'test target test/wfcompanion/companion.py#L271-L281@b19876f2a567a0a9',
+                  'test target test/wfcompanion/companion.py#L283-L292@36e6e49955906b9b',
+                  'test target test/daemon/tools.py#L822-L850@2cc6c7b97eb8b9f7']
+      }
+      -[implementedBy]-> observerWF.log 'Keep one authoritative journal, mirror an optional second path'
+      -[implementedBy]-> session.journal 'Rotate and append only to safe, independent files'
+      -[implementedBy]-> broker.warframe.events 'Read retained sources and report unreadable ones independently'
+    }
+    logDamage = component 'Sanitize each complete record independently' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.logDamage', 'require realization']
+        interaction 'logDamage' surface 'Warframe logs' target 'Redact a malformed structured entry without losing other records or leaking the damaged text'
+        evidence ['test surface test/daemon/tools.py#L813-L815@67a1b03707fc086b',
+                  'test target test/daemon/tools.py#L811-L820@b0b2339221a40508']
+      }
+      -[implementedBy]-> broker.warframe.events 'Uses'
+    }
+
+    // Build inputs and computed plans
+    abilitySlot = component 'Retain the replaced native slot, including zero, and resolve ability ranks before equipment defaults' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.abilitySlot', 'require realization']
+        interaction 'abilitySlot' surface 'Warframe loadouts' target 'Use the selected replacement slot and explicit ranks for an owned, saved or inline build'
+        evidence ['test surface test/daemon/planner.py#L111-L115@51478a7ec4dad2db',
+                  'test target test/wfcompanion/inventory.cpp#L298-L329@0b655beb41067ab9',
+                  'test target test/daemon/planner.py#L111-L169@953a9e38e37233f2',
+                  'test target test/daemon/stats.py#L373-L403@38229bfb42abee5a']
+      }
+      -[implementedBy]-> broker.warframe.player 'Retain the indexed replacement alongside the inventory'
+      -[implementedBy]-> broker.warframe.statistics 'Do not apply a replaced native ability'
+    }
+    effectTrace = component 'Preserve authored identifiers and resolve sources in dependency order within each state' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.effectTrace', 'require realization']
+        interaction 'effectTrace' surface 'Warframe CLI' target 'Trace a combo or critical chance contribution back to its originating equipment'
+        evidence ['test surface test/daemon/stats.py#L405-L407@3534696a8c30b84b',
+                  'test target test/daemon/stats.py#L405-L444@f64228cfd2857a15']
+      }
+      -[implementedBy]-> broker.warframe.statistics 'Separate initial combo from remaining hits and derive Outburst from the latter'
+      -[implementedBy]-> toolOperations 'Expose contributions and dependencies separately from final metrics'
+    }
+    namedLoadout = component 'Resolve a buildset against one observed or restored inventory' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.namedLoadout', 'require realization']
+        interaction 'namedLoadout' surface 'Warframe CLI' target 'Select targets by exact name, path or owned instance and choose configurations'
+        evidence ['test surface test/daemon/stats.py#L302-L304@7cd64122e734d661',
+                  'test target test/daemon/stats.py#L295-L346@33545c7fdae2ea71',
+                  'test target test/daemon/stats.py#L348-L371@4ab9ba1093947814']
+      }
+      -[implementedBy]-> broker.warframe.statistics 'Uses'
+    }
+    formaSources = component 'Solve authored builds independently' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.formaSources', 'require realization']
+        interaction 'formaSources' surface 'Warframe CLI' target 'Existing independent source configurations, named mods and ranked arcanes'
+        evidence ['test surface test/daemon/planner.py#L374-L377@9fd8a37e3717b58c',
+                  'test target test/daemon/planner.py#L365-L393@2a5ab776d41291be',
+                  'test target test/daemon/planner.py#L395-L415@490221e9b54f3375',
+                  'test target test/daemon/planner.py#L456-L475@b15374240883adeb',
+                  'test target test/daemon/planner.py#L478-L502@c9a71ee28e44ceb3',
+                  'test target test/daemon/planner.py#L529-L544@b3d806e7733e238b',
+                  'test target test/daemon/planner.py#L417-L454@c2d8ca0aae6d0aa0']
+      }
+      -[implementedBy]-> commands.forma 'Reads authored builds without giving the daemon access to paths'
+      -[implementedBy]-> broker.warframe.planner 'Resolves names and ranks, then optimizes all members of one item together'
+    }
+    forma = component 'Reopen independent plans and inspect the source offline' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.forma', 'require realization']
+        interaction 'forma' surface 'Warframe CLI' target 'Standalone visualization of builds and slot changes'
+        evidence ['test surface test/daemon/planner.py#L421-L424@e682d85f940c0cd7',
+                  'test target test/daemon/planner.py#L417-L454@c2d8ca0aae6d0aa0',
+                  'test target test/daemon/planner.py#L504-L526@3d854415e58c2604']
+      }
+      -[implementedBy]-> commands.forma 'Shows before and after without looking up a newer group or catalog'
+    }
+    offlinePlan = component 'Use the requested saved group only' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.offlinePlan', 'require realization']
+        interaction 'offlinePlan' surface 'Warframe CLI' target 'Solve a saved snapshot at the requested revision without a provider'
+        evidence ['test surface test/daemon/planner.py#L259-L264@9ee6bcda15ad4074',
+                  'test target test/daemon/planner.py#L241-L267@86117241cb1735f1']
+      }
+      -[implementedBy]-> broker.warframe.planner 'Uses'
+    }
+    conditionalBuild = component 'Compute effect states from the ordered loadout' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.conditionalBuild', 'require realization']
+        interaction 'conditionalBuild' surface 'Warframe planner' target 'Compare selected, inactive and lower and upper equipment outcomes'
+        evidence ['test surface test/daemon/stats.py#L122-L127@6982ee4a3741012e',
+                  'test target test/daemon/stats.py#L114-L139@375bbeb3e393b9c5']
+      }
+      -[implementedBy]-> broker.warframe.statistics 'Uses'
+    }
+    automaticBuff = component 'Explain why an automatic condition applies or is unavailable' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.automaticBuff', 'require realization']
+        interaction 'automaticBuff' surface 'Warframe build statistics' target 'Account for equipment-dependent effects in every state and prevent manual activation'
+        evidence ['test surface test/wfgui/session.cpp#L219-L225@b82719520420daac',
+                  'test target test/daemon/stats.py#L446-L469@2afcb885a101b8a0',
+                  'test target test/wfgui/session.cpp#L219-L321@5bb11c1a7cace838']
+      }
+      -[implementedBy]-> broker.warframe.statistics 'Bind automatic effects to equipment and reject explicit counts'
+      -[communicatesWith]-> desktopUX.statistics 'Display automatic state; submit only editable conditions'
+    }
+    planResult = component 'Recover a saved plan across windows and restarts' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.planResult', 'require realization']
+        interaction 'planResult' surface 'Warframe planner' target 'Reopen a calculated plan here and in another window, rejecting changes to the group, owned target or catalog'
+        evidence ['test surface test/wfgui/workbench.cpp#L2049-L2054@274c51f98144fc18',
+                  'test target test/builds_protocol.cpp#L30-L138@68378d7e7aaa800c',
+                  'test target test/daemon/planner.py#L938-L991@1d06b93080ef215d',
+                  'test target test/daemon/planner.py#L993-L1017@32c2a38d68fe9bcc',
+                  'test target test/daemon/planner.py#L1040-L1089@4fcd76a7666ae1d4',
+                  'test target test/daemon/planner.py#L1091-L1127@adc97f661700e239',
+                  'test target test/daemon/planner.py#L1129-L1171@f0c87e4f99e813b1',
+                  'test target test/daemon/planner.py#L1173-L1205@b48ace09d6d202de',
+                  'test target test/daemon/planner.py#L1208-L1250@4ae02b8879609c8f',
+                  'test target test/wfgui/session.cpp#L3270-L3380@b492d3a45fd90fcf',
+                  'test target test/wfgui/session.cpp#L2960-L3026@19553df35a389d14',
+                  'test target test/wfgui/session.cpp#L3136-L3217@577da1f359622a12',
+                  'test target test/wfgui/workbench.cpp#L2049-L2173@f73df5434d8a8177',
+                  'test target test/wfgui/preview.py#L183-L215@a89f8f205afae5da']
+      }
+      -[implementedBy]-> broker.warframe.planner 'Solve with the current copy or a saved baseline; restore only an exact stamp without solving'
+      -[implementedBy]-> broker.warframe.builds 'Publish only durable changes or proven loss to the directory'
+      -[implementedBy]-> workbench.builds 'Keep a pending result separate from the displayed group and ignore superseded responses'
+      -[communicatesWith]-> desktopUX.plan 'Apply matching fitted slots while preserving Current, focus and drafts in other windows'
+    }
+    publicBuild = component 'Preview a public build' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.publicBuild', 'require realization']
+        interaction 'publicBuild' surface 'Warframe planner' target 'Review provider snapshot before applying it'
+        evidence ['test surface test/wfgui/preview.py#L147-L151@3ad96561d9b3cae8',
+                  'test target test/daemon/planner.py#L22-L86@21973a61aa0d2838',
+                  'test target test/daemon/planner.py#L547-L564@61149618cdccc6e7',
+                  'test target test/wfgui/preview.py#L137-L154@5acf7a7b43b10717',
+                  'test target test/wfgui/session.cpp#L370-L481@fed45e1b3337f177']
+      }
+      -[implementedBy]-> broker.warframe.imports 'Uses'
+    }
+
+    // Warframe alerts, Market accounts and orders
+    marketAvailability = component 'Publish status only while playing' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.marketAvailability', 'require realization']
+        interaction 'marketAvailability' surface 'Warframe Market' target 'Save any visibility choice with the game closed; publish only during a Warframe session and withdraw on exit'
+        evidence ['test surface test/daemon/account.py#L414-L419@f9760b1ea550d0fd',
+                  'test target test/daemon/account.py#L414-L437@234b9a1f0e73bc84',
+                  'test target test/daemon/account.py#L439-L463@9a44d5fcf8309610',
+                  'test target test/daemon/account.py#L465-L495@e69647c5feb1c614',
+                  'test target test/daemon/account.py#L516-L532@f1cfa8516e4b7402',
+                  'test target test/daemon/account.py#L534-L544@2a3799e27f062b94',
+                  'test target test/daemon/account.py#L546-L565@85b343bcbcee621c',
+                  'test target test/wfgui/session.cpp#L1696-L1769@8bd19312cb1a2ae7']
+      }
+      -[communicatesWith]-> desktopUX.visibility 'Distinguish the selected mode from current presence'
+      -[implementedBy]-> broker.warframe.presence 'Require a Warframe lease for manual as well as automatic visibility'
+    }
+    accountRecovery = component 'Recover access without exposing other orders' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.accountRecovery', 'require realization']
+        interaction 'accountRecovery' surface 'Warframe Market' target 'Distinguish unverified, expired and unavailable sessions and permit safe local sign-out when offline'
+        evidence ['test surface test/daemon/account.py#L371-L376@06e2bb6044751114',
+                  'test target test/daemon/account.py#L368-L381@a25c951d294d1e12',
+                  'test target test/daemon/account.py#L383-L399@44d39e9cc898c1e2',
+                  'test target test/wfgui/session.cpp#L1477-L1556@814d96897397d923',
+                  'test target test/daemon/account.py#L497-L514@a2f72511ce66ab14',
+                  'test target test/wfgui/session.cpp#L1558-L1641@ec5813e8e88c8501',
+                  'test target test/wfgui/session.cpp#L1643-L1694@8fbdfce3efbfab7b']
+      }
+      -[communicatesWith]-> desktopUX.account 'Show Retry and Sign out instead of stale orders'
+      -[implementedBy]-> broker.warframe.account 'Keep identity checks and sign-out local to the verified cursor'
+      -[implementedBy]-> workbench.lease 'Retire the previous order desk on ownership conflict'
+    }
+    orderLots = component 'Preserve the terms of an existing order' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.orderLots', 'require realization']
+        interaction 'orderLots' surface 'Warframe Market' target 'Allow only visibility to change on a partial lot, enforce whole trades and preserve variant fields when metadata is absent'
+        evidence ['test surface test/daemon/account.py#L309-L315@7ae6f4d5d8b80329',
+                  'test target test/daemon/account.py#L309-L343@f55b37007da9130b',
+                  'test target test/wfgui/workbench.cpp#L411-L462@fb8dc1c57c2dbe86',
+                  'test target test/wfgui/workbench.cpp#L464-L509@143a91d4775def82',
+                  'test target test/wfgui/session.cpp#L2124-L2171@72821ff69276ac0a']
+      }
+      -[communicatesWith]-> desktopUX.edit 'Review the adjusted quantity and preserve variant limits'
+      -[implementedBy]-> broker.warframe.account 'Send only visibility after comparing prior terms'
+    }
+    presenceUpgrade = component 'Review previous Market visibility' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.presenceUpgrade', 'require realization']
+        interaction 'presenceUpgrade' surface 'Warframe Market' target 'Recognize a previously saved mode without publishing it for an unconfirmed account or replacing an existing account preference'
+        evidence ['test surface test/daemon/account.py#L574-L579@3f27fd53aa42bdb6',
+                  'test target test/daemon/account.py#L574-L592@3e52b3282429bc50',
+                  'test target test/daemon/account.py#L594-L611@4938c602d7a288eb',
+                  'test target test/daemon/account.py#L613-L633@f7fe35face3a770c',
+                  'test target test/daemon/account.py#L635-L648@fab9dbc6a9f075a6',
+                  'test target test/daemon/systemd.py#L44-L61@f5505c1b0bf0a940',
+                  'test target test/wfgui/preview.py#L218-L231@5a745988b3830de4']
+      }
+      -[communicatesWith]-> desktopUX.visibility 'Offer once, never select a setting on behalf of the account'
+      -[implementedBy]-> broker.warframe.presence 'Persist only an explicit choice'
+    }
+    marketRecovery = component 'Restore time-stamped observations, never active offers' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.marketRecovery', 'require realization']
+        interaction 'marketRecovery' surface 'Warframe Market' target 'Last known catalog, basic and variant quotes retain source time without a new order request'
+        evidence ['test surface test/daemon/relics.py#L1130-L1136@1bf5a19b77dc4753',
+                  'test target test/daemon/relics.py#L1130-L1182@2c32777bd6aa3358',
+                  'test target test/daemon/relics.py#L1184-L1208@4c09c59fa5ec4dae',
+                  'test target test/daemon/relics.py#L1210-L1236@72ebc2e5f067c9b6',
+                  'test target test/daemon/relics.py#L1275-L1303@6138d9dc59ca81df']
+      }
+      -[implementedBy]-> broker.warframe.marketArchive 'Read a public generation on demand'
+    }
+    quotes = component 'Preflight the selection and quote only those slugs' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.quotes', 'require realization']
+        interaction 'quotes' surface 'Warframe CLI' target 'Guarded bulk quotes'
+        evidence ['test surface test/daemon/relics.py#L1042-L1046@2f4b3f99d08e5db3',
+                  'test target test/daemon/relics.py#L1042-L1116@d8297743c5a2ebb2',
+                  'test target test/daemon/relics.py#L1238-L1273@96274d45c5bdc8bf']
+      }
+      -[implementedBy]-> broker.warframe.market 'Reads'
+    }
+    alerts = component 'Recover alert policy' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.alerts', 'require realization']
+        interaction 'alerts' surface 'Upgrade' target 'Fissure mode and filters without replacing current policy'
+        evidence ['test surface test/daemon/migration.py#L51-L56@7d8956eb8f71ba04',
+                  'test target test/daemon/migration.py#L49-L74@a6ef083049d1fabc']
+      }
+      -[implementedBy]-> broker.recovery 'Uses'
+    }
+    builds = component 'Recover personal builds' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.builds', 'require realization']
+        interaction 'builds' surface 'Upgrade' target 'Build groups with revisions and snapshots without old runtime'
+        evidence ['test surface test/daemon/migration.py#L86-L94@8ba3e715f4d732f2',
+                  'test target test/daemon/migration.py#L76-L104@1f314a251a28b9ad']
+      }
+      -[implementedBy]-> broker.recovery 'Uses'
+    }
+  }
+
+  productContract.fieldDefaults -[implementedBy]-> productRoutes.fieldDefaults
+  productContract.stablePages -[implementedBy]-> productRoutes.stablePages
+  productContract.scalarFilters -[implementedBy]-> productRoutes.scalarFilters
+  productContract.countOnly -[implementedBy]-> productRoutes.countOnly
+  productContract.catalogFields -[implementedBy]-> productRoutes.catalogFields
+  productContract.unifiedSearch -[implementedBy]-> productRoutes.unifiedSearch
+  productContract.localSources -[implementedBy]-> productRoutes.localSources
+  productContract.nestedMembers -[implementedBy]-> productRoutes.nestedMembers
+  productContract.playerDiscovery -[implementedBy]-> productRoutes.playerDiscovery
+  productContract.officialExports -[implementedBy]-> productRoutes.officialExports
+  productContract.refreshScope -[implementedBy]-> productRoutes.refreshScope
+
+  productContract.worldSchema -[implementedBy]-> productRoutes.worldSchema
+  productContract.worldNames -[implementedBy]-> productRoutes.worldNames
+  productContract.worldOffline -[implementedBy]-> productRoutes.worldOffline
+  productContract.worldViews -[implementedBy]-> productRoutes.worldViews
+  productContract.worldWatch -[implementedBy]-> productRoutes.worldWatch
+  productContract.worldSnapshot -[implementedBy]-> productRoutes.worldSnapshot
+  productContract.vendorStock -[implementedBy]-> productRoutes.vendorStock
+  productContract.equipmentChoices -[implementedBy]-> productRoutes.equipmentChoices
+  productContract.announcementLanguage -[implementedBy]-> productRoutes.announcementLanguage
+
+  productContract.playerDelta -[implementedBy]-> productRoutes.playerDelta
+  productContract.sourcePair -[implementedBy]-> productRoutes.sourcePair
+  productContract.playerExport -[implementedBy]-> productRoutes.playerExport
+  productContract.playerQuery -[implementedBy]-> productRoutes.playerQuery
+  productContract.archiveFailure -[implementedBy]-> productRoutes.archiveFailure
+  productContract.personalNames -[implementedBy]-> productRoutes.personalNames
+  productContract.progressDefaults -[implementedBy]-> productRoutes.progressDefaults
+  productContract.playerRevision -[implementedBy]-> productRoutes.playerRevision
+  productContract.logSource -[implementedBy]-> productRoutes.logSource
+  productContract.logDamage -[implementedBy]-> productRoutes.logDamage
+
+  productContract.abilitySlot -[implementedBy]-> productRoutes.abilitySlot
+  productContract.effectTrace -[implementedBy]-> productRoutes.effectTrace
+  productContract.namedLoadout -[implementedBy]-> productRoutes.namedLoadout
+  productContract.formaSources -[implementedBy]-> productRoutes.formaSources
+  productContract.forma -[implementedBy]-> productRoutes.forma
+  productContract.offlinePlan -[implementedBy]-> productRoutes.offlinePlan
+  productContract.conditionalBuild -[implementedBy]-> productRoutes.conditionalBuild
+  productContract.automaticBuff -[implementedBy]-> productRoutes.automaticBuff
+  productContract.planResult -[implementedBy]-> productRoutes.planResult
+  productContract.publicBuild -[implementedBy]-> productRoutes.publicBuild
+
+  productContract.marketAvailability -[implementedBy]-> productRoutes.marketAvailability
+  productContract.accountRecovery -[implementedBy]-> productRoutes.accountRecovery
+  productContract.orderLots -[implementedBy]-> productRoutes.orderLots
+  productContract.presenceUpgrade -[implementedBy]-> productRoutes.presenceUpgrade
+  productContract.marketRecovery -[implementedBy]-> productRoutes.marketRecovery
+  productContract.quotes -[implementedBy]-> productRoutes.quotes
+  productContract.alerts -[implementedBy]-> productRoutes.alerts
+  productContract.builds -[implementedBy]-> productRoutes.builds
+}
+
+views {
+  view outcomesCatalogQueries {
+    #perspective-ux
+    title 'Search and page catalogs'
+    include productContract.fieldDefaults, productRoutes.fieldDefaults,
+            productContract.stablePages, productRoutes.stablePages,
+            productContract.scalarFilters, productRoutes.scalarFilters,
+            productContract.countOnly, productRoutes.countOnly,
+            productContract.catalogFields, productRoutes.catalogFields,
+            productContract.unifiedSearch, productRoutes.unifiedSearch,
+            productContract.localSources, productRoutes.localSources,
+            productContract.nestedMembers, productRoutes.nestedMembers,
+            productContract.playerDiscovery, productRoutes.playerDiscovery,
+            productContract.officialExports, productRoutes.officialExports,
+            productContract.refreshScope, productRoutes.refreshScope
+  }
+
+  view outcomesWorld {
+    #perspective-ux
+    title 'World state, clocks and saved feeds'
+    include productContract.worldSchema, productRoutes.worldSchema,
+            productContract.worldNames, productRoutes.worldNames,
+            productContract.worldOffline, productRoutes.worldOffline,
+            productContract.worldViews, productRoutes.worldViews,
+            productContract.worldWatch, productRoutes.worldWatch,
+            productContract.worldSnapshot, productRoutes.worldSnapshot,
+            productContract.vendorStock, productRoutes.vendorStock,
+            productContract.equipmentChoices, productRoutes.equipmentChoices,
+            productContract.announcementLanguage, productRoutes.announcementLanguage
+  }
+
+  view outcomesPlayer {
+    #perspective-ux
+    title 'Live and offline inventory'
+    include productContract.playerDelta, productRoutes.playerDelta,
+            productContract.sourcePair, productRoutes.sourcePair,
+            productContract.playerExport, productRoutes.playerExport,
+            productContract.playerQuery, productRoutes.playerQuery,
+            productContract.archiveFailure, productRoutes.archiveFailure,
+            productContract.personalNames, productRoutes.personalNames,
+            productContract.progressDefaults, productRoutes.progressDefaults,
+            productContract.playerRevision, productRoutes.playerRevision,
+            productContract.logSource, productRoutes.logSource,
+            productContract.logDamage, productRoutes.logDamage
+  }
+
+  view outcomesBuilds {
+    #perspective-ux
+    title 'Build inputs and computed plans'
+    include productContract.abilitySlot, productRoutes.abilitySlot,
+            productContract.effectTrace, productRoutes.effectTrace,
+            productContract.namedLoadout, productRoutes.namedLoadout,
+            productContract.formaSources, productRoutes.formaSources,
+            productContract.forma, productRoutes.forma,
+            productContract.offlinePlan, productRoutes.offlinePlan,
+            productContract.conditionalBuild, productRoutes.conditionalBuild,
+            productContract.automaticBuff, productRoutes.automaticBuff,
+            productContract.planResult, productRoutes.planResult,
+            productContract.publicBuild, productRoutes.publicBuild
+  }
+
+  view outcomesAlertsAndOrders {
+    #perspective-ux
+    title 'Warframe alerts, Market accounts and orders'
+    include productContract.marketAvailability, productRoutes.marketAvailability,
+            productContract.accountRecovery, productRoutes.accountRecovery,
+            productContract.orderLots, productRoutes.orderLots,
+            productContract.presenceUpgrade, productRoutes.presenceUpgrade,
+            productContract.marketRecovery, productRoutes.marketRecovery,
+            productContract.quotes, productRoutes.quotes,
+            productContract.alerts, productRoutes.alerts,
+            productContract.builds, productRoutes.builds
+  }
+
+  view ownersCatalogQueries {
+    #perspective-implementation
+    title 'Owners: Search and page catalogs'
+    include productRoutes.fieldDefaults -> broker.query,
+            productRoutes.fieldDefaults -> toolOperations,
+            productRoutes.stablePages -> broker.query,
+            productRoutes.stablePages -> broker.warframe.reference,
+            productRoutes.scalarFilters -> broker.query,
+            productRoutes.scalarFilters -> broker.warframe.player,
+            productRoutes.countOnly -> broker.query,
+            productRoutes.catalogFields -> broker.warframe.reference,
+            productRoutes.catalogFields -> broker.warframe.catalog,
+            productRoutes.catalogFields -> toolOperations,
+            productRoutes.unifiedSearch -> toolOperations,
+            productRoutes.localSources -> toolOperations,
+            productRoutes.localSources -> broker.warframe.localCatalog,
+            productRoutes.localSources -> broker.warframe.reference,
+            productRoutes.nestedMembers -> datasetSchema,
+            productRoutes.nestedMembers -> broker.query,
+            productRoutes.playerDiscovery -> broker.query,
+            productRoutes.playerDiscovery -> broker.warframe.player,
+            productRoutes.officialExports -> broker.warframe.reference,
+            productRoutes.officialExports -> broker.warframe.catalog,
+            productRoutes.refreshScope -> toolOperations,
+            productRoutes.refreshScope -> broker.warframe.catalog,
+            productRoutes.refreshScope -> broker.warframe.reference,
+            productRoutes.refreshScope -> broker.warframe.mastery,
+            productRoutes.refreshScope -> broker.warframe.world
+  }
+
+  view ownersWorld {
+    #perspective-implementation
+    title 'Owners: World state, clocks and saved feeds'
+    include productRoutes.worldSchema -> toolOperations,
+            productRoutes.worldNames -> broker.warframe.worldLabels,
+            productRoutes.worldOffline -> broker.warframe.world,
+            productRoutes.worldViews -> broker.warframe.worldRecords,
+            productRoutes.worldWatch -> commands.worldWatch,
+            productRoutes.worldSnapshot -> commands.worldFiles,
+            productRoutes.worldSnapshot -> commands.worldWatch,
+            productRoutes.worldSnapshot -> broker.warframe.snapshots,
+            productRoutes.vendorStock -> broker.warframe.worldRecords,
+            productRoutes.equipmentChoices -> broker.warframe.loadouts,
+            productRoutes.announcementLanguage -> broker.warframe.worldRecords,
+            productRoutes.announcementLanguage -> commands.worldWatch
+  }
+
+  view ownersPlayer {
+    #perspective-implementation
+    title 'Owners: Live and offline inventory'
+    include productRoutes.playerDelta -> broker.warframe.player,
+            productRoutes.sourcePair -> broker.warframe.player,
+            productRoutes.sourcePair -> broker.warframe.history,
+            productRoutes.playerExport -> broker.warframe.player,
+            productRoutes.playerQuery -> broker.query,
+            productRoutes.archiveFailure -> broker.warframe.history,
+            productRoutes.archiveFailure -> broker.warframe.player,
+            productRoutes.personalNames -> broker.warframe.player,
+            productRoutes.personalNames -> broker.warframe.worldLabels,
+            productRoutes.progressDefaults -> broker.warframe.player,
+            productRoutes.playerRevision -> inspector.commands,
+            productRoutes.playerRevision -> toolOperations,
+            productRoutes.playerRevision -> broker.warframe.player,
+            productRoutes.logSource -> observerWF.log,
+            productRoutes.logSource -> session.journal,
+            productRoutes.logSource -> broker.warframe.events,
+            productRoutes.logDamage -> broker.warframe.events
+  }
+
+  view ownersBuilds {
+    #perspective-implementation
+    title 'Owners: Build inputs and computed plans'
+    include productRoutes.abilitySlot -> broker.warframe.player,
+            productRoutes.abilitySlot -> broker.warframe.statistics,
+            productRoutes.effectTrace -> broker.warframe.statistics,
+            productRoutes.effectTrace -> toolOperations,
+            productRoutes.namedLoadout -> broker.warframe.statistics,
+            productRoutes.formaSources -> commands.forma,
+            productRoutes.formaSources -> broker.warframe.planner,
+            productRoutes.forma -> commands.forma,
+            productRoutes.offlinePlan -> broker.warframe.planner,
+            productRoutes.conditionalBuild -> broker.warframe.statistics,
+            productRoutes.automaticBuff -> broker.warframe.statistics,
+            productRoutes.planResult -> broker.warframe.planner,
+            productRoutes.planResult -> broker.warframe.builds,
+            productRoutes.planResult -> workbench.builds,
+            productRoutes.publicBuild -> broker.warframe.imports
+  }
+
+  view ownersAlertsAndOrders {
+    #perspective-implementation
+    title 'Owners: Warframe alerts, Market accounts and orders'
+    include productRoutes.marketAvailability -> broker.warframe.presence,
+            productRoutes.accountRecovery -> broker.warframe.account,
+            productRoutes.accountRecovery -> workbench.lease,
+            productRoutes.orderLots -> broker.warframe.account,
+            productRoutes.presenceUpgrade -> broker.warframe.presence,
+            productRoutes.marketRecovery -> broker.warframe.marketArchive,
+            productRoutes.quotes -> broker.warframe.market,
+            productRoutes.alerts -> broker.recovery,
+            productRoutes.builds -> broker.recovery
+  }
+}

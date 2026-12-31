@@ -1,0 +1,395 @@
+views {
+  dynamic view desktopFilters {
+    #perspective-ux #perspective-runtime
+    title 'Refine a collection without losing the underlying workspace'
+    desktopUX.window -> desktopUX.foundry 'Select Foundry'
+    desktopUX.foundry -> desktopUX.filters 'Ctrl+F selects the current search'
+    desktopUX.filters -> desktopUX.filterSheet 'Inspect additional filters'
+    desktopUX.filterSheet -> workbench.collection 'Select Prime'
+    desktopUX.filterSheet -> workbench.collection 'Select Normal instead or deselect to include both'
+    desktopUX.filterSheet -> desktopUX.filters 'Dismiss and preserve the query'
+  }
+
+  dynamic view desktopRails {
+    #perspective-ux #perspective-runtime
+    title 'Reveal the right rail without changing the selected page'
+    desktopUX.window -> workbench.navigation 'Toggle the right rail'
+    workbench.navigation -> workbench.rail 'Show the retained tab docked or place a drawer over the page'
+    workbench.navigation -> workbench.subscriptions 'Follow the visible tab only'
+    desktopUX.window -> desktopUX.activity 'Select Activity'
+    desktopUX.activity -> desktopUX.alertChoice 'Show the current alert policy'
+    desktopUX.alertChoice -> desktopUX.activity 'An outside click including a blank gutter dismisses only the popup'
+    session.controls -> workbench.navigation 'Escape dismisses the remaining drawer'
+  }
+
+  dynamic view desktopReflow {
+    #perspective-ux #perspective-runtime
+    title 'Resize the workspace without clipping the last card or crossing rows'
+    desktopUX.window -> workbench.navigation 'Collapse or reopen either docked rail'
+    workbench.navigation -> presentation.region 'Set the target fractions without replacing page identity'
+    session.loop -> session.window 'Grant another frame while motion remains'
+    session.window -> presentation.region 'Sample both fractions at one instant; snap for reduced motion'
+    presentation.region -> presentation.measuredSlots 'Fit categories, search and tools; measure the complete header at this width'
+    presentation.measuredSlots -> presentation.region 'Mount only cells intersecting the remaining viewport; keep the same editor on wrap'
+    presentation.region -> presentation.layout 'Reuse the measured header and lay out the current columns, rows and clip'
+    presentation.layout -> presentation.motion 'Apply only independent descendant effects'
+    presentation.motion -> paint.fragments 'Place whole rows inside the current viewport'
+    presentation.motion -> presentation.routes 'Use the same clip, thumb and control positions'
+    session.controls -> workbench.valuation 'Notify demand only for accepted visible rows'
+  }
+
+  dynamic view desktopKeyboard {
+    #perspective-ux
+    title 'Keyboard navigation follows the displayed workspace'
+    session.seat -> session.controls 'F6 or Shift+F6'
+    session.controls -> presentation.input 'Move between visible groups; omit the covered page in a drawer'
+    session.controls -> presentation.actions 'Change keyboard styling without synthesizing a hover'
+    session.seat -> session.controls 'Ctrl+F'
+    session.controls -> workbench.shell 'Open the search field'
+    presentation.actions -> session.controls 'Focus the field when its placement is accepted'
+    session.controls -> presentation.editor 'Home and End move the caret'
+    session.controls -> presentation.actions 'Return submits the focused single-line field once outside composition'
+    presentation.actions -> workbench.orders 'Only the password field submits sign-in; never an order change'
+    session.controls -> workbench.navigation 'Escape dismisses the topmost transient before the underlying page'
+    session.seat -> session.controls 'Page Down'
+    session.controls -> presentation.input 'Choose the focused section or the primary page'
+    session.controls -> presentation.actions 'Scroll by four fifths of the viewport; arrows use scaled steps'
+  }
+
+  dynamic view desktopAlerts {
+    #perspective-ux #perspective-runtime #perspective-data
+    title 'Inspect or change alerts independently of the mission list'
+    desktopUX.window -> desktopUX.activity 'Open the rail'
+    desktopUX.activity -> desktopUX.alertChoice 'Inspect the current mode'
+    desktopUX.alertChoice -> desktopUX.activity 'Escape: no policy change'
+    desktopUX.activity -> desktopUX.alertChoice 'Open again'
+    desktopUX.alertChoice -> desktopUX.alertPolicy 'Select GUI or On'
+    workbench.rail -> workbench.alerts 'Select the lifetime'
+    workbench.alerts -> workbench.editing 'Write the mode against the current revision without replacing filters'
+    desktopUX.alertPolicy -> desktopUX.activity 'Update the indicator after confirmation'
+    desktopUX.activity -> desktopUX.rules 'Edit tiers or add an alert for a mission'
+    desktopUX.rules -> desktopUX.alertPolicy 'Apply once; the mission difficulty selector remains independent'
+    desktopUX.activity -> desktopUX.relics 'A tier jump still works and does not change alerts'
+  }
+
+  dynamic view desktopCard {
+    #perspective-ux #perspective-runtime
+    title 'Inspect an equipped or saved card without mutating the build'
+    desktopUX.groups -> desktopUX.member 'Choose a saved build'
+    workbench.builds -> workbench.cards 'Publish saved slots and request optional details'
+    workbench.cards -> channel 'One batch of exact identities and optional ranks'
+    workbench.cards -> workbench.media 'Request artwork independently of the text'
+    desktopUX.member -> desktopUX.expanded 'Hover before or after artwork arrives'
+    desktopUX.expanded -> workbench.cards 'Keep the same slot anchor while loading'
+    workbench.cards -> presentation.canvas 'Expand the body to fit the effects and applicability without moving neighboring slots'
+    workbench.cards -> desktopUX.expanded 'Only scroll a card when it exceeds the available window height'
+    desktopUX.expanded -> desktopUX.member 'Return to the same comparison'
+  }
+
+  dynamic view desktopLifetime {
+    #perspective-ux #perspective-runtime
+    title 'One desktop session, independent page and private account demand'
+    workbench.shell -> workbench.preferences 'Load local scale and favourites'
+    workbench.shell -> workbench.lease 'Start without waiting for the game'
+    workbench.lease -> channel 'Attach desktop on a dedicated socket'
+    channel -> workbench.lease 'Accept service epoch'
+    workbench.lease -> workbench.subscriptions 'Start independent reads'
+    workbench.subscriptions -> channel 'Watch Arsenal and visible activity'
+    channel -> workbench.subscriptions 'Apply accepted snapshot before asking for the next cursor'
+    workbench.subscriptions -> workbench.collection 'Known data replaces placeholders in place'
+    workbench.subscriptions -> workbench.navigation 'Distinguish loading, missing profile and unknown rank. Show saved data as Offline with the observation date in the sidebar hint, never a fabricated zero'
+    channel -> workbench.subscriptions 'Unchanged long poll expires: keep accepted bytes and cursor'
+    workbench.subscriptions -> channel 'Renew immediately with that cursor, never retry a write as a watch'
+    workbench.lease -> workbench.orders 'Only confirmed absence shows sign in'
+    workbench.navigation -> workbench.subscriptions 'Retire obsolete requests, preserve page state'
+    channel -> workbench.lease 'On hangup stop using the old generation'
+    workbench.lease -> workbench.subscriptions 'Reconnect with fresh baselines, not mutation replay'
+  }
+
+  dynamic view desktopPartBook {
+    #perspective-ux #perspective-runtime #perspective-data
+    title 'Open the market from an ingredient without leaving Foundry'
+    desktopUX.foundry -> desktopUX.prices 'Choose the initial side from the quantity available to this recipe slot'
+    desktopUX.prices -> workbench.navigation 'Open the docked rail or drawer without changing the page'
+    workbench.navigation -> workbench.subscriptions 'Request the slug or component path only while the rail is visible'
+    workbench.subscriptions -> channel 'One book for the current item and variant'
+    channel -> broker.ingress 'Validate one of slug or component'
+    broker.ingress -> broker.domains 'Admit a public lookup even before inventory arrives'
+    broker.domains -> broker.warframe.market 'Resolve the requested item before provider admission'
+    broker.warframe.market -> broker.warframe.catalog 'Read the blueprint aliases of the requested game path'
+    broker.warframe.catalog -> broker.warframe.market 'Join the alias paths to listings; reject missing or ambiguous identities'
+    broker.warframe.market -> broker.domains 'Return the detailed book keyed by slug and variant with the requested path'
+    broker.domains -> broker.sessions 'Deliver only to the active interest'
+    broker.sessions -> broker.ingress 'Release the reply'
+    broker.ingress -> channel 'Encode the book or explicit failure'
+    channel -> workbench.subscriptions 'Reject a reply for any other path'
+    workbench.subscriptions -> workbench.rail 'Show either side from the same book without trading'
+  }
+
+  dynamic view desktopPart {
+    #perspective-ux #perspective-runtime
+    title 'Go from a component to relics, and from a reward to prices'
+    desktopUX.window -> desktopUX.foundry 'Foundry'
+    desktopUX.foundry -> desktopUX.item 'Open part actions'
+    desktopUX.item -> desktopUX.relics 'Find matching drops by canonical item'
+    desktopUX.relics -> desktopUX.item 'Choose a reward'
+    desktopUX.item -> desktopUX.prices 'Show its listing in the right rail'
+    desktopUX.prices -> desktopUX.activity 'Switch to fissures without losing the grid'
+    desktopUX.activity -> desktopUX.relics 'Select Omnia: clear the search and select All'
+  }
+
+  dynamic view desktopRanks {
+    #perspective-ux #perspective-runtime
+    title 'Display owned upgrades independently of market availability'
+    broker.domains -> broker.warframe.player 'Accept rank counts and loadouts with the complete baseline'
+    desktopUX.inventory -> workbench.collection 'Select Mods or Arcanes'
+    workbench.subscriptions -> channel 'Read the selected partition only for an observed upgrade revision'
+    broker.warframe.projections -> broker.warframe.player 'Pin upgrade counts and equipped slots from the same baseline'
+    broker.warframe.projections -> broker.warframe.catalog 'Join only the requested definition partition'
+    workbench.collection -> workbench.valuation 'Stable key per item and rank, independent of display name'
+    broker.warframe.appraisals -> broker.warframe.market 'Price a visible rank only if the listing supports it'
+    desktopUX.inventory -> desktopUX.item 'Open the same rank or refinement in the book'
+  }
+
+  dynamic view desktopAppraisals {
+    #perspective-ux #perspective-runtime
+    title 'Price what the player sees without requiring market access for inventory'
+    desktopUX.inventory -> workbench.collection 'Choose stacks or sets, filter and order'
+    desktopUX.mastery -> workbench.collection 'Choose acquisition method; Platinum ranks remaining XP per cost'
+    workbench.collection -> workbench.valuation 'Use the current Arsenal cursor and scope'
+    workbench.valuation -> channel 'Request a cache-only appraisal baseline'
+    broker.warframe.appraisals -> broker.warframe.projections 'Require matching stock revision'
+    session.controls -> workbench.valuation 'Publish only the accepted visible interval'
+    workbench.valuation -> channel 'Refresh one visible expired row'
+    broker.warframe.appraisals -> broker.warframe.market 'Price the exact stack, set or missing purchasable parts'
+    workbench.valuation -> workbench.collection 'Update ask and bid together without replacing accepted quantities or component facts'
+    desktopUX.inventory -> desktopUX.item 'Choose WTS, WTB or a set component and keep the exact item identity'
+  }
+
+  dynamic view desktopValuations {
+    #perspective-ux #perspective-runtime
+    title 'Match market work to the accepted planner grid'
+    desktopUX.relics -> workbench.planner 'Select squad size, sort and filter'
+    workbench.subscriptions -> workbench.planner 'Show catalog and available estimates immediately'
+    desktopUX.relics -> workbench.planner 'Apply collection filters, favourites and grade comparisons to the baseline'
+    session.controls -> workbench.valuation 'Publish accepted rows after viewport clipping'
+    workbench.planner -> workbench.valuation 'Retain visible identities in display order'
+    workbench.valuation -> channel 'Request one due family by inventory path'
+    broker.warframe.relics -> broker.warframe.market 'Resolve missing eligible rewards below interactive priority'
+    workbench.valuation -> workbench.planner 'Update the matching row, keeping its key'
+  }
+
+  dynamic view desktopListings {
+    #perspective-ux #perspective-runtime
+    title 'Browse a public book and copy a listing without trading'
+    desktopUX.prices -> desktopUX.suggestions 'Type a name over an open book'
+    desktopUX.suggestions -> desktopUX.prices 'Select a matching identity'
+    desktopUX.prices -> workbench.rail 'Keep the field populated but retire the search request'
+    workbench.rail -> workbench.subscriptions 'Request both sides for the selected variant'
+    workbench.subscriptions -> channel 'Read a scoped book; refresh requests a newer publication'
+    channel -> broker.ingress 'Decode slug or component, never both'
+    broker.ingress -> broker.sessions 'Admit a public read'
+    broker.sessions -> broker.domains 'Dispatch the book request'
+    broker.domains -> broker.warframe.market 'Use the cached variant or wait for a shared fetch'
+    broker.warframe.market -> broker.domains 'Return both sides and provider metadata or an explicit failure'
+    broker.domains -> broker.sessions 'Return to the live interest'
+    broker.sessions -> broker.ingress 'Complete the request'
+    broker.ingress -> channel 'Encode name, image, lot support, limits and offers'
+    channel -> workbench.subscriptions 'Check the requested identity'
+    workbench.subscriptions -> workbench.rail 'Accept the corresponding book, not a superseded response'
+    workbench.rail -> desktopUX.prices 'Display player and status, quantity, and price per lot'
+    desktopUX.prices -> desktopUX.whisper 'Select one offer'
+    desktopUX.whisper -> workbench.rail 'Use the displayed item and order'
+    workbench.rail -> session.controls 'Copy only within the activating input event'
+    session.controls -> session.selection 'Offer the whisper using the input serial'
+  }
+
+  dynamic view desktopVisibility {
+    #perspective-ux #perspective-runtime
+    title 'Resolve an unscoped visibility preference without advertising it'
+    desktopUX.account -> desktopUX.orders 'Display the verified account only'
+    desktopUX.orders -> desktopUX.visibility 'The matching watch offers a previous setting and an invisible current mode'
+    desktopUX.visibility -> workbench.orders 'Choose the previous mode or keep invisible with the displayed identity and revision'
+    workbench.orders -> workbench.lease 'Submit on an authenticated desktop connection'
+    desktopUX.visibility -> desktopUX.orders 'Acceptance removes the suggestion. A stale response never edits a different account.'
+    channel -> workbench.lease 'An account conflict also invalidates this window'
+    workbench.lease -> workbench.orders 'Drop the old identity, order details and pending drafts before refreshing'
+  }
+
+  dynamic view desktopRailPost {
+    #perspective-ux #perspective-runtime
+    title 'Verify a post without leaving the originating page'
+    desktopUX.foundry -> desktopUX.prices 'Open a component listing'
+    workbench.rail -> workbench.lease 'Recheck the account independently of offers'
+    desktopUX.prices -> desktopUX.edit 'Review the exact variant and whole lot'
+    workbench.rail -> workbench.editing 'Bind the pre-write orders and mutation identity'
+    workbench.editing -> workbench.lease 'Confirm once'
+    workbench.lease -> workbench.rail 'Check both the receipt and a matching new order ID'
+    desktopUX.edit -> desktopUX.prices 'Report the outcome on the rail'
+    desktopUX.prices -> workbench.rail 'When verification fails, refresh only the read'
+  }
+
+  dynamic view desktopOrder {
+    #perspective-ux #perspective-runtime #perspective-data
+    title 'Edit an order without repeating an uncertain provider action'
+    desktopUX.window -> desktopUX.account 'Market'
+    desktopUX.account -> desktopUX.orders 'Load the current account and its orders'
+    workbench.subscriptions -> channel 'Request public metadata for the exact item IDs, not the private order IDs'
+    channel -> broker.ingress 'Decode a bounded set of item IDs'
+    broker.ingress -> broker.sessions 'Admit a catalog read'
+    broker.sessions -> broker.domains 'Route the typed request'
+    broker.domains -> broker.warframe.market 'Resolve each unique catalog identity without requesting offers'
+    broker.warframe.market -> broker.warframe.projections 'Optionally join precise path and rank evidence without waiting for inventory'
+    broker.warframe.market -> broker.domains 'Return names, categories, optional quantities, artwork and trading terms'
+    broker.domains -> broker.sessions 'Return the catalog projection'
+    broker.sessions -> broker.ingress 'Complete the active read'
+    broker.ingress -> channel 'Deliver only exact, unambiguous matches'
+    channel -> workbench.subscriptions 'Accept the batch only for the mounted account snapshot'
+    workbench.subscriptions -> workbench.orders 'Decorate the order and enable catalog edits; preserve missing rows'
+    desktopUX.orders -> desktopUX.edit 'Select a specific listing and its complete lot size'
+    desktopUX.edit -> desktopUX.review 'Connection lost while awaiting confirmation'
+    desktopUX.review -> desktopUX.orders 'Check receipt and current orders, then reconcile'
+  }
+
+  dynamic view desktopOrderReview {
+    #perspective-ux #perspective-runtime
+    title 'Review and apply one captured set of personal orders'
+    desktopUX.orders -> desktopUX.orderFilters 'Filter, sort or check cards by order ID'
+    desktopUX.orderFilters -> desktopUX.orderReview 'Show affected rows before any change'
+    desktopUX.orderReview -> desktopUX.orders 'Confirm the captured account and scope'
+    desktopUX.orders -> workbench.orders 'Issue one request against the accepted revision'
+    workbench.orders -> workbench.subscriptions 'Wait for the receipt and a fresh authoritative read'
+    workbench.subscriptions -> workbench.orders 'Compare all rows independent of provider ordering'
+    workbench.orders -> workbench.subscriptions 'Continue only after confirmed identical readback, never after reconnect'
+  }
+
+  dynamic view desktopBuild {
+    #perspective-ux #perspective-runtime #perspective-data
+    title 'Add a configuration and compare its plan'
+    desktopUX.window -> desktopUX.groups 'Build Planner'
+    desktopUX.groups -> desktopUX.equipment 'Add a configuration'
+    desktopUX.equipment -> desktopUX.member 'Preview one owned instance and config'
+    desktopUX.equipment -> desktopUX.buildEdit 'Add configuration: choose a compatible group'
+    desktopUX.buildEdit -> desktopUX.equipment 'Confirm once and stay with the preview'
+    desktopUX.equipment -> desktopUX.groups 'Open group selects the saved member'
+    desktopUX.groups -> desktopUX.plan 'Calculate'
+    desktopUX.plan -> desktopUX.member 'Choose planned view and hover a mod'
+  }
+
+  dynamic view desktopMastery {
+    #perspective-ux #perspective-runtime
+    title 'Read Mastery without delaying inventory or replacing unknown progress with zero'
+    desktopUX.window -> desktopUX.mastery 'Open Mastery Helper'
+    workbench.subscriptions -> channel 'Request progress only for the observed Arsenal cursor'
+    channel -> broker.warframe.mastery 'Reject a changed observation before reading or publishing'
+    broker.warframe.mastery -> broker.warframe.projections 'Combine skills and missions with the corresponding equipment ranks'
+    broker.warframe.mastery -> broker.network 'When needed refresh region metadata; offline use the last validated copy'
+    broker.warframe.mastery -> workbench.subscriptions 'Report observed counts independently of catalog totals'
+    workbench.subscriptions -> workbench.collection 'Ignore responses for older Arsenal revisions'
+    workbench.collection -> desktopUX.mastery 'Show progress and locally recompute projected XP when favorites change'
+    workbench.valuation -> desktopUX.mastery 'Update pending count only for visible price targets'
+  }
+
+  dynamic view desktopPlanRestore {
+    #perspective-ux #perspective-runtime #perspective-data
+    title 'Reopen a calculation or follow a result in another window'
+    workbench.subscriptions -> workbench.builds 'Accept a complete group edition with a distinct plan stamp'
+    workbench.builds -> channel 'Read this revision and stamp once; defer renewal until needed'
+    channel -> broker.warframe.planner 'Read an exact result independently of any running solve'
+    broker.warframe.planner -> broker.writes 'Load the derived record and local proof, without fetching or solving'
+    broker.warframe.planner -> broker.warframe.gear 'Check the current instance if required; unavailable does not mean missing'
+    broker.warframe.planner -> broker.warframe.catalog 'Check only consumed file identities'
+    broker.warframe.planner -> broker.requests 'Reject stale or damaged data without changing the authored group'
+    channel -> workbench.builds 'Ignore a superseded detail, read or solve reply'
+    workbench.builds -> desktopUX.plan 'Offer the comparison only for members with a fit; do not switch tabs on a peer calculation'
+  }
+
+  dynamic view desktopPeerEdit {
+    #perspective-ux #perspective-runtime
+    title 'Follow a saved group across windows'
+    workbench.subscriptions -> channel 'Watch the last complete edition while Build Planner is visible'
+    channel -> broker.warframe.builds 'Wait for a new edition or return a replacement after reconnect'
+    desktopUX.buildEdit -> workbench.builds 'In another window confirm an edit of the displayed revision'
+    workbench.builds -> channel 'Submit one identified mutation'
+    channel -> broker.warframe.builds 'Accept independently of reply lifetime'
+    broker.warframe.builds -> broker.writes 'Order the commit with directory and detail reads'
+    broker.writes -> broker.warframe.builds 'Wake waiters only for newly committed changes, not identical additions, conflicts or replays'
+    broker.warframe.builds -> channel 'Page one edition; reject a superseded continuation'
+    channel -> workbench.subscriptions 'Finish all pages before returning watch credit'
+    workbench.subscriptions -> workbench.builds 'Check the selected revision; preserve unrelated edits and plans'
+    workbench.builds -> desktopUX.buildEdit 'If editing, keep local input and withhold stale confirmation'
+    workbench.builds -> desktopUX.groups 'Otherwise reload by member identity or return to the list on deletion'
+  }
+
+  dynamic view desktopStorage {
+    #perspective-ux #perspective-runtime #perspective-data
+    title 'Inspect memory or clean up one Warframe cache'
+    desktopUX.window -> desktopUX.storage 'Open Settings'
+    desktopUX.storage -> workbench.settings 'Inspect storage'
+    workbench.settings -> workbench.media 'Read currently mounted image size'
+    workbench.settings -> session.window 'Read retained layer size, or clear on explicit request'
+    session.window -> paint.products 'Retire samples but not backing or input history'
+    desktopUX.storage -> desktopUX.confirm 'Review one measured cache'
+    desktopUX.confirm -> desktopUX.storage 'Cancel or explicitly confirm'
+    workbench.settings -> session.pictures 'Thumbnails: revoke pending disk writes and remove only owned renditions'
+    workbench.settings -> channel 'Downloads: confirm the measured Warframe scope once'
+    broker.domains -> broker.assets 'Check operation and service epoch'
+    broker.assets -> broker.io 'Scan owned entries independently of the reactor'
+    channel -> workbench.settings 'If interrupted, measure again without retrying removal'
+    session.pictures -> channel 'If the object disappeared before opening, resolve the same source once'
+  }
+
+  dynamic view desktopStatistics {
+    #perspective-ux #perspective-runtime #perspective-data
+    title 'Compare one saved build under different effects'
+    desktopUX.groups -> desktopUX.member 'Select a member and inspect the available snapshot'
+    desktopUX.member -> desktopUX.statistics 'Open Stats'
+    desktopUX.statistics -> workbench.builds 'Use the selected group revision, member and target role'
+    workbench.builds -> channel 'Request all scenarios together'
+    broker.warframe.statistics -> broker.writes 'Pin the specified member before computing'
+    broker.warframe.statistics -> broker.requests 'Return named metrics, conditional limits, outcomes and exclusions'
+    channel -> workbench.builds 'Require the matching group receipt and target'
+    workbench.builds -> desktopUX.statistics 'Change scenario locally, edit enabled effects and recalculate explicitly'
+  }
+
+  dynamic view desktopDiscover {
+    #perspective-ux #perspective-runtime
+    title 'Browse without a saved group and return without losing the results'
+    desktopUX.window -> desktopUX.groups 'Build Planner: no saved groups'
+    desktopUX.groups -> desktopUX.discover 'Discover and search equipment'
+    desktopUX.discover -> workbench.builds 'Previous and Next retain the submitted title and provider order, including a return to offset zero. Search submits edits.'
+    desktopUX.discover -> desktopUX.sourceDetail 'Choose a build on a later page'
+    desktopUX.sourceDetail -> desktopUX.buildEdit 'Add to group'
+    desktopUX.buildEdit -> desktopUX.sourceDetail 'Escape: keep the preview and do not save'
+    desktopUX.sourceDetail -> desktopUX.discover 'Back: same page, query, order and scroll position'
+  }
+
+  dynamic view desktopOverframe {
+    #perspective-ux #perspective-runtime
+    title 'Choose a signed-in source without borrowing Market identity'
+    desktopUX.discover -> desktopUX.overframe 'Choose Account builds across equipment, or a single item. Sign in or reconnect. Public browsing is independent.'
+    desktopUX.overframe -> desktopUX.discover 'Cancel retains the public query. A connected profile offers My builds and My favorites.'
+    desktopUX.discover -> workbench.builds 'Bind scope and owner to search, page and preview'
+    broker.domains -> broker.warframe.imports 'Admit a private operation only through the desktop lease'
+    broker.warframe.imports -> broker.warframe.buildBrowser 'Use the isolated profile'
+    broker.warframe.buildBrowser -> wfSources.builds 'Check identity before and after the read, never send credentials to Retinue'
+    broker.warframe.buildBrowser -> broker.warframe.imports 'Return the requested page or expiry, never anonymous fallback'
+    broker.warframe.imports -> broker.requests 'Publish canonical equipment per result only in the original generation'
+    desktopUX.discover -> desktopUX.sourceDetail 'Bind the preview to both the selected result and its equipment'
+    desktopUX.sourceDetail -> desktopUX.discover 'Back restores the scoped page without narrowing to the previewed equipment'
+    desktopUX.discover -> desktopUX.overframe 'Sign out or retire an expired private view; saved groups remain local'
+  }
+
+  view desktopPlannerStates of desktopUX {
+    #perspective-ui #perspective-ux
+    title 'Build Planner: tab, detail and edit lifetimes'
+    include desktopUX.groups, desktopUX.equipment, desktopUX.discover, desktopUX.overframe, desktopUX.sourceDetail,
+            desktopUX.buildEdit, desktopUX.plan, desktopUX.member, desktopUX.expanded, desktopUX.statistics
+  }
+
+  view desktopStates of desktopUX {
+    #perspective-ui #perspective-ux
+    title 'Warframe desktop navigation and visible layers'
+    include desktopUX.*
+  }
+}

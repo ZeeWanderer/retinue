@@ -8,7 +8,8 @@
 - When Apollo is available, look up the optional `agent-workflow` tag.
 
 ## Architecture
-- When ownership, dependencies or execution order change, update the affected `architecture/*.c4` views. Verify them against source and tests.
+- Keep `architecture/*.daedalus` in sync with ownership, dependencies, execution order and user journeys.
+  Preserve stable IDs, distinguish dependencies from messages and transitions, and verify contracts against source and tests.
 - Update standalone guides when behavior changes. Readers must not need private tools or notes.
 - Follow [project structure](docs/developer/structure.md). Share mechanisms, not game-specific policy.
 - Keep fetching, canonical data and domain computation in the daemon; presentation and input in clients.

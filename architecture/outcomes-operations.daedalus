@@ -1,0 +1,576 @@
+// Implementation features and their owners. Expected outcomes live in capabilities.daedalus.
+model {
+  extend productRoutes {
+    // Service, diagnostics and collectors
+    resolution = component 'Current inventory and catalog audit' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.resolution', 'require realization']
+        interaction 'resolution' surface 'Warframe CLI' target 'Queryable unresolved identities'
+        evidence ['test surface test/daemon/reference.py#L236-L239@e5bc215092010043',
+                  'test target test/daemon/reference.py#L225-L243@f1475643aa2e2d47']
+      }
+      -[implementedBy]-> broker.warframe.observations 'Audit'
+    }
+    resolutionRecovery = component 'Reconcile evidence independently for the player, provider and each client' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.resolutionRecovery', 'require realization']
+        interaction 'resolutionRecovery' surface 'Warframe diagnostics' target 'Restore outstanding failures and replace only the scope that was completely audited'
+        evidence ['test surface test/daemon/reference.py#L385-L387@acb9e9c1852a3b35',
+                  'test target test/daemon/reference.py#L370-L432@23f87bb316423dc0',
+                  'test target test/daemon/reference.py#L932-L959@8efae0ce8077670d',
+                  'test target test/daemon/artwork.py#L249-L313@15725caca020c244',
+                  'test target test/daemon/notifications.py#L415-L428@5d0c2e597d4c28c0',
+                  'test target test/session/pictures.cpp#L259-L361@25a64d158e35d3b5',
+                  'test target test/daemon/artwork.py#L316-L338@d3f3d0949278ffd5']
+      }
+      -[implementedBy]-> broker.warframe.observations 'Pin the full projection before filtering'
+      -[implementedBy]-> broker.writes 'Serialize image results and audit snapshots with edits'
+    }
+    incidents = component 'Filter past and current failures' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.incidents', 'require realization']
+        interaction 'incidents' surface 'Warframe CLI' target 'Filtered diagnostic records'
+        evidence ['test surface test/daemon/tools.py#L547-L549@14193bb3b59c5c8e',
+                  'test target test/daemon/tools.py#L538-L584@81c631dbcf1761f9',
+                  'test target test/inspect/daemon.py#L160-L168@fe125bdd71a99c3c']
+      }
+      -[implementedBy]-> broker.warframe.observations 'Read'
+    }
+    captures = component 'Separate active jobs and completed reports' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.captures', 'require realization']
+        interaction 'captures' surface 'Warframe CLI' target 'Filtered capture records'
+        evidence ['test surface test/daemon/tools.py#L598-L600@bdca52c05e0cabae',
+                  'test target test/daemon/tools.py#L586-L627@3d235982b9198716',
+                  'test target test/wfcompanion/health.cpp#L54-L75@57b64ee6206b7ed9',
+                  'test target test/wfcompanion/health.cpp#L317-L331@12728a24f98323f7']
+      }
+      -[implementedBy]-> broker.warframe.observations 'Read'
+    }
+    retainedLogs = component 'Search complete warning and transition lines across restart' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.retainedLogs', 'require realization']
+        interaction 'retainedLogs' surface 'Warframe diagnostics' target 'Query retained companion and service events by time, level, message and source, including rotated records and events without timestamps'
+        evidence ['test surface test/daemon/tools.py#L755-L759@b2ca7ce5fa3d75a3',
+                  'test target test/daemon/tools.py#L755-L809@4407e5cf0c323e2a',
+                  'test target test/daemon/relics.py#L745-L776@4a68fa3aa46b7241']
+      }
+      -[implementedBy]-> broker.warframe.events 'Select a retained event without creating or clearing an incident'
+    }
+    captureLifetime = component 'Separate an expired request, prior result, collector and cache observation' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.captureLifetime', 'require realization']
+        interaction 'captureLifetime' surface 'Warframe diagnostics' target 'Inspect request expiry and the age, revision and last read error of cached equipment even when a previous result remains available'
+        evidence ['test surface test/daemon/tools.py#L872-L879@5a7adb27ee9d7f89',
+                  'test target test/daemon/tools.py#L872-L942@d8471bd7a3ed939c',
+                  'test target test/wfcompanion/commands.cpp#L111-L136@9da21844587eb16b',
+                  'test target test/wfcompanion/companion.py#L189-L217@b27b4a4814272253']
+      }
+      -[implementedBy]-> observerWF.commands 'Arm on a monotonic deadline'
+      -[implementedBy]-> broker.warframe.observations 'Inspect public cache age and expiry without game authority'
+    }
+    collectorWatch = component 'Observe current collectors independently of inventory publication' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.collectorWatch', 'require realization']
+        interaction 'collectorWatch' surface 'Warframe diagnostics' target 'Observe collector throughput and stop monitoring'
+        evidence ['test surface test/wfcompanion/health.cpp#L20-L25@f2706da7d8f8625e',
+                  'test target test/wfcompanion/health.cpp#L20-L52@351a3860f20bfcc8',
+                  'test target test/daemon/sessions.py#L37-L60@1f1014ca5a35e6f3',
+                  'test target test/daemon/sessions.py#L62-L84@79d111dfe5861ed5',
+                  'test target test/daemon/sessions.py#L86-L120@8c3beaf3431bff70',
+                  'test target test/wfcompanion/companion.py#L295-L310@29d17a488b92e03e']
+      }
+      -[implementedBy]-> broker.collectorWatches 'Bound job lifetime and keep per-reader credits'
+      -[implementedBy]-> broker.controls 'Read fresh counters only from the active Warframe lease'
+      -[implementedBy]-> toolOperations 'Wait for each sample on one connection and validate job identity'
+    }
+    serviceEvidence = component 'Inspect resident work without waking the data providers' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.serviceEvidence', 'require realization']
+        interaction 'serviceEvidence' surface 'Service status' target 'Inspect uptime, outstanding work and cache state from the terminal and MCP'
+        evidence ['test surface test/daemon/tools.py#L359-L365@7c2c027db5b51f06',
+                  'test target test/daemon/tools.py#L347-L372@3f049870db53b87d',
+                  'test target test/daemon/relics.py#L74-L111@1f6152e924441d4f',
+                  'test target test/daemon/relics.py#L150-L183@a0eb1dd2a13e6c92']
+      }
+      -[implementedBy]-> broker.evidence 'Inspect uptime, HTTP work and resident Market pressure'
+      -[implementedBy]-> toolOperations 'Share the same read-only status between terminal and MCP'
+    }
+    offlineLogs = component 'Keep file selection local' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.offlineLogs', 'require realization']
+        interaction 'offlineLogs' surface 'Warframe CLI' target 'Read a selected local log while the service is unavailable; distinguish absent, empty and unreadable files'
+        evidence ['test surface test/installation/locations.py#L130-L133@7be197ce4da1bc80',
+                  'test target test/installation/locations.py#L88-L109@ab0e59c910d6fb4b',
+                  'test target test/installation/locations.py#L111-L154@2648d1ce7796c4dc']
+      }
+      -[implementedBy]-> commands.local 'Select active logs or one user-supplied path'
+      -[implementedBy]-> journalReader 'Select complete records without activating a service'
+    }
+    controlDelivery = component 'Hold one cancellable command until a reader arrives' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.controlDelivery', 'require realization']
+        interaction 'controlDelivery'
+        gesture 'Choose an overlay or HUD visibility command'
+        result 'Wait for a reader before dispatch, then report the applied outcome'
+        surface 'Companion controls'
+        target 'Await the first listener without sending a control to a replacement lease or retrying a sent command'
+        evidence ['test surface test/daemon/tools.py#L995-L997@8206f73bddbf546c',
+                  'test gesture test/daemon/tools.py#L996-L999@27a7583ddc5eba7e',
+                  'test result test/daemon/tools.py#L1000-L1004@6b0f9755b1388d10',
+                  'test target test/daemon/sessions.py#L202-L224@842ed8d04dd891d4',
+                  'test target test/daemon/sessions.py#L226-L236@6656ab913941c7cc',
+                  'test target test/daemon/sessions.py#L171-L180@5df11782c4e74318',
+                  'test target test/daemon/tools.py#L994-L1005@f438969fd4a5d532']
+      }
+      -[implementedBy]-> broker.sessions 'Uses'
+      -[implementedBy]-> broker.requests 'Uses'
+    }
+
+    // Setup, activation and replacement
+    arcInstall = component 'Use shared launcher discovery' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.arcInstall', 'require realization']
+        interaction 'arcInstall' surface 'ARC Raiders' target 'Report local installation and launch-only capability without a game session or overlay controls'
+        evidence ['test surface test/installation/locations.py#L82-L84@36535cc6b21b347a',
+                  'test target test/installation/locations.py#L81-L86@4f3374609d7e8687']
+      }
+      -[implementedBy]-> arcStatus 'Uses'
+    }
+    prefixRestore = component 'Recover from a failed prefix switch' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.prefixRestore', 'require realization']
+        interaction 'prefixRestore' surface 'Installation' target 'Resume prior managed units and activity without undoing writes from a failed replacement'
+        evidence ['test surface test/installation/clients.py#L187-L196@90167a220196cb61',
+                  'test target test/installation/clients.py#L183-L218@07b6d73213de4cfa']
+      }
+      -[implementedBy]-> activation 'Switch verified prefixes without resetting the database'
+      -[implementedBy]-> commands.local 'Surface failed activation even after successful recovery'
+    }
+    loginPolicy = component 'Keep a socket-only install' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.loginPolicy', 'require realization']
+        interaction 'loginPolicy' surface 'Installation' target 'Preserve disabled login startup on reinstall with the socket enabled, without changing fresh install defaults'
+        evidence ['test surface test/installation/clients.py#L168-L173@2da9e626f095a606',
+                  'test target test/installation/clients.py#L160-L176@26dcb472737a3d2a',
+                  'test target test/installation/clients.py#L204-L211@60825278807dba6b']
+      }
+      -[implementedBy]-> activation 'Keep explicit socket-only policy through reload and prefix changes'
+    }
+    workerLifetime = component 'Choose steady or on-demand service' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.workerLifetime', 'require realization']
+        interaction 'workerLifetime' surface 'Installation' target 'Keep a managed worker resident after a quiet login or choose the idle delay without changing socket ownership'
+        evidence ['test surface test/daemon/systemd.py#L159-L170@6398a4ca20703a28',
+                  'test target test/daemon/systemd.py#L159-L223@f3a9079a4074d915']
+      }
+      -[implementedBy]-> broker.ingress 'Apply the chosen timeout to accepted demand and leave direct launches alone'
+      -[implementedBy]-> activation 'Carry lifetime policy across managed worker replacement'
+    }
+    legacyWriter = component 'Check service ownership before importing' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.legacyWriter', 'require realization']
+        interaction 'legacyWriter' surface 'Installation' target 'Refuse the first import while a legacy daemon might still write and use the same XDG roots for service and clients'
+        evidence ['test surface test/installation/clients.py#L142-L146@8897b20e7fca961c',
+                  'test target test/installation/clients.py#L138-L165@ae646bf3ac840b24',
+                  'test target test/installation/clients.py#L220-L235@3083c70d9852a891']
+      }
+      -[implementedBy]-> activation 'Uses'
+      -[implementedBy]-> commands.local 'Uses'
+    }
+    unattendedUpdate = component 'Compare a changed package to the serving worker' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.unattendedUpdate', 'require realization']
+        interaction 'unattendedUpdate' surface 'Installation' target 'Replace changed managed workers without waking idle services or disconnecting clients on identical restaging'
+        evidence ['test surface test/daemon/systemd.py#L137-L146@3dc1115c4e145753',
+                  'test target test/daemon/systemd.py#L70-L156@93c98b9ebbd3342c']
+      }
+      -[implementedBy]-> switchboard 'Pin the new image, probe, recheck publication and transfer the write grant'
+      -[implementedBy]-> activation 'Keep the supervisor and listener; no activation on installation alone'
+    }
+    packageReload = component 'Resolve the installed alias at adoption' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.packageReload', 'require realization']
+        interaction 'packageReload' surface 'Installation' target 'Follow the stable executable alias on explicit reload and report failure without losing a healthy worker'
+        evidence ['test surface test/daemon/replacement.py#L69-L76@c2948c6332ad4763',
+                  'test target test/daemon/replacement.py#L54-L91@485f5697fcf2b1d7',
+                  'test target test/installation/clients.py#L166-L182@6bb7ac0fdfb5bfef']
+      }
+      -[implementedBy]-> switchboard 'Uses'
+      -[implementedBy]-> activation 'Uses'
+    }
+    idleCommand = component 'Verify the idle service and listener' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.idleCommand', 'require realization']
+        interaction 'idleCommand' surface 'CLI' target 'Verify the registered binary and the client socket before reporting healthy idle without waking a worker'
+        evidence ['test surface test/installation/status.py#L42-L46@ce722e1251eaf0ec',
+                  'test target test/installation/status.py#L20-L94@a16b9927f1ad34b5']
+      }
+      -[implementedBy]-> commands.local 'Compare ExecStart, Listen and the client endpoint without making a connection'
+      -[implementedBy]-> activation 'Expose loaded units independently of the current CLI prefix'
+    }
+    idleStatus = component 'Observe without renewing demand' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.idleStatus', 'require realization']
+        interaction 'idleStatus' surface 'CLI' target 'Repeated status checks permit idle retirement and queued work still activates the next generation'
+        evidence ['test surface test/installation/status.py#L44-L47@1bedee7f5c0fd2f2',
+                  'test target test/daemon/systemd.py#L226-L266@a9908dce99eabad5']
+      }
+      -[implementedBy]-> broker.ingress 'Let accepted work finish but renew idle demand only for normal work'
+      -[implementedBy]-> activation 'Keep queued clients on the listener across retirement'
+    }
+    liveLifetime = component 'Change worker lifetime during a subscription' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.liveLifetime', 'require realization']
+        interaction 'liveLifetime' surface 'CLI' target 'Choose resident, idle or the unit default without dropping current clients and retain the choice through worker reload only'
+        evidence ['test surface test/daemon/systemd.py#L70-L74@c69b26a6addcb40f',
+                  'test target test/daemon/systemd.py#L70-L156@93c98b9ebbd3342c',
+                  'test target test/daemon/systemd.py#L159-L223@f3a9079a4074d915',
+                  'test target test/daemon/tools.py#L63-L79@aabe494c6578d29a',
+                  'test target test/daemon/replacement.py#L16-L26@3fda6e101f25ff12',
+                  'test target test/lifetime_protocol.cpp#L10-L42@10e446f53ae50e85']
+      }
+      -[implementedBy]-> commands.terminal 'Set or clear the run override and show the effective policy'
+      -[implementedBy]-> broker.ingress 'Confirm the change without restarting the subscription or admitting game and desktop writers'
+      -[implementedBy]-> broker.policy 'Keep all active demand and use the new timeout after disconnect'
+      -[implementedBy]-> switchboard 'Hand the override to the next generation only within this run'
+    }
+    statusRead = component 'Inspect managed state independently of the socket' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.statusRead', 'require realization']
+        interaction 'statusRead' surface 'CLI' target 'Report a missing service manager without activating a socket or confusing it with healthy idle'
+        evidence ['test surface test/installation/locations.py#L97-L99@774c858cf0b3b1fe',
+                  'test target test/installation/locations.py#L88-L109@ab0e59c910d6fb4b',
+                  'test target test/daemon/tools.py#L139-L194@a6b2b8d4d0508384']
+      }
+      -[implementedBy]-> commands.local 'Uses'
+      -[implementedBy]-> activation 'Uses'
+    }
+    launchSetup = component 'Select a profile and reverse only the companion edit' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.launchSetup', 'require realization']
+        interaction 'launchSetup' surface 'Warframe installation' target 'Configure Steam launch options and restore the prior command'
+        evidence ['test surface test/session/steam.cpp#L75-L81@6e14ad6445c30fa7',
+                  'test target test/session/steam.cpp#L75-L108@61124d80dd1dfcda',
+                  'test target test/session/steam.cpp#L110-L131@2643ebafa849ff20',
+                  'test target test/session/steam.cpp#L133-L152@86fbb2772e6dfe55',
+                  'test target test/installation/locations.py#L54-L69@6fe327ff666e3624']
+      }
+      -[implementedBy]-> commands.steamSetup 'Preview, install or restore in an idle profile'
+      -[implementedBy]-> session.steam 'Validate the selected launch field before changing it'
+    }
+    paths = component 'Discover per-application files offline' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.paths', 'require realization']
+        interaction 'paths' surface 'Maintenance' target 'Per-application data, settings and cache locations'
+        evidence ['test surface test/installation/locations.py#L33-L38@06dde74c890f1919',
+                  'test target test/installation/locations.py#L33-L52@b89d77cd27bccb8c',
+                  'test target test/wfcompanion/companion.py#L92-L99@0c00453cdeaabe5f',
+                  'test target test/installation/locations.py#L71-L79@d1dfed449a4ab95f']
+      }
+      -[implementedBy]-> commands.paths 'Report configured destinations, links and missing files'
+      -[implementedBy]-> session.runtime 'Use effective locations even when the service is unavailable'
+    }
+
+    // Tools and saved sessions
+    privateTools = component 'Limit private queries to Warframe' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.privateTools', 'require realization']
+        interaction 'privateTools' surface 'MCP' target 'Read private Warframe data without granting PoE2 access and receive typed results and errors'
+        evidence ['test surface test/daemon/tools.py#L397-L401@4ae3edf3d82309c2',
+                  'test target test/daemon/tools.py#L393-L421@fce14720ab387677']
+      }
+      -[implementedBy]-> commands.mcp 'Negotiate JSON results and expose only the authorized tools and resource descriptions'
+      -[implementedBy]-> toolOperations 'Enforce game access again before opening a channel'
+    }
+    resumeTools = component 'Continue a grouped or single query' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.resumeTools', 'require realization']
+        interaction 'resumeTools' surface 'MCP' target 'Read remaining matches in the same order and reject continuation across a source change'
+        evidence ['test surface test/daemon/tools.py#L427-L432@6899fcb6dfa6a776',
+                  'test target test/daemon/tools.py#L423-L451@019f7bca89f6ba2e']
+      }
+      -[implementedBy]-> commands.mcp 'Retain bounded next requests by session without holding data or a socket'
+      -[implementedBy]-> toolOperations 'Use the bound projection, offset, cursor and clock'
+      -[implementedBy]-> broker.query 'Check the revision again before accepting the continuation'
+    }
+    archiveTools = component 'Bind world data for a tool session' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.archiveTools', 'require realization']
+        interaction 'archiveTools' surface 'MCP' target 'Read a chosen snapshot with source age but never let tool arguments choose paths or write files'
+        evidence ['test surface test/daemon/tools.py#L458-L461@e9de471f7382ccc4',
+                  'test target test/daemon/tools.py#L453-L468@2b384491277ed718',
+                  'test target test/daemon/tools.py#L984-L991@920251735d996910']
+      }
+      -[implementedBy]-> commands.worldFiles 'Resolve launcher-selected snapshot paths'
+      -[implementedBy]-> commands.mcp 'Deny file selection or publication by tool argument'
+      -[implementedBy]-> toolOperations 'Bind snapshots only to supporting datasets'
+    }
+    playerTools = component 'Player access by consent' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.playerTools', 'require realization']
+        interaction 'playerTools' surface 'MCP' target 'Opt-in typed queries with filtering and projection'
+        evidence ['test surface test/daemon/tools.py#L357-L358@9b71f2b12aad85da',
+                  'test target test/daemon/tools.py#L357-L391@7d70bd8cec5b15d5',
+                  'test target test/daemon/tools.py#L1073-L1101@34fa6f73435ff926']
+      }
+      -[implementedBy]-> broker.query 'Uses'
+    }
+    exileMcp = component 'Read one private PoE2 session and changes' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.exileMcp', 'require realization']
+        interaction 'exileMcp' surface 'PoE2 MCP' target 'Expose only in player scope and distinguish live observations from saved evidence after exit and restart'
+        evidence ['test surface test/daemon/tools.py#L1025-L1032@2693db12e8a002b0',
+                  'test target test/daemon/tools.py#L1025-L1072@dcdc8f025076dc73']
+      }
+      -[implementedBy]-> commands.mcp 'Require player scope and reject arguments'
+      -[implementedBy]-> toolOperations 'Issue one cancellable initial read including events'
+      -[implementedBy]-> broker.exile.history 'Report current or dated evidence with no restored lease'
+    }
+    progress = component 'Inspect live session' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.progress', 'require realization']
+        interaction 'progress' surface 'PoE2 CLI' target 'Connected progress and incremental changes'
+        evidence ['test surface test/daemon/exile.py#L66-L69@88897d6eee290176',
+                  'test target test/daemon/exile.py#L66-L88@0f5c25c25ecc21f3']
+      }
+      -[implementedBy]-> broker.exile.player 'Uses'
+    }
+    lastSession = component 'Read last observation' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.lastSession', 'require realization']
+        interaction 'lastSession' surface 'PoE2 CLI' target 'Dated historical observation after game and daemon exit'
+        evidence ['test surface test/daemon/exile.py#L339-L342@439344b679fd9903',
+                  'test target test/daemon/exile.py#L334-L366@cb8dd621ffbb1c83',
+                  'test target test/daemon/exile.py#L415-L429@7f33cef45f7663ba']
+      }
+      -[implementedBy]-> broker.exile.history 'Reads'
+    }
+    lastEvents = component 'Read recent changes' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.lastEvents', 'require realization']
+        interaction 'lastEvents' surface 'PoE2 CLI' target 'Bounded event history after game and daemon exit'
+        evidence ['test surface test/daemon/exile.py#L232-L234@00cde7cdfdc8dedb',
+                  'test target test/daemon/exile.py#L215-L234@a126e16f788a6592',
+                  'test target test/daemon/exile.py#L334-L366@cb8dd621ffbb1c83']
+      }
+      -[implementedBy]-> broker.exile.history 'Reads'
+    }
+    exileRetry = component 'Survive a failed PoE2 history checkpoint' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.exileRetry', 'require realization']
+        interaction 'exileRetry' surface 'PoE2 history' target 'Retry the latest observation without losing evidence on identical input, double recording or unbounded shutdown'
+        evidence ['test surface test/daemon/exile.py#L290-L294@3702b478d5718474',
+                  'test target test/daemon/exile.py#L286-L333@6a6f8529267a0ef4']
+      }
+      -[implementedBy]-> broker.exile.history 'Retain the newest failed save without a retry loop'
+      -[implementedBy]-> broker.exile.player 'Allow an exact retry without another event'
+    }
+    exileClass = component 'Recognize a different PoE2 class' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.exileClass', 'require realization']
+        interaction 'exileClass' surface 'PoE2 session' target 'Track class as well as name without manufacturing a death at a character boundary'
+        evidence ['test surface test/daemon/exile.py#L270-L274@f7c69f1b665fd317',
+                  'test target test/daemon/exile.py#L270-L284@6ffb59e87f3fcb84']
+      }
+      -[implementedBy]-> broker.exile.player 'Record a character boundary without inferring deaths from different classes'
+      -[implementedBy]-> broker.exile.history 'Restore the resulting changes exactly once'
+    }
+  }
+
+  productContract.resolution -[implementedBy]-> productRoutes.resolution
+  productContract.resolutionRecovery -[implementedBy]-> productRoutes.resolutionRecovery
+  productContract.incidents -[implementedBy]-> productRoutes.incidents
+  productContract.captures -[implementedBy]-> productRoutes.captures
+  productContract.retainedLogs -[implementedBy]-> productRoutes.retainedLogs
+  productContract.captureLifetime -[implementedBy]-> productRoutes.captureLifetime
+  productContract.collectorWatch -[implementedBy]-> productRoutes.collectorWatch
+  productContract.serviceEvidence -[implementedBy]-> productRoutes.serviceEvidence
+  productContract.offlineLogs -[implementedBy]-> productRoutes.offlineLogs
+  productContract.controlDelivery -[implementedBy]-> productRoutes.controlDelivery
+
+  productContract.arcInstall -[implementedBy]-> productRoutes.arcInstall
+  productContract.prefixRestore -[implementedBy]-> productRoutes.prefixRestore
+  productContract.loginPolicy -[implementedBy]-> productRoutes.loginPolicy
+  productContract.workerLifetime -[implementedBy]-> productRoutes.workerLifetime
+  productContract.legacyWriter -[implementedBy]-> productRoutes.legacyWriter
+  productContract.unattendedUpdate -[implementedBy]-> productRoutes.unattendedUpdate
+  productContract.packageReload -[implementedBy]-> productRoutes.packageReload
+  productContract.idleCommand -[implementedBy]-> productRoutes.idleCommand
+  productContract.idleStatus -[implementedBy]-> productRoutes.idleStatus
+  productContract.liveLifetime -[implementedBy]-> productRoutes.liveLifetime
+  productContract.statusRead -[implementedBy]-> productRoutes.statusRead
+  productContract.launchSetup -[implementedBy]-> productRoutes.launchSetup
+  productContract.paths -[implementedBy]-> productRoutes.paths
+
+  productContract.privateTools -[implementedBy]-> productRoutes.privateTools
+  productContract.resumeTools -[implementedBy]-> productRoutes.resumeTools
+  productContract.archiveTools -[implementedBy]-> productRoutes.archiveTools
+  productContract.playerTools -[implementedBy]-> productRoutes.playerTools
+  productContract.exileMcp -[implementedBy]-> productRoutes.exileMcp
+  productContract.progress -[implementedBy]-> productRoutes.progress
+  productContract.lastSession -[implementedBy]-> productRoutes.lastSession
+  productContract.lastEvents -[implementedBy]-> productRoutes.lastEvents
+  productContract.exileRetry -[implementedBy]-> productRoutes.exileRetry
+  productContract.exileClass -[implementedBy]-> productRoutes.exileClass
+}
+
+views {
+  view outcomesOperations {
+    #perspective-ux
+    title 'Service, diagnostics and collectors'
+    include productContract.resolution, productRoutes.resolution,
+            productContract.resolutionRecovery, productRoutes.resolutionRecovery,
+            productContract.incidents, productRoutes.incidents,
+            productContract.captures, productRoutes.captures,
+            productContract.retainedLogs, productRoutes.retainedLogs,
+            productContract.captureLifetime, productRoutes.captureLifetime,
+            productContract.collectorWatch, productRoutes.collectorWatch,
+            productContract.serviceEvidence, productRoutes.serviceEvidence,
+            productContract.offlineLogs, productRoutes.offlineLogs,
+            productContract.controlDelivery, productRoutes.controlDelivery
+  }
+
+  view outcomesInstallation {
+    #perspective-ux
+    title 'Setup, activation and replacement'
+    include productContract.arcInstall, productRoutes.arcInstall,
+            productContract.prefixRestore, productRoutes.prefixRestore,
+            productContract.loginPolicy, productRoutes.loginPolicy,
+            productContract.workerLifetime, productRoutes.workerLifetime,
+            productContract.legacyWriter, productRoutes.legacyWriter,
+            productContract.unattendedUpdate, productRoutes.unattendedUpdate,
+            productContract.packageReload, productRoutes.packageReload,
+            productContract.idleCommand, productRoutes.idleCommand,
+            productContract.idleStatus, productRoutes.idleStatus,
+            productContract.liveLifetime, productRoutes.liveLifetime,
+            productContract.statusRead, productRoutes.statusRead,
+            productContract.launchSetup, productRoutes.launchSetup,
+            productContract.paths, productRoutes.paths
+  }
+
+  view outcomesTerminal {
+    #perspective-ux
+    title 'Tools and saved sessions'
+    include productContract.privateTools, productRoutes.privateTools,
+            productContract.resumeTools, productRoutes.resumeTools,
+            productContract.archiveTools, productRoutes.archiveTools,
+            productContract.playerTools, productRoutes.playerTools,
+            productContract.exileMcp, productRoutes.exileMcp,
+            productContract.progress, productRoutes.progress,
+            productContract.lastSession, productRoutes.lastSession,
+            productContract.lastEvents, productRoutes.lastEvents,
+            productContract.exileRetry, productRoutes.exileRetry,
+            productContract.exileClass, productRoutes.exileClass
+  }
+
+  view ownersOperations {
+    #perspective-implementation
+    title 'Owners: Service, diagnostics and collectors'
+    include productRoutes.resolution -> broker.warframe.observations,
+            productRoutes.resolutionRecovery -> broker.warframe.observations,
+            productRoutes.resolutionRecovery -> broker.writes,
+            productRoutes.incidents -> broker.warframe.observations,
+            productRoutes.captures -> broker.warframe.observations,
+            productRoutes.retainedLogs -> broker.warframe.events,
+            productRoutes.captureLifetime -> observerWF.commands,
+            productRoutes.captureLifetime -> broker.warframe.observations,
+            productRoutes.collectorWatch -> broker.collectorWatches,
+            productRoutes.collectorWatch -> broker.controls,
+            productRoutes.collectorWatch -> toolOperations,
+            productRoutes.serviceEvidence -> broker.evidence,
+            productRoutes.serviceEvidence -> toolOperations,
+            productRoutes.offlineLogs -> commands.local,
+            productRoutes.offlineLogs -> journalReader,
+            productRoutes.controlDelivery -> broker.sessions,
+            productRoutes.controlDelivery -> broker.requests
+  }
+
+  view ownersInstallation {
+    #perspective-implementation
+    title 'Owners: Setup, activation and replacement'
+    include productRoutes.arcInstall -> arcStatus,
+            productRoutes.prefixRestore -> activation,
+            productRoutes.prefixRestore -> commands.local,
+            productRoutes.loginPolicy -> activation,
+            productRoutes.workerLifetime -> broker.ingress,
+            productRoutes.workerLifetime -> activation,
+            productRoutes.legacyWriter -> activation,
+            productRoutes.legacyWriter -> commands.local,
+            productRoutes.unattendedUpdate -> switchboard,
+            productRoutes.unattendedUpdate -> activation,
+            productRoutes.packageReload -> switchboard,
+            productRoutes.packageReload -> activation,
+            productRoutes.idleCommand -> commands.local,
+            productRoutes.idleCommand -> activation,
+            productRoutes.idleStatus -> broker.ingress,
+            productRoutes.idleStatus -> activation,
+            productRoutes.liveLifetime -> commands.terminal,
+            productRoutes.liveLifetime -> broker.ingress,
+            productRoutes.liveLifetime -> broker.policy,
+            productRoutes.liveLifetime -> switchboard,
+            productRoutes.statusRead -> commands.local,
+            productRoutes.statusRead -> activation,
+            productRoutes.launchSetup -> commands.steamSetup,
+            productRoutes.launchSetup -> session.steam,
+            productRoutes.paths -> commands.paths,
+            productRoutes.paths -> session.runtime
+  }
+
+  view ownersTerminal {
+    #perspective-implementation
+    title 'Owners: Tools and saved sessions'
+    include productRoutes.privateTools -> commands.mcp,
+            productRoutes.privateTools -> toolOperations,
+            productRoutes.resumeTools -> commands.mcp,
+            productRoutes.resumeTools -> toolOperations,
+            productRoutes.resumeTools -> broker.query,
+            productRoutes.archiveTools -> commands.worldFiles,
+            productRoutes.archiveTools -> commands.mcp,
+            productRoutes.archiveTools -> toolOperations,
+            productRoutes.playerTools -> broker.query,
+            productRoutes.exileMcp -> commands.mcp,
+            productRoutes.exileMcp -> toolOperations,
+            productRoutes.exileMcp -> broker.exile.history,
+            productRoutes.progress -> broker.exile.player,
+            productRoutes.lastSession -> broker.exile.history,
+            productRoutes.lastEvents -> broker.exile.history,
+            productRoutes.exileRetry -> broker.exile.history,
+            productRoutes.exileRetry -> broker.exile.player,
+            productRoutes.exileClass -> broker.exile.player,
+            productRoutes.exileClass -> broker.exile.history
+  }
+}

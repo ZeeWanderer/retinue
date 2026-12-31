@@ -1,0 +1,639 @@
+// Implementation features and their owners. Expected outcomes live in capabilities.daedalus.
+model {
+  extend productRoutes {
+    // Equipment, build groups and comparisons
+    versionedMembers = component 'Retain immutable member snapshots and replay the actual committed revision' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.versionedMembers', 'require realization']
+        interaction 'versionedMembers' surface 'Warframe planner' target 'Keep changed configurations and imports separately, disambiguate names and preserve a plan on duplicate additions'
+        evidence ['test surface test/wfgui/session.cpp#L74-L81@ade2c6e85095fb9c',
+                  'test target test/daemon/planner.py#L22-L86@21973a61aa0d2838',
+                  'test target test/daemon/planner.py#L171-L212@e63a39892cde593e',
+                  'test target test/daemon/notifications.py#L453-L489@4b7a21a26e9f4b95',
+                  'test target test/wfgui/session.cpp#L74-L106@6551578dc395952b']
+      }
+      -[implementedBy]-> broker.warframe.builds 'Reject conflicting keys and preserve the original and plan on a repeat'
+      -[implementedBy]-> workbench.builds 'Select and confirm removal by ID'
+      -[communicatesWith]-> desktopUX.groups 'Number duplicate labels in the same order as the saved entries'
+    }
+    baselinePicker = component 'Bind the picker to the reviewed instance and inventory edition' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.baselinePicker', 'require realization']
+        interaction 'baselinePicker' surface 'Warframe planner' target 'Find the named instance across pages and report a missing copy without selecting another'
+        evidence ['test surface test/daemon/planner.py#L567-L573@22786f373530f4dc',
+                  'test target test/daemon/planner.py#L567-L603@28c07019d8abbde3',
+                  'test target test/wfgui/session.cpp#L2792-L2841@7088cff4a999ee57',
+                  'test target test/wfgui/session.cpp#L2843-L2958@9d921956ee7ab3c6']
+      }
+      -[communicatesWith]-> desktopUX.equipment 'Disambiguate names with the matching instance suffix'
+      -[implementedBy]-> workbench.builds 'Preserve the matching page and invalidate the choice on inventory changes'
+    }
+    equipmentRefresh = component 'Keep the equipment key on inventory changes and recheck Overframe independently' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.equipmentRefresh', 'require realization']
+        interaction 'equipmentRefresh' surface 'Warframe planner' target 'Reconcile ownership, copy and configuration selection after inventory or identity changes without discarding edits'
+        evidence ['test surface test/wfgui/session.cpp#L2529-L2536@8f3034e2c1a6dd78',
+                  'test target test/wfgui/session.cpp#L2529-L2655@0882f357fb3e4126',
+                  'test target test/wfgui/session.cpp#L483-L595@4aee571583e7aca3',
+                  'test target test/daemon/planner.py#L754-L783@b3db87ad9b7b011a',
+                  'test target test/wfgui/session.cpp#L3413-L3509@fd192dccd467518a',
+                  'test target test/wfgui/workbench.cpp#L1977-L2010@729e98d874369e55']
+      }
+      -[implementedBy]-> workbench.builds 'Reconcile selected IDs and protect unsaved drafts'
+      -[implementedBy]-> broker.warframe.gear 'Resolve a surviving copy at the expected edition'
+      -[implementedBy]-> broker.warframe.projections 'Publish the instance edition separately from counts'
+      -[implementedBy]-> broker.warframe.buildBrowser 'Recheck the independent Overframe identity when required'
+    }
+    emptyBaseline = component 'Select a real unconfigured copy without synthesizing a saved member' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.emptyBaseline', 'require realization']
+        interaction 'emptyBaseline' surface 'Warframe planner' target 'Retarget to an owned copy without a configuration and preserve the starting capacity and polarities'
+        evidence ['test surface test/wfgui/session.cpp#L2529-L2536@8f3034e2c1a6dd78',
+                  'test target test/wfgui/session.cpp#L2529-L2655@0882f357fb3e4126',
+                  'test target test/daemon/planner.py#L567-L603@28c07019d8abbde3']
+      }
+      -[implementedBy]-> workbench.builds 'Select the copy without selecting a configuration'
+      -[implementedBy]-> broker.warframe.gear 'Project its capacity, features and effective polarities'
+      -[implementedBy]-> broker.warframe.builds 'Commit the baseline without adding a member'
+    }
+    buildNoteLinks = component 'Open a validated Overframe note link from a preview or saved member' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.buildNoteLinks', 'require realization']
+        interaction 'buildNoteLinks' surface 'Warframe planner' target 'Open valid Overframe note destinations and refuse unrelated or malformed links'
+        evidence ['test surface test/wfgui/workbench.cpp#L1889-L1896@b20edc4c8b0652d2',
+                  'test target test/wfgui/workbench.cpp#L1889-L1953@a7265a4c4e272a0b']
+      }
+      -[implementedBy]-> workbench.builds 'Resolve only approved Overframe destinations on explicit activation'
+      -[implementedBy]-> session.tools 'Hand the link to the system browser'
+    }
+    buildChanges = component 'Observe committed edits across windows' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.buildChanges', 'require realization']
+        interaction 'buildChanges' surface 'Warframe planner' target 'Update the group list and selected detail after a peer edits or deletes a group'
+        evidence ['test surface test/wfgui/session.cpp#L2255-L2261@f19818b18ebd67de',
+                  'test target test/daemon/planner.py#L786-L831@14210198590be0b8',
+                  'test target test/daemon/planner.py#L833-L857@3cadf91154eedd98',
+                  'test target test/wfgui/session.cpp#L2217-L2253@4e879e7471cbb1a1',
+                  'test target test/wfgui/session.cpp#L2255-L2353@2228b642bea395ba']
+      }
+      -[implementedBy]-> broker.warframe.builds 'Order revisions and reject continuations after a commit'
+      -[implementedBy]-> workbench.subscriptions 'Follow complete editions without polling'
+      -[communicatesWith]-> desktopUX.buildEdit 'Keep unsaved changes bound to the reviewed revision'
+      -[communicatesWith]-> desktopUX.groups 'Preserve unrelated selection, reload or retire affected detail'
+    }
+    accountBuild = component 'Discover private builds independently of Market' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.accountBuild', 'require realization']
+        interaction 'accountBuild' surface 'Warframe planner' target 'Signed-in Overframe builds independent of Market'
+        evidence ['test surface test/daemon/planner.py#L646-L651@9104be030c689636',
+                  'test target test/daemon/planner.py#L628-L674@0ebea9d8328f722c',
+                  'test target test/daemon/planner.py#L676-L695@df2deab8eb487787',
+                  'test target test/daemon/planner.py#L698-L751@38cf5114f5b85698',
+                  'test target test/wfgui/session.cpp#L483-L595@4aee571583e7aca3']
+      }
+      -[communicatesWith]-> desktopUX.overframe 'Select My favorites or My builds and revoke the private view'
+      -[communicatesWith]-> desktopUX.discover 'Choose one item or all account equipment; keep preview and import bound to the selected row'
+      -[implementedBy]-> broker.warframe.buildBrowser 'Bind the page and preview to the same identity'
+    }
+    modCard = component 'Expand the measured illustration in the window layer' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.modCard', 'require realization']
+        interaction 'modCard' surface 'Warframe desktop' target 'Read rank, effects and compatibility without moving neighboring slots or losing the active hover target'
+        evidence ['test surface test/wfgui/capture.py#L85-L90@21a50e76663b8952',
+                  'test target test/wfgui/capture.py#L85-L98@f6660982e17fc884',
+                  'test target test/wfgui/workbench.cpp#L1582-L1615@8ca4b2da8e3ec8bc',
+                  'test target test/ui/views.view.cpp#L475-L502@765cce8e6a9e4f3d']
+      }
+      -[implementedBy]-> workbench.cards 'Resolve the saved rank and retain the slot anchor'
+      -[implementedBy]-> presentation.canvas 'Measure and draw the card at the inherited scale'
+    }
+    plannerFind = component 'Focus the mounted search field' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.plannerFind', 'require realization']
+        interaction 'plannerFind' surface 'Warframe desktop' target 'Focus and select the active equipment or title field without redirecting input into the rail or a draft'
+        evidence ['test surface test/wfgui/workbench.cpp#L2011-L2016@eb649941e3356e96',
+                  'test target test/wfgui/workbench.cpp#L2011-L2048@27ca9da31792825d']
+      }
+      -[implementedBy]-> workbench.builds 'Uses'
+      -[implementedBy]-> workbench.navigation 'Uses'
+    }
+
+    // Shared controls and presentation
+    revealChoice = component 'Consume a matching request and move the enclosing viewports' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.revealChoice', 'require realization']
+        interaction 'revealChoice' surface 'Shared UI' target 'Bring a mounted row into view without turning decorations into controls or granting focus before acceptance'
+        evidence ['test surface test/ui/views.view.cpp#L584-L594@da2f14650ba06161',
+                  'test target test/ui/views.view.cpp#L584-L642@e70d531a94b3d668',
+                  'test target test/ui/views.view.cpp#L644-L660@86666e63c977a78b',
+                  'test target test/session/controls.view.cpp#L660-L719@5882e4752f862c07']
+      }
+      -[implementedBy]-> presentation.reveal 'Move the minimum distance per viewport from measured bounds'
+      -[implementedBy]-> session.controls 'Retry requested focus after the accepted geometry changes'
+    }
+    exitEffect = component 'Keep the removal effect and last presentation with departing ink' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.exitEffect', 'require realization']
+        interaction 'exitEffect' surface 'Shared UI' target 'A removed view immediately stops receiving input but completes its own visual effect'
+        evidence ['test surface test/ui/motion.view.cpp#L83-L92@b2d4f16bf5b59b78',
+                  'test target test/ui/motion.view.cpp#L83-L121@dc2b60c4b8beac21',
+                  'test target test/ui/motion.view.cpp#L123-L189@a6574955e5f29b36']
+      }
+      -[implementedBy]-> presentation.motion 'Resume from the displayed position and alpha when a key returns'
+      -[implementedBy]-> presentation.input 'Retire the old capture immediately'
+    }
+    controlPolicy = component 'Inherit disabled state independently of pass-through hit testing' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.controlPolicy', 'require realization']
+        interaction 'controlPolicy' surface 'Shared UI' target 'Block covered input, cancel stale actions and show only accepted preference values'
+        evidence ['test surface test/ui/input.view.cpp#L511-L520@61e00017dfdcaa4c',
+                  'test target test/ui/input.view.cpp#L511-L588@354c332453e12fe1',
+                  'test target test/ui/blocks.view.cpp#L750-L803@8554b426675d2eb6',
+                  'test target test/ui/blocks.view.cpp#L805-L850@7e21131e46b64ada',
+                  'test target test/ui/blocks.view.cpp#L852-L922@223f4e44b847178d',
+                  'test target test/ui/views.view.cpp#L257-L311@b6f71eb70bb7e02e',
+                  'test target test/session/controls.view.cpp#L568-L640@012699cf04f6c5c1',
+                  'test target test/ui/views.view.cpp#L2832-L2874@05b01f440a2b8688',
+                  'test target test/ui/views.view.cpp#L2876-L2951@241e796fa62ef2aa']
+      }
+      -[implementedBy]-> presentation.actions 'Retire unavailable actions without moving later listener slots. A disabled control blocks clicks; removing a drag gesture leaves other controls reachable'
+      -[implementedBy]-> workbench.settings 'Disable storage commands until their owner can accept them'
+    }
+    fieldPrompt = component 'Treat the prompt as decoration of the measured editor' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.fieldPrompt', 'require realization']
+        interaction 'fieldPrompt' surface 'Shared UI' target 'Hide the prompt during marked input and restore it on cancel without replacing the field or committing text'
+        evidence ['test surface test/ui/edit.cpp#L268-L275@ee525124c21e8e4c',
+                  'test target test/ui/edit.cpp#L268-L316@5e5c7ba55cb77205',
+                  'test target test/ui/edit.cpp#L318-L371@2f6eda484abf08c8']
+      }
+      -[implementedBy]-> presentation.actions 'Bind one editor through edits and IME cancellation'
+      -[communicatesWith]-> desktopUX.filters 'Show a search hint only when no value or draft is displayed'
+    }
+    motionPreference = component 'Propagate the motion policy to the presentation root and decorative clocks' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.motionPreference', 'require realization']
+        interaction 'motionPreference' surface 'Shared UI' target 'Keep decorative effects still without suspending functional deadlines on initial mount, update or remap'
+        evidence ['test surface test/ui/motion.view.cpp#L575-L582@3611ecd053873064',
+                  'test target test/ui/motion.view.cpp#L575-L608@9ecb727cb656255a',
+                  'test target test/ui/motion.view.cpp#L610-L637@12c9d6a00645c123',
+                  'test target test/ui/motion.view.cpp#L639-L681@a6508398eb826e8f',
+                  'test target test/wayland/wayland.cpp#L27-L109@d7a909627de74baf',
+                  'test target test/wfcompanion/overlays.cpp#L22-L99@d462cf664903a2a2',
+                  'test target test/poe2companion/panels.cpp#L1577-L1671@7a555bafd1bb9339']
+      }
+      -[implementedBy]-> presentation.motion 'Settle decorative motion independently of functional timers'
+      -[implementedBy]-> session.window 'Use the same policy for initial and subsequent presentations'
+    }
+    desktopChooser = component 'Restore the invoking control and distinguish a rule draft from an immediate sort choice' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.desktopChooser', 'require realization']
+        interaction 'desktopChooser'
+        gesture 'Open with Enter and move the choice with Down'
+        guard 'Movement alone leaves the committed ordering unchanged'
+        recovery 'Escape returns focus to the invoking control'
+        surface 'wfgui'
+        target 'Navigate a sort menu or long alert rule without changing the committed selection until confirmation'
+        evidence ['test surface test/wfgui/workbench.cpp#L923-L936@4a10cc8400e31863',
+                  'test gesture test/wfgui/workbench.cpp#L938-L947@3b2ffeb57279fde3',
+                  'test guard test/wfgui/workbench.cpp#L947-L953@bbf9f91ab8023aae',
+                  'test recovery test/wfgui/workbench.cpp#L954-L957@28996de978ff7800',
+                  'test target test/wfgui/workbench.cpp#L923-L1102@18617126d30e3c2a',
+                  'test target test/session/controls.view.cpp#L642-L658@da9ec4a3f348a771']
+      }
+      -[communicatesWith]-> desktopUX.filters 'Keep Inventory direction and apply the Relics field default'
+      -[communicatesWith]-> desktopUX.alertChoice 'Reveal the highlighted row before confirmation and keep nested cancellation local'
+      -[implementedBy]-> presentation.reveal 'Resolve the mounted choice from its own viewport'
+    }
+    adaptiveControls = component 'Measure controls before mounting the visible grid interval' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.adaptiveControls', 'require realization']
+        interaction 'adaptiveControls' surface 'wfgui' target 'Preserve the editor, traversal order and visible range as controls wrap and the sidebar moves'
+        evidence ['test surface test/wfgui/capture.py#L166-L172@01360e0a9068e15d',
+                  'test target test/ui/views.view.cpp#L2313-L2384@02a70871cad7f8e2',
+                  'test target test/ui/views.view.cpp#L2436-L2490@d1d557d1d98d966c',
+                  'test target test/wfgui/capture.py#L140-L164@6f006fa846750bef',
+                  'test target test/wfgui/capture.py#L166-L185@3e7e2cdf97349fd8',
+                  'test target test/ui/motion.view.cpp#L382-L415@e1a3cccad1f77c48']
+      }
+      -[implementedBy]-> presentation.measuredSlots 'Preserve editor identity while deriving remaining height and width'
+      -[implementedBy]-> presentation.motion 'Keep the expanding editor on its original timeline while focus transfers'
+      -[implementedBy]-> workbench.collection 'Mount the range for the measured toolbar and current width'
+    }
+    scrollEdges = component 'Keep edge shadows inside the viewport, below the indicator' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.scrollEdges', 'require realization']
+        interaction 'scrollEdges' surface 'Relic selection' target 'Show which edges conceal more content without moving the cue with the list or changing input'
+        evidence ['source surface src/wfcompanion/views/suggestions_p.view.cppm#L56-L64@bb1061c3db38e5e9',
+                  'test target test/ui/surface.view.cpp#L180-L232@705330f10b12d728']
+      }
+      -[implementedBy]-> observerWF.overlays 'Request shadows next to the fixed selection bars'
+      -[implementedBy]-> presentation.layout 'Use the bounded visible interval and accepted content extent'
+      -[implementedBy]-> paint.fragments 'Place a stationary stroke and vertical fade after clipped content'
+    }
+
+    // Desktop navigation and storage
+    desktop = component 'Reopen desktop' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.desktop', 'require realization']
+        interaction 'desktop' surface 'wfgui' target 'Restore favorites and preferred zoom, including after a constrained window or an ingredient edit'
+        evidence ['test surface test/wfgui/preferences.cpp#L104-L111@f60e7e8e8d2be1c4',
+                  'test target test/wfgui/preferences.cpp#L39-L59@2bc6b1cd7dee3d5f',
+                  'test target test/wfgui/preferences.cpp#L104-L173@73a8db0984653ca5',
+                  'test target test/wayland/wayland.cpp#L50-L62@9ce5b8ba26a69584']
+      }
+      -[implementedBy]-> workbench.preferences 'Restore stable IDs and merge only deliberate edits'
+      -[communicatesWith]-> desktopUX.window 'Show the fitted scale but remember the chosen one'
+      -[implementedBy]-> workbench.collection 'Apply ingredient matches only to Foundry and equipment stars to Mastery'
+    }
+    railContinuity = component 'Keep public events during a disconnection' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.railContinuity', 'require realization']
+        interaction 'railContinuity' surface 'wfgui' target 'Retire expired missions even during a failed watch and reconnect without reusing a private snapshot'
+        evidence ['test surface test/wfgui/session.cpp#L995-L1001@3fb4bd8dbaec300b',
+                  'test target test/wfgui/session.cpp#L995-L1123@9aa5f84a20171058',
+                  'test target test/wfgui/workbench.cpp#L815-L843@601429cbdfcee0ec']
+      }
+      -[communicatesWith]-> desktopUX.activity 'Drop expired rows and their hit targets'
+      -[communicatesWith]-> desktopUX.offline 'Show cached public events while the service is unavailable'
+      -[implementedBy]-> workbench.lease 'Reopen both watches at an empty cursor'
+    }
+    sidebarFocus = component 'Use a destination immediately after navigation' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.sidebarFocus', 'require realization']
+        interaction 'sidebarFocus'
+        gesture 'Activate a sidebar destination by pointer or keyboard'
+        result 'Foundry accepts typing immediately; Settings focuses refresh instead'
+        surface 'wfgui'
+        target 'Transfer keyboard focus to Foundry search or Settings refresh from a sidebar click or keyboard action'
+        evidence ['test surface test/wfgui/workbench.cpp#L768-L775@99521892b4290a02',
+                  'test gesture test/wfgui/workbench.cpp#L779-L792@ccb4f597b76ce683',
+                  'test result test/wfgui/workbench.cpp#L796-L811@6389923116645dd6',
+                  'test target test/wfgui/workbench.cpp#L768-L813@56094c5b5623c375']
+      }
+      -[implementedBy]-> workbench.navigation 'Focus only the selected destination'
+      -[communicatesWith]-> desktopUX.foundry 'Type a query immediately'
+      -[communicatesWith]-> desktopUX.storage 'Enter activates Refresh'
+    }
+    imageStorage = component 'Clear one measured Warframe cache' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.imageStorage', 'require realization']
+        interaction 'imageStorage' surface 'Warframe Settings' target 'Cancel without mutation, preserve other games and never repeat a cleanup after losing its receipt'
+        evidence ['source surface src/wfgui/shell/cache_storage_p.view.cppm#L63-L67@7d49ae2492b1a93a',
+                  'test target test/daemon/artwork.py#L82-L123@5a2f805d831bdfb5',
+                  'test target test/daemon/artwork.py#L125-L178@139be00b28482464',
+                  'test target test/daemon/artwork.py#L180-L229@134f02cdcc026085',
+                  'test target test/daemon/artwork.py#L231-L247@634c1544d964c363',
+                  'test target test/wfgui/session.cpp#L1238-L1306@5cea03fa543b16be',
+                  'test target test/wfgui/workbench.cpp#L1530-L1561@6431cd56d0a28cc2']
+      }
+      -[communicatesWith]-> desktopUX.confirm 'Confirm the reviewed cache only'
+      -[implementedBy]-> workbench.settings 'Measure again on interruption'
+      -[implementedBy]-> broker.assets 'Keep referenced originals'
+    }
+    thumbnailStorage = component 'Reuse thumbnails across launches' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.thumbnailStorage', 'require realization']
+        interaction 'thumbnailStorage' surface 'Warframe Settings' target 'Verify resized copies before use, retry failed pins on refresh and clean up offline without invalidating mounted pixels'
+        evidence ['test surface test/wfgui/capture.py#L62-L65@b6f73f62dd3c7953',
+                  'test target test/wfgui/capture.py#L62-L69@1300df1f736e390a',
+                  'test target test/installation/locations.py#L33-L52@b89d77cd27bccb8c',
+                  'test target test/session/pictures.cpp#L90-L158@379ea7a58092b820',
+                  'test target test/session/pictures.cpp#L160-L224@5899d46424f5f8ee',
+                  'test target test/session/pictures.cpp#L226-L257@529a5b3d3f8b81fd',
+                  'test target test/wfgui/session.cpp#L1308-L1379@9982151013a9a0c4',
+                  'test target test/wfgui/session.cpp#L1381-L1436@aea42b79176d7c72']
+      }
+      -[communicatesWith]-> desktopUX.storage 'Keep local maintenance independent of the daemon'
+      -[implementedBy]-> session.pictures 'Use immutable rendition keys and reject late publication after clear'
+    }
+    marketRailPost = component 'Return the order receipt and verification to the rail' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.marketRailPost', 'require realization']
+        interaction 'marketRailPost' surface 'Warframe desktop' target 'Renew account identity on listing navigation and report rejected or unverifiable posts without repeating a write'
+        evidence ['test surface test/wfgui/session.cpp#L2411-L2418@4a086d3f0086f944',
+                  'test target test/wfgui/session.cpp#L2411-L2527@b7f630f85427cad9',
+                  'test target test/wfgui/workbench.cpp#L1954-L1976@7c41a6f9debdece8']
+      }
+      -[implementedBy]-> workbench.rail 'Uses'
+      -[implementedBy]-> workbench.lease 'Uses'
+    }
+
+    // Inventory, Foundry and Mastery
+    tabOrdering = component 'Restore a temporarily unavailable sort' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.tabOrdering', 'require realization']
+        interaction 'tabOrdering' surface 'Inventory' target 'Show the active order on each tab and restore the chosen field and direction when supported'
+        evidence ['test surface test/wfgui/workbench.cpp#L845-L851@fc2ef30705f09b60',
+                  'test target test/wfgui/workbench.cpp#L845-L921@d84d2bd00edc6319']
+      }
+      -[communicatesWith]-> desktopUX.inventory 'Remember the user choice independently of category'
+      -[communicatesWith]-> desktopUX.filters 'Open the sort menu at the field used for display'
+      -[implementedBy]-> workbench.collection 'Sort the rows by the same effective order'
+    }
+    linkedIngredient = component 'Identify each matching ingredient' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.linkedIngredient', 'require realization']
+        interaction 'linkedIngredient' surface 'Inventory' target 'Show in Foundry marks every linked slot separately from text search'
+        evidence ['test surface test/wfgui/catalog.cpp#L367-L373@a1365b47a8fabc0d',
+                  'test target test/wfgui/catalog.cpp#L367-L395@defa1067ac75c09a',
+                  'test target test/wfgui/catalog.cpp#L397-L433@1835cb670a132347']
+      }
+      -[communicatesWith]-> desktopUX.item 'Navigate by selected material identity'
+      -[implementedBy]-> workbench.collection 'Preserve component occurrences through projection'
+      -[communicatesWith]-> desktopUX.foundry 'Mark all linked slots without adding a text predicate'
+    }
+    sortAuthority = component 'Retain favorites without overriding explicit rank order' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.sortAuthority', 'require realization']
+        interaction 'sortAuthority' surface 'Warframe desktop' target 'Keep unknown prices last in both directions and respect the selected Mastery method after favoriting an item'
+        evidence ['test surface test/wfgui/catalog.cpp#L523-L529@3e64ca1bb4711c3b',
+                  'test target test/wfgui/catalog.cpp#L523-L588@4f9f37acccbf8b56']
+      }
+      -[implementedBy]-> workbench.collection 'Keep favorite filtering separate from ranking'
+      -[communicatesWith]-> desktopUX.inventory 'Place unpriced items last'
+      -[communicatesWith]-> desktopUX.mastery 'Rank by the selected acquisition method'
+    }
+    vaultEligibility = component 'Filter Prime vault status' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.vaultEligibility', 'require realization']
+        interaction 'vaultEligibility' surface 'Foundry' target 'Require a Prime item with known vault status for both Yes and No'
+        evidence ['test surface test/wfgui/catalog.cpp#L174-L178@97696474f6038ba4',
+                  'test target test/wfgui/catalog.cpp#L174-L201@b55475e6c7374499']
+      }
+      -[communicatesWith]-> desktopUX.filterSheet 'Treat no selection differently from No'
+      -[implementedBy]-> workbench.collection 'Test eligibility before comparing status'
+    }
+    weaponComponents = component 'Use owned weapons as recipe ingredients' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.weaponComponents', 'require realization']
+        interaction 'weaponComponents' surface 'Warframe planner' target 'Count equipment alongside stacks, allocating each copy once per recipe in Foundry and Mastery'
+        evidence ['test surface test/wfgui/catalog.cpp#L590-L595@a361960f9582d90a',
+                  'test target test/daemon/mastery.py#L122-L147@1570efe7e28d523c',
+                  'test target test/wfgui/catalog.cpp#L590-L622@61fb88a7556de651']
+      }
+      -[implementedBy]-> broker.warframe.projections 'Use the same per-recipe supply for the Arsenal and ingredient balances'
+      -[implementedBy]-> workbench.collection 'Require a complete allocation, counting each weapon once'
+      -[communicatesWith]-> desktopUX.foundry 'Filter by readiness'
+      -[communicatesWith]-> desktopUX.mastery 'Apply Easy to unowned equipment with complete sets'
+    }
+    relicSelf = component 'Follow a relic from its own context menu' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.relicSelf', 'require realization']
+        interaction 'relicSelf' surface 'Warframe desktop' target 'Reveal the selected relic family and refinements without treating the relic as its own reward'
+        evidence ['test surface test/wfgui/catalog.cpp#L467-L471@6fc72fcdbef226a6',
+                  'test target test/wfgui/catalog.cpp#L467-L521@5a633070581aa8cf']
+      }
+      -[implementedBy]-> workbench.planner 'Resolve by family or grade as well as by reward'
+      -[communicatesWith]-> desktopUX.relics 'Keep every refinement of the target visible'
+    }
+    partialRefinements = component 'Estimate a partially priced refinement' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.partialRefinements', 'require realization']
+        interaction 'partialRefinements' surface 'Relic Planner' target 'Keep unquoted probability in the estimate but compare upgrades only from complete prices'
+        evidence ['source surface src/wfgui/collection/relic_p.view.cppm#L52-L58@f835e97d2ab5a9e6',
+                  'test target test/daemon/relics.py#L698-L730@3250405fefbf642f']
+      }
+      -[communicatesWith]-> desktopUX.relics 'Show the estimate without a speculative gain'
+      -[implementedBy]-> broker.warframe.relics 'Value each grade independently'
+    }
+    rankProgress = component 'Rank XP and favorite projection' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.rankProgress', 'require realization']
+        interaction 'rankProgress' surface 'Mastery Helper' target 'Current rank progress and projected XP from favorites'
+        evidence ['test surface test/wfgui/session.cpp#L2355-L2361@62bf5633d11716d5',
+                  'test target test/daemon/mastery.py#L85-L97@cd7400d526b1235d',
+                  'test target test/wfgui/catalog.cpp#L435-L465@9ceec3f3d702fea5',
+                  'test target test/wfgui/session.cpp#L2355-L2409@d4349ee298e64be9']
+      }
+      -[implementedBy]-> broker.warframe.mastery 'Compute XP from the same observed Arsenal'
+      -[implementedBy]-> workbench.collection 'Project unfinished favorites independently of filters'
+      -[communicatesWith]-> desktopUX.mastery 'Show progress and price work for visible gear'
+    }
+    starProgress = component 'Count completed nodes by difficulty' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.starProgress', 'require realization']
+        interaction 'starProgress' surface 'Mastery Helper' target 'Normal and Steel Path nodes and junctions'
+        evidence ['test surface test/wfgui/workbench.cpp#L1749-L1757@85307e7618815a34',
+                  'test target test/daemon/mastery.py#L39-L69@51febb9862519da5',
+                  'test target test/daemon/mastery.py#L99-L107@48ffa0d23bac8e3f',
+                  'test target test/wfgui/workbench.cpp#L1749-L1769@ced227a0c5ce8d82']
+      }
+      -[implementedBy]-> broker.warframe.mastery 'Combine runs and validate region weights before replacing totals'
+      -[communicatesWith]-> desktopUX.mastery 'Display normal and Steel Path progress separately'
+    }
+    intrinsics = component 'Railjack and Duviri skills' {
+      #perspective-ux #perspective-implementation
+      metadata {
+        constraint ['requireIncoming realization productContract.intrinsics', 'require realization']
+        interaction 'intrinsics' surface 'Mastery Helper' target 'Railjack and Duviri progression'
+        evidence ['test surface test/wfgui/session.cpp#L2355-L2361@62bf5633d11716d5',
+                  'test target test/daemon/mastery.py#L71-L83@92fbfcee4df4b3e2',
+                  'test target test/wfgui/session.cpp#L2355-L2409@d4349ee298e64be9',
+                  'test target test/wfgui/workbench.cpp#L1749-L1769@ced227a0c5ce8d82']
+      }
+      -[implementedBy]-> broker.warframe.mastery 'Distinguish each unobserved skill group from rank zero'
+      -[communicatesWith]-> desktopUX.mastery 'Show either group even if its peer is unavailable'
+    }
+  }
+
+  productContract.versionedMembers -[implementedBy]-> productRoutes.versionedMembers
+  productContract.baselinePicker -[implementedBy]-> productRoutes.baselinePicker
+  productContract.equipmentRefresh -[implementedBy]-> productRoutes.equipmentRefresh
+  productContract.emptyBaseline -[implementedBy]-> productRoutes.emptyBaseline
+  productContract.buildNoteLinks -[implementedBy]-> productRoutes.buildNoteLinks
+  productContract.buildChanges -[implementedBy]-> productRoutes.buildChanges
+  productContract.accountBuild -[implementedBy]-> productRoutes.accountBuild
+  productContract.modCard -[implementedBy]-> productRoutes.modCard
+  productContract.plannerFind -[implementedBy]-> productRoutes.plannerFind
+
+  productContract.revealChoice -[implementedBy]-> productRoutes.revealChoice
+  productContract.exitEffect -[implementedBy]-> productRoutes.exitEffect
+  productContract.controlPolicy -[implementedBy]-> productRoutes.controlPolicy
+  productContract.fieldPrompt -[implementedBy]-> productRoutes.fieldPrompt
+  productContract.motionPreference -[implementedBy]-> productRoutes.motionPreference
+  productContract.desktopChooser -[implementedBy]-> productRoutes.desktopChooser
+  productContract.adaptiveControls -[implementedBy]-> productRoutes.adaptiveControls
+  productContract.scrollEdges -[implementedBy]-> productRoutes.scrollEdges
+
+  productContract.desktop -[implementedBy]-> productRoutes.desktop
+  productContract.railContinuity -[implementedBy]-> productRoutes.railContinuity
+  productContract.sidebarFocus -[implementedBy]-> productRoutes.sidebarFocus
+  productContract.imageStorage -[implementedBy]-> productRoutes.imageStorage
+  productContract.thumbnailStorage -[implementedBy]-> productRoutes.thumbnailStorage
+  productContract.marketRailPost -[implementedBy]-> productRoutes.marketRailPost
+
+  productContract.tabOrdering -[implementedBy]-> productRoutes.tabOrdering
+  productContract.linkedIngredient -[implementedBy]-> productRoutes.linkedIngredient
+  productContract.sortAuthority -[implementedBy]-> productRoutes.sortAuthority
+  productContract.vaultEligibility -[implementedBy]-> productRoutes.vaultEligibility
+  productContract.weaponComponents -[implementedBy]-> productRoutes.weaponComponents
+  productContract.relicSelf -[implementedBy]-> productRoutes.relicSelf
+  productContract.partialRefinements -[implementedBy]-> productRoutes.partialRefinements
+  productContract.rankProgress -[implementedBy]-> productRoutes.rankProgress
+  productContract.starProgress -[implementedBy]-> productRoutes.starProgress
+  productContract.intrinsics -[implementedBy]-> productRoutes.intrinsics
+}
+
+views {
+  view outcomesPlanner {
+    #perspective-ux
+    title 'Equipment, build groups and comparisons'
+    include productContract.versionedMembers, productRoutes.versionedMembers,
+            productContract.baselinePicker, productRoutes.baselinePicker,
+            productContract.equipmentRefresh, productRoutes.equipmentRefresh,
+            productContract.emptyBaseline, productRoutes.emptyBaseline,
+            productContract.buildNoteLinks, productRoutes.buildNoteLinks,
+            productContract.buildChanges, productRoutes.buildChanges,
+            productContract.accountBuild, productRoutes.accountBuild,
+            productContract.modCard, productRoutes.modCard,
+            productContract.plannerFind, productRoutes.plannerFind
+  }
+
+  view outcomesInterface {
+    #perspective-ux
+    title 'Shared controls and presentation'
+    include productContract.revealChoice, productRoutes.revealChoice,
+            productContract.exitEffect, productRoutes.exitEffect,
+            productContract.controlPolicy, productRoutes.controlPolicy,
+            productContract.fieldPrompt, productRoutes.fieldPrompt,
+            productContract.motionPreference, productRoutes.motionPreference,
+            productContract.desktopChooser, productRoutes.desktopChooser,
+            productContract.adaptiveControls, productRoutes.adaptiveControls,
+            productContract.scrollEdges, productRoutes.scrollEdges
+  }
+
+  view outcomesWorkbench {
+    #perspective-ux
+    title 'Desktop navigation and storage'
+    include productContract.desktop, productRoutes.desktop,
+            productContract.railContinuity, productRoutes.railContinuity,
+            productContract.sidebarFocus, productRoutes.sidebarFocus,
+            productContract.imageStorage, productRoutes.imageStorage,
+            productContract.thumbnailStorage, productRoutes.thumbnailStorage,
+            productContract.marketRailPost, productRoutes.marketRailPost
+  }
+
+  view outcomesCollection {
+    #perspective-ux
+    title 'Inventory, Foundry and Mastery'
+    include productContract.tabOrdering, productRoutes.tabOrdering,
+            productContract.linkedIngredient, productRoutes.linkedIngredient,
+            productContract.sortAuthority, productRoutes.sortAuthority,
+            productContract.vaultEligibility, productRoutes.vaultEligibility,
+            productContract.weaponComponents, productRoutes.weaponComponents,
+            productContract.relicSelf, productRoutes.relicSelf,
+            productContract.partialRefinements, productRoutes.partialRefinements,
+            productContract.rankProgress, productRoutes.rankProgress,
+            productContract.starProgress, productRoutes.starProgress,
+            productContract.intrinsics, productRoutes.intrinsics
+  }
+
+  view ownersPlanner {
+    #perspective-implementation
+    title 'Owners: Equipment, build groups and comparisons'
+    include productRoutes.versionedMembers -> broker.warframe.builds,
+            productRoutes.versionedMembers -> workbench.builds,
+            productRoutes.baselinePicker -> workbench.builds,
+            productRoutes.equipmentRefresh -> workbench.builds,
+            productRoutes.equipmentRefresh -> broker.warframe.gear,
+            productRoutes.equipmentRefresh -> broker.warframe.projections,
+            productRoutes.equipmentRefresh -> broker.warframe.buildBrowser,
+            productRoutes.emptyBaseline -> workbench.builds,
+            productRoutes.emptyBaseline -> broker.warframe.gear,
+            productRoutes.emptyBaseline -> broker.warframe.builds,
+            productRoutes.buildNoteLinks -> workbench.builds,
+            productRoutes.buildNoteLinks -> session.tools,
+            productRoutes.buildChanges -> broker.warframe.builds,
+            productRoutes.buildChanges -> workbench.subscriptions,
+            productRoutes.accountBuild -> broker.warframe.buildBrowser,
+            productRoutes.modCard -> workbench.cards,
+            productRoutes.modCard -> presentation.canvas,
+            productRoutes.plannerFind -> workbench.builds,
+            productRoutes.plannerFind -> workbench.navigation
+  }
+
+  view ownersInterface {
+    #perspective-implementation
+    title 'Owners: Shared controls and presentation'
+    include productRoutes.revealChoice -> presentation.reveal,
+            productRoutes.revealChoice -> session.controls,
+            productRoutes.exitEffect -> presentation.motion,
+            productRoutes.exitEffect -> presentation.input,
+            productRoutes.controlPolicy -> presentation.actions,
+            productRoutes.controlPolicy -> workbench.settings,
+            productRoutes.fieldPrompt -> presentation.actions,
+            productRoutes.motionPreference -> presentation.motion,
+            productRoutes.motionPreference -> session.window,
+            productRoutes.desktopChooser -> presentation.reveal,
+            productRoutes.adaptiveControls -> presentation.measuredSlots,
+            productRoutes.adaptiveControls -> presentation.motion,
+            productRoutes.adaptiveControls -> workbench.collection,
+            productRoutes.scrollEdges -> observerWF.overlays,
+            productRoutes.scrollEdges -> presentation.layout,
+            productRoutes.scrollEdges -> paint.fragments
+  }
+
+  view ownersWorkbench {
+    #perspective-implementation
+    title 'Owners: Desktop navigation and storage'
+    include productRoutes.desktop -> workbench.preferences,
+            productRoutes.desktop -> workbench.collection,
+            productRoutes.railContinuity -> workbench.lease,
+            productRoutes.sidebarFocus -> workbench.navigation,
+            productRoutes.imageStorage -> workbench.settings,
+            productRoutes.imageStorage -> broker.assets,
+            productRoutes.thumbnailStorage -> session.pictures,
+            productRoutes.marketRailPost -> workbench.rail,
+            productRoutes.marketRailPost -> workbench.lease
+  }
+
+  view ownersCollection {
+    #perspective-implementation
+    title 'Owners: Inventory, Foundry and Mastery'
+    include productRoutes.tabOrdering -> workbench.collection,
+            productRoutes.linkedIngredient -> workbench.collection,
+            productRoutes.sortAuthority -> workbench.collection,
+            productRoutes.vaultEligibility -> workbench.collection,
+            productRoutes.weaponComponents -> broker.warframe.projections,
+            productRoutes.weaponComponents -> workbench.collection,
+            productRoutes.relicSelf -> workbench.planner,
+            productRoutes.partialRefinements -> broker.warframe.relics,
+            productRoutes.rankProgress -> broker.warframe.mastery,
+            productRoutes.rankProgress -> workbench.collection,
+            productRoutes.starProgress -> broker.warframe.mastery,
+            productRoutes.intrinsics -> broker.warframe.mastery
+  }
+}

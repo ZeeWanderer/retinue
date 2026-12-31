@@ -1,0 +1,297 @@
+model {
+  compute = library 'Taskflow resource execution' {
+    #perspective-implementation #perspective-runtime
+    metadata { architectureState 'implemented' constraint ['acyclic dependency', 'forbid dependency paint', 'forbid dependency presentation', 'forbid dependency session', 'forbid dependency broker'] source 'src/compute' policy 'src/result.cppm' build 'src/compute/CMakeLists.txt' }
+    storage = component 'Versions and allocation lifetimes' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/compute/graph.cppm' symbol 'class retinue::compute::Graph' }
+      description 'Inputs are immutable for a submission. Local products have one writer. Exported values, external images and transient storage have different owners. Retirement waits for the last reader, not the last scheduled index.'
+    }
+    plan = component 'Resource dependency compiler' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/compute/executor.cpp' tests 'test/compute/compute.cpp' symbol 'struct retinue::compute::detail::Plan' }
+      description 'Typed reads define producer edges. Trace backwards from needed outputs, including non-pixel outputs. Fuse ordinary chains but split before an external issue. Nested synchronous work can cooperatively join CPU forks only. Logical cancellation suppresses useful work without cancelling Taskflow cleanup edges.'
+    }
+    completion = component 'One-shot external product' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/compute/graph.cppm' lowering 'src/compute/executor.cpp' tests 'test/compute/compute.cpp' symbol 'class retinue::compute::Completion' }
+      description 'Acquire before issuing an external producer. A move-only token writes one value, failure or abandonment and schedules release on the original Taskflow executor. A dependent task parks at its second acquisition, never a worker. Retain the arena until all callbacks and joins have completed.'
+    }
+    blocking = component 'Blocking Taskflow capacity' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/compute/executor.cpp' api 'src/compute/graph.cppm' tests 'test/compute/compute.cpp' symbol 'fn retinue::compute::Executor::Pool::blocking' }
+      description 'A reachable blocking input activates one bounded secondary team per executor. Run finite calls only. Hold the inputs until the call returns and signal the originating team. The CPU graph drains before the blocking team retires. Waiting for the next event belongs to its event source.'
+    }
+    pool = component 'Cooperative executor' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/compute/executor.cpp' hosted 'vendor/blend2d/blend2d/retinue_executor.h' tests 'vendor/blend2d/blend2d-testing/retinue/worker_contract.cpp' symbol 'fn retinue::compute::Team::fork' }
+      description 'One shared CPU executor per active owner. Width includes the calling worker. A nested join participates in work; desktop and overlay choose separate limits. The hosted raster batch joins geometry and host sources before painting. The client suite compares native and hosted pixels with independent lane and worker counts. Blocking calls use a separate bounded execution lane, never a CPU worker.'
+    }
+  }
+  paint = library 'CPU image pipeline' {
+    #perspective-implementation #perspective-runtime
+    metadata { architectureState 'implemented' constraint ['acyclic dependency', 'forbid dependency presentation', 'forbid dependency session', 'forbid dependency workbench', 'forbid dependency observerWF', 'forbid dependency observerPOE'] source 'src/paint' }
+    recipe = component 'Local paint program' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/ui/program.cppm' binding 'src/ui/layout.cpp' tests 'test/ui/blocks.view.cpp' symbol ['struct retinue::ui::ir::PaintPlan', 'struct retinue::ui::ir::PaintStep'] }
+      description 'A projection of the same structural UIIR, not another view tree. Fold static operands, omit sizing-only instructions and distinguish input-only ranges and name only the live value, child and geometry slots. Preserve group order, effect boundaries and transfer rules. Forward an identity mount or patch one-to-one colors only when the output shape permits it.'
+    }
+    fragments = component 'Bound paint fragments' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/paint/scene.cppm' geometry 'src/paint/geometry.cppm' binding 'src/ui/layout.cpp' symbol ['class retinue::paint::Recorder', 'class retinue::paint::Placement'] }
+      description 'Retain immutable local spans, parameter blocks and child references. Record a borrowed replay target through sole identity mounts that cannot bind a product. Keep the owning child for equality, damage and compilation. Fold bounds, dependencies and compact proofs into the same output. Prove concentric bitmap masks through neutral mounts. Keep logical text colors independent of shaped runs. A later rectangular opaque operation supplies a conservative restart index. A group specifies composition, not a buffer. Preserve a general execution form when a proof fails. Neither routes nor observations are owned here.'
+    }
+    lowering = component 'Legal target operations' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/paint/compiler_p.cppm' issue 'src/paint/blend.cpp' tests 'test/paint/raster.cpp' symbol ['fn retinue::paint::detail::Compiler::walk', 'fn retinue::paint::detail::independent_edges'] }
+      description 'Visit only demanded spans. Resolve composition against scale, phase, authored crop, sampling, destination and backend capabilities. A repair scissor never defines source content. A partial authored clip or an unproven source retains general isolation. A rectangular restart must cover the complete repair in device pixels.'
+    }
+    selection = component 'Demand and cost selection' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/paint/compiler_p.cppm' primitives 'src/paint/stamps_p.cppm' runs 'src/paint/run_masks_p.cppm' symbol ['fn retinue::paint::detail::Policy::candidate', 'fn retinue::paint::detail::Compiler::promote', 'fn retinue::paint::detail::Compiler::share'] }
+      description 'Choose among valid forms before declaring producers. Local fills, outlines and glyphs determine eligibility for opaque layer capture. Images do not contribute to this score; primitive reuse follows a separate policy. Descendant maxima bound a single nested candidate, not the aggregate work. Prefer direct replay on optional misses. During issue, a previously repeated primitive may use spare temporary capacity on its first draw, without evicting resident samples. For changing text, sample sparsely after low reuse and admit whole-run masks only when repeated demand earns preparation. For a repeated opaque terminal fragment, compare one build and join plus N reads against N direct replays. On sustained full repairs, allow a bounded post-flush capture only if later operations at every ancestor leave it unobscured. Consume feedback, never use it to establish equivalence.'
+    }
+    schedule = component 'Ordered target plans' {
+      #perspective-implementation #perspective-runtime
+      metadata { constraint ['require dependency compute.plan', 'require dependency paint.products'] source 'src/paint/compiler_p.cppm' graph 'src/compute/graph.cppm' symbol 'fn retinue::paint::detail::Compiler::compile' }
+      description 'Keep the immutable scene and a sparse map of substitutions by placement, parent origin and crop. Replay traverses the original lists in painter order for each repair and consults the map at candidate placements. This is not a flattened command stream. Emit dependencies only for chosen producers and external reads. A writable target has one issue owner; parallelism is between independent producers and inside Blend2D. Pin inputs through the last consumer.'
+    }
+    products = component 'Versioned raster products' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/paint/products_p.cppm' stamps 'src/paint/stamps_p.cppm' tests 'test/paint/raster.cpp' symbol ['struct retinue::paint::detail::ProductIndex', 'struct retinue::paint::detail::Residency'] }
+      description 'Identify group inputs by immutable source, relative origin, device dimensions and scale. Small primitives and symbols match drawing parameters, pixel extent and device phase. Reconstruct the same 24-bit fractional phase for each producer. The first accepted-bank hit enables bounded alternate slots for conflicts. Check for an existing displaced copy before replacement, even before that first hit. A folded circular bitmap also requires the same immutable pixel generation, fit, radius and sampling. Allocate a generation when creating pixels, independent of the backing address and lifetime of any one scene. Text placement resolves to 32 fractional device bits at issue, shared by direct and prepared paths. Run masks match the face, size, glyphs, positions, device bounds, phase and scale without retaining paragraphs. Opaque primitives share alpha across tints; translucent colors stay premultiplied. Share an unchanged live layer index across new stamp banks and feedback while the combined budget permits. Distinguish transient storage, pinned reads and reclaimable resident entries. Use exact product dependencies and device sampling, never a view identity or change mask. Eviction cannot invalidate in-flight reads. Clearing an epoch prevents late repopulation.'
+    }
+    feedback = component 'Accepted demand and budgets' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/paint/raster.cppm' acceptance 'src/paint/blend.cpp' tests 'test/paint/raster.cpp' symbol 'fn retinue::paint::Output::present' }
+      description 'Merge bounded, producer-local evidence only on acceptance. A mounted recipe instruction and ink family can predict another temporary build across changes of device phase. A cold second consumer under one scissor confirms the hint. After a miss, require consecutive confirmations before anticipating a repeat again. Keep primitive-site prediction, run miss counts and actual mask pins separate. Use same-frame and consecutive-presentation repeats to identify sparse runs. A private sketch can restore full probing, not authorize pixels. Only dense misses need a count table. Protect recently consumed masks on conflicts. Prioritize required reads and earned captures before primitive coverage and older entries. A stale frame cannot train admission. No instrumentation walk and no mutable global optimizer shared by worker lanes.'
+    }
+    preparation = component 'Optional work outside the frame' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/paint/coverage_p.cppm' admission 'src/session/pump.cppm' tests 'test/paint/text.cpp' symbol ['class retinue::paint::detail::CoverageTrial', 'struct retinue::paint::detail::Preparation'] }
+      description 'Only after repeated full repairs of the same scene, offer whole, single-run opaque labels to the idle pump. One independent graph uses a bounded batch on the shared pool. The next raster demand requests a yield between labels. Publish any completed prefix; after a zero-progress yield release the reservation and back off on later accepted idle opportunities before collecting a fresh batch. Only the event owner may rearm it. Never pin a compositor backing or wait for speculative work. A completed result can enter a later snapshot only after version, budget and epoch validation.'
+    }
+    assets = component 'Fonts, images and variants' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/paint/media.cppm' acquisition 'src/paint/resources.cpp' symbols 'src/paint/symbols.cpp' shaping 'src/paint/text.cpp' tests 'test/paint/text.cpp' symbol 'struct retinue::paint::Paragraph' }
+      description 'Shape text for the supplied font chain and sizing constraint. Layout can reshape a single line down to its minimum scale, then optionally fit a tail ellipsis at a grapheme boundary using the logical caret map. The final prefix and marker are shaped together. Editable text retains its complete caret map. Include the positioned glyph origins and the y-down font box in the ink used for culling and damage. Where bounded, reject oversized dimensions or pixel count before allocating output. Register face, glyph and image acquisitions as versioned reads; pin backing storage while in use.'
+    }
+    repair = component 'Target-specific planning' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/paint/raster.cppm' region 'src/paint/damage.cppm' changes 'src/paint/changes.cpp' batches 'src/paint/text_batches_p.cppm' tests 'test/paint/raster.cpp' symbol ['fn retinue::paint::Output::prepare', 'src/paint/changes.cpp#fn retinue::paint::Changes::compare', 'src/paint/changes.cpp#fn retinue::paint::Pass::render'] }
+      description 'Diff local ink against the accepted scene, skipping shared lists. Keep logical changes distinct from repairs required by the leased backing. Moving a placement contributes its old and new clipped ink bounds. Reusing child commands does not transfer backing pixels. Merge up to four missed accepted changes for a known buffer; repair unfamiliar or older buffers in full. Rich labels share visual glyph batches with issue. When font, placement and batch boundaries match, invalidate the complete changed batches. Otherwise include both label bounds.'
+    }
+    raster = component 'Blend2D issue and fence' {
+      #perspective-implementation #perspective-runtime
+      metadata { constraint ['require dependency compute.pool', 'require dependency compute.storage', 'require interaction paint.feedback'] source 'src/paint/blend.cpp' host 'vendor/blend2d/blend2d/retinue_executor.h' tests 'test/paint/raster.cpp' symbol ['src/paint/compiler_p.cppm#class retinue::paint::detail::ReplayRanges', 'fn retinue::paint::replay', 'fn retinue::paint::issue', 'struct retinue::paint::RasterHost'] }
+      description 'One owner for each writable target. Preserve painter order, join all borrowed lanes and report raster errors before returning a completed image. Resolve an inner shadow as a local ink operation: a radial ramp for circles, disjoint edge and corner ramps for broad soft rounded insets, or bounded contour samples for other profiles. No extra surface, hit area or layout change. Do not publish a failed target.'
+    }
+    bands = component 'Hosted band scheduling' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'vendor/blend2d/blend2d/raster/worker_proc.cpp' batch 'vendor/blend2d/blend2d/raster/render_batch_p.h' tests 'vendor/blend2d/blend2d-testing/retinue/worker_contract.cpp' }
+      description 'Blend2D owns horizontal work distribution inside one hosted paint phase. Keep a fixed stride for short or sparse batches. For dense work reserve one initial band per lane and claim later bands from a batch-local cursor. Each lane knows its next band before consuming edges and always moves forward. No command tasks, new workers or cross-frame scheduling state.'
+    }
+  }
+
+  paint.recipe -[communicatesWith]-> paint.fragments 'Bind slots and compose through visible child ranges'
+  paint.fragments -[dependsOn]-> paint.assets 'Pin versioned glyphs, geometry and image data'
+  paint.fragments -[communicatesWith]-> paint.repair 'Compare accepted visible ink, including prior bounds of moved or removed ranges'
+  paint.repair -[communicatesWith]-> paint.lowering 'Supply disjoint repairs for this backing separately from presentation damage'
+  paint.fragments -[communicatesWith]-> paint.lowering 'Expose composition proofs, legal fallback and ordered spans by reference'
+  paint.fragments -[communicatesWith]-> paint.raster 'Supply recorded replay targets for unbound placements, borrowed through the original scene'
+  paint.lowering -[communicatesWith]-> paint.selection 'Offer legal ways to satisfy each demanded range'
+  paint.products -[communicatesWith]-> paint.selection 'Supply a read-only snapshot of ready samples and compatible dependency keys'
+  paint.feedback -[communicatesWith]-> paint.selection 'Price admitted work from previous accepted demand'
+  paint.selection -[communicatesWith]-> paint.schedule 'Select ordered runs and declare only their resource reads'
+  paint.schedule -[dependsOn]-> paint.products 'Reserve or pin selected inputs and bind output versions'
+  paint.schedule -[dependsOn]-> compute.plan 'Compile reachable outputs and shared producer edges'
+  paint.schedule -[communicatesWith]-> paint.raster 'Provide ordered immutable operations to each executing target'
+  paint.products -[dependsOn]-> compute.storage 'Keep pinned resources alive through their actual last reader'
+  paint.feedback -[communicatesWith]-> paint.preparation 'Offer bounded optional batches after acceptance with no pending update or motion frame'
+  paint.preparation -[dependsOn]-> compute.plan 'Admit a separate opportunistic graph with no path into a waiting frame'
+  paint.raster -[communicatesWith]-> paint.preparation 'Finish an optional standalone product without changing a submitted plan'
+  paint.preparation -[communicatesWith]-> paint.products 'Offer completed immutable samples for a future snapshot'
+  paint.raster -[dependsOn]-> paint.selection 'Check primitive repeats within a scissor and exact positioned runs inside the clip'
+  paint.selection -[communicatesWith]-> paint.raster 'Reserve a bounded frame-only source for repeated cold phases while keeping resident products intact'
+  paint.raster -[communicatesWith]-> paint.feedback 'Publish private run and primitive evidence independently of layer index changes'
+  paint.raster -[communicatesWith]-> paint.products 'After flush, copy eligible unobscured pixels without retaining the host backing'
+  compute.plan -[dependsOn]-> compute.storage 'Bind versioned inputs, outputs and transient lifetimes'
+  compute.plan -[dependsOn]-> compute.completion 'Split external issue and continuation at submission only'
+  compute.plan -[dependsOn]-> compute.blocking 'Schedule finite blocking producers on demand'
+  compute.blocking -[communicatesWith]-> compute.completion 'Complete with a value or error without running CPU successors here'
+  compute.completion -[communicatesWith]-> compute.pool 'Reschedule the consumer on the issuing executor even if the result was abandoned'
+  compute.plan -[dependsOn]-> compute.pool 'Dispatch ready batches'
+  paint.raster -[dependsOn]-> compute.pool 'Join geometry and any frame-only sources before painting bands, including on implicit batch flush'
+  compute.pool -[communicatesWith]-> paint.bands 'Run one paint callback per logical lane after source preparation'
+  paint.bands -[communicatesWith]-> paint.raster 'Complete disjoint horizontal writes in painter order before the batch fence'
+  paint.raster -[dependsOn]-> compute.storage 'Hold referenced versions through the fence'
+  paint.raster -[communicatesWith]-> session.loop 'Post success or failure without accepting'
+}
+
+views {
+  dynamic view compiledPaintFrame {
+    #perspective-runtime #perspective-data
+    title 'From typed UI to one accepted frame'
+    presentation.schema -> presentation.specialization 'Compile the active vocabulary and dependencies once per structure'
+    presentation.specialization -> paint.recipe 'Project ordered ink and operand slots'
+    session.pacing -> session.output 'Admit one writer; coalesce later requests without cancelling it'
+    session.output -> paint.repair 'Lease backing and snapshot accepted history'
+    presentation.region -> presentation.layout 'Evaluate only demanded geometry'
+    presentation.layout -> paint.fragments 'Bind changed spans after children, independently of input ownership'
+    presentation.layout -> presentation.routes 'Prepare the candidate action map even on an ink hit'
+    presentation.motion -> paint.fragments 'Apply current presentation values and retained exits'
+    paint.fragments -> paint.repair 'Compare the original child hierarchy with the displayed version'
+    paint.fragments -> paint.lowering 'Keep every possible binding site, even inside a chain of identity mounts'
+    paint.repair -> paint.lowering 'Include missed damage for the actual target'
+    paint.lowering -> paint.selection 'Reject illegal substitutions before costing them'
+    paint.products -> paint.selection 'Read one frozen resource snapshot for this target'
+    paint.feedback -> paint.selection 'Read demand and actual reuse through the last accepted version'
+    paint.selection -> paint.schedule 'Bind selected spans and resources'
+    paint.schedule -> compute.plan 'Demand one final output and only the inputs it needs'
+    compute.plan -> compute.pool 'Join independent producers before their consumers'
+    compute.pool -> paint.raster 'Issue in painter order, resolving the original placement binding first'
+    paint.fragments -> paint.raster 'On a miss, replay from the recorded target without walking neutral wrappers'
+    paint.raster -> session.loop 'Return pixels and private evidence with the presentation ticket'
+    session.loop -> session.output 'Validate the complete candidate'
+    session.output -> session.window 'Commit with semantic damage, not the backing repair'
+    session.output -> paint.feedback 'Commit the matching observations'
+    session.output -> paint.products 'Advance the accepted resource snapshot'
+    session.output -> presentation.routes 'Publish the visible layout and corresponding actions'
+  }
+
+  dynamic view frameStampBatch {
+    #perspective-runtime
+    title 'Prepare temporary primitives and reusable text in the same raster batch'
+    paint.recipe -> paint.fragments 'Carry a mounted instruction token separately from drawing equality'
+    paint.feedback -> paint.selection 'Use accepted repeat confidence, never a hint as pixel identity'
+    paint.schedule -> paint.raster 'Issue the ordered stream with one owner of the destination'
+    paint.raster -> paint.selection 'Match exact samples; expand collision searches after the first accepted-bank hit'
+    paint.selection -> paint.products 'Check displaced keys before replacement and build from the phase in the key'
+    paint.selection -> paint.raster 'Reuse packed inset corners only at matching device joins; draw straight ramps directly'
+    paint.selection -> paint.raster 'Prepare temporary primitives on a predicted first use or a cold second use'
+    paint.raster -> paint.feedback 'Confirm primitive predictions only on cold reuse under one scissor'
+    paint.feedback -> paint.selection 'Count repeated runs within and across accepted frames; sample low-reuse streams until repetition returns'
+    paint.selection -> paint.raster 'For changing scenes, import an exact whole-run mask, prepare on sustained demand or draw glyphs directly'
+    paint.raster -> compute.pool 'At each batch boundary prepare new sources alongside geometry, even if geometry is empty'
+    compute.pool -> paint.raster 'Join every source writer before the first band reads an image or mask'
+    paint.raster -> compute.pool 'Dispatch paint lanes on the same team with immutable sources'
+    compute.pool -> paint.bands 'Use a fixed stride or fetch the next band before rasterizing the current one'
+    paint.bands -> compute.pool 'Finish each lane in increasing band order without migrating its edge state'
+    compute.pool -> paint.raster 'Join bands before returning to the encoder'
+    paint.raster -> session.loop 'Release temporary storage after the last batch; reject producer failures'
+    session.output -> paint.feedback 'Only presentation accepts the next repeat hints'
+    session.output -> paint.products 'Publish new stamps alongside the existing live layer index when both fit'
+  }
+
+  dynamic view compiledMask {
+    #perspective-runtime #perspective-data
+    title 'Eliminate a mask producer only after proving equivalent sampling'
+    presentation.specialization -> paint.recipe 'Describe a mask with independently bound input slots'
+    paint.recipe -> paint.fragments 'Resolve one bitmap and one filled circle through neutral placements'
+    paint.fragments -> paint.lowering 'Provide the pixel generation, both transforms, fit rectangle and authored mask geometry'
+    paint.lowering -> paint.selection 'Allow a patterned draw only with equivalent sampling and clip coverage'
+    paint.selection -> paint.schedule 'Choose the proven direct operation for this occurrence'
+    paint.schedule -> compute.plan 'Read the bitmap without requiring separate content and mask producers'
+    compute.plan -> compute.pool 'Schedule the consumer directly'
+    compute.pool -> paint.raster 'Issue the combined draw or its exact stamp at the original painter position'
+  }
+
+  dynamic view compiledIsolation {
+    #perspective-runtime #perspective-data
+    title 'Preserve a non-distributive effect with a required producer'
+    paint.fragments -> paint.lowering 'Resolve a partially clipped or overlapping masked group'
+    paint.lowering -> paint.selection 'No equivalent single operation is proven'
+    paint.products -> paint.selection 'No exact completed layer is available'
+    paint.selection -> paint.schedule 'Order content and coverage before the group composite'
+    paint.schedule -> compute.plan 'Declare required inputs once for matching sampling spaces'
+    compute.plan -> compute.pool 'Schedule reachable producers and their consumers'
+    compute.pool -> paint.raster 'Finish isolated inputs before applying the mask and group opacity'
+  }
+
+  dynamic view compiledReuse {
+    #perspective-runtime #perspective-data
+    title 'Stable whole-scene repairs: direct drawing now, optional coverage for later'
+    paint.products -> paint.selection 'No matching coverage at the current phase'
+    paint.selection -> paint.schedule 'Retain direct glyph issue without a speculative dependency'
+    paint.schedule -> compute.plan 'Submit only the current target and required inputs'
+    compute.plan -> compute.pool 'Execute the admitted work'
+    compute.pool -> paint.raster 'Draw positioned glyphs directly'
+    paint.raster -> session.loop 'Attach local demand evidence to this ticket'
+    session.loop -> session.output 'Check the ticket and complete presentation'
+    session.output -> paint.feedback 'Accept actual demand once after presentation'
+    session.pacing -> session.output 'Offer optional work only if no update or motion frame is already wanted'
+    paint.feedback -> paint.preparation 'Admit a bounded batch only for repeated complete repairs of unchanged ink'
+    paint.preparation -> compute.plan 'Use an independent root with bounded inputs'
+    compute.plan -> compute.pool 'Yield between labels at raster demand, without blocking the frame'
+    compute.pool -> paint.raster 'Build coverage on a private target'
+    paint.raster -> paint.preparation 'Publish the finished prefix or release a preempted empty batch for a later idle retry'
+    paint.preparation -> paint.products 'Validate completion and publish to a future read snapshot'
+    paint.products -> paint.selection 'Offer ready coverage on a later matching frame'
+    paint.selection -> paint.schedule 'Import only with the same scene, placement and full coverage'
+  }
+
+  dynamic view clearedPaint {
+    #perspective-runtime #perspective-data
+    title 'Clear reusable products while a valid frame is in flight'
+    paint.schedule -> paint.products 'Pin ready resources from one immutable snapshot'
+    paint.products -> compute.storage 'Hold the versions through the target fence'
+    session.window -> paint.products 'Clear residency through the current ticket without revoking the backing'
+    paint.raster -> paint.preparation 'Complete an earlier optional job'
+    paint.preparation -> paint.products 'Discard the obsolete result without repopulating the cache'
+    paint.raster -> session.loop 'Return the completed image'
+    session.loop -> session.output 'Check the still-valid ticket'
+    session.output -> session.window 'Attach with semantic damage but do not republish cleared products or evidence'
+    session.output -> presentation.routes 'Accept the corresponding input map'
+  }
+
+  dynamic view fragmentedRepair {
+    #perspective-runtime #perspective-data
+    title 'One target compile, one replay per disjoint repair rectangle'
+    description 'Damage sent to the host describes this change only. The leased backing can require more rectangles. For fragmented repairs, revisiting a long span earns an issue-local index of contiguous painter ranges. The index contains only local bounds. Clips, restart proofs and product bindings stay per occurrence.'
+    paint.fragments -> paint.repair 'Diff displayed and candidate ink, skipping shared lists'
+    session.output -> paint.repair 'Union missed changes for this backing as a disjoint region'
+    paint.repair -> paint.lowering 'Supply all repair boxes to one target compiler'
+    paint.lowering -> paint.selection 'Use the authored crop for bindings; reject producers outside demand'
+    paint.selection -> paint.schedule 'Bind one ordered target plan'
+    paint.schedule -> paint.raster 'Begin one context and loop over repair boxes'
+    paint.fragments -> paint.raster 'After a safe restart, skip disjoint ranges and replay candidates in painter order'
+    paint.raster -> compute.pool 'Join borrowed lanes at flush, including internal queue flushes'
+    paint.raster -> session.output 'Return a candidate with current changes, not the repair union'
+  }
+
+  dynamic view discardedPaint {
+    #perspective-runtime #perspective-data
+    title 'Revoke a surface while its writer is still in flight'
+    session.window -> session.pacing 'Stop admission and drop queued intent'
+    session.pacing -> session.output 'Revoke the backing epoch and release accepted input'
+    session.output -> paint.products 'Retire residency without freeing resources borrowed by the writer'
+    paint.raster -> session.loop 'A writer may already have finished when cancellation arrives'
+    session.loop -> session.output 'Reject a late completion without accepting damage, input or evidence'
+  }
+}
+
+views {
+  view fragmentCompiler {
+    #perspective-implementation #perspective-data
+    title 'Fragment identity, repair and per-target lowering'
+    include paint.recipe, paint.fragments, paint.repair, paint.lowering, paint.selection, paint.schedule, paint.raster,
+            presentation.region, presentation.specialization, presentation.layout,
+            session.output
+  }
+
+  view paintRetention {
+    #perspective-implementation #perspective-data
+    title 'Resource admission and presentation feedback'
+    include paint.fragments, paint.selection, paint.schedule, paint.products, paint.feedback, paint.preparation, paint.raster, paint.assets,
+            session.output,
+            compute.plan, compute.storage
+  }
+
+  view bandExecution {
+    #perspective-implementation
+    title 'CPU graph, target ownership and backend fences'
+    include compute.storage, compute.plan, compute.pool, compute.completion, compute.blocking,
+            paint.schedule, paint.raster, paint.bands, paint.preparation, paint.products,
+            session.output, session.loop
+  }
+}

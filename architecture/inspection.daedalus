@@ -1,0 +1,604 @@
+model {
+  inspector = application 'retinue-inspect' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/inspect' tests 'test/inspect/daemon.py' }
+    description 'Call game readers, issue diagnostic requests and render typed data as JSON or streaming NDJSON. No daemon model ownership.'
+    commands = component 'Inspect command tree' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/commands.cppm' resources 'src/inspect/cache/commands.cppm' entry 'src/inspect/main.cpp' symbol 'src/inspect/commands.cppm#fn retinue::inspect::usage' }
+      description 'Parse once. Share the command descriptions with help and shell completion. Never discover a process or open a socket to answer a help or completion request.'
+    }
+    diagnostics = component 'Local session and tool reports' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/process.cppm' tools 'src/inspect/scripts/decompiler.cppm' tests 'test/inspect/process.py' symbol 'src/inspect/process.cppm#fn retinue::inspect::doctor' }
+      description 'Inspect doctor reports tool availability independently of game identity. A recorded build match is not a live probe. No daemon or game needed.'
+    }
+    compatibility = component 'Installed-file reports' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/compatibility.cppm' poe 'src/inspect/poe2/output.cppm' wf 'src/inspect/warframe/output.cppm' tests 'test/inspect/compatibility.py' symbol 'src/inspect/compatibility.cppm#struct retinue::inspect::ReportCache' }
+      description 'Reuse complete reports only for the same game, file SHA-256 and mapped analyzer build ID. No ID disables cache use; do not hash the tool or use its installation path as identity. Explicit paths and adapter dumps are always fresh. File checks do not update live health.'
+    }
+    captures = component 'Observation capture and replay' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/memory/capture.cppm' symbol 'src/inspect/memory/capture.cppm#struct retinue::inspect::capture::Replay' }
+      description 'Validate capture identity, read coverage and size, including sparse captures. Publish recorded bytes only on explicit request under a new private directory. Never access a process to fill a capture gap.'
+    }
+    ranges = component 'Observation queries' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/memory/ranges.cppm' cli 'src/inspect/memory/commands.cppm' query 'src/inspect/memory/query.cppm' tests 'test/inspect/memory.py' symbol 'src/inspect/memory/ranges.cppm#struct retinue::inspect::memory::Range' }
+      description 'Select either a game instance or a recording. Restrict work to covered intervals and report coverage independently of matches. Re-recording retains only the selected bytes.'
+    }
+    journal = component 'Observation journal' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/inspect/memory/journal.cppm' samples 'src/inspect/memory/watch.cppm' symbol 'src/inspect/memory/journal.cppm#class retinue::inspect::journal::Writer' }
+      description 'Sample on monotonic deadlines. Keep only changes, count missed polls and separate absence of evidence from unchanged values. A replay never extends past retained coverage.'
+    }
+    player = component 'Warframe live reports' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/warframe/player.cppm' tests 'test/warframe/player.cpp' symbol 'src/inspect/warframe/player.cppm#fn retinue::inspect::player_report' }
+      description 'Resolve the image once. Report adapter availability per domain, preserve the metadata schema and separate inventory counts from the full player data.'
+    }
+    weapon = component 'Weapon evidence' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/warframe/weapon.cppm' tests 'test/inspect/weapon.py' symbol 'src/inspect/warframe/weapon.cppm#struct retinue::inspect::EquipmentCommand' }
+      description 'The user supplies an instance from a live process or recording. Require the identified image and retain exactly the validated observations on request.'
+    }
+    responses = component 'Warframe GEP reports' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/warframe/gep.cppm' tests 'test/inspect/gep.py' symbol 'src/inspect/warframe/gep.cppm#struct retinue::inspect::GepCommands' }
+      description 'Report the observed account status and response metadata. In watch mode exclude the baseline, digest payloads after dequeue and save private evidence only on explicit request.'
+    }
+    combat = component 'Combat inspection and replay' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/combat/commands.cppm' format 'src/inspect/combat/data.cppm' tests 'test/inspect/combat.py' symbol 'src/inspect/combat/commands.cppm#struct retinue::inspect::CombatCommands' }
+      description 'Discover one validated owner before polling. Record changes and a settling sample. Feed decoded journal samples straight to the tracker without a game or its executable.'
+    }
+    interface = component 'Warframe UI evidence' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/ui/commands.cppm' search 'src/inspect/ui/discovery.cppm' text 'src/inspect/ui/text.cppm' recording 'src/inspect/ui/capture.cppm' geometry 'src/inspect/ui/geometry.cppm' tests 'test/inspect/game_ui.py' symbol 'src/inspect/ui/commands.cppm#struct retinue::inspect::UiCommands' }
+      description 'Explicit broad discovery and archived fragment recovery are diagnostics, not a substitute for a verified registry. Keep acquisition metadata separate from replayed observations.'
+    }
+    poeSnapshot = component 'PoE2 snapshot commands' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/poe2/snapshot.cppm' manifest 'src/inspect/poe2/manifest.cppm' tests 'test/inspect/poe_snapshot.py' symbol 'src/inspect/poe2/snapshot.cppm#fn retinue::inspect::poe_snapshot' }
+      description 'Own the file format, not the game reader. Resolve current image bindings or load the saved manifest, then report the same typed state.'
+    }
+    archives = component 'Offline reports' {
+      #perspective-implementation #perspective-runtime #perspective-deployment
+      metadata { source 'src/inspect/archive.cppm' tests 'test/inspect/archive.py' symbol 'src/inspect/archive.cppm#struct retinue::inspect::Archive' }
+      description 'Validate the versioned exported file and its complete program identity before listing or returning queries. Warframe can select a known executable by adapter key before validation.'
+    }
+    scripts = component 'Warframe script commands' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/scripts/commands.cppm' helper 'src/inspect/scripts/decompiler.cppm' tests 'test/inspect/scripts.py' symbol 'src/inspect/scripts/commands.cppm#struct retinue::inspect::Scripts' }
+      description 'Select one source and compatible profile. Interpret partial mappings for inspection only. Verify the independent decompiler diagnostic before accepting source.'
+    }
+    corpus = component 'Script workspace' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/scripts/snapshots.cppm' symbol 'src/inspect/scripts/snapshots.cppm#struct retinue::inspect::script::Snapshot' }
+      description 'A single capture writer publishes content-addressed original bytes before its immutable manifest. Preserve extraction failures and unknown instructions separately. Recheck digest, size and executable identity on reuse.'
+    }
+    scriptReview = component 'Script change review' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/inspect/scripts/review.cppm' evidence 'src/inspect/scripts/evidence.cppm' diff 'src/inspect/scripts/changes.cppm' coverage 'src/inspect/scripts/coverage.cppm' inference 'src/inspect/scripts/inference.cppm' symbol 'src/inspect/scripts/review.cppm#struct retinue::inspect::script::Review' }
+      description 'Compare typed bodies, instruction maps and atom bindings. Propagate incomplete source evidence and review requirements through ordered feature dependencies. Emit candidates independently of reviewed profiles.'
+    }
+  }
+  wfBuilds = component 'Warframe build identities' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/warframe/builds.cppm' symbol 'src/warframe/builds.cppm#struct retinue::warframe::Build' }
+    description 'Resolve known recorded build identifiers. They are not a substitute for observing a running game.'
+  }
+  wfProcess = component 'Warframe session selection' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/warframe/process.cppm' }
+    description 'Separate the game, launcher and launcher subprocesses. Select profiles from the game image only.'
+  }
+  poeProcess = component 'Path of Exile 2 session selection' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/poe2/process.cppm' }
+    description 'Require a mapped sequel image because both games share executable names.'
+  }
+  images = library 'Executable evidence' {
+    #perspective-implementation #perspective-data
+    file = component 'PE image index' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/image/pe.cppm' }
+      description 'Borrow bounded section ranges and validated function limits from one immutable file version. No loaded process required.'
+    }
+    patterns = component 'Candidate sites' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/image/pattern.cppm' }
+      description 'Compile constant byte patterns and operand locations. A byte match alone does not establish the meaning of a field.'
+    }
+    evidence = component 'Bounded instruction evidence' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/image/evidence.cppm' decoder 'src/image/x64.cppm' tests 'test/image/evidence.cpp' }
+      description 'Decode bounded functions or short instruction sequences during discovery. Track local Win64 argument origins, alias writes, boundaries and direct branches. Readers choose unique proof or agreement across witnesses. No decoder or image is retained for polling.'
+    }
+    checks = component 'File check dependencies' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/image/checks.cppm' }
+      description 'Keep missing prerequisites, failed discovery and unavailable corroboration distinct. A check cannot verify itself when its prerequisites are missing.'
+    }
+  }
+  wfBindings = library 'Warframe game layout' {
+    #perspective-implementation #perspective-data
+    resources = component 'Registry and resource constructors' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/layout.cpp' interface 'src/warframe/layout.cppm' }
+      description 'Resolve shared resource metadata once. Follow only lookup fragments with the same unwind owner. Check the registry byte count, entry stride and end comparison against one header. Require both resource name branches to agree and corroborate constructor fields with each feature descriptor.'
+    }
+    inventory = component 'Account and inventory bindings' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/inventory.cpp' }
+      description 'Bind sync, pending recipes and embedded inventory to one definition of a profile object, never to a stack copy or a reused register.'
+    }
+    http = component 'Inventory response bindings' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/responses/layout.cpp' }
+      description 'Prove the queue owner, indexed loads, count and head updates, then tie the selected item to the callback receiver and its body argument. Publish only the agreed fields.'
+    }
+    controls = component 'Scaleform control roles' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/controls_p.cppm' }
+      description 'Share named control roles between packaged and live movies. Normalize presentation markup only for typed observations; keep raw diagnostic strings unchanged.'
+    }
+    equipment = component 'Equipment bindings' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/equipment.cpp' properties 'src/warframe/serializer_p.cppm' tests 'test/warframe/serializer.cpp' }
+      description 'Bind each named property to its own call signature, serializer and receiving object. Corroborate dates and flags with accessors, manifest stride with count and entry operations. Require adjacent unwind fragments to belong to the same helper.'
+    }
+    damage = component 'Combat display schema' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/damage.cpp' }
+      description 'Corroborate constructor, initializer and writer with a single record path from the HUD pool through guards to display fields. File evidence does not establish a live HUD owner.'
+    }
+    attachments = component 'Weapon upgrade accessors' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/attachments.cpp' }
+      description 'Find the named registration and paired count and index slots from the file. Only a selected instance can supply the actual methods to verify against one bounded collection.'
+    }
+    display = component 'Display and geometry bindings' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/display.cpp' }
+      description 'Prove movie ownership through the manager, constructor and table targets. Follow constructor object, parent and zero stores by value origin. Resolve container children and tagged label storage once per image, independently of control names and optional bounds. Cross-check geometry against the text definition accessor.'
+    }
+    movies = component 'Packaged control evidence' {
+      #perspective-implementation #perspective-data
+      metadata { source 'src/warframe/movies.cpp' }
+      description 'Resolve bounded placement paths and shared library symbols from the installation at inspection time. No movie evidence goes into the executable cache.'
+    }
+  }
+  wfResponses = library 'Warframe inventory responses' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    metadata { source 'src/warframe/responses/state.cppm' symbol 'src/warframe/responses/state.cppm#struct retinue::warframe::responses::Payload' }
+    reader = component 'Response changes' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/responses/reader.cpp' }
+      description 'Read a bounded response owned by the identified HTTP queue. Resolve direct and indirect storage and check for in-place updates, independently of profile availability.'
+    }
+    sampler = component 'Retained response feed' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/responses/sampler.cpp' }
+      description 'A single producer owns the read cursor. Share immutable payloads with the consumer and retain the newest response under backpressure. The consumer owns hashing, decoding and output.'
+    }
+  }
+  wfCombat = library 'Warframe damage displays' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/warframe/combat/state.cppm' symbol 'src/warframe/combat/state.cppm#struct retinue::warframe::combat::Snapshot' }
+    pool = component 'HUD snapshot' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/warframe/combat/pool.cpp' }
+      description 'Validate both pool owners, slot identities and display mode. Separate a moving counter from invalid evidence.'
+    }
+    tracker = component 'Display sequence tracker' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/warframe/combat/tracker.cpp' }
+      description 'Track stable observations after a baseline, including revisions, wraparound and expired sequences. Display text is not a hit packet.'
+    }
+  }
+  wfPlayer = library 'Warframe player observations' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    metadata { source 'src/warframe/player/state.cppm' symbol 'src/warframe/player/state.cppm#struct retinue::warframe::player::Inventory' }
+    reports = component 'Player evidence documents' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/player/reports.cppm' symbol 'src/warframe/player/reports.cppm#fn retinue::warframe::reports::inventory_report' }
+      description 'One representation of native collections and ordered equipment pools for Inspect and companion publications. The daemon alone merges observations into player state.'
+    }
+    resources = component 'Observed resource identities' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/player/records.cpp' }
+      description 'Follow resource tokens with a bounded, sample-local dictionary. Retain vector bytes only for the duration of their consistency check.'
+    }
+    account = component 'Primary player profile' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/player/account.cpp' tests 'test/warframe/player.cpp' }
+      description 'Identify the primary profile by validated methods, check its owner and collections and report the rotation seed separately from the inventory.'
+    }
+    stacks = component 'Synchronized inventory' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/player/stacks.cpp' }
+      description 'Match a unique profile and backlink. Return typed stacks and jobs after verifying the synchronization id and all three collections.'
+    }
+    pools = component 'Equipment pools' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/player/pools.cpp' }
+      description 'Resolve store and variant manifests independently. Preserve store order for catalog entries and canonical suit names.'
+    }
+    weapon = component 'Attached weapon resources' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/player/weapon.cpp' }
+      description 'Accept the instance only after proving its resource ancestry, matching mapped code to the file, and verifying every attachment backlink. Never infer mod rank from counters.'
+    }
+  }
+  wfRecording = component 'Replayable UI recordings' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    metadata { source 'src/warframe/ui/recording.cppm' files 'src/session/recording.cppm' tests 'test/inspect/game_ui.py' symbol 'src/warframe/ui/recording.cppm#struct retinue::warframe::recording::Evidence' }
+    description 'Record the discovered display fields with each typed capture. Replay sparse historical pointer-only recordings without requesting missing string tags. Only explicit Inspect commands may fall back to broad discovery.'
+  }
+  wfInterface = component 'Warframe UI observations' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/warframe/ui/state.cppm' registry 'src/warframe/ui/registry.cpp' text 'src/warframe/ui/objects.cpp' relics 'src/warframe/ui/relics.cpp' symbol 'src/warframe/ui/state.cppm#struct retinue::warframe::ui::Registry' }
+    description 'Check movie owner, registered containers and text object types. Both relic and projection readers resolve inline or external label storage using the image evidence. Normalize only semantic text; keep the original for inspection. A missing or ambiguous screen is not an empty selection.'
+  }
+  wfDisplay = component 'Warframe display projections' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/warframe/ui/geometry.cpp' interface 'src/warframe/ui/state.cppm' }
+    description 'Collect bounded display nodes and project visible bounds through validated parent links. Full inspection and selected paths use the same evidence rules.'
+  }
+  wfKiosk = component 'Ducat hover observation' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/warframe/ui/kiosk.cpp' }
+    description 'Revalidate the selected display roles and their ancestors on each sample; rediscover on replacement. Cached addresses never substitute for observed text, visibility or geometry.'
+  }
+  poeModel = component 'PoE2 observation values' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    metadata { source 'src/poe2/model.cppm' experience 'src/poe2/xp.inc.in' data 'assets/poe2/experience.json' build 'src/poe2/CMakeLists.txt' symbol 'src/poe2/model.cppm#struct retinue::poe2::state::Character' }
+    description 'Owned, comparable values for a verified scene, optional fields and attributed failures. One XP threshold table for observation, validation and pace. No game, process, protobuf or daemon dependency.'
+  }
+  poeState = component 'PoE2 observations' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    metadata { source 'src/poe2/state.cppm' reader 'src/poe2/state.cpp' social 'src/poe2/social.cpp' entities 'src/poe2/entities.cpp' symbol 'src/poe2/state.cppm#struct retinue::poe2::state::Sample' }
+    description 'Read a coherent game state with independently attributable failures. Recheck scene and vector identity before accepting observations. No capture or transport dependencies.'
+  }
+  poeBindings = component 'PoE2 game layout' {
+    #perspective-implementation #perspective-data
+    metadata { source 'src/poe2/layout.cppm' discovery 'src/poe2/layout.cpp' methods 'src/poe2/methods.cpp' }
+    description 'Resolve independently verifiable features from one image. Decode selected routines to establish panel and player field identity. Prove the local entity vector from the Player lookup loop independently of server state. Gold needs both player and server data; social records need only the server. Polls consume owned fields, not the file or decoder.'
+  }
+  wfEvents = library 'Warframe debug events' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    feed = component 'Prefix feed' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/bridge.cpp' helper 'src/warframe/debug_output.c' build 'cmake/debug-bridge.cmake' }
+      description 'A prefix lock selects one Wine producer. The packaged helper acknowledges DBWIN readiness before the owner listens for subscribers. Other readers connect to its private Unix stream. Validate complete records, disconnect lagging subscribers, and watch game exit and cancellation on the same I/O thread.'
+    }
+    inbox = component 'Game event inbox' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/events.cpp' api 'src/warframe/events.cppm' tests 'test/inspect/events.py' }
+      description 'Preserve observation timestamps and classify game signals separately from presentation. One bounded queue per local consumer. Evict oldest with gap counts; signal errors after already accepted records.'
+    }
+  }
+  wfScripts = library 'Warframe Luau dialect' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/warframe/scripts.cppm' reader 'src/warframe/bytecode.cpp' profile 'src/warframe/dialect.cpp' features 'assets/warframe/luau/features.json' dialects 'assets/warframe/luau/profiles' }
+    description 'Bounded structural parser over owned bytes. A validated dialect maps primary opcodes only. Auxiliary words, constants and offsets refer to the source data.'
+  }
+  wfCache = library 'Warframe resources' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    package = component 'Package reader' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/resources.cppm' tests 'test/inspect/resources.py' symbol 'src/warframe/resources.cppm#class retinue::warframe::Package' }
+      description 'Stream split tables by blocks. Filter before allocating full paths and keep the last file definition for each selected path. Open data files only for requested splits. Bound compressed reads and expanded output separately.'
+    }
+    decoder = component 'Resource decompression' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/warframe/decoder.cppm' symbol 'src/warframe/decoder.cppm#class retinue::warframe::Decoder' }
+      description 'Raw data, LZF and Oodle are separate cases. Resolve a configured decoder lazily. Check complete output lengths. Never treat missing decompression support as empty data.'
+    }
+  }
+  tesseract = boundary 'Optional Tesseract with English data' {
+    #perspective-implementation #perspective-runtime
+    description 'One bounded LSTM invocation reads private label crops. No screenshot files, service uploads or desktop capture.'
+  }
+  unoodle = boundary 'External unoodle' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'cmake/ports/unoodle/portfile.cmake' }
+    description 'Upstream decoder packaged as an independent executable. No shared process state or linked decoder runtime.'
+  }
+  decompiler = boundary 'External wf-luau-decompiler' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'cmake/decompiler.cmake' copy 'cmake/StageDecompiler.cmake' }
+    description 'Cargo owns a shared upstream release build. Each CMake preset owns its own copy and dependency file, not the shared binary.'
+  }
+
+  inspector.interface -[dependsOn]-> wfRecording 'Capture verified movie reads'
+  wfRecording -[dependsOn]-> wfInterface 'Record observed fields from a validated registry'
+  inspector.player -[dependsOn]-> wfPlayer.reports 'Use shared player and equipment documents'
+  inspector.commands -[dependsOn]-> inspector.archives 'Validate an explicitly supplied report'
+  inspector.commands -[dependsOn]-> wfBuilds 'Resolve a Warframe adapter key for report selection'
+  inspector.commands -[dependsOn]-> wfCache.package 'Read, extract and search selected resources'
+  wfCache.package -[dependsOn]-> wfCache.decoder 'Decompress one bounded block into the requested output'
+  wfCache.package -[dependsOn]-> session.steam 'Locate the Warframe installation'
+  wfCache.decoder -[dependsOn]-> session.installation 'Locate the bundled helper relative to the installed client'
+  wfCache.decoder -[dependsOn]-> session.tools 'Pass a bounded Oodle block over anonymous files and require the exact decoded length'
+  inspector.commands -[dependsOn]-> session.installation 'Capture install path at startup'
+  inspector.commands -[dependsOn]-> wfEvents.inbox 'Watch ordered records, bounded by time and count'
+  wfEvents.inbox -[dependsOn]-> wfEvents.feed 'Start and cancel a reader independent of UI and CLI output'
+  wfEvents.feed -[dependsOn]-> session.runtime 'Private socket scoped to canonical prefix'
+  wfEvents.feed -[dependsOn]-> session.identity 'Verify game lifetime before acquiring the feed'
+  wfEvents.feed -[dependsOn]-> session.installation 'Locate the bundled Win32 helper'
+  wfEvents.feed -[dependsOn]-> session.tools 'Only the owner spawns a producer'
+  wfEvents.inbox -[communicatesWith]-> session.inbox 'Bound debug lines independently of filtering'
+  inspector.commands -[dependsOn]-> inspector.poeSnapshot 'Observe or replay a PoE2 session'
+  inspector.commands -[dependsOn]-> inspector.ranges 'Select explicit or game-scoped query and recording options'
+  inspector.ranges -[dependsOn]-> wfProcess 'Only game-scoped commands can discover a game implicitly'
+  inspector.ranges -[dependsOn]-> session.identity 'Validate the executable and lifetime of an explicit process'
+  inspector.ranges -[dependsOn]-> inspector.captures 'Open a memory or UI recording, or publish selected ranges'
+  inspector.ranges -[dependsOn]-> session.observation 'Read selected intervals'
+  inspector.ranges -[dependsOn]-> inspector.journal 'Record or replay the changes over time'
+  inspector.commands -[dependsOn]-> inspector.player 'Inspect live adapters, inventory or game metadata'
+  inspector.commands -[dependsOn]-> inspector.responses 'Report retained responses or watch changes'
+  inspector.responses -[dependsOn]-> inspector.ranges 'Bind the identified game'
+  inspector.responses -[dependsOn]-> wfBindings.http 'Resolve HTTP independently of the native profile'
+  inspector.responses -[dependsOn]-> wfPlayer.account 'Report the rotation seed or probe failure'
+  inspector.responses -[dependsOn]-> wfResponses.reader 'Read current payloads'
+  inspector.responses -[dependsOn]-> wfResponses.sampler 'Subscribe to changes after a baseline'
+  wfResponses.sampler -[dependsOn]-> wfResponses.reader 'Poll at a bounded cadence'
+  wfResponses.sampler -[communicatesWith]-> session.inbox 'Queue immutable changes without blocking the sampling clock'
+  wfResponses.reader -[dependsOn]-> session.observation 'Read a bounded body and recheck queue ownership'
+  wfResponses.reader -[dependsOn]-> wfBindings.http 'Use checked queue, item and body offsets; no decoding in polls'
+  wfPlayer.account -[dependsOn]-> wfBindings.inventory 'Use verified profile fields'
+  wfPlayer.account -[dependsOn]-> wfPlayer.resources 'Verify registry and profile vectors'
+  inspector.commands -[dependsOn]-> inspector.combat 'Probe, record or replay damage displays'
+  inspector.combat -[dependsOn]-> inspector.ranges 'Select the source and search once for the owner'
+  inspector.combat -[dependsOn]-> inspector.journal 'Share recording and bounded replay'
+  inspector.combat -[dependsOn]-> wfCombat.pool 'Sample a resolved pool'
+  inspector.combat -[dependsOn]-> wfCombat.tracker 'Apply either observed or recorded samples'
+  inspector.combat -[dependsOn]-> wfBindings.damage 'Check the identified file before sampling'
+  wfBindings.damage -[dependsOn]-> wfBindings.resources 'Resolve the registered constructors'
+  wfBindings.damage -[dependsOn]-> wfBindings.display 'Confirm the Flash class'
+  wfBindings.damage -[dependsOn]-> images.evidence 'Prove that the guarded display fields come from the pool record'
+  wfBindings.attachments -[dependsOn]-> images.evidence 'Tie the index and both count calls to one weapon and loop'
+  wfCombat.pool -[dependsOn]-> session.observation 'Read covered fields only'
+  wfCombat.pool -[dependsOn]-> wfBindings.damage 'Use validated layout and display mode'
+  inspector.commands -[dependsOn]-> inspector.weapon 'Inspect one weapon'
+  inspector.weapon -[dependsOn]-> inspector.ranges 'Bind the game or capture and its executable identity'
+  inspector.weapon -[dependsOn]-> wfPlayer.weapon 'Read attached resources in slot order'
+  inspector.weapon -[dependsOn]-> inspector.captures 'Publish verified sparse evidence on request'
+  wfPlayer.weapon -[dependsOn]-> wfBindings.attachments 'Validate the selected methods against the file'
+  wfBindings.attachments -[dependsOn]-> wfBindings.resources 'Resolve the named descriptor and shared fields'
+  wfPlayer.weapon -[dependsOn]-> wfPlayer.resources 'Decode resource names and the upgrades vector'
+  wfPlayer.weapon -[dependsOn]-> session.observation 'Recheck all live evidence before reporting'
+  inspector.player -[dependsOn]-> wfBindings.resources 'Resolve the loaded image once for all requested domains'
+  inspector.player -[dependsOn]-> wfPlayer.stacks 'Read current profile collections'
+  inspector.player -[dependsOn]-> wfPlayer.pools 'Read ordered equipment metadata'
+  inspector.player -[dependsOn]-> wfInterface 'Verify live registry independently of inventory'
+  wfPlayer.stacks -[dependsOn]-> wfBindings.inventory 'Use the profile and collection fields'
+  wfPlayer.pools -[dependsOn]-> wfBindings.equipment 'Use manifest layout and item descriptors'
+  wfPlayer.stacks -[dependsOn]-> wfPlayer.resources 'Resolve inventory types and verify collection bytes'
+  wfPlayer.pools -[dependsOn]-> wfPlayer.resources 'Resolve resources, variants and group identities'
+  wfPlayer.resources -[dependsOn]-> session.observation 'Use one bounded observation per sample'
+  inspector.commands -[dependsOn]-> inspector.interface 'Inspect UI evidence'
+  inspector.interface -[dependsOn]-> inspector.ranges 'Select a Warframe source and restrict discovery to available bytes'
+  inspector.interface -[dependsOn]-> inspector.captures 'Publish typed movie reads or labelled partial discovery evidence'
+  inspector.interface -[dependsOn]-> wfInterface 'Decode live state or replay recorded reads'
+  inspector.interface -[dependsOn]-> wfBindings.resources 'Discover bindings for the selected image'
+  wfInterface -[dependsOn]-> session.observation 'Read bounded fields from one observation'
+  wfInterface -[dependsOn]-> wfBindings.display 'Use verified display classes and name fields'
+  wfInterface -[dependsOn]-> wfBindings.controls 'Read complete mission headings and reward names'
+  wfKiosk -[dependsOn]-> wfBindings.controls 'Match named ancestors and normalize markup before interpreting the label'
+  wfDisplay -[dependsOn]-> wfInterface 'Verify the owner and registered root objects'
+  wfDisplay -[dependsOn]-> wfBindings.display 'Use validated transform fields and definition bounds'
+  wfDisplay -[dependsOn]-> session.observation 'Observe coherent display data'
+  wfKiosk -[dependsOn]-> wfDisplay 'Read title and popup paths'
+  inspector.interface -[dependsOn]-> wfDisplay 'Inspect movie trees'
+  inspector.interface -[dependsOn]-> wfKiosk 'Inspect a single hover'
+  inspector.poeSnapshot -[dependsOn]-> poeProcess 'Select a live game only for a snapshot'
+  inspector.poeSnapshot -[dependsOn]-> poeBindings 'Discover or validate the saved layout'
+  inspector.poeSnapshot -[dependsOn]-> inspector.captures 'Load replay data or persist an explicitly requested recording'
+  inspector.poeSnapshot -[dependsOn]-> poeState 'Read typed state'
+  inspector.captures -[dependsOn]-> session.observation 'Exchange bounded sparse ranges'
+  poeState -[dependsOn]-> poeBindings 'Use image-specific bindings'
+  poeState -[dependsOn]-> poeModel 'Produce lifetime-independent values and check experience'
+  poeState -[dependsOn]-> session.observation 'Read only mapped fields with a per-observation deadline'
+  inspector.commands -[dependsOn]-> inspector.diagnostics 'Process or tool report'
+  inspector.commands -[dependsOn]-> inspector.compatibility 'Inspect local files or report a layout'
+  inspector.compatibility -[dependsOn]-> session.gameFiles 'Select a file for this game'
+  inspector.compatibility -[dependsOn]-> session.identity 'Read and verify the selected image'
+  inspector.compatibility -[dependsOn]-> poeBindings 'Obtain feature evidence or a usable layout'
+  inspector.compatibility -[dependsOn]-> wfBindings.resources 'Read game fields from the selected image'
+  inspector.compatibility -[dependsOn]-> wfBindings.movies 'Recheck packages independently of executable cache hits'
+  wfBindings.resources -[dependsOn]-> images.file 'Read sections and verify function ownership'
+  wfBindings.resources -[dependsOn]-> images.patterns 'Select and corroborate fields'
+  wfBindings.resources -[dependsOn]-> images.evidence 'Confirm the paired registration slots and constructor transfer'
+  wfBindings.equipment -[dependsOn]-> images.evidence 'Bind named serializer fields to one object'
+  wfBindings.display -[dependsOn]-> images.evidence 'Follow constructor arguments through register changes'
+  wfBindings.resources -[communicatesWith]-> wfBindings.inventory 'Supply shared registry and named profile descriptor'
+  wfBindings.inventory -[dependsOn]-> images.evidence 'Check member arguments at instruction boundaries; separate saved-register definitions'
+  wfBindings.resources -[communicatesWith]-> wfBindings.http 'Resolve response fields even if the account is unavailable'
+  wfBindings.http -[dependsOn]-> images.evidence 'Decode candidate handlers, reject conflicting receivers'
+  wfBindings.resources -[communicatesWith]-> wfBindings.equipment 'Supply named equipment descriptors'
+  wfBindings.resources -[communicatesWith]-> wfBindings.attachments 'Check weapon registration and caller slots for installed compatibility'
+  wfBindings.resources -[communicatesWith]-> wfBindings.damage 'Share registrations with the installed combat check only'
+  wfBindings.resources -[communicatesWith]-> wfBindings.display 'Supply the registered Flash constructor'
+  wfBindings.resources -[dependsOn]-> images.checks 'Require independent inventory and equipment evidence before checking agreement'
+  wfBindings.movies -[dependsOn]-> wfCache.package 'Read only requested interface resources'
+  wfBindings.movies -[dependsOn]-> wfBindings.controls 'Verify named placements and editable text roles'
+  wfBindings.movies -[dependsOn]-> images.checks 'Require the corresponding executable evidence'
+  inspector.compatibility -[dependsOn]-> images.checks 'Serialize the file-only report'
+  poeBindings -[dependsOn]-> images.file 'Read code, data and function ranges'
+  poeBindings -[dependsOn]-> images.patterns 'Select candidates from executable sections'
+  poeBindings -[dependsOn]-> images.evidence 'Check state, player, social and entity operands and object origins'
+  poeBindings -[dependsOn]-> images.checks 'Declare feature dependencies'
+  images.patterns -[dependsOn]-> images.file 'Bound every match to file-backed bytes'
+  images.evidence -[dependsOn]-> images.patterns 'Nominate candidates without assuming register allocation'
+  images.evidence -[dependsOn]-> images.file 'Restrict decoding to file-backed function fragments'
+  inspector.diagnostics -[dependsOn]-> wfProcess 'Identify a Warframe session'
+  inspector.diagnostics -[dependsOn]-> poeProcess 'Identify a PoE2 session'
+  inspector.diagnostics -[dependsOn]-> wfBuilds 'Report only known build capabilities'
+  inspector.diagnostics -[dependsOn]-> wfCache.decoder 'Locate the selected Oodle decoder'
+  inspector.diagnostics -[dependsOn]-> session.tools 'Check the decompiler description and protocol with a deadline'
+  inspector.scripts -[dependsOn]-> wfProcess 'Resolve an implicit profile only if no offline source supplies it'
+  inspector.corpus -[dependsOn]-> session.identity 'Verify executable and evidence files independently of running processes'
+  wfProcess -[dependsOn]-> session.identity 'Supply command and loaded-image criteria; request Proton prefix'
+  poeProcess -[dependsOn]-> session.identity 'Supply command and loaded-image criteria'
+  inspector.commands -[dependsOn]-> inspector.scripts 'Select the offline script workflow'
+  inspector.scripts -[dependsOn]-> inspector.corpus 'Capture, import, list, show or re-read retained scripts'
+  inspector.scripts -[dependsOn]-> inspector.scriptReview 'Request coverage, inference, evidence binding or change assessment'
+  inspector.scriptReview -[dependsOn]-> inspector.corpus 'Open indexed manifests and verify blobs'
+  inspector.scriptReview -[dependsOn]-> inspector.archives 'Require a query matching the executable before accepting native evidence'
+  inspector.scriptReview -[dependsOn]-> wfScripts 'Compare verified boundaries and operand semantics'
+  inspector.corpus -[dependsOn]-> wfCache.package 'Select B-split scripts for a capture'
+  inspector.corpus -[dependsOn]-> wfScripts 'Measure decode coverage without losing the original bytes'
+  inspector.scripts -[dependsOn]-> wfCache.package 'Read one script directly'
+  inspector.scripts -[dependsOn]-> wfScripts 'Inspect or normalize a script'
+  inspector.scripts -[dependsOn]-> session.installation 'Locate the installed decompiler'
+  inspector.scripts -[dependsOn]-> session.tools 'Send normalized bytecode and receive source and diagnostic separately'
+  inspector.commands -[dependsOn]-> arguments 'Share typed arguments and nested help'
+  inspector.commands -[dependsOn]-> shellRegistration 'Install Inspect and wfinspect names'
+  inspector.commands -[dependsOn]-> toolOperations 'Explicit daemon requests only; local analysis is independent'
+}
+
+views {
+  dynamic view installedWarframe {
+    #perspective-runtime
+    title 'Warframe installation: executable evidence and fresh package checks'
+    inspector.commands -> inspector.compatibility 'Request installed-file evidence'
+    inspector.compatibility -> session.gameFiles 'Resolve one executable'
+    inspector.compatibility -> session.identity 'Combine file SHA-256 with the mapped analyzer ID for reuse'
+    inspector.compatibility -> wfBindings.resources 'On a cache miss, index registry and resource constructors'
+    wfBindings.resources -> images.file 'Restrict discovery to validated sections and functions'
+    wfBindings.resources -> wfBindings.display 'Resolve display classes, names and optional geometry'
+    wfBindings.resources -> wfBindings.inventory 'Check account and profile fields'
+    wfBindings.resources -> wfBindings.http 'Corroborate queue and callback fields independently'
+    wfBindings.resources -> wfBindings.equipment 'Corroborate equipment accessors'
+    wfBindings.resources -> wfBindings.attachments 'Check weapon class and accessor slots without an instance'
+    wfBindings.resources -> wfBindings.damage 'Check the HUD schema independently of live data'
+    wfBindings.resources -> images.checks 'Require field agreement; cache only complete executable checks'
+    inspector.compatibility -> wfBindings.movies 'Read the current movies, even on a cache hit'
+    wfBindings.movies -> wfCache.package 'Request selected movie paths'
+    wfBindings.movies -> wfBindings.controls 'Use the same control vocabulary as the live reader'
+    wfBindings.movies -> images.checks 'Check placements against the shared library'
+    inspector.compatibility -> session.identity 'Reject a replaced executable'
+    inspector.compatibility -> images.checks 'Publish individual file checks'
+  }
+
+  dynamic view installedPoe {
+    #perspective-runtime
+    title 'Installed PoE2 file evidence, independent of a session'
+    inspector.commands -> inspector.compatibility 'Request a report or binding dump'
+    inspector.compatibility -> session.gameFiles 'Resolve a single executable'
+    session.gameFiles -> session.steam 'Enumerate libraries only if no path was selected'
+    inspector.compatibility -> session.identity 'Hash the exact bytes; reuse also requires the mapped analyzer ID'
+    inspector.compatibility -> poeBindings 'On a miss or a direct dump, discover the typed layout'
+    poeBindings -> images.file 'Borrow the image sections and method boundaries'
+    poeBindings -> images.patterns 'Nominate candidate sites'
+    poeBindings -> images.evidence 'Verify receivers, Player component lookup, loop stride and branch targets'
+    poeBindings -> images.checks 'For a report, evaluate prerequisites per feature'
+    inspector.compatibility -> session.identity 'Reject a replaced installation before publishing'
+    inspector.compatibility -> images.checks 'Return file verification results, not live reader state'
+  }
+
+  dynamic view bindingEvidence {
+    #perspective-runtime
+    title 'Warframe damage consumer discovery'
+    wfBindings.damage -> images.evidence 'Supply a field seed and a record proof'
+    images.evidence -> images.patterns 'Find possible sites, including unrelated uses'
+    images.evidence -> images.file 'Group sites by owner and bound the decode'
+    images.evidence -> wfBindings.damage 'Check the pool source, record identity, skip targets and field uses'
+    wfBindings.damage -> wfBindings.display 'Corroborate a unique proof against the Flash class'
+  }
+
+  dynamic view combatRecording {
+    #perspective-runtime
+    title 'Damage display acquisition, recording and offline replay'
+    inspector.commands -> inspector.combat 'Choose a live source or memory capture'
+    inspector.combat -> inspector.ranges 'Verify its executable and image mapping'
+    inspector.combat -> wfBindings.damage 'Resolve the schema once before observing live state'
+    wfBindings.damage -> images.evidence 'Require one corroborated consumer'
+    inspector.combat -> inspector.ranges 'Unless an owner was supplied, search the selected ranges once'
+    inspector.combat -> wfCombat.pool 'Require exactly one valid owner and a stable baseline'
+    inspector.combat -> inspector.journal 'Write the baseline before reporting readiness'
+    inspector.combat -> wfCombat.pool 'Poll the selected owner on each deadline'
+    inspector.combat -> inspector.journal 'Save changes and a confirming sample, or mark unstable reads'
+    inspector.combat -> wfCombat.tracker 'Advance only through retained samples'
+    inspector.commands -> inspector.combat 'Later, request offline replay'
+    inspector.combat -> inspector.journal 'Read complete lines and validate the baseline'
+    inspector.combat -> wfCombat.tracker 'Use the same display, revision and gap rules'
+  }
+
+  dynamic view warframeScreen {
+    #perspective-runtime
+    title 'Warframe kiosk observation and evidence'
+    inspector.commands -> inspector.interface 'Select live inspection or replay'
+    inspector.interface -> inspector.ranges 'Bind process identity and available bytes'
+    inspector.interface -> wfInterface 'Read one verified registry'
+    wfInterface -> session.observation 'Validate registered Flash instances'
+    inspector.interface -> wfKiosk 'Inspect the inventory title and optional popup'
+    wfKiosk -> wfDisplay 'Read relevant movies from that registry'
+    wfDisplay -> wfInterface 'Check ownership and root membership'
+    wfDisplay -> session.observation 'Check display links, transforms and current labels'
+    wfDisplay -> wfKiosk 'Return projected nodes and consistency'
+    wfKiosk -> inspector.interface 'Return closed, open, hover or observation failure'
+    inspector.interface -> inspector.captures 'Optionally publish the observed bytes with identity-bound geometry'
+  }
+
+  dynamic view poeObservation {
+    #perspective-runtime
+    title 'PoE2 recorded observation, with no process discovery or fallback'
+    inspector.commands -> inspector.poeSnapshot 'Replay a selected directory'
+    inspector.poeSnapshot -> poeBindings 'Validate the manifest against the recorded image constraints'
+    inspector.poeSnapshot -> inspector.captures 'Check the recorded process identity and file bounds'
+    inspector.captures -> session.observation 'Index nonoverlapping address ranges and enforce read limits'
+    inspector.poeSnapshot -> poeState 'Observe the same typed state as for a live session'
+    poeState -> session.observation 'Read mapped, recorded fields and recheck structure before publication'
+    poeState -> inspector.poeSnapshot 'Return a scene and field issues, or fail the observation'
+  }
+
+  dynamic view scriptReplay {
+    #perspective-runtime
+    title 'Reconstruct a script without a running game'
+    inspector.commands -> inspector.scripts 'Identify retained script and requested action'
+    inspector.scripts -> inspector.corpus 'Load immutable snapshot and verify the selected blob'
+    inspector.corpus -> inspector.scripts 'Supply original bytes and profile'
+    inspector.scripts -> wfScripts 'Validate the mapping and instruction boundaries'
+    wfScripts -> inspector.scripts 'Return normalized bytecode only for a complete mapping'
+    inspector.scripts -> session.tools 'Pass arguments and isolated input, output and error streams'
+    session.tools -> decompiler 'Execute with a deadline'
+    session.tools -> inspector.scripts 'Return exit status and streams'
+    inspector.scripts -> inspector.commands 'Accept source only after checking the protocol diagnostic'
+  }
+}
+
+views {
+  view observationServices {
+    #perspective-implementation
+    title 'Shared evidence readers and offline replay'
+    include images.*,
+            wfBindings.*,
+            wfResponses.*,
+            wfPlayer.*,
+            wfCombat.*,
+            wfCache.*,
+            wfEvents.*
+  }
+
+  view inspectionTools {
+    #perspective-implementation
+    title 'Game observations, reports and external tools'
+    include inspector.*,
+            wfRecording,
+            wfInterface,
+            wfDisplay,
+            wfKiosk,
+            poeModel,
+            poeState,
+            poeBindings,
+            wfScripts,
+            tesseract,
+            unoodle,
+            decompiler
+  }
+}

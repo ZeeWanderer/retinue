@@ -1,0 +1,370 @@
+model {
+  session = library 'Application and process primitives' {
+    #perspective-implementation #perspective-runtime
+    metadata { architectureState 'implemented' constraint ['forbid dependency observerWF', 'forbid dependency observerPOE', 'forbid dependency workbench'] source 'src/session' }
+    journal = component 'Private rotating event files' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/session/journal.cppm' tests 'test/daemon/relics.py' }
+      description 'Append bounded batches to an owned regular file. Use one archive for companion transitions and two for daemon warnings. Each producer orders its own appends off its event loop.'
+    }
+    descriptors = component 'Descriptor ownership and polling' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/loop.cppm' }
+      description 'Move-only descriptor lifetime and a caller-driven readiness set. No dependency on a desktop or overlay loop.'
+    }
+    process = component 'Linux process lifetime' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/process.cppm' }
+      description 'PID plus start ticks identify a process. Pin that lifetime with a pidfd without owning or inspecting the game image.'
+    }
+    activation = component 'Game activation' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/activation.cpp' api 'src/session/desktop.cppm' symbol 'fn retinue::session::GameFocus::sample' }
+      description 'Observe the foreground XWayland window on the session reactor. Subscribe to foreground, identity and destruction edges before asynchronous identity reads. Only outstanding requests have timeouts. Reject stale replies after a newer focus edge. Never use this channel to render or consume keyboard input.'
+    }
+    windowCapture = component 'Individual window capture' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/capture.cpp' tests 'test/wfcompanion/capture.py' symbol 'fn retinue::session::capture_window' }
+      description 'Use the requesting desktop identity, verify the window class, and decode bounded KWin pixels on the calling worker. No screen-wide fallback.'
+    }
+    entries = component 'XDG application entries' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/xdg.cppm' }
+      description 'Quote a literal executable for the desktop entry format. Replace a complete user file atomically and only on content changes. Never delegate a launcher command to a shell.'
+    }
+    shortcut = component 'Global shortcut session' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/shortcut.cpp' api 'src/session/desktop.cppm' symbol 'fn retinue::session::GlobalShortcut::bind' }
+      description 'Associate the client desktop identity, create a portal session and verify the requested binding. Filter portal signals by sender, session, edge and shortcut ID. The application decides whether the binding currently has meaning.'
+    }
+    catalog = component 'Packaged symbol catalog' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/session/pictures.cpp' tests 'test/installation/clients.py' symbol 'fn retinue::session::load_icons' }
+      description 'Acquire only the records selected by the client manifest. Names do not expose file format to views. Reject malformed entries and duplicate names. Only trusted installed art may supply SVG paths.'
+    }
+    pictures = component 'Scene image demand' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/session/pictures.cpp' api 'src/session/pictures.cppm' cache 'src/session/thumbnails_p.cppm' tests 'test/session/pictures.cpp' symbol 'fn retinue::session::Pictures::demand' }
+      description 'Join current slots by digest and requested pixel extent. When enabled, first try a verified disk rendition keyed by source digest, recipe and edge. On miss schedule object read, CPU verification, decode and optional resampling. Clear revokes the disk publication ticket without revoking accepted frames. A cache failure must not prevent drawing verified source content. On missing disk content only, resolve the originating provider and key once while still demanded. Require the same digest. Retain only the resulting rendition. Retry a failed pinned rendition once on explicit descriptor refresh, even for unchanged bytes. Publish immutable pixels only on the event owner to slots still demanding that key. Releasing the final slot retires the entry and retry; submitted frames own their own references.'
+    }
+    preview = component 'Offline presentation' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/preview.cppm' encoder 'src/paint/png.cpp' batch 'scripts/generate-previews' desktop 'tools/ui-reference/gui-previews.mjs' geometry 'tools/ui-reference/gui-layout.mjs' }
+      description 'Use the same composition and acceptance path on a reusable owned buffer, with an explicit sample clock. Only offline callers wait for completion. Inspect compile-time labels on accepted placements only on request. These labels do not add layout instructions, hit regions or state identity. Deliver a PNG, clipped crop or stream frames to a bounded encoder process.'
+    }
+    loop = component 'Linux event owner' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/loop.cppm' shutdown 'src/session/signals.cppm' symbol 'fn retinue::session::Poll::wait' }
+      description 'One event owner per process drains input, timers, I/O and eventfd completions without waiting for drawing. Return or cancel a prepared display read before dispatching other events. Coalesce superseded requests, never ordered input edges.'
+    }
+    inbox = component 'Bounded observation inbox' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/inbox.cppm' tests 'test/session/inbox.cpp' }
+      description 'Keep producer readiness, ordered observations and terminal failure behind one event descriptor. Retain the newest observations up to both limits, accounting for lost items and bytes.'
+    }
+    operation = component 'Single outstanding graph result' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/operation.cppm' tests 'test/session/pump.cpp' symbol 'fn retinue::session::Operation::start' }
+      description 'Submit a typed graph to the process executor. Only the result mailbox and wake descriptor cross the event-owner boundary. Cancellation retains the result slot for reclamation; reset detaches it so a late writer cannot wake or overwrite a successor.'
+    }
+    pacing = component 'Per-surface demand' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/pump.cppm' tests 'test/session/pump.cpp' symbol ['fn retinue::session::Pump::start', 'fn retinue::session::Pump::finish'] }
+      description 'One admitted frame per surface. Keep the newest pending intent, not queued intermediate drafts. Coalesce size changes at admission, preserving the current writer and accepted input. Hiding revokes publication. Physical buffer release, presentation permission and work completion are independent events.'
+    }
+    seat = component 'Wayland input protocol' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wayland/seat_p.cppm' symbol 'fn retinue::wayland::detail::Seat::return_keyboard' }
+      description 'Seat capabilities and focus select the receiving surface. Set the system cursor on pointer enter with the compositor shape protocol or a theme surface fallback. Resolve keyboard state and repetition, group pointer axes by frame and edit events by text input done. Never expose Wayland objects to layout or client controllers.'
+    }
+    selection = component 'Clipboard transfers' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wayland/clipboard_p.cppm' symbol 'fn retinue::wayland::detail::Clipboard::advance' }
+      description 'One data device for the active seat. Keep outgoing bytes alive for slow readers. Poll bounded incoming and outgoing transfers alongside display events. A read is a response to a specific edit, never an instruction to paste into the next field.'
+    }
+    controls = component 'Control dispatch' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/controls.cppm' viewports 'src/ui/routes.cpp' binding 'src/ui/scroll.cppm' tests 'test/session/controls.view.cpp' symbol ['fn retinue::session::Controls::drop_drag', 'fn retinue::session::Controls::deliver'] }
+      description 'Deliver ordered input before accepting a new frame. Resolve accepted tokens through the mounted view tree for pointer and keyboard alike. After acceptance, report each observed viewport clipped by its ancestors to its mounted scroll binding. Lazy grids include their column count and row pitch. A keyed refresh may preserve the first visible row and its fractional displacement, but not during a drag, wheel animation or newer input. Reconcile hover and focus across changed geometry and end drag on capture loss. While a scroll, gesture or text drag owns movement, keep picking but defer underlying hover callbacks until release. Capture and composition take precedence over section navigation. A focused editor gets caret keys first, then its owner can consume unhandled search navigation or submission before scrolling. An activated control can offer text to the clipboard only for the duration of that callback with the originating event serial. In declared sections only, resolve scroll against the focused viewport or the section default. Style keyboard focus independently of pointer hover and presses. Retry a still-selected focus binding during entry motion when its first accepted frame has zero visible area. An accepted window switch clears only keyboard focus. Never call controllers from workers.'
+    }
+    lifetime = component 'Launch and reload' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/launch.cppm' runtime 'src/session/launch.cpp' tests 'test/arc/launch.py' admission 'test/session/replacement.cpp' symbol 'class retinue::session::Lifetime' }
+      description 'The event owner observes child and candidate separately. Block replacement while user work is active. Once sealed, the launch owner polls only the validation deadline, candidate, child and stop signals. A failed probe returns to the previous client loop without accepting commands against a frozen checkpoint. Never forward a wrapper stop to the game.'
+    }
+    checkpoint = component 'Replacement checkpoint' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/session/checkpoint.cpp' symbol 'fn retinue::session::Replacement::resume' }
+      description 'Validate application schema, process ownership, child start time and installed path before accepting a bounded sealed descriptor. The probe reads the same checkpoint as the final exec. Never include the game command in it.'
+    }
+    steam = component 'Steam installations' {
+      #perspective-implementation #perspective-runtime #perspective-deployment
+      metadata { source 'src/session/steam.cpp' }
+      description 'Use one bounded KeyValues grammar for Steam manifests, library discovery and local launch option fields. Missing games, ambiguous keys and failed discovery are separate states. Retain edit offsets rather than rewriting unrelated profile data.'
+    }
+    installation = component 'Installed client identity' {
+      #perspective-implementation #perspective-runtime #perspective-deployment
+      metadata { source 'src/session/launch.cpp' }
+      description 'Resolve the staged executable or stable Homebrew opt path at startup. A later directory exchange moves the original image, not the path used for finding its replacement or sibling helpers.'
+    }
+    runtime = component 'Runtime paths' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/runtime.cppm' locations 'src/session/paths.cppm' symbol 'fn retinue::session::runtime_root' }
+      description 'Resolve the per-user root without creating paths for daemon clients. When providing a socket, create private game directories without following links.'
+    }
+    tools = component 'Tool execution' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/tool.cppm' browser 'src/session/browser.cppm' }
+      description 'Spawn with explicit descriptor handoff outside the frame executor. One-shot commands wait with a deadline. A stream owner controls the lifetime of its producer.'
+    }
+    gameFiles = component 'Installation selection' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/installation.cppm' tests 'test/inspect/compatibility.py' }
+      description 'Select an explicit executable, validated session or metadata path, or a unique installed image. Distinct Steam paths to the same file do not imply multiple installations.'
+    }
+    identity = component 'Linux process and file identity' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/game.cpp' api 'src/session/game.cppm' tests 'test/inspect/process.py' }
+      description 'Process identity is PID plus start time. A selected image also names its device, inode and base. Verify the regular file, stream SHA-256 through OpenSSL over the bytes read and recheck metadata and process. Neither an installation nor a launcher implies a live image.'
+    }
+    observation = component 'Game observation' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/observation.cppm' reader 'src/session/observation.cpp' }
+      description 'A live source is bound to one loaded image. A replay source is an immutable sparse address space with no process descriptor. Mapped pointers and captured bytes are distinct. Bound read work and elapsed time independently of drawing.'
+    }
+    window = component 'Wayland surfaces and interaction' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wayland/window.cpp' interface 'src/wayland/wayland.cppm' tests 'test/wayland/wayland.cpp' compositor 'scripts/tests/wayland.sh' symbol ['fn retinue::wayland::Window::mount', 'fn retinue::wayland::Window::hide', 'fn retinue::wayland::Window::State::advance'] }
+      description 'Desktop toplevel and overlay layer roles, game activation, keyboard handoff, pointer frames, clipboard and IME. Both overlay layers use the utility namespace on Plasma to avoid compositor map/unmap animations. Other hosts retain application namespaces. Presentation permission is separate from buffer validity. Use the same edge geometry for cursor feedback and interactive resize. Acknowledge the latest configuration only after the previous writer has finished. Resize only released backing slots.'
+    }
+    keyboard = component 'Overlay keyboard lease' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wayland/window.cpp' tests 'test/wayland/interaction.view.cpp' }
+      description 'The visible overlay never claims keyboard focus. Editing or shortcut capture uses a separate non-pointer layer with one transparent pixel and surface-local IME geometry. The lease retains a mapped panel when the game loses foreground, never authorizing game grabs. Voluntary return retires the keyboard owner before layer destruction and preserves independent pointer capture. External focus loss cancels capture and ends the lease without a grace period.'
+    }
+    output = component 'Publication and backing leases' {
+      #perspective-implementation #perspective-runtime
+      metadata { constraint ['require dependency presentation.actions', 'require dependency paint.repair', 'require dependency presentation.routes'] source 'src/ui/surface.cppm' tests 'test/ui/surface.view.cpp' symbol ['fn retinue::ui::Surface::draw', 'fn retinue::ui::Surface::present', 'class retinue::ui::Surface'] }
+      description 'Pair a visual generation with its input map. A pending request does not invalidate the admitted writer. A newer backing lease or revoked epoch does. Host refusal preserves pixels and hit geometry but does not roll back the event table. Clearing reusable products alone lets an in-flight image present without repopulating the cache. A buffer returns on release. Input-only changes reuse ink; an older backing may still need repair. Resizing retires buffer stamps, not mounted layout. A scale change also invalidates raster samples.'
+    }
+  }
+  extend session {
+    activations = component 'Process, focus and activation scopes' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/activation.cpp' warframe 'src/wfcompanion/host.cpp' poe 'src/poe2companion/host.cpp' }
+      description 'The event owner holds a verified process identity, local account generation, visibility and input lease. Each screen or active item has a separate activation counter. Revealing the same item after focus loss is not opening a new item. An unobserved screen is not a confirmed exit. Process death revokes all scopes.'
+    }
+    service = component 'Client service interests' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/session/service.cppm' wire 'src/protocol/connection.cppm' tests 'test/daemon/producer.py' symbol 'fn retinue::session::GameLink::lease' }
+      description 'The event owner opens independent channels for producer, controls, projections and effects. Replay a full observation on a fresh lease. Reissue only current read demand. Never replay one-shot controls. Resume edits by durable identity. Route completions by game process, connection generation and local activation, not by visible label.'
+    }
+    scene = component 'Presented session revision' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/ui/surface.cppm' lifecycle 'src/session/launch.cpp' tests 'test/ui/surface.view.cpp' }
+      description 'One accepted revision binds the input map, local state and rendered output. Retain healthy partial results while dependent work is in flight. Focus loss revokes interaction immediately; process loss drops the whole game model. Reload transfers only explicit durable choices and validated same-process continuity.'
+    }
+  }
+  extend session {
+    gameInput = component 'Focused window actions' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/session/game_input.cppm' implementation 'src/session/game_input.cpp' tests 'test/session/game_input.cpp' symbol 'declaration retinue::session::WindowKeys::offer' }
+      description 'Bind only eligible shortcuts on the verified game window. Report unclaimed chords individually without disabling successful bindings. Recheck eligibility on dispatch. A held offer action cannot repeat against another trader before release. During a hold, match the chord, physical key and original window without retaining the grab. Reject a release when the active window has changed even before the activation observer drains its events. Fresh-copy operations wait for modifiers and a new clipboard owner; do not reinterpret an existing clipboard as a new game response. Never repeat an input effect on reconnect.'
+    }
+  }
+  extend session {
+    artwork = component 'Mounted source interests' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/session/artwork.cpp' tests 'test/wfgui/session.cpp' symbol 'fn retinue::session::Artwork::refresh' }
+      description 'Provide a logical source independent of image size. Share a descriptor read per source and observable leases per requested edge. Display a stale object while refreshing it. The last lease withdraws that source and its decoder slots.'
+    }
+  }
+
+  session.catalog -[dependsOn]-> paint.assets 'Decode textures or parse flat vector shapes once'
+  session.catalog -[dependsOn]-> presentation.images 'Provide immutable source identities and natural sizes'
+  session.lifetime -[communicatesWith]-> observerWF.runtime 'Only after validating a replacement, release owned subprocesses before exec'
+  session.tools -[dependsOn]-> tesseract 'Recognize pages with a deadline and cancellation'
+  session.service -[communicatesWith]-> observerWF.commands 'Deliver exactly one dispatch from the current process lease'
+  session.pictures -[dependsOn]-> session.operation 'Read, verify and decode as one dependency graph'
+  session.pictures -[dependsOn]-> channel 'Resolve a disappeared artwork file once while still demanded'
+  session.pictures -[dependsOn]-> paint.assets 'Preflight dimensions and decode into renderer-owned pixels'
+  session.pictures -[communicatesWith]-> observerWF.overlays 'Set only still-demanded picture signals'
+  session.tools -[dependsOn]-> unoodle 'Run the path-based decoder'
+  session.inbox -[communicatesWith]-> session.loop 'Signal available records or a terminal failure'
+  session.lifetime -[dependsOn]-> session.installation 'Monitor the stable installed path'
+  session.gameFiles -[dependsOn]-> session.steam 'Resolve candidates across all libraries'
+  session.lifetime -[dependsOn]-> session.identity 'Require the original start time and parent before resuming a child'
+  session.identity -[dependsOn]-> session.process 'Validate the process before binding an image'
+  session.lifetime -[dependsOn]-> session.process 'Match parent and start time during handoff'
+  session.process -[dependsOn]-> session.descriptors 'Own an optional pidfd'
+  session.loop -[dependsOn]-> session.descriptors 'Wait on client inputs and the earliest deadline'
+  session.observation -[dependsOn]-> session.identity 'Scope observations to one game lifetime'
+  session.tools -[dependsOn]-> decompiler 'Run the upstream executable'
+  session.lifetime -[dependsOn]-> session.checkpoint 'Validate prior ownership or prepare an idle handoff'
+  session.observation -[communicatesWith]-> session.loop 'Deliver a value or an explicit fault'
+  session.lifetime -[dependsOn]-> session.loop 'Stop admission and transfer ownership'
+  session.activation -[communicatesWith]-> session.loop 'Register foreground events and pending replies'
+  session.shortcut -[communicatesWith]-> session.loop 'Register portal events and negotiation deadlines'
+  session.preview -[dependsOn]-> presentation.region 'Bind the same authored composition'
+  session.preview -[dependsOn]-> paint.raster 'Encode only an accepted target'
+  session.window -[communicatesWith]-> session.loop 'Wake on input, focus, frame credit, backing release or a mounted timeline deadline'
+  session.window -[dependsOn]-> presentation.region 'Read pending subscriptions, active layout animations and the earliest mounted timeline'
+  session.loop -[communicatesWith]-> session.window 'Deliver external events or elapsed deadlines'
+  session.loop -[dependsOn]-> session.pacing 'Request the latest model or sample at a new time'
+  session.window -[communicatesWith]-> session.pacing 'Return permission and released buffers independently'
+  session.pacing -[dependsOn]-> session.output 'Admit at most one draw per available backing and surface'
+  session.pacing -[dependsOn]-> session.operation 'Submit a presentation closure'
+  session.operation -[dependsOn]-> compute.plan 'Schedule the required product only'
+  session.operation -[communicatesWith]-> session.loop 'Wake the owner for acceptance or rejection'
+  session.window -[dependsOn]-> session.seat 'Associate protocol events with a surface'
+  session.seat -[communicatesWith]-> session.controls 'Forward ordered physical input and composition batches'
+  session.loop -[communicatesWith]-> session.controls 'Drain accepted input before evaluating client effects, frame admission or a due tick'
+  session.controls -[dependsOn]-> presentation.input 'Resolve keyboard owner, capture and point lookup'
+  session.controls -[dependsOn]-> presentation.editor 'Apply committed text separately from drafts'
+  session.controls -[communicatesWith]-> session.seat 'Supply candidate geometry and ordinary surrounding text, or password purpose without surrounding text'
+  session.seat -[dependsOn]-> session.selection 'Bind the data device and cancel reads on focus loss'
+  session.controls -[dependsOn]-> session.selection 'Offer selected text or a control action using its activation serial, or request a tagged read'
+  session.selection -[communicatesWith]-> session.loop 'Register pipes and deadlines outside the compute pool'
+  session.selection -[communicatesWith]-> session.controls 'Return text to the matching request'
+  session.controls -[dependsOn]-> session.keyboard 'Request keyboard during overlay editing or explicit capture'
+  session.window -[dependsOn]-> session.keyboard 'Bound focus to a mapped, interactive panel'
+  session.keyboard -[communicatesWith]-> session.seat 'Associate the temporary surface with the panel inbox'
+  session.keyboard -[communicatesWith]-> session.window 'Keep a mapped panel through its native keyboard handoff'
+  session.loop -[dependsOn]-> presentation.motion 'Sample a due update'
+  session.loop -[dependsOn]-> presentation.updates 'Deliver model mutations'
+  session.controls -[dependsOn]-> presentation.actions 'Dispatch accepted tokens through live bindings and reconcile capture, focus and gestures. Timestamp hover edges on the host or replay clock'
+  session.controls -[dependsOn]-> presentation.reveal 'Publish accepted geometry and resolve keyboard destinations on the owner'
+  session.output -[dependsOn]-> presentation.motion 'Read the last accepted sample and its active interval'
+  session.window -[communicatesWith]-> presentation.images 'Publish physical display scale independently of layout scale'
+  session.output -[dependsOn]-> paint.feedback 'Publish evidence only for the successfully presented ticket'
+  session.output -[dependsOn]-> paint.products 'Publish accepted imports and retire superseded leases'
+  session.output -[dependsOn]-> paint.repair 'Supply a writable target and its content history'
+  session.loop -[dependsOn]-> session.output 'Check the admitted ticket and backing epoch before offering a frame to the host'
+  session.output -[dependsOn]-> session.window 'Attach, damage and commit; detach revoked layers'
+  session.output -[dependsOn]-> presentation.routes 'Publish accepted geometry and action tokens, not a snapshot of callback payloads'
+  session.shortcut -[dependsOn]-> session.entries 'Publish the hidden portal registration with the same executable quoting'
+  session.lifetime -[dependsOn]-> session.activations 'Pin the process; forbid cross-process continuity'
+  session.activation -[communicatesWith]-> session.activations 'Update focus independently of service connection'
+  session.window -[communicatesWith]-> session.activations 'Combine game foreground and the native editor lease for presentation only'
+  session.activations -[dependsOn]-> session.keyboard 'Revoke capture immediately, including while paint is in flight'
+  session.activations -[dependsOn]-> session.scene 'Gate accepted publications by current local activation'
+  session.activations -[dependsOn]-> session.service 'Retire obsolete interests before issuing replacements'
+  session.service -[communicatesWith]-> session.loop 'Observe channel readiness and reconnect deadlines without waiting for paint'
+  session.service -[dependsOn]-> session.pictures 'Resolve revisioned assets; retire stale decoder completions by consumer generation'
+  session.scene -[communicatesWith]-> observerWF.host 'Apply interaction and paint against the accepted view'
+  session.activation -[dependsOn]-> session.gameInput 'Offer a verified active window, not merely a process name'
+  session.gameInput -[communicatesWith]-> session.loop 'Observe bound shortcuts and completed selection reads'
+  session.controls -[communicatesWith]-> observerPOE.workspace 'Offer an unconsumed nonrepeating key to the configured window shortcuts'
+  session.operation -[dependsOn]-> paint.assets 'Apply side and pixel budgets before decoding'
+  session.service -[communicatesWith]-> observerPOE.locator 'Resolve types for matching offer IDs only'
+  session.pictures -[communicatesWith]-> observerPOE.currencies 'Invalidate subscribers of the completed currency only'
+  session.service -[communicatesWith]-> observerPOE.market 'Deliver listings and stat definitions to their requesting Market draft, independently of focus'
+  session.service -[dependsOn]-> channel 'Bound one in-flight operation per independent channel'
+  session.pictures -[dependsOn]-> session.service 'Batch terminal Warframe decodes by source and name. Retry older unsent values only if no newer observation exists.'
+  session.service -[communicatesWith]-> observerWF.panels 'Deliver the current opening only; artwork and prices complete independently'
+  session.service -[communicatesWith]-> session.scene 'Pass only current outcomes, including explicit failure and partial readiness'
+  session.scene -[dependsOn]-> presentation.updates 'Commit one coherent revision for hit testing, focus and rendering'
+  session.scene -[dependsOn]-> session.keyboard 'Revoke capture on closing, focus loss, or process exit'
+  session.controls -[communicatesWith]-> workbench.shell 'Accepted actions, title gestures and unhandled shortcuts'
+  session.controls -[communicatesWith]-> workbench.navigation 'Secondary releases and keyboard menu actions use the accepted target and its visible anchor'
+  session.controls -[communicatesWith]-> workbench.valuation 'Accepted interval, clipped and resolved with the grid that drew it'
+  session.artwork -[dependsOn]-> channel 'Read a known image by provider and key, then refresh only a stale hit'
+  session.artwork -[dependsOn]-> session.pictures 'Decode and publish only still-demanded variants'
+  session.window -[dependsOn]-> paint.products 'Retire samples without revoking the accepted frame or in-flight presentation'
+}
+
+views {
+  dynamic view clientWake {
+    #perspective-runtime
+    title 'Wake a mounted view only when due'
+    session.window -> presentation.region 'Read pending work and the earliest active timeline'
+    session.window -> session.loop 'Arm one deadline only if a frame can be admitted'
+    session.loop -> session.window 'Wake on a due deadline or newly granted frame credit'
+    session.window -> presentation.region 'Sample one time for the tree'
+    presentation.region -> presentation.updates 'Invalidate due timelines and actively interpolating bodies'
+    presentation.updates -> presentation.region 'Mark readers and paths; drop clocks with retired owners'
+    session.window -> session.pacing 'Offer changed output or sample an active transition with credit'
+  }
+
+  dynamic view clientHandoff {
+    #perspective-runtime
+    title 'Return keyboard to the previous client without unmapping the panel'
+    session.seat -> session.controls 'Deliver editor press against accepted geometry'
+    session.controls -> session.keyboard 'Acquire only for editing'
+    session.keyboard -> session.window 'Retain panel visibility during native focus acquisition'
+    session.keyboard -> session.seat 'Route keyboard and text input to the same inbox'
+    session.seat -> session.controls 'Pointer leaves the panel'
+    session.controls -> session.keyboard 'Release the keyboard layer independently of frame credit'
+    session.keyboard -> session.seat 'Forget its binding, let the compositor restore its previous client'
+    session.keyboard -> session.window 'Bridge voluntary return until foreground confirmation or timeout'
+  }
+
+  dynamic view clientPaste {
+    #perspective-runtime
+    title 'Receive an asynchronous paste during editing'
+    session.seat -> session.controls 'Deliver the paste shortcut'
+    session.controls -> session.selection 'Request the current UTF-8 offer with an edit ticket'
+    session.selection -> session.loop 'Watch the pipe while the surface keeps presenting'
+    session.selection -> session.controls 'Deliver a bounded result at EOF'
+    session.controls -> presentation.editor 'Replace only if field, revision and selection still match'
+    presentation.editor -> presentation.updates 'Invalidate committed readers and the field'
+  }
+
+  dynamic view clientFocusLoss {
+    #perspective-runtime
+    title 'Focus lost during raster work'
+    compute.pool -> paint.raster 'Start an admitted pass'
+    session.window -> session.loop 'Activation moves outside the game and editor'
+    session.loop -> session.pacing 'Discard queued intent and cancel work'
+    session.pacing -> session.output 'Revoke publication and captures'
+    session.output -> session.window 'Hide according to client policy'
+    paint.raster -> session.loop 'Finish the old lease'
+    session.loop -> session.output 'Retire without accepting its actions'
+  }
+
+  dynamic view clientReplacement {
+    #perspective-runtime
+    title 'Replace a companion without relaunching a game'
+    observerPOE -> session.lifetime 'Interaction delays the pending replacement'
+    observerPOE.runtime -> observerPOE.continuity 'Release the last interaction and capture committed state'
+    observerPOE.continuity -> session.lifetime 'Submit the sealed handoff payload'
+    session.lifetime -> session.loop 'Stop admission and drain the handoff state'
+    session.loop -> session.output 'Retire old publications'
+    session.lifetime -> session.checkpoint 'Seal current state; probe the pinned replacement'
+    session.lifetime -> session.loop 'Wait for stop, child or probe, with a deadline'
+    session.lifetime -> session.checkpoint 'Revalidate before exec; consume before launching services'
+    session.lifetime -> session.loop 'Resume the same child on the new executable'
+    observerPOE.continuity -> observerPOE.observation 'Restore visibility and verify fresh player identity'
+    observerPOE.continuity -> observerPOE.offers 'Reconcile the log before tailing new records'
+  }
+}
+
+views {
+  view eventOwnership {
+    #perspective-implementation
+    title 'Event loop, command lifetime and surface admission'
+    include session.loop, session.inbox, session.operation, session.pacing, session.seat, session.controls, session.window, session.output, session.service, session.descriptors, session.selection, session.keyboard, session.gameInput, session.shortcut
+  }
+
+  view windowFocus {
+    #perspective-implementation
+    title 'Keyboard handoff and activation'
+    include session.activation, session.activations, session.gameInput, session.selection, session.keyboard, session.window, session.seat, session.controls, session.scene, session.pacing,
+            presentation.windows, presentation.input
+  }
+
+  view imageOwnership {
+    #perspective-implementation #perspective-data
+    title 'Source to raster rendition'
+    include session.catalog, session.pictures, session.artwork, session.preview, session.window,
+            workbench.media,
+            presentation.images, presentation.canvas, presentation.updates,
+            paint.assets, paint.fragments
+  }
+
+  view gameLaunch {
+    #perspective-implementation
+    title 'Executable discovery, launch and replacement'
+    include session.runtime, session.installation, session.identity, session.steam, session.gameFiles, session.tools, session.process, session.checkpoint, session.lifetime, session.entries, session.descriptors, session.observation, session.journal, session.windowCapture
+  }
+}

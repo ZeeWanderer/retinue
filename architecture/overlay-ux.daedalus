@@ -1,0 +1,693 @@
+model {
+  wfOverlayUX = boundary 'Player experience: Warframe overlays' {
+    #perspective-ui #perspective-ux
+    metadata { architectureState 'implemented' constraint 'require realization' source 'src/wfcompanion/host.cpp' events 'src/wfcompanion/health.cpp' recipes 'src/wfcompanion/views/overlay_view_p.view.cppm' tests 'test/wfcompanion/overlays.cpp' }
+    description 'A passive surface passes input through to the game. Losing focus withdraws the surface and releases the pointer. Returning restores only current content and scroll position, always passive. Disabling presentation does not stop data collection.'
+    game = component 'Game without a relic panel' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfcompanion/host.cpp' }
+    }
+    status = component 'Status plaque' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/status_plaque_p.view.cppm' }
+      description 'Hidden by default in release and suppressed during relics. Debug startup ends on the first game process. Explicit HUD controls override the startup default. The debug line reports bridge, observed line count, relic scene and inventory.'
+    }
+    suggestions = component 'Owned relics, top right' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/suggestions_p.view.cppm' }
+      description 'Wait for the era and recommendations without a reward loader. Empty ownership has its own message; failures are diagnostic, not an empty list. Rank complete prices first, then partial estimates. A dismissed panel remains closed across repeat signals. On rapid re-entry after rewards, failed recognition may use the last successful era.'
+    }
+    reading = component 'Reward pulse below choices' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/pulse_p.view.cppm' }
+      description 'Passive. A failure may briefly replace the pulse with a message. The expiry is measured from the game signal, not the arrival of labels, quotes or images.'
+    }
+    retry = component 'Await the next usable frame' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfcompanion/screens.cpp' }
+      description 'Discard unidentifiable labels. Only the same opening may retry, at most once and without extending its lifetime. A terminal failure allows another reward signal.'
+    }
+    rewards = component 'One card per reward slot' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/rewards_p.view.cppm' }
+      description 'Preserve screen order, duplicate parts and partial squads. Resolve prices, stock, badges and artwork in place. Recognize close reward labels only without a competing match. Crafted includes previously mastered equipment and pending recipes. Selection dismissal cannot close the rewards.'
+    }
+    pointer = component 'Interaction on the current relic panel' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/relics_view_p.view.cppm' }
+      description 'Show the cursor and change the full instruction. Keep wheel scrolling inside the grid. A short shadow under the header or above the instructions indicates more suggestions in that direction, not overscroll. Price and image updates do not reset interaction. Ctrl+Tab or a click outside returns input to the game.'
+    }
+    tooltip = component 'Ducat tooltip additions' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/wfcompanion/views/kiosk_p.view.cppm' }
+      description 'Use the measured game tooltip. Show known parent badges even without a Market listing. Keep a matching price during a failed refresh. A changed hover never borrows the old price. Discard stale geometry.'
+    }
+  }
+  wfOverlayUX.game -[transitionsTo]-> wfOverlayUX.status 'HUD show or debug launcher'
+  wfOverlayUX.status -[transitionsTo]-> wfOverlayUX.game 'HUD hide or end automatic startup'
+  wfOverlayUX.game -[transitionsTo]-> wfOverlayUX.suggestions 'Open selection and resolve the current era'
+  wfOverlayUX.suggestions -[transitionsTo]-> wfOverlayUX.game 'Leave selection'
+  wfOverlayUX.game -[transitionsTo]-> wfOverlayUX.reading 'Receive rewards'
+  wfOverlayUX.reading -[transitionsTo]-> wfOverlayUX.rewards 'Identified rewards match the opening'
+  wfOverlayUX.reading -[transitionsTo]-> wfOverlayUX.retry 'Recognition cannot identify a usable reward'
+  wfOverlayUX.retry -[transitionsTo]-> wfOverlayUX.reading 'One fresh scan within the original deadline'
+  wfOverlayUX.retry -[transitionsTo]-> wfOverlayUX.game 'The opening expires or changes'
+  wfOverlayUX.rewards -[transitionsTo]-> wfOverlayUX.suggestions 'Open another selection after rewards'
+  wfOverlayUX.reading -[transitionsTo]-> wfOverlayUX.game 'Failure expires or opening retires'
+  wfOverlayUX.rewards -[transitionsTo]-> wfOverlayUX.game 'Opening expires'
+  wfOverlayUX.suggestions -[transitionsTo]-> wfOverlayUX.pointer 'Ctrl+Tab'
+  wfOverlayUX.rewards -[transitionsTo]-> wfOverlayUX.pointer 'Ctrl+Tab'
+  wfOverlayUX.pointer -[transitionsTo]-> wfOverlayUX.suggestions 'Release pointer on selection'
+  wfOverlayUX.pointer -[transitionsTo]-> wfOverlayUX.rewards 'Release pointer on rewards'
+  wfOverlayUX.pointer -[transitionsTo]-> wfOverlayUX.game 'Dismiss recommendations or retire the opening'
+  wfOverlayUX.game -[transitionsTo]-> wfOverlayUX.tooltip 'Hover a matching kiosk item'
+  wfOverlayUX.tooltip -[transitionsTo]-> wfOverlayUX.game 'Leave the item or lose valid geometry'
+  wfOverlayUX -[implementedBy]-> observerWF.host 'Realized by the Warframe overlay host'
+  poeTradeUX = boundary 'Player experience: item and Market windows' {
+    #perspective-ui #perspective-ux
+    metadata { architectureState 'implemented' constraint 'require realization' source 'src/poe2companion/views/root_p.view.cppm' actions 'src/poe2companion/model.cpp' library 'src/poe2companion/library.cpp' tests 'test/poe2companion/panels.cpp' }
+    description 'Nodes are visible states, not processes. Edges name the control or event. An exposed peer comes forward on press. Its button acts once on matching release, its field accepts editing or its title starts dragging in the same gesture. Only a transient choice consumes an outside click. Settings, Market and the item are peers. Empty space between windows belongs to the game.'
+    game = component 'Game, no trading window' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/host.cpp' }
+    }
+    countdown = component 'Shared trade usage and retry countdown' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/usage_p.view.cppm' clock 'src/poe2companion/budget.cpp' tests 'test/poe2companion/panels.cpp' }
+      description 'One bar for Evaluate and Market. Read-only Inspect never displays it. Show remaining seconds during cooldown and the highest active window otherwise. Keep drafts, comparisons and local Exchange sorting available. Closing the reporting window does not reset the other or freeze its countdown.'
+    }
+    item = component 'Evaluate or Inspect in front' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/evaluate_p.view.cppm' }
+      description 'Reading item, then an item card or a service error. An empty copy, interrupted read or unrecognized item retires only the pending item. Evaluate may show estimates and search results. Measure the actual title, controls and footer before allocating the scrolling areas, including for a saved Market item. Let short items or result sets yield space to the other. Protect the item and results from tall details by scrolling the details only on overflow. Escape in Inspect dismisses its inline warning editor before the item. F9 and Inspect can edit the same threshold without sharing input text. Alt+E and Alt+Q replace the item, not Market, and restore distinct remembered Evaluate and Inspect positions.'
+    }
+    previous = component 'Evaluate: look up a prior comparison' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/trade.cpp' consumer 'src/poe2companion/presentation.cpp' owner 'src/daemon/poe2/trade/service.cpp' }
+      description 'After inspection or a valid edit, consider only the settled Evaluate draft. Never show progress for this read. A new edit, replacement item, close or deliberate search retires the lookup. Inspect and opening a saved Market item never request it. Ordinary automatic search remains subject to provider admission.'
+    }
+    profiles = component 'Evaluate search presets' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/preset_bar_p.view.cppm' policy 'src/daemon/poe2/trade/profiles.cpp' actions 'src/poe2companion/trade.cpp' tests 'test/poe2companion/trade.cpp' }
+      description 'Offer the current and enabled choices plus Exact Match for rare equipment and magic or rare tablets and jewels. Hide a solitary choice. Extra availability does not change the configured default. Quick Price selects ranked filters. Exact Match includes visible supported modifiers with their original types. Switching to Broad widens ranges and can disable the weakest of at least two active ranked filters. Starting in Broad or restoring a saved search does not drop a filter. Switching profiles rebuilds from configured defaults and the copied item, not overrides from the previous results table.'
+    }
+    modifiers = component 'Modifier display: compact, expanded or exact' {
+      #perspective-ui #perspective-ux
+      metadata { constraint ['requireIncoming composition poeTradeUX.item', 'require realization'] source 'src/poe2companion/views/item_body_p.view.cppm' }
+      description 'Show Hidden Mods reveals unselected contributions. Swap arrows switch ordinary copies to their exact types. Skip unavailable steps. Return with Hide Extra Mods or, for exact alternatives alone, Show as Explicit. A selected line stays visible with its chosen type and bounds. Changing display does not run a search.'
+    }
+    pendingPrice = component 'Reserved price area' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/estimate_p.view.cppm' }
+      description 'Only for an eligible estimate or an exchange quote. Rounded bars hold the real line heights. No fabricated numbers or active disclosure. The clock wakes for a slow reply only.'
+    }
+    quote = component 'Price above Search or results' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/estimate_p.view.cppm' }
+      description 'Replace bars in the same space. Range and confidence are optional. A league or exchange currency change starts a new price request. Search, paging and sorting do not.'
+    }
+    factors = component 'Estimate details' {
+      #perspective-ui #perspective-ux
+      metadata { constraint ['requireIncoming composition poeTradeUX.quote', 'require realization'] source 'src/poe2companion/views/estimate_factors_p.view.cppm' }
+      description 'First expansion requests factors, initially two placeholder rows. Replace with suggestions or an unavailable message. Late details never reopen the section or replace the price.'
+    }
+    saved = component 'Market: saved searches' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/saved_searches_p.view.cppm' }
+      description 'Retinue keeps one draggable Market position across library, finder and exchange. Without a saved library and without an open item, Alt+M goes straight to the finder. With an item present, the library is visible above the item.'
+    }
+    manage = component 'Name, folder and confirmation pages' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/saved_searches_p.view.cppm' }
+      description 'Cancel returns to the calling page. Only the editor commits a draft. Save from results never commits another editor, confirmation or import preview. Replacing filters and deleting a favorite require distinct confirmations. Replacement is valid only for the original window and unchanged draft revision. Keep the editor or import preview on failure; a late completion must not reopen a dismissed page.'
+    }
+    links = component 'Links, pending validation, import preview or error' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/saved_searches_p.view.cppm' }
+    }
+    restore = component 'Market: check a saved item' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/library.cpp' }
+      description 'Show Reading item in Market. Keep the current Evaluate item, results and edits. A changed base, category, currency, variant or ambiguous filter stops here with a reason. Close or choose another favorite to cancel. Copied item text stays local and cannot be exported in links or shares.'
+    }
+    savedItem = component 'Market: restored item and bounds' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/market_p.view.cppm' }
+      description 'Translate flat saves before replay: preserve identified=false, other condition IDs, currency stock and explicit Any rarity. Reject unknown conditions. Opening the name restores editable fields only, even for automatic items. Run and Live use those same bounds in the current league. A successful Live query watches the returned search, never the draft. No Live control for exchange. The item card and comparison use the Market window position and ownership.'
+    }
+    editor = component 'Market: finder or exchange in front' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/search_editor_p.view.cppm' }
+      description 'Same Market position as the library. Typing replaces stale choices with inert placeholders until matching suggestions arrive. Up and Down reveal an eligible suggestion without moving the caret or changing the query. Enter accepts a match, never submits the search. Stat and currency pickers retain their own query until selection or cancellation. Cancelling a picker preserves draft errors. Search submits the chosen base. Exchange excludes the opposite side and retains the query on toggle; Done returns to the editor.'
+    }
+    results = component 'Results on their owning window' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/listings_p.view.cppm' }
+      description 'Search opens results; refresh and sort retain the last valid rows. A failed fetch leaves those rows in place and shows a header error until an explicit retry or edit. A temporarily empty page with more listings pending is not a no-results state. A row hover shows a passive comparison. A changed filter retires only the search belonging to that window. Both tables can finish loading in the background without taking focus. Moving a window or switching focus never changes which results appear in it.'
+    }
+    lots = component 'Market: Exchange offers by seller' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/exchange_row_p.view.cppm' }
+      description 'Pay and Receive are totals for whole lots. Each offer has independent min, minus, plus and max controls. Folding and local sorting retain choices. Mixed pairs stay grouped in provider order. Copy prepares the seller whisper for the selected lots; it never sends a message. A fresh result resets choices. Evaluate has a compact table with a price-note action instead.'
+    }
+    preferences = component 'Settings in front of a trading window' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/preferences_p.view.cppm' }
+      description 'Same visible title, drag, close and saved position as standalone Settings. Each gear selects defaults for its own feature, even if another settings page was open. Both feature pages work without a copied item. Overrides on results and saved filters have independent lifetimes. Dragging Settings does not move the item. An exposed peer comes forward without discarding Settings, its subpage or the saved-search browser. A choice is the only blocking layer here.'
+    }
+    picker = component 'Choice above its owner' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/option_menu_p.view.cppm' }
+    }
+    resume = component 'Previously visible window or the game' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/root_p.view.cppm' }
+      description 'Escape unwinds the foremost choice, settings subpage, settings, library subpage or editor detail before closing a window. Closing a trading window restores the other one, including its item, inputs, results, scroll and position. Close the last to return to the game.'
+    }
+  }
+  poeTradeUX.game -[transitionsTo]-> poeTradeUX.item 'Alt+E / Alt+Q: read the hovered item'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.countdown 'Evaluate: hold new searches while trade is cooling down'
+  poeTradeUX.editor -[transitionsTo]-> poeTradeUX.countdown 'Market: consult the same countdown before submitting'
+  poeTradeUX.countdown -[transitionsTo]-> poeTradeUX.results 'Resume a waiting next page at the latest retry deadline'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.profiles 'Evaluate: show choices with the item category default selected'
+  poeTradeUX.profiles -[transitionsTo]-> poeTradeUX.item 'Change preset: revise filters without submitting a search'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.previous 'Valid item filters without a pending search'
+  poeTradeUX.previous -[transitionsTo]-> poeTradeUX.results 'Current hit: show the previous comparison with its continuation'
+  poeTradeUX.previous -[transitionsTo]-> poeTradeUX.item 'Miss, unavailable catalog or no usable first page: keep editing, no provider request'
+  poeTradeUX.game -[transitionsTo]-> poeTradeUX.saved 'Alt+M with favorites'
+  poeTradeUX.game -[transitionsTo]-> poeTradeUX.editor 'Alt+M with an empty library'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.saved 'Scales or Alt+M: keep the item visible'
+  poeTradeUX.saved -[transitionsTo]-> poeTradeUX.manage 'Edit, Folders or Save current filters'
+  poeTradeUX.manage -[transitionsTo]-> poeTradeUX.saved 'Successful save or explicit cancel'
+  poeTradeUX.manage -[implementedBy]-> observerPOE.market 'Verify source and persist edited search'
+  observerPOE.market -[communicatesWith]-> poeTradeUX.manage 'Failed write: keep draft name and destination available for retry'
+  poeTradeUX.saved -[transitionsTo]-> poeTradeUX.links 'Links / import'
+  poeTradeUX.links -[transitionsTo]-> poeTradeUX.saved 'Cancel pending work or finish writing the accepted import'
+  poeTradeUX.links -[transitionsTo]-> poeTradeUX.editor 'Valid URL: load the current league, never replace the item'
+  poeTradeUX.saved -[transitionsTo]-> poeTradeUX.editor 'New search, Exchange or open finder favorite: change Market only'
+  poeTradeUX.saved -[transitionsTo]-> poeTradeUX.results 'Run saved finder criteria in Market'
+  poeTradeUX.saved -[transitionsTo]-> poeTradeUX.restore 'Open, Run or Live on a saved Evaluate item'
+  poeTradeUX.restore -[transitionsTo]-> poeTradeUX.savedItem 'Current catalog matches: show the saved filters'
+  poeTradeUX.restore -[transitionsTo]-> poeTradeUX.saved 'Scales: choose another favorite'
+  poeTradeUX.savedItem -[transitionsTo]-> poeTradeUX.results 'Run, Live or explicit Search'
+  poeTradeUX.savedItem -[transitionsTo]-> poeTradeUX.resume 'Close the saved item only'
+  poeTradeUX.saved -[transitionsTo]-> poeTradeUX.resume 'Escape, close or Alt+M'
+  poeTradeUX.editor -[transitionsTo]-> poeTradeUX.saved 'Scales, Saved or Alt+M: keep the draft'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.editor 'Activate an existing Market editor'
+  poeTradeUX.editor -[transitionsTo]-> poeTradeUX.item 'Activate the item: keep the Market draft'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.editor 'Close the foreground item: expose the retained Market search'
+  poeTradeUX.editor -[transitionsTo]-> poeTradeUX.item 'Alt+E / Alt+Q: return the keyboard to the game, replace the item and retain the Market draft'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.results 'Search once after editing a valid bound: use the latest value and show listings below the item'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.modifiers 'Reveal hidden lines or swap eligible modifier types'
+  poeTradeUX.modifiers -[transitionsTo]-> poeTradeUX.item 'Return to compact display without changing filters'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.pendingPrice 'Evaluate starts an eligible price request'
+  poeTradeUX.pendingPrice -[transitionsTo]-> poeTradeUX.item 'No price: withdraw the price area, preserve the search'
+  poeTradeUX.pendingPrice -[transitionsTo]-> poeTradeUX.quote 'Current price received'
+  poeTradeUX.quote -[transitionsTo]-> poeTradeUX.factors 'Expand Estimated Value'
+  poeTradeUX.factors -[transitionsTo]-> poeTradeUX.quote 'Collapse while loading or after a reply'
+  poeTradeUX.editor -[transitionsTo]-> poeTradeUX.results 'Search or Enter in a numeric input'
+    poeTradeUX.editor -[transitionsTo]-> poeTradeUX.lots 'Exchange: select currencies on each side, then Search'
+    poeTradeUX.lots -[transitionsTo]-> poeTradeUX.editor 'Change a filter: retire the previous seller selection'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.preferences 'Gear opens Evaluate defaults; F9 toggles Settings'
+  poeTradeUX.editor -[transitionsTo]-> poeTradeUX.preferences 'Gear opens Market defaults; F9 toggles Settings'
+  poeTradeUX.saved -[transitionsTo]-> poeTradeUX.preferences 'F9: preserve the saved-search page'
+  poeTradeUX.preferences -[transitionsTo]-> poeTradeUX.item 'Press an exposed item control: raise and operate it'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.saved 'Press a visible library control: raise Market with its original filter source'
+  poeTradeUX.preferences -[transitionsTo]-> poeTradeUX.picker 'Open a choice'
+  poeTradeUX.picker -[transitionsTo]-> poeTradeUX.preferences 'Choose, cancel or click outside the choice'
+  poeTradeUX.preferences -[transitionsTo]-> poeTradeUX.resume 'Escape or F9 dismisses the Settings root'
+  poeTradeUX.item -[transitionsTo]-> poeTradeUX.resume 'Close item'
+  poeTradeUX.editor -[transitionsTo]-> poeTradeUX.resume 'Close Market'
+  poeTradeUX.results -[transitionsTo]-> poeTradeUX.resume 'Close just the window that owns the results'
+  poeTradeUX -[implementedBy]-> observerPOE.workspace 'Realized by the trading workspace'
+
+  poeOverlayUX = boundary 'Player experience: overlay, shortcuts and focus' {
+    #perspective-ui #perspective-ux
+    metadata { architectureState 'implemented' constraint 'require realization' host 'src/poe2companion/host.cpp' actions 'src/poe2companion/model.cpp' input 'src/poe2companion/presentation.cpp' tests 'test/poe2companion/panels.cpp' }
+    play = component 'Game and passive HUD' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/game_hud_p.view.cppm' }
+      description 'The bottom XP display is click-through and remains eligible through inventory, stash and companion windows. Upper HUD controls yield to game panels. Optional corner button and eligible tips have controls. Empty space belongs to the game. Trading shortcuts open an item or Market above the HUD.'
+    }
+    dashboard = component 'Session overview, areas and trades' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/session_recap_p.view.cppm' }
+      description 'Mini is a persistent choice independent of AFK mode. Area log optionally adds the matched level and activity to Overview, Areas and Full AFK. A new or unconfirmed visit immediately loses that annotation. Never show internal area IDs in the game. Confirm restart against the displayed session. Only a successful restart starts new totals. Show only this session in Trades and the passive recaps. Leave earlier offers in Trade offers > History.'
+    }
+    mini = component 'Passive Mini' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/mini_recap_p.view.cppm' policy 'src/poe2companion/hud.cpp' }
+      description 'Start with session totals. Every 15 seconds show the next available page: four recent areas, four completed trades, then totals. No inferred map counts, purchases or live balance. Remove an empty page immediately. Default above the play area at top center, not on the minimap. Drag to reposition in Session settings; otherwise Mini is click-through.'
+    }
+    afkMini = component 'Compact AFK window' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/afk_recap_p.view.cppm' policy 'src/poe2companion/hud.cpp' }
+      description 'A separate, draggable peer. Show session and area times together. Alternate with the recorded trade page every 15 seconds only when trades exist. Returning starts a 2.5 second countdown. A new away event cancels the countdown.'
+    }
+    fullRecap = component 'Full AFK window' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/afk_recap_p.view.cppm' tests 'test/poe2companion/panels.cpp' }
+      description 'Keep totals, visits and available trade history together after returning. Both AFK variants remember their own position, replace each other on a successful preference write and temporarily supersede the pinned display. Escape or Close dismisses this occurrence, not the saved preference.'
+    }
+    countdown = component 'Mini closing countdown' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/afk_recap_p.view.cppm' }
+    }
+    listings = component 'Live search notifications' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/listing_notices_p.view.cppm' settings 'src/poe2companion/views/preferences_p.view.cppm' }
+      description 'Silent and Sound both show notices for new listings. Stopping all searches forgets the current titles and cancels pending listing sounds, without silencing whispers. Retired browser activity cannot confirm a replacement or delay it.'
+    }
+    hint = component 'Contextual shortcut hint' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/tutorial.cpp' screen 'src/poe2companion/views/tutorial_tip_p.view.cppm' state 'src/poe2companion/presentation.cpp' }
+      description 'One hint at a time. Use the configured chord beside inventory, beside the Market area, or at the notification edge in town. The close button alone accepts input. A dismissal applies immediately even during a pending settings write. Losing eligibility hides the tip without marking it completed. Failed saves do not bring dismissed tips back in the current session.'
+    }
+    feedback = component 'Transient action feedback' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' state 'src/poe2companion/model.cpp' deadlines 'src/poe2companion/presentation.cpp' source 'src/poe2companion/views/action_feedback_p.view.cppm' }
+      description 'Passive, non-focusable message for failed item copies and command copy results. Do not report success if the clipboard handoff failed. Never consumes an input or holds reload. Expire by deadline, focus loss or replacement. A failed saved search stays in Market instead.'
+    }
+    hidden = component 'Game out of focus' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/host.cpp' }
+      description 'Withdraw all overlay visuals and input. Stop held gestures and shortcut capture. Preserve open windows and drafts, except for a pending clipboard read, which is cancelled.'
+    }
+    settings = component 'Standalone Settings' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/preferences_p.view.cppm' }
+      description 'F9, the corner button and the gear use one remembered Settings window. Toggle only Settings. Preserve open peers, including the saved-search browser and its draft.'
+    }
+    page = component 'Preferences page or editor' {
+      #perspective-ui #perspective-ux
+      metadata { constraint ['requireIncoming composition poeOverlayUX.settings', 'require realization'] source 'src/poe2companion/views/preferences_p.view.cppm' }
+      description 'Escape unwinds the active editor before its page. Reply and window pages return to Offers. A rejected save reports the failure without publishing a new preference. Session and Trade offers titles distinguish waiting, missing and unreadable game logs when that page subscribes. The saved choices stay enabled.'
+    }
+    warnings = component 'Waystone warning draft' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' actions 'src/poe2companion/settings.cpp' source 'src/poe2companion/views/warnings_p.view.cppm' row 'src/poe2companion/views/warning_row_p.view.cppm' }
+      description 'Edit a private copy across groups, including Other for saved families outside the preset list. Add suggested never resets thresholds. Clear all disables without forgetting values until Save. Escape closes threshold editing first, then discards the draft.'
+    }
+    warningWrite = component 'Saving Waystone rules' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/settings.cpp' }
+      description 'Only a successful file replacement changes the rules used by Inspect. An Inspect row writes just its own rule immediately. A late completion never reopens a dismissed editor.'
+    }
+    capture = component 'Listening for a shortcut' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/shortcuts_p.view.cppm' }
+      description 'Capture the next non-modifier chord. Changes and Defaults edit a private list until Save. Cancel discards the list. Identify chords another client has claimed without hiding other shortcuts. Escape or loss of keyboard focus cancels capture rather than exiting the settings page.'
+    }
+    wheel = component 'Held shortcut wheel' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/wheel.cpp' }
+      description 'Available for enabled shortcuts only with no open window. Follow the final direction from the visible dial center. Tap, empty sector, center, Escape, lost binding and lost game focus cancel without copying.'
+    }
+    presets = component 'Command or stash presets' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/presets_p.view.cppm' }
+      description 'Enter advances from name to command, then saves. F9 toggles Settings only. Its utility link raises the existing tab with the draft intact. X or Escape cancels the draft first, then closes the list. Changing category retires the draft. Move the saved entry within its own category even with another window in front.'
+    }
+    entryOrder = component 'Reorder a saved entry' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' actions 'src/poe2companion/settings.cpp' source 'src/poe2companion/views/entry_order_p.view.cppm' storage 'src/poe2companion/workspace.cpp' }
+      description 'Move one position inside the same list. Write the saved row, not the editor text. Only after acceptance does the editor or reader follow its entry. Newly added rows and fixed quick replies have no move actions.'
+    }
+    notebook = component 'Notebook list or reader' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/notes.cpp' }
+      description 'Reopen the list to see external changes. A reader or edit in progress keeps its own document. On conflict retain the draft and refuse to overwrite the newer file.'
+    }
+    edit = component 'Unsaved note' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/notes_p.view.cppm' }
+      description 'Save or Ctrl+Enter validates before writing. Invalid input stays in the editor. Deletion needs a second confirmation. Escape discards an uncommitted edit.'
+    }
+    preview = component 'Read-only draft preview' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/note_content_p.view.cppm' }
+    }
+    inbox = component 'Trade offers' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/inbox.cpp' viewport 'src/poe2companion/views/inbox_p.view.cppm' }
+      description 'Visible when enabled, alive, active and outside blocking panels. Pinning removes only the title drag. Holding an action key acts once even if the selected trader changes. Companion windows layer over the inbox. A shortcut wheel suppresses it temporarily without discarding pending whispers. Keyboard navigation reveals the selected trader in arrival order. Manual scroll or an unrelated removal never retargets a command. Removing the selection advances within the same direction, wrapping first and switching only when empty. Done records a trade; dismiss does not.'
+    }
+    pendingReset = component 'Clear offers' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/offer_manager_p.view.cppm' }
+      description 'Remove pending incoming and outgoing trades shown at activation. Release their marker, selection and hover menu. Keep later arrivals, completed sales and purchases, dismissed rows, totals and listening settings.'
+    }
+    recorded = component 'Trade history' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/trade_history_p.view.cppm' }
+      description 'History separates completed and dismissed entries. A newly prepended trade cannot inherit a press on another trader. Value only this session using complete current rates for its league. Keep earlier sales and purchases below the current ones after restart. Clear history explicitly removes all outcomes and resets totals. Neither action dismisses pending offers.'
+    }
+    replies = component 'Hover replies' {
+      #perspective-ui #perspective-ux
+      metadata { constraint 'require realization' source 'src/poe2companion/views/offer_row_p.view.cppm' popup 'src/poe2companion/views/whispers_p.view.cppm' expansion 'src/poe2companion/replies.cpp' editor 'src/poe2companion/views/replies_p.view.cppm' }
+      description 'Hover Whisper when this direction has saved messages. Place the menu against the clipped button, outside the scrolling tickets. Keep the originating offer identity even when selection changes. Expand tokens exactly once. The menu and editor use the same expansion as the clipboard. Nothing sends a chat message.'
+    }
+  }
+  poeOverlayUX.play -[transitionsTo]-> poeTradeUX.game 'Trading shortcuts'
+  poeOverlayUX.settings -[transitionsTo]-> poeOverlayUX.dashboard 'Session: review progress or change Mini and AFK independently'
+  poeOverlayUX.dashboard -[transitionsTo]-> poeOverlayUX.mini 'Drag visible Mini to set its remembered position'
+  poeOverlayUX.dashboard -[transitionsTo]-> poeOverlayUX.recorded 'Trades for this session only'
+  poeOverlayUX.recorded -[transitionsTo]-> poeOverlayUX.dashboard 'Confirmed restart: reset the recap, keep earlier offers in History'
+  poeOverlayUX.play -[transitionsTo]-> poeOverlayUX.mini 'Pinned and no active AFK window'
+  poeOverlayUX.play -[transitionsTo]-> poeOverlayUX.afkMini 'AFK in Mini mode'
+  poeOverlayUX.play -[transitionsTo]-> poeOverlayUX.fullRecap 'AFK in Full mode'
+  poeOverlayUX.afkMini -[transitionsTo]-> poeOverlayUX.fullRecap 'Full: cancel any closing deadline'
+  poeOverlayUX.fullRecap -[transitionsTo]-> poeOverlayUX.afkMini 'Mini: start the grace period if already back'
+  poeOverlayUX.fullRecap -[transitionsTo]-> poeOverlayUX.play 'Close manually, even after returning'
+  poeOverlayUX.afkMini -[transitionsTo]-> poeOverlayUX.play 'Close manually'
+  poeOverlayUX.afkMini -[transitionsTo]-> poeOverlayUX.countdown 'Game reports back'
+  poeOverlayUX.countdown -[transitionsTo]-> poeOverlayUX.play 'Hide after 2.5 seconds'
+  poeOverlayUX.mini -[transitionsTo]-> poeOverlayUX.play 'Lost eligibility: stop the rotation'
+  poeTradeUX.item -[transitionsTo]-> poeOverlayUX.feedback 'No copied item or unrecognized text: retire the read, keep peer windows'
+  poeOverlayUX.feedback -[transitionsTo]-> poeOverlayUX.play 'Fade out after two seconds; withdraw immediately on focus loss'
+  poeOverlayUX.presets -[transitionsTo]-> poeOverlayUX.feedback 'Two-second copy confirmation'
+  poeTradeUX.resume -[transitionsTo]-> poeOverlayUX.play 'Last trade window dismissed'
+  poeTradeUX -[transitionsTo]-> poeOverlayUX.hidden 'Alt+Tab: both windows withdraw'
+  poeOverlayUX.hidden -[transitionsTo]-> poeTradeUX 'Refocus: restore surviving windows in their original order'
+  poeOverlayUX.play -[transitionsTo]-> poeOverlayUX.hidden 'Leave game focus'
+  poeOverlayUX.play -[transitionsTo]-> poeOverlayUX.hint 'Eligible inventory, recent search or town opportunity'
+  poeOverlayUX.hint -[transitionsTo]-> poeOverlayUX.play 'Dismiss this tip, or let it expire'
+  poeOverlayUX.hint -[transitionsTo]-> poeOverlayUX.hidden 'Withdraw on blur without completing the tip'
+  poeOverlayUX.hint -[transitionsTo]-> poeTradeUX.game 'Complete the hint by using its associated action'
+  poeOverlayUX.hidden -[transitionsTo]-> poeOverlayUX.play 'Return to the game without an active panel'
+  poeOverlayUX.play -[transitionsTo]-> poeOverlayUX.settings 'F9 or corner button'
+  poeOverlayUX.settings -[transitionsTo]-> poeTradeUX.item 'Alt+E or Alt+Q: open at the item window position with Settings still present'
+  poeOverlayUX.settings -[transitionsTo]-> poeOverlayUX.page 'Open a settings section'
+  poeOverlayUX.settings -[transitionsTo]-> poeOverlayUX.warnings 'Waystone warnings'
+  poeTradeUX.preferences -[transitionsTo]-> poeOverlayUX.warnings 'Waystone warnings above an item'
+  poeOverlayUX.warnings -[transitionsTo]-> poeOverlayUX.settings 'Cancel without changing active rules'
+  poeOverlayUX.warnings -[transitionsTo]-> poeOverlayUX.warningWrite 'Save enabled rules across all groups'
+  poeOverlayUX.warningWrite -[transitionsTo]-> poeOverlayUX.settings 'Accepted while draft still open'
+  poeOverlayUX.warningWrite -[transitionsTo]-> poeOverlayUX.warnings 'Write rejected: retain edits and report failure'
+  poeTradeUX.item -[transitionsTo]-> poeOverlayUX.warningWrite 'Alt+Q: change one classified modifier'
+  poeOverlayUX.warningWrite -[transitionsTo]-> poeTradeUX.item 'Re-evaluate visible rolls against accepted rules'
+  poeOverlayUX.page -[transitionsTo]-> poeOverlayUX.capture 'Change a binding'
+  poeOverlayUX.capture -[transitionsTo]-> poeOverlayUX.page 'Accept or cancel'
+  poeOverlayUX.page -[transitionsTo]-> poeOverlayUX.settings 'Escape at the section root'
+  poeOverlayUX.settings -[transitionsTo]-> poeOverlayUX.play 'Escape at the root or toggle off'
+  poeOverlayUX.play -[transitionsTo]-> poeOverlayUX.wheel 'Hold an enabled notes, command or stash shortcut'
+  poeOverlayUX.wheel -[transitionsTo]-> poeOverlayUX.play 'Cancel or release over a preset to copy'
+  poeOverlayUX.wheel -[transitionsTo]-> poeOverlayUX.presets 'Open or add a preset'
+  poeOverlayUX.presets -[transitionsTo]-> poeOverlayUX.entryOrder 'Move an existing command or stash search'
+  poeOverlayUX.entryOrder -[transitionsTo]-> poeOverlayUX.presets 'Keep draft text and shortcut on the same entry'
+  poeOverlayUX.page -[transitionsTo]-> poeOverlayUX.entryOrder 'Move an incoming or outgoing reply'
+  poeOverlayUX.entryOrder -[transitionsTo]-> poeOverlayUX.page 'Keep editing the same reply'
+  poeOverlayUX.notebook -[transitionsTo]-> poeOverlayUX.entryOrder 'Move the currently open note'
+  poeOverlayUX.entryOrder -[transitionsTo]-> poeOverlayUX.notebook 'Stay on the reader after the write'
+  poeOverlayUX.settings -[transitionsTo]-> poeOverlayUX.presets 'Open or raise the existing preset editor'
+  poeOverlayUX.presets -[transitionsTo]-> poeOverlayUX.settings 'F9 toggles Settings without dismissing the editor'
+  poeOverlayUX.presets -[transitionsTo]-> poeOverlayUX.play 'Close the list'
+  poeOverlayUX.wheel -[transitionsTo]-> poeOverlayUX.notebook 'Open notebook or release over an existing note'
+  poeOverlayUX.wheel -[transitionsTo]-> poeOverlayUX.edit 'Add a note'
+  poeOverlayUX.notebook -[transitionsTo]-> poeOverlayUX.edit 'New or edit'
+  poeOverlayUX.edit -[transitionsTo]-> poeOverlayUX.preview 'Preview without saving'
+  poeOverlayUX.preview -[transitionsTo]-> poeOverlayUX.edit 'Back or Escape keeps the draft'
+  poeOverlayUX.edit -[transitionsTo]-> poeOverlayUX.notebook 'Save opens the accepted note. Cancel restores the original reader or the list for a new note.'
+  poeOverlayUX.notebook -[transitionsTo]-> poeOverlayUX.play 'Close the list'
+  poeOverlayUX.play -[transitionsTo]-> poeOverlayUX.inbox 'Eligible offer or always-visible inbox'
+  poeOverlayUX.inbox -[transitionsTo]-> poeOverlayUX.page 'Manage offers'
+  poeOverlayUX.inbox -[transitionsTo]-> poeOverlayUX.pendingReset 'Clear from the inbox header'
+  poeOverlayUX.page -[transitionsTo]-> poeOverlayUX.pendingReset 'Clear offers from the manager'
+  poeOverlayUX.pendingReset -[transitionsTo]-> poeOverlayUX.inbox 'Show remaining or new offers; keep an empty header only in Always mode'
+  poeOverlayUX.inbox -[transitionsTo]-> poeOverlayUX.recorded 'Done records value; dismissal records no value'
+  poeOverlayUX.page -[transitionsTo]-> poeOverlayUX.recorded 'History: inspect or change the currency'
+  poeOverlayUX.page -[transitionsTo]-> poeOverlayUX.listings 'Change alert mode or stop all live searches'
+  poeOverlayUX.listings -[transitionsTo]-> poeOverlayUX.play 'Show passive counts for active searches; expire even with no panel open'
+  poeOverlayUX.recorded -[transitionsTo]-> poeOverlayUX.page 'Clear history only'
+  poeOverlayUX.inbox -[transitionsTo]-> poeOverlayUX.replies 'Hover Whisper'
+  poeOverlayUX.replies -[transitionsTo]-> poeOverlayUX.inbox 'Leave both, or remove the source offer'
+  poeOverlayUX.replies -[transitionsTo]-> poeOverlayUX.feedback 'Click a row to copy the expanded reply for this trader'
+  poeOverlayUX.page -[transitionsTo]-> poeOverlayUX.replies 'Save a custom template to make it available for matching offers'
+  poeOverlayUX.inbox -[transitionsTo]-> poeOverlayUX.play 'No eligible offer or a blocking game panel'
+  poeOverlayUX -[implementedBy]-> observerPOE.host 'Realized by the overlay host and action handlers'
+  poeOverlayUX.replies -[implementedBy]-> observerPOE.offers
+  poeOverlayUX.recorded -[implementedBy]-> observerPOE.ledger
+  poeOverlayUX.pendingReset -[implementedBy]-> observerPOE.offers
+  poeOverlayUX.inbox -[implementedBy]-> observerPOE.offers
+  poeOverlayUX.preview -[implementedBy]-> observerPOE.utilities
+  poeOverlayUX.edit -[implementedBy]-> observerPOE.utilities
+  poeOverlayUX.notebook -[implementedBy]-> observerPOE.utilities
+  poeOverlayUX.entryOrder -[implementedBy]-> observerPOE.utilities
+  poeOverlayUX.presets -[implementedBy]-> observerPOE.library
+  poeOverlayUX.wheel -[implementedBy]-> observerPOE.utilities
+  poeOverlayUX.capture -[implementedBy]-> observerPOE.preferences
+  poeOverlayUX.warningWrite -[implementedBy]-> observerPOE.preferences
+  poeOverlayUX.warnings -[implementedBy]-> observerPOE.preferences
+  poeOverlayUX.page -[implementedBy]-> observerPOE.preferences
+  poeOverlayUX.settings -[implementedBy]-> observerPOE.preferences
+  poeOverlayUX.hidden -[implementedBy]-> observerPOE.host
+  poeOverlayUX.feedback -[implementedBy]-> observerPOE.hud
+  poeOverlayUX.hint -[implementedBy]-> observerPOE.hud
+  poeOverlayUX.listings -[implementedBy]-> observerPOE.listingAlerts
+  poeOverlayUX.countdown -[implementedBy]-> observerPOE.report
+  poeOverlayUX.fullRecap -[implementedBy]-> observerPOE.report
+  poeOverlayUX.afkMini -[implementedBy]-> observerPOE.report
+  poeOverlayUX.mini -[implementedBy]-> observerPOE.hud
+  poeOverlayUX.dashboard -[implementedBy]-> observerPOE.hud
+  poeOverlayUX.play -[implementedBy]-> observerPOE.hud
+  poeTradeUX.resume -[implementedBy]-> observerPOE.workspace
+  poeTradeUX.picker -[implementedBy]-> observerPOE.workspace
+  poeTradeUX.preferences -[implementedBy]-> observerPOE.preferences
+  poeTradeUX.lots -[implementedBy]-> observerPOE.market
+  poeTradeUX.results -[implementedBy]-> observerPOE.workspace
+  poeTradeUX.editor -[implementedBy]-> observerPOE.market
+  poeTradeUX.savedItem -[implementedBy]-> observerPOE.market
+  poeTradeUX.restore -[implementedBy]-> observerPOE.market
+  poeTradeUX.links -[implementedBy]-> observerPOE.market
+  poeTradeUX.saved -[implementedBy]-> observerPOE.market
+  poeTradeUX.factors -[implementedBy]-> observerPOE.evaluate
+  poeTradeUX.quote -[implementedBy]-> observerPOE.evaluate
+  poeTradeUX.pendingPrice -[implementedBy]-> observerPOE.evaluate
+  poeTradeUX.modifiers -[implementedBy]-> observerPOE.evaluate
+  poeTradeUX.profiles -[implementedBy]-> observerPOE.evaluate
+  poeTradeUX.previous -[implementedBy]-> observerPOE.evaluate
+  poeTradeUX.item -[implementedBy]-> observerPOE.evaluate
+  poeTradeUX.countdown -[implementedBy]-> observerPOE.tradeBudget
+  poeTradeUX.game -[implementedBy]-> observerPOE.host
+  wfOverlayUX.tooltip -[implementedBy]-> observerWF.overlays
+  wfOverlayUX.pointer -[implementedBy]-> observerWF.host
+  wfOverlayUX.rewards -[implementedBy]-> observerWF.panels
+  wfOverlayUX.retry -[implementedBy]-> observerWF.screens
+  wfOverlayUX.reading -[implementedBy]-> observerWF.screens
+  wfOverlayUX.suggestions -[implementedBy]-> observerWF.panels
+  wfOverlayUX.status -[implementedBy]-> observerWF.overlays
+  wfOverlayUX.game -[implementedBy]-> observerWF.host
+
+  // Opening a sibling window is a transition, not containment.
+  poeTradeUX.item -[contains]-> poeTradeUX.modifiers 'Optional modifier groups'
+  poeTradeUX.item -[contains]-> poeTradeUX.quote 'Estimate when available'
+  poeTradeUX.quote -[contains]-> poeTradeUX.factors 'Expanded estimate breakdown'
+  poeTradeUX.preferences -[contains]-> poeTradeUX.picker 'Choices inside preferences'
+  poeOverlayUX.settings -[contains]-> poeOverlayUX.page 'Active settings section'
+}
+
+views {
+  dynamic view uXFissure {
+    #perspective-ux
+    title 'Inspect relic recommendations and receive rewards'
+    wfOverlayUX.game -> wfOverlayUX.suggestions 'Read the selection without showing the reward pulse'
+    wfOverlayUX.suggestions -> wfOverlayUX.pointer 'Ctrl+Tab: scroll while prices arrive'
+    wfOverlayUX.pointer -> wfOverlayUX.game 'Close the grid, ignoring remaining replies'
+    wfOverlayUX.game -> wfOverlayUX.reading 'A separate reward opening starts its clock'
+    wfOverlayUX.reading -> wfOverlayUX.rewards 'Show the slots without waiting for quotes'
+    wfOverlayUX.rewards -> wfOverlayUX.game 'Expire at the original deadline'
+  }
+  dynamic view uXEvaluateProfiles {
+    #perspective-ux
+    title 'Rare equipment: switch search presets without changing the saved default'
+    poeTradeUX.game -> poeTradeUX.item 'Alt+E: read rare equipment'
+    poeTradeUX.item -> poeTradeUX.profiles 'Default Quick Price, also offer Exact Match and Broad'
+    poeTradeUX.profiles -> poeTradeUX.item 'Exact Match: select visible modifiers'
+    poeTradeUX.item -> poeTradeUX.profiles 'Manually disable a filter before switching'
+    poeTradeUX.profiles -> poeTradeUX.item 'Broad: leave disabled filters off and relax the weakest remaining rank if possible'
+    poeTradeUX.item -> poeTradeUX.results 'Search with the revised filters'
+  }
+  dynamic view uXEstimate {
+    #perspective-ux
+    title 'Evaluate a price independently of a listings search'
+    poeTradeUX.game -> poeTradeUX.item 'Alt+E: read equipment'
+    poeTradeUX.item -> poeTradeUX.pendingPrice 'Reserve estimate space when eligible'
+    poeTradeUX.item -> poeTradeUX.results 'Search remains available before a price arrives'
+    poeTradeUX.pendingPrice -> poeTradeUX.quote 'Replace the bars without shifting the results'
+    poeTradeUX.quote -> poeTradeUX.factors 'Expand the factors without replacing the quote'
+    poeTradeUX.factors -> poeTradeUX.quote 'Collapse: keep the estimate and results'
+  }
+  dynamic view uXWarnings {
+    #perspective-ux
+    title 'Edit Waystone warnings without losing custom thresholds'
+    poeTradeUX.item -> poeOverlayUX.warningWrite 'Inspect: set a limit on a known family'
+    poeOverlayUX.warningWrite -> poeTradeUX.item 'Accepted: update the check; missing rolls stay unchecked'
+    poeTradeUX.item -> poeTradeUX.preferences 'Open Settings above Inspect'
+    poeTradeUX.preferences -> poeOverlayUX.warnings 'Edit a copy of the current rules'
+    poeOverlayUX.warnings -> poeOverlayUX.warningWrite 'Add suggested and Save'
+    poeOverlayUX.warningWrite -> poeOverlayUX.warnings 'Conflict: keep edits without publishing'
+    poeOverlayUX.warnings -> poeOverlayUX.settings 'Cancel: the original warning still applies'
+  }
+  dynamic view uXSessionMini {
+    #perspective-ux
+    title 'Temporary AFK Mini and pinned Mini have different lifetimes'
+    poeOverlayUX.settings -> poeOverlayUX.dashboard 'Choose AFK Mini with the permanent Mini off'
+    poeOverlayUX.play -> poeOverlayUX.afkMini 'Game reports away'
+    poeOverlayUX.afkMini -> poeOverlayUX.fullRecap 'Swap to Full, then return to the game: Full stays visible'
+    poeOverlayUX.fullRecap -> poeOverlayUX.afkMini 'Swap back after returning'
+    poeOverlayUX.afkMini -> poeOverlayUX.countdown 'Show the remaining grace period'
+    poeOverlayUX.countdown -> poeOverlayUX.play 'Countdown expires'
+    poeOverlayUX.settings -> poeOverlayUX.dashboard 'Pin Mini'
+    poeOverlayUX.play -> poeOverlayUX.mini 'Show even while playing, without a countdown'
+    poeOverlayUX.mini -> poeOverlayUX.play 'A game panel temporarily hides it'
+  }
+  dynamic view uXTradeLifetime {
+    #perspective-ux
+    title 'Keep the live queue independent of trade history'
+    poeOverlayUX.play -> poeOverlayUX.inbox 'Incoming or outgoing offer'
+    poeOverlayUX.inbox -> poeOverlayUX.recorded 'Complete one sale'
+    poeOverlayUX.inbox -> poeOverlayUX.pendingReset 'Clear the remaining offers'
+    poeOverlayUX.pendingReset -> poeOverlayUX.inbox 'A later buyer still appears'
+    poeOverlayUX.inbox -> poeOverlayUX.page 'Open the manager'
+    poeOverlayUX.page -> poeOverlayUX.recorded 'The completed sale is still in History'
+    poeOverlayUX.recorded -> poeOverlayUX.page 'Clear history: the new buyer is still waiting'
+  }
+  dynamic view uXWhisper {
+    #perspective-ux
+    title 'Reply to a specific trade without changing the selected trader by hovering'
+    poeOverlayUX.inbox -> poeOverlayUX.page 'Manage offers: edit a reply with a matching example'
+    poeOverlayUX.page -> poeOverlayUX.replies 'Save or Enter accepts the new template'
+    poeOverlayUX.inbox -> poeOverlayUX.replies 'Hover Whisper: reveal this direction only. Clicking the button still copies the prefix.'
+    poeOverlayUX.replies -> poeOverlayUX.feedback 'Click the expanded row: copy, never send'
+    poeOverlayUX.replies -> poeOverlayUX.inbox 'Leave or retire the offer: remove the menu'
+  }
+  dynamic view uXEntryOrder {
+    #perspective-ux
+    title 'Reorder a command without committing the edited command text'
+    poeOverlayUX.wheel -> poeOverlayUX.presets 'Open the list and edit a command'
+    poeOverlayUX.presets -> poeOverlayUX.entryOrder 'Move down with unsaved changes'
+    poeOverlayUX.entryOrder -> poeOverlayUX.presets 'Conflict: keep the draft and original index'
+    poeOverlayUX.presets -> poeOverlayUX.entryOrder 'Move with an up-to-date workspace'
+    poeOverlayUX.entryOrder -> poeOverlayUX.presets 'Accepted: follow the saved row, retaining the draft'
+    poeOverlayUX.presets -> poeOverlayUX.play 'Cancel the text edit and close: the order is still saved'
+  }
+  dynamic view uXMarket {
+    #perspective-ux
+    title 'Compare a Market search with an item and return to the game'
+    poeTradeUX.game -> poeTradeUX.item 'Alt+E: show item'
+    poeTradeUX.item -> poeTradeUX.saved 'Scales: item remains visible'
+    poeTradeUX.saved -> poeTradeUX.editor 'New search: Market changes to an editable finder'
+    poeTradeUX.editor -> poeTradeUX.results 'Choose a suggestion and search; item results stay independent'
+    poeTradeUX.results -> poeTradeUX.resume 'Close Market: return to the same item'
+    poeTradeUX.item -> poeTradeUX.resume 'Escape again: return to the game'
+  }
+  dynamic view uXSaveFavorite {
+    #perspective-ux
+    title 'Replacing a favorite belongs to one window and one draft'
+    poeTradeUX.item -> poeTradeUX.saved 'Open Market over the active item'
+    poeTradeUX.saved -> poeTradeUX.manage 'Edit: choose replacement filters'
+    poeTradeUX.manage -> observerPOE.market 'Confirm only while the same source and draft still exist'
+    observerPOE.market -> poeTradeUX.manage 'Storage conflict: keep edits and show the failure'
+    poeTradeUX.manage -> observerPOE.market 'Explicit retry'
+    poeTradeUX.manage -> poeTradeUX.saved 'Navigate only after successful save'
+  }
+  dynamic view uXSavedItem {
+    #perspective-ux
+    title 'Run a saved item alongside the current Evaluate item'
+    poeTradeUX.item -> poeTradeUX.saved 'Scales: retain the current item'
+    poeTradeUX.saved -> poeTradeUX.restore 'Run: recheck the saved item in the current league'
+    poeTradeUX.restore -> poeTradeUX.savedItem 'Successful inspection: retain the saved ranges, not preset defaults'
+    poeTradeUX.savedItem -> poeTradeUX.results 'Run the restored query once'
+    poeTradeUX.results -> poeTradeUX.resume 'Escape: return to the untouched Evaluate item'
+  }
+  dynamic view uXSettings {
+    #perspective-ux
+    title 'Dismiss a nested preference without leaving Evaluate'
+    poeTradeUX.item -> poeTradeUX.preferences 'Gear or F9: restore the draggable Settings frame and preserve results'
+    poeTradeUX.preferences -> poeTradeUX.picker 'Open status options'
+    poeTradeUX.picker -> poeTradeUX.preferences 'Escape: only the options close'
+    poeTradeUX.preferences -> poeTradeUX.resume 'Escape: only the settings close'
+  }
+  dynamic view uXKeepDraft {
+    #perspective-ux
+    title 'Raise the item and close it without losing a Market draft'
+    poeTradeUX.item -> poeTradeUX.saved 'Alt+M: library over item'
+    poeTradeUX.saved -> poeTradeUX.editor 'New search: start a draft'
+    poeTradeUX.editor -> poeTradeUX.item 'Press the exposed close button on Evaluate: the item comes forward'
+    poeTradeUX.item -> poeTradeUX.editor 'Release on the same button: close the item and continue the unchanged Market draft'
+  }
+  dynamic view uXWindowFocus {
+    #perspective-ux
+    title 'Raise peers without closing Market or redirecting a saved search'
+    poeTradeUX.item -> poeTradeUX.saved 'Alt+M: browse saved searches'
+    poeTradeUX.saved -> poeTradeUX.preferences 'F9: Settings above both windows'
+    poeTradeUX.preferences -> poeTradeUX.item 'Press the exposed item title: raise or drag, do not dismiss Settings'
+    poeTradeUX.item -> poeTradeUX.saved 'Raise the browser: keep its criteria and draft name'
+    poeTradeUX.saved -> poeTradeUX.editor 'New search: replace the Market content only'
+    poeTradeUX.editor -> poeTradeUX.resume 'Close the finder: item and Settings remain'
+  }
+  dynamic view uXWindowPositions {
+    #perspective-ux
+    title 'Drag Settings, evaluate an item and return to Settings'
+    poeOverlayUX.play -> poeOverlayUX.settings 'F9: move standalone Settings'
+    poeOverlayUX.settings -> poeTradeUX.item 'Alt+E: open Evaluate at its own position, then drag it elsewhere'
+    poeTradeUX.item -> poeTradeUX.preferences 'Raise Settings by its exposed title and drag it to a new position'
+    poeTradeUX.preferences -> poeTradeUX.resume 'Close Settings: Evaluate is still where it was dragged'
+    poeTradeUX.item -> poeTradeUX.resume 'Close Evaluate'
+    poeTradeUX.resume -> poeOverlayUX.play 'No other open trading window'
+    poeOverlayUX.play -> poeOverlayUX.settings 'F9: restore the position last set while Evaluate was open'
+  }
+  dynamic view uXNotebook {
+    #perspective-ux
+    title 'Review an unsaved note, edit it and save'
+    poeOverlayUX.play -> poeOverlayUX.wheel 'Hold the notes shortcut'
+    poeOverlayUX.wheel -> poeOverlayUX.edit 'Release over Add'
+    poeOverlayUX.edit -> poeOverlayUX.preview 'Preview the draft'
+    poeOverlayUX.preview -> poeOverlayUX.edit 'Escape: return to edit without saving'
+    poeOverlayUX.edit -> poeOverlayUX.notebook 'Save: switch to the reader after acceptance'
+  }
+}
+
+views {
+  view warframeStates of wfOverlayUX {
+    #perspective-ui #perspective-ux
+    title 'What accepts input in Warframe?'
+    include wfOverlayUX.*
+  }
+  view tradeStates of poeTradeUX {
+    #perspective-ui #perspective-ux
+    title 'What remains visible when trading controls change?'
+    include poeTradeUX.*
+  }
+  view overlayStates of poeOverlayUX {
+    #perspective-ui #perspective-ux
+    title 'How the player enters and leaves overlay tasks'
+    include poeOverlayUX.*, poeTradeUX
+  }
+}
+
+views {
+  view evaluateSurfaces {
+    #perspective-ui
+    title 'Evaluate and its independently owned results'
+    include poeTradeUX.item, poeTradeUX.profiles, poeTradeUX.modifiers, poeTradeUX.pendingPrice, poeTradeUX.quote, poeTradeUX.factors, poeTradeUX.previous, poeTradeUX.preferences, poeTradeUX.picker, poeTradeUX.results, poeTradeUX.countdown
+  }
+
+  view marketSurfaces {
+    #perspective-ui
+    title 'Saved searches, previews and exchange'
+    include poeTradeUX.saved, poeTradeUX.manage, poeTradeUX.links, poeTradeUX.restore, poeTradeUX.savedItem, poeTradeUX.editor, poeTradeUX.results, poeTradeUX.lots, poeTradeUX.preferences, poeTradeUX.picker, poeTradeUX.countdown
+  }
+
+  view hudSurfaces {
+    #perspective-ui
+    title 'Session display and live offers'
+    include poeOverlayUX.play, poeOverlayUX.dashboard, poeOverlayUX.mini, poeOverlayUX.afkMini, poeOverlayUX.fullRecap, poeOverlayUX.countdown, poeOverlayUX.listings, poeOverlayUX.inbox, poeOverlayUX.pendingReset, poeOverlayUX.recorded, poeOverlayUX.replies, poeOverlayUX.hidden
+  }
+
+  view utilitySurfaces {
+    #perspective-ui
+    title 'Settings, shortcuts and notes'
+    include poeOverlayUX.settings, poeOverlayUX.page, poeOverlayUX.warnings, poeOverlayUX.warningWrite, poeOverlayUX.capture, poeOverlayUX.wheel, poeOverlayUX.presets, poeOverlayUX.entryOrder, poeOverlayUX.notebook, poeOverlayUX.edit, poeOverlayUX.preview, poeOverlayUX.feedback
+  }
+}

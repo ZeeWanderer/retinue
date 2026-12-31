@@ -1,0 +1,533 @@
+model {
+  observerWF = application 'wfcompanion' {
+    #perspective-implementation #perspective-runtime #perspective-deployment
+    metadata { source 'src/wfcompanion/main.cpp' }
+    description 'Game events, inventory, relics, kiosk and interactive overlay policy.'
+    runtime = component 'Warframe event owner' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/main.cpp' transport 'src/wfcompanion/client.cppm' tests 'test/wfcompanion/companion.py' symbol 'fn main' }
+      description 'Own the game command lifetime and the daemon link. Attach before inventory is available. Publish typed checks and inventory under one lease. Retire pending requests when the game or connection changes.'
+    }
+    collector = component 'Game observation owner' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wfcompanion/collector.cpp' interface 'src/wfcompanion/collector.cppm' symbol 'fn retinue::wf::Collector::Collector' }
+      description 'Discover process plus start time, bind one image per game, and drive response interpretation and periodic native reads outside the event and rendering lanes. A new process discards all reports from the previous session.'
+    }
+    events = component 'Game signals' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/health.cpp' tests 'test/wfcompanion/health.cpp' }
+      description 'Consume the ordered event stream separately from coalesced inventory. Keep screen triggers and counters, not arbitrary message text. The HUD reports bridge readiness. A health pass requires an event from this connection. Publish the first event, not every line. Invalidate triggers on loss.'
+    }
+    equipment = component 'Equipment cache and capture' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/metadata.cpp' tests 'test/wfcompanion/companion.py' }
+      description 'Accept a complete matching snapshot for this executable or submit a cancellable scan. Ignore a late lookup once capture owns the outcome. Keep source provenance across reconnects.'
+    }
+    health = component 'Session evidence' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wfcompanion/health.cpp' api 'src/wfcompanion/health.cppm' tests 'test/wfcompanion/health.cpp' symbol 'fn retinue::wf::Snapshot::health' }
+      description 'A fresh attempt updates live time. A transition also changes the publication revision. Preserve the last failure across coalescing. No observation means untested.'
+    }
+    log = component 'Local transition log' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wfcompanion/log_p.cppm' tests 'test/wfcompanion/companion.py' }
+      description 'Record changes to lifecycle, input and typed checks, never game messages, screenshots or inventory. Bound the queue and rotate one private file. Preserve offline access independently of service availability.'
+    }
+    screens = component 'Screen observations' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/screens.cpp' api 'src/wfcompanion/screens.cppm' symbol ['fn retinue::wf::RelicRecovery::retry', 'fn retinue::wf::Screens::recover'] }
+      description 'The event owner submits at most one finite read of the registry and reusable movie paths. A changed opening requests the next scan immediately. Keep idle delays out of both Taskflow teams. Correlate results with the current opening. A successful absence clears the hover; an interrupted read cannot renew its lease.'
+    }
+    recognition = component 'Relic text recognition' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/recognition.cpp' image 'src/wfcompanion/image_p.cppm' tests 'test/wfcompanion/recognition.py' }
+      description 'Use the game window or an explicitly selected image. Detect squad size below the names and retain physical order. Reject incomplete pages. The same reader supports selection headings and saved-image replay. It supplies labels, never prices or ownership.'
+    }
+    host = component 'Warframe overlay host' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/host.cpp' api 'src/wfcompanion/host.cppm' symbol 'fn retinue::wf::Host::presented' }
+      description 'Only map content for the active game. Retain model and scroll position across focus loss, not keyboard or pointer capture. Interaction belongs to the current opening. Return a dismissal to the signal owner tagged with the opening before draining new events. A late click cannot dismiss a replacement.'
+    }
+    overlays = component 'Warframe overlay views' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { constraint 'require dependency presentation.recipe' source 'src/wfcompanion/views/overlay_model.cppm' projection 'src/wfcompanion/projection.cpp' recipes 'src/wfcompanion/views/overlay_view_p.view.cppm' checks 'test/wfcompanion/overlays.cpp' symbol 'declaration retinue::wf::Overlay::compose' }
+      description 'Project typed changes into immutable display values. Validate the opening and full label sequence before resolving reward details by slug. Forma uses inventory counts independently of tradable components. The reward band follows game height; the centered cards retain a four-player width even for a partial squad. Position badges in the measured game coordinate system, not an assumed desktop size. Interactive and passive presentation share the same view. The recommendation grid scrolls its insets inside the framed viewport. Pending recommendations never create a reward panel.'
+    }
+    previews = component 'Warframe preview scenarios' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/preview.cpp' tests 'test/wfcompanion/previews.py' symbol 'fn retinue::wf::preview' }
+      description 'Supply fixture or requested scenario inputs and time to the normal views. No game discovery or launch for fixture rendering.'
+    }
+    panels = component 'Panel models' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/wfcompanion/panels.cppm' relics 'src/wfcompanion/relics.cpp' kiosk 'src/wfcompanion/ducats.cpp' tests 'test/wfcompanion/panels.cpp' symbol 'declaration retinue::wf::Ducats::receive' }
+      description 'The event owner updates typed display products. Keep labels and owned state independent of price availability. A connection carries request IDs, a screen carries opening identity and a tooltip selects a matching catalog item. Only rewards publish a pending state before labels. The original opening fixes the 15 second deadline. Keep its retired identity so another scan cannot restart the timer.'
+    }
+    commands = component 'Companion controls' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/commands.cpp' api 'src/wfcompanion/commands.cppm' tests 'test/wfcompanion/commands.cpp' }
+      description 'Apply a typed ticket on the event owner and acknowledge it through the accepting producer. Overlay permission gates presentation, not observations. Retain the pending request and last worker result independently of socket lifetime.'
+    }
+    rewardCapture = component 'Reward recording job' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/capture.cpp' tests 'test/wfcompanion/companion.py' }
+      description 'Only after a requested reward opening settles. Keep window capture, typed game reads, encoding and private writes off the reactor. Preserve partial evidence. Cancel on event loss or retirement.'
+    }
+    inventory = component 'Inventory observation stream' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wfcompanion/inventory.cppm' decoding 'src/wfcompanion/inventory.cpp' equipment 'src/wfcompanion/account.cpp' tests 'test/wfcompanion/inventory.cpp' }
+      description 'One producer per game lifetime. Decode full responses away from the sampler. Keep a native update only for the current validated baseline and sync. A late login name revises that same account without impersonating a native sample or duplicating gear. Publish an immutable pair; coalescing the latest state never loses the prerequisite.'
+    }
+    stock = component 'Service inventory publisher' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/wfcompanion/stock.cppm' wire 'src/protocol/connection.cppm' codec 'src/protocol/warframe/gear.cpp' tests 'test/daemon/producer.py' symbol 'class retinue::wf::StockPublisher' }
+      description 'Publish compressed credential-filtered sources alongside typed stacks, profile, XP, ownership and equipment instances. Gear projection failure does not destroy the source. Pin one sequence while a part is outstanding. On reconnect send the complete evidence again. Collector status and account rotation travel independently on the reporting channel.'
+    }
+    continuity = component 'Sealed companion handoff' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/wfcompanion/handoff.cpp' inventory 'src/wfcompanion/inventory.cpp' tests 'test/wfcompanion/companion.py' symbol 'fn retinue::wf::Handoff::compatible' }
+      description 'Keep overlay visibility and an optional explicit HUD choice across replacement. Carry the complete baseline and latest sequence across a sealed replacement. Restore the stream only on the same boot and process lifetime. Never carry an accepted socket revision or call a saved native read fresh.'
+    }
+  }
+  observerPOE = application 'poe2companion' {
+    #perspective-implementation #perspective-runtime #perspective-deployment
+    metadata { source 'src/poe2companion/main.cpp' tests 'test/poe2companion' }
+    description 'Session, trade interactions, alerts, Evaluate, Market and passive HUD policy.'
+  }
+  arcStatus = library 'ARC installation and capabilities' {
+    #perspective-implementation #perspective-runtime
+    metadata { source 'src/arc/status.cppm' tests 'test/installation/locations.py' symbol 'fn retinue::arc::status' }
+    description 'Report the launch-only capability and Steam installation locally. No session, overlay controls or invented service state.'
+  }
+  launcherARC = application 'arccompanion' {
+    #perspective-implementation #perspective-runtime #perspective-deployment
+    metadata { source 'src/arc/main.cpp' tests 'test/arc/launch.py' }
+  }
+  extend observerPOE {
+    runtime = component 'PoE event owner' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/main.cpp' loop 'src/poe2companion/host.cpp' symbol 'fn main' }
+      description 'Join game activation, shortcuts, ordered observations, timers and accepted service revisions in the event loop. Deliver input against accepted geometry before dispatching effects, independent of presentation credit. Active panels, pending effects and live trading can hold replacement; the passive XP display and corner control do not. Retain preferences independently from provider identities.'
+    }
+    hud = component 'HUD and session alerts' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/poe2companion/hud.cpp' deadline 'src/poe2companion/presentation.cpp' tips 'src/poe2companion/tutorial.cpp' hint 'src/poe2companion/views/tutorial_tip_p.view.cppm' mount 'src/poe2companion/views.cpp' content 'src/poe2companion/views/root_p.view.cppm' game 'src/poe2companion/views/game_hud_p.view.cppm' recap 'src/poe2companion/views/session_recap_p.view.cppm' mini 'src/poe2companion/views/mini_recap_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::HudProjection::rotate' }
+      description 'Apply independent local gates for the corner control, bottom XP, upper Mini and inbox. A game side panel is not a blanket HUD dismissal. Join XP and AFK recap only to recent matching progress. Distinguish warmup, zero and unavailable XP. Project visible running clocks, not completed visits. Schedule the earliest page turn, time display boundary, expiry or tip deadline. Keep the last exit alive through presentation, release idle buffers and animate reentry only during continuous gameplay. Focus loss withdraws immediately. Only a visible control accepts input. Dismiss a tip locally at once. If its write fails, merge the dismissal into the next settings commit without polling or undoing an explicit Tips reset.'
+    }
+    report = component 'AFK report lifetime' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/poe2companion/hud.cpp' save 'src/poe2companion/presentation.cpp' screen 'src/poe2companion/views/afk_recap_p.view.cppm' tests 'test/poe2companion/panels.cpp' }
+      description 'Separate log state, requested variant and actual visible peer. A dismissed window stays dismissed through duplicate away messages and late preference writes. Full persists on return. Compact expires on a monotonic deadline. Observation gaps invalidate the request. A fresh character receipt is required to expose the report.'
+    }
+    workspace = component 'Independent windows, focus and temporary controls' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { constraint 'require dependency presentation.windows' source 'src/poe2companion/model.cpp' state 'src/poe2companion/presentation.cppm' windows 'src/poe2companion/views/root_p.view.cppm' layers 'src/poe2companion/views/floating_panel_p.view.cppm' auxiliary 'src/poe2companion/views/auxiliary_p.view.cppm' controls 'src/poe2companion/views/window_title_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::toggle_estimate' }
+      description 'The item and Market each own a draft, fields, scroll, request revisions, transport and currency artwork. Raising a peer preserves the original press and does not retire its generation. Actions and paging must still match the owning pane. The ordered window list controls presentation, input and Escape. Settings and the saved library are peers. Only an option popover consumes an outside click. Library fields are local and the opening trade pane owns import and save criteria regardless of stacking order. Closing or replacing a task retires only its requests. Both feed one quota display. Settings has its own framed window. Row comparison is passive. See the player journeys under poeTradeUX.'
+    }
+    preferences = component 'Preference editors and binding capture' {
+      #perspective-implementation #perspective-runtime #perspective-data #perspective-ui
+      metadata { source 'src/poe2companion/settings.cpp' rules 'src/poe2companion/preferences.cpp' replies 'src/poe2companion/replies.cpp' completion 'src/poe2companion/presentation.cpp' screen 'src/poe2companion/views/preferences_p.view.cppm' defaults 'src/poe2companion/views/default_filter_p.view.cppm' current 'src/poe2companion/views/current_filters_p.view.cppm' keys 'src/session/controls.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::save_warnings' }
+      description 'Own profile, search defaults, binding, reply and Waystone editors. Build effective bindings from accepted preferences only. A command or stash draft belongs to its utility window, not to the focused Settings page. Carry the list identity through reordering. Route gear actions by origin. Current search controls edit the underlying task, not the persisted defaults. Exclusive keyboard only during capture; release on cancel, accepted chord or focus loss. A draft closes or changes index only after the workspace accepts the write. Dismissing the editor cancels its pending UI action, not the file write.'
+    }
+    library = component 'Player workspace' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/workspace.cpp' drafts 'src/poe2companion/library.cpp' notebook 'src/poe2companion/views/notes_p.view.cppm' settings 'src/poe2companion/views/preferences_p.view.cppm' storage 'src/session/settings.cpp' symbol 'fn retinue::poe2::companion::Workspace::accept_notes' }
+      description 'Own local preferences, presets, bindings, warnings, notes, folders and saved searches. Retain unknown fields when editing. Validate and atomically replace only the selected document against its last accepted contents. Inspect owns one inline warning and its write completion. Settings owns a separate draft and submits the enabled set on Save. A failed load does not authorize overwriting a document. Reopening Notes requests only that notebook and its compare-before-write stamp. Resolve after any pending workspace save; cancel the read if the notebook closes, switches to a reader or opens a draft.'
+    }
+    utilities = component 'Quick wheels and notebook' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/poe2companion/wheel.cpp' dial 'src/poe2companion/views/wheel_p.view.cppm' notebook 'src/poe2companion/notes.cpp' reader 'src/poe2companion/views/note_content_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::begin_wheel' }
+      description 'Map game displacement into the fitted overlay and select relative to the same edge-clamped center used to draw the wheel. The press and the center both have cancellation zones. Commit one action on a verified release. Validate the same note document at load and save. Only retiring its owner detaches a pending save from the reader; raising Settings does not. Read Markdown as inert labels. Only explicit local picture notes may request file reads. The current reader generation owns its pixels, never a file path or a recycled slot.'
+    }
+    host = component 'Exile overlay and shortcuts' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/host.cpp' scene 'src/poe2companion/views/root_p.view.cppm' preview 'src/poe2companion/preview.cpp' symbol 'fn retinue::poe2::companion::Host::advance' }
+      description 'An activation owns window shortcuts, item copy and temporary keyboard. A visible panel owns its accepted actions. End interaction on blur, keep the item and local draft. The same scene is used by previews. Never show a response after its owner was retired.'
+    }
+    continuity = component 'PoE2 replacement state' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/poe2companion/handoff.cpp' loop 'src/poe2companion/main.cpp' tests 'test/poe2companion/reload.cpp' symbol 'fn retinue::poe2::companion::Handoff::restore' }
+      description 'Hold user interactions, unresolved offers and changing settings. Freeze admission while the replacement checks the sealed state. Restore global visibility immediately. Match a fresh game lifetime and player before resuming passive searches, AFK state and the committed log position. Never transfer paths, chat text, pending actions or service authority. On a mismatch attach as a new session.'
+    }
+    offers = component 'Session log and offers' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/poe2companion/journal.cpp' reader 'src/poe2companion/client.cpp' delivery 'src/poe2companion/presentation.cpp' model 'src/poe2companion/inbox.cpp' rows 'src/poe2companion/views/inbox_p.view.cppm' replies 'src/poe2companion/replies.cpp' manager 'src/poe2companion/views/offer_manager_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Log::resume' }
+      description 'One log cursor, independent line-start boundaries for live AFK and trade messages. Panels follow the reader even on polls with no entries. The client projects one state into diagnostics and the relevant Settings titles. Missing and unreadable logs invalidate current area and away evidence without rewriting preferences. Only area discovery may scan recent history. Reconfiguring a subscriber keeps unread records for existing subscribers. Bound partial records and invalidate the cursor on file replacement or truncation. Keep ordered offers separate from coalescible observations. Address commands by offer identity, not row index. Completion differs from dismissal. Only explicit user actions hand off an offer or copy a reply. Arrivals do not switch panels. Gate the inbox on game, character and panel state. Persist position, pin and direction independently. Expand configured replies once against the original offer and current area.'
+    }
+    sounds = component 'Notification sound queue' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/inbox.cpp' consumer 'src/poe2companion/host.cpp' controls 'src/poe2companion/views/offer_sounds_p.view.cppm' tests 'test/poe2companion/panels.cpp' }
+      description 'One pending entry per kind, in arrival order. Recheck mute and level before dispatch. Only one desktop sound process runs at a time; completion wakes the host. Never pass player, item or chat text. A session change drops pending sounds. Failure affects audio only.'
+    }
+    locator = component 'Stash queries and placement' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/stash.cpp' row 'src/poe2companion/views/offer_row_p.view.cppm' query 'src/daemon/poe2/trade/query.cpp' tests 'test/daemon/trade.py' symbol 'fn retinue::poe2::companion::Model::stash_action' }
+      description 'Only visible incoming offers with an open stash demand base types. Keep the lookup revision and offer identities; cancel a batch with no surviving owners. Never send player or whisper text. A passive marker belongs to one live whisper, in game coordinates independent of overlay scale. Folder and grid choices belong to the stash tab; any valid cell beyond 12 requires a quad grid.'
+    }
+    ledger = component 'Trade amounts and valuation' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/poe2companion/ledger.cpp' api 'src/poe2companion/ledger.cppm' history 'src/poe2companion/views/trade_history_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Ledger::deliver' }
+      description 'Only explicit completions affect totals. Group equal sets of units by direction, independent of bounded visible rows. Keep the session suffix of the completed list separate from the full outcome history. Price whole baskets from one league only; reject stale rates. Resolve missing rates on visible demand. Unit changes and new labels retire old requests. Keep private message and player content out of pricing.'
+    }
+    observation = component 'Process observation and service lease' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/observation.cpp' producer 'src/poe2companion/client.cpp' }
+      description 'Pin one executable and validated layout per game lifetime. Submit finite sampling work, never per frame. Publish ordered changed evidence with one pending credit. Sequence gaps cannot imply a death. On a fresh lease restore the latest reading and enabled live interests. Do not replay controls.'
+    }
+    tradeBudget = component 'Shared trade countdown' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/budget.cpp' indicator 'src/poe2companion/views/usage_p.view.cppm' stamp 'src/protocol/poe2/trade.proto' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::TradeBudget::expiry' }
+      description 'Evaluate and Market own independent results but share one daemon observation ordered by boot-relative timestamp. A transport fault has no observation. Keep the budget when the reporting window closes. A visible consumer wakes at the next display boundary. Recheck the deadline when issuing a subsequent page, not when the viewport first requests it. Initial fetch, local sorting and local comparison lookup remain distinct from new searches.'
+    }
+    evaluate = component 'Evaluate request and presentation owner' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/poe2companion/trade.cpp' model 'src/poe2companion/model.cpp' item 'src/poe2companion/views/evaluate_p.view.cppm' selection 'src/poe2companion/views/variant_choices_p.view.cppm' warnings 'src/poe2companion/views/waystone_modifiers_p.view.cppm' estimate 'src/poe2companion/views/estimate_p.view.cppm' pending 'src/poe2companion/views/skeleton_p.cppm' quote 'src/poe2companion/views/exchange_quote_p.view.cppm' filters 'src/poe2companion/views/filters_p.view.cppm' listings 'src/poe2companion/views/listings_p.view.cppm' row 'src/poe2companion/views/listing_row_p.view.cppm' tests 'test/poe2companion/trade.cpp' symbol 'fn retinue::poe2::companion::Trade::deliver' }
+      description 'Identify item, draft and result publication separately. Ambiguous unidentified uniques expose only their candidates; one explicit choice enters the draft and starts one quota-controlled search. Late item details cannot replace the choice. Inspect groups warning lines by affix without opening a trade interest. Main and comparison cards consume the same ordered property data and value ranges. Only the main card binds editors to modifier indices. Revealing extra modifiers cannot change active filters. Compute exchange totals from editable demand and a unit quote independently of the copied stock. The header and visible rows share a column plan. A passive row region selects the comparison independently of cell actions or Market detail navigation. Accepted scroll geometry re-picks even a stationary pointer and drives demand for the next range. Pages append unique listing identities; replacements retire row identities. Sort only the grid projection when every loaded price can be compared in one base. Rates never replace the ask, transfer actions between sellers or delay initial display. An eligible inspected item starts an independent estimate or exchange interest. Its pending view reserves the final summary height and retires its clock on replacement, cancellation or failure. Keep the item estimate mounted through search and paging. Only its disclosure requests factors, without replacing the original quote. Keep the last valid same-item rows through sorting or result-filter refresh. Only mounted age labels schedule their next change.'
+    }
+    currencies = component 'Listing artwork demand' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/currencies.cpp' cell 'src/poe2companion/views/listing_price_p.view.cppm' }
+      description 'Resolve bounded currency IDs independently of the result request. Rows need no image to display a price. Preserve shared demanded images across publication changes and release retired slots.'
+    }
+    market = component 'Market and saved searches' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/poe2companion/library.cpp' editor 'src/poe2companion/views/saved_searches_p.view.cppm' filters 'src/poe2companion/views/market_p.view.cppm' groups 'src/poe2companion/views/stat_group_p.view.cppm' exchange 'src/poe2companion/exchange.cpp' lots 'src/poe2companion/views/exchange_row_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Model::accept_search' }
+      description 'Select and edit one stat group at a time. Append a new group only on selection of its first stat. Typing cancels stale choices immediately, retaining only a row count while waiting. Resolve saved IDs including both sides of Exchange from the daemon index on a separate request revision, independent of menu paging and search. Re-inspect a saved item in the Market request scope before applying Edit, Run or Live. Keep identity and profile metadata with the local favorite, not the share format. Never reapply automatic defaults or consume the primary item. Own the editor, saved library, local folder identities and explicit import acceptance. Preserve visible results and focus independently of remote search handles. Folder mutations preserve descendants and update membership atomically. Import is preview-only until acceptance. Copy links and live destinations have independent lifetimes.'
+    }
+    listingAlerts = component 'Session listing notices' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/poe2companion/alerts.cpp' notices 'src/poe2companion/views/listing_notices_p.view.cppm' tests 'test/poe2companion/panels.cpp' symbol 'fn retinue::poe2::companion::Panels::alert' }
+      description 'A successful live search associates its result path with a session-local label and color. Persist only the alert preference. Track desired, in-flight and accepted interests separately under the producer lease. A delayed success still changes the service subscription, but only matching interest owns health, notifications and the retry deadline. Withdraw obsolete interests immediately. Consume each batch once, coalesce by key, expire by deadline, suppress sound for silent mode and reset on discontinuity.'
+    }
+  }
+
+  observerWF.runtime -[dependsOn]-> session.lifetime 'Observe the game command and handle replacement'
+  observerWF.runtime -[dependsOn]-> observerWF.collector 'Start independent observation'
+  observerWF.runtime -[dependsOn]-> observerWF.events 'Drain after wakeup for the selected game'
+  observerWF.runtime -[dependsOn]-> observerWF.log 'Observe lifecycle changes and drain before replacement'
+  observerWF.health -[dependsOn]-> observerWF.log 'Supply check transitions independently of publication'
+  observerWF.log -[dependsOn]-> session.operation 'Serialize bounded batches on the blocking executor'
+  observerWF.log -[dependsOn]-> session.journal 'Retain local events without a connection; mirror to an optional override with independent rotation and backoff'
+  observerWF.runtime -[dependsOn]-> observerWF.equipment 'Offer one immutable binding profile per game'
+  observerWF.runtime -[dependsOn]-> observerWF.screens 'Pin game identity and binding profile, cancel on replacement'
+  observerWF.events -[communicatesWith]-> observerWF.screens 'New opening, dismissal or stream loss'
+  observerWF.screens -[dependsOn]-> wfInterface 'Sample one registry and interpret active relic labels'
+  observerWF.screens -[dependsOn]-> observerWF.recognition 'On unavailable or failed native reads, recover the current opening only'
+  observerWF.recognition -[dependsOn]-> session.windowCapture 'Acquire a game-only image on a blocking job'
+  observerWF.recognition -[dependsOn]-> session.tools 'Provide ordered label crops over private descriptors'
+  observerPOE.host -[dependsOn]-> session.tools 'Open a requested trade URL on a blocking task; signal the host on completion'
+  observerWF.recognition -[communicatesWith]-> observerWF.screens 'Return labels or a distinct fallback error'
+  observerWF.previews -[dependsOn]-> observerWF.recognition 'Explicit screenshot instead of example content'
+  observerWF.previews -[dependsOn]-> observerWF.panels 'Resolve scanned labels through the live service'
+  observerWF.screens -[dependsOn]-> session.operation 'Submit a finite scan, coalesce changes while outstanding'
+  observerWF.screens -[communicatesWith]-> session.loop 'Register next cadence and hover expiry separately'
+  observerWF.equipment -[dependsOn]-> session.operation 'Return a completed report or error'
+  observerWF.rewardCapture -[dependsOn]-> session.operation 'Run once and preserve accounting on cancellation'
+  observerWF.screens -[dependsOn]-> wfKiosk 'Reuse verified paths, not a previous hover'
+  observerWF.screens -[communicatesWith]-> observerWF.health 'Distinguish registry, panel and tooltip evidence'
+  observerWF.screens -[communicatesWith]-> observerWF.panels 'Offer the latest observations with screen generation'
+  observerWF.commands -[dependsOn]-> observerWF.health 'Current capture phase and terminal result survive a service restart'
+  observerWF.stock -[dependsOn]-> session.service 'One bounded part per producer credit; share with evidence and command receipts'
+  observerWF.runtime -[dependsOn]-> observerWF.commands 'Expire requests and cancel on game change'
+  observerWF.commands -[dependsOn]-> observerWF.continuity 'Transfer visibility after any capture and pending receipt have settled'
+  observerWF.commands -[dependsOn]-> observerWF.host 'Apply overlay visibility and independent HUD preference'
+  observerWF.events -[communicatesWith]-> observerWF.commands 'New reward opening or event loss'
+  observerWF.commands -[dependsOn]-> observerWF.rewardCapture 'Bind one job to a game generation'
+  observerWF.rewardCapture -[dependsOn]-> session.windowCapture 'Request the game window only'
+  observerWF.rewardCapture -[dependsOn]-> wfRecording 'Save the same UI format used for replay'
+  observerWF.rewardCapture -[communicatesWith]-> observerWF.commands 'Wake the reactor on completion'
+  observerWF.runtime -[dependsOn]-> observerWF.panels 'Retire requests with the opening or producer generation'
+  observerWF.panels -[communicatesWith]-> observerWF.host 'Publish locations independently of price and ownership changes'
+  observerWF.host -[dependsOn]-> session.pictures 'Bind the current reward slots to content digests'
+  observerWF.panels -[communicatesWith]-> observerWF.health 'Record daemon outcomes separately from screen reads'
+  observerWF.equipment -[dependsOn]-> wfPlayer.pools 'On miss or timeout, scan separately from inventory'
+  observerWF.equipment -[dependsOn]-> session.service 'Read public pools by build; publish current seed and any fresh pools through the game lease'
+  observerWF.collector -[communicatesWith]-> observerWF.health 'Report per-adapter evidence. Distinguish absent profile, invalid read and inventory matching the active baseline. Publish the last sampler failure with cumulative counts, separately from active faults.'
+  observerWF.events -[communicatesWith]-> observerWF.health 'Readiness, message counts and loss'
+  observerWF.equipment -[communicatesWith]-> observerWF.health 'Differentiate memory reads, cache hits and failures'
+  observerWF.collector -[dependsOn]-> wfProcess 'Locate a single Warframe lifetime'
+  observerWF.collector -[dependsOn]-> wfBindings.inventory 'Resolve once per loaded image'
+  observerWF.collector -[dependsOn]-> wfPlayer.account 'Read primary profile availability independently'
+  observerWF.collector -[dependsOn]-> observerWF.inventory 'Accept only the owning process and generation'
+  observerWF.collector -[communicatesWith]-> session.inbox 'Replace the complete pending report, never the individual prerequisites'
+  observerWF.runtime -[dependsOn]-> observerWF.continuity 'Wait for a checkpoint at a quiescent observation boundary'
+  observerWF.continuity -[dependsOn]-> session.checkpoint 'Validate and seal data for replacement'
+  observerWF.inventory -[dependsOn]-> wfResponses.sampler 'Consume inventory candidates including the initial value'
+  observerWF.inventory -[dependsOn]-> wfPlayer.stacks 'Accept synchronized native reads'
+  observerWF.inventory -[communicatesWith]-> observerWF.stock 'Share synchronized stacks and baseline equipment; missing evidence stays unknown'
+  observerWF.runtime -[dependsOn]-> observerWF.stock 'Drive admission, receipts and reconnect on the event owner'
+  observerWF.stock -[dependsOn]-> session.identity 'Scope the producer to the selected game lifetime'
+  observerWF.inventory -[communicatesWith]-> observerWF.continuity 'Checkpoint the latest coherent inventory pair'
+  observerWF.continuity -[communicatesWith]-> observerWF.inventory 'Restore a validated baseline, then read collections anew'
+  observerWF.events -[dependsOn]-> wfEvents.inbox 'Observe signals for the active game lifetime'
+  observerWF -[dependsOn]-> session.observation 'Warframe observation policy'
+  observerPOE -[dependsOn]-> poeState 'Observe the selected session'
+  observerWF -[dependsOn]-> wfInterface 'Request game-specific UI state'
+  observerWF -[dependsOn]-> wfBindings.resources 'Resolve live observation inputs from the selected image'
+  observerPOE -[dependsOn]-> poeBindings 'Select game bindings by executable identity'
+  observerWF -[dependsOn]-> session.lifetime 'Launch and preserve game'
+  observerPOE -[dependsOn]-> session.lifetime 'Launch and preserve game'
+  launcherARC -[dependsOn]-> session.lifetime 'Launch only'
+  launcherARC -[dependsOn]-> arcStatus 'Report installation status'
+  arcStatus -[dependsOn]-> session.steam 'Discover the installed game'
+  observerWF.panels -[communicatesWith]-> observerWF.overlays 'Publish presentation inputs by panel revision'
+  observerWF.runtime -[dependsOn]-> observerWF.host 'Drive visual demand, close the display before replacement'
+  observerWF.host -[dependsOn]-> session.activation 'Match active game on the current process lifetime'
+  observerWF.host -[dependsOn]-> session.shortcut 'Enable Ctrl+Tab only for an interactive relic panel'
+  observerWF.host -[dependsOn]-> observerWF.overlays 'Apply current opening, available values and pointer policy'
+  observerWF.host -[dependsOn]-> session.window 'Mount or withdraw the visible layer'
+  observerWF.host -[dependsOn]-> session.lifetime 'Defer reload while an interactive opening is visible'
+  observerWF.overlays -[dependsOn]-> presentation.recipe 'Describe contextual panels'
+  observerWF.previews -[dependsOn]-> observerWF.overlays 'Provide scenario values and sample time'
+  observerWF.previews -[dependsOn]-> session.preview 'Render requested samples without opening a window'
+  observerWF.previews -[dependsOn]-> session.window 'Replay a screenshot in an independent desktop window with local keys'
+  observerWF.host -[dependsOn]-> observerWF.events 'Dismiss only the displayed selection until a lifecycle boundary'
+  observerWF.panels -[communicatesWith]-> observerWF.events 'Remember the last resolved era and release failed reward suppression'
+  observerWF.panels -[communicatesWith]-> observerWF.screens 'Retry wholly unrecognized OCR within the current opening budget'
+  observerPOE -[dependsOn]-> presentation.recipe 'Describe interactive windows and HUD'
+  observerWF -[dependsOn]-> arguments 'Declare observation, preview and launch commands'
+  launcherARC -[dependsOn]-> arguments 'Declare launch and local queries'
+  observerWF.runtime -[dependsOn]-> session.activations 'Own Warframe session and independent screen openings'
+  observerWF.commands -[dependsOn]-> session.service 'One-shot controls return receipts only on the accepting lease'
+  observerWF.health -[dependsOn]-> session.service 'Coalesce observed status, never invent a pass on reconnect'
+  observerWF.panels -[dependsOn]-> session.service 'Describe current selection, reward, kiosk and image interests'
+  observerWF.runtime -[dependsOn]-> session.service 'One process owner connects inventory, health, market reads, controls and artwork'
+  observerWF.screens -[communicatesWith]-> session.scene 'Publish current screen identity and local observations independent of service health'
+  observerWF.panels -[communicatesWith]-> session.scene 'Combine current evidence, ownership, prices and art by activation'
+  observerPOE.runtime -[dependsOn]-> session.activations 'Own current game, account and independently opened panels'
+  observerPOE.runtime -[dependsOn]-> observerPOE.host 'Render the accepted state, withdraw on session loss'
+  observerPOE.runtime -[dependsOn]-> observerPOE.library 'Open user documents independently of game state'
+  observerPOE.runtime -[dependsOn]-> observerPOE.continuity 'Checkpoint idle work and suspend admission until exec or rejection'
+  observerPOE.continuity -[dependsOn]-> session.lifetime 'Validate the game-specific payload on both sides of the sealed handoff'
+  observerPOE.continuity -[communicatesWith]-> observerPOE.observation 'Match the observed process and player before resubscribing'
+  observerPOE.continuity -[communicatesWith]-> observerPOE.offers 'Resume complete records and reread an unfinished line only if the file identity and extent still match'
+  observerPOE.runtime -[dependsOn]-> observerPOE.offers 'Select independent demands for offers, AFK and area history'
+  observerPOE.observation -[communicatesWith]-> observerPOE.offers 'Bind the journal to the verified game executable. Reset the cursor and retire pending reads on process or character change'
+  observerPOE.offers -[communicatesWith]-> observerPOE.observation 'Report log health separately from game observations. On failure invalidate live log context and retry without withdrawing the overlay'
+  observerPOE.host -[dependsOn]-> session.activation 'Observe the game even while no interactive panel is visible'
+  observerPOE.host -[dependsOn]-> session.gameInput 'Retire the previous window before binding a replacement'
+  observerPOE.host -[dependsOn]-> session.window 'Drain active input before scheduling work, then present the same scene used in previews'
+  observerPOE.host -[dependsOn]-> observerPOE.workspace 'Open or dismiss a task or temporary surface'
+  observerPOE.workspace -[communicatesWith]-> observerPOE.host 'Publish the newest item copy request regardless of keyboard owner'
+  observerPOE.workspace -[dependsOn]-> observerPOE.preferences 'Present in context with its own scroll and editor lifetime'
+  observerPOE.preferences -[communicatesWith]-> observerPOE.evaluate 'Supply defaults when inspecting a new item or rebuilding a profile'
+  observerPOE.preferences -[communicatesWith]-> observerPOE.market 'Seed new ordinary searches only; exchange and saved requests own their filters'
+  observerPOE.workspace -[communicatesWith]-> observerPOE.evaluate 'Keep the item and its requests alive even behind a Market search'
+  observerPOE.workspace -[communicatesWith]-> observerPOE.market 'Dispatch a new draft to Market only, including saved and imported searches'
+  observerPOE.workspace -[dependsOn]-> presentation.windows 'Place the library and editor at the same Market position, independent of the item'
+  observerPOE.workspace -[dependsOn]-> observerPOE.library 'Queue a finished drag by logical window, not task slot or keyboard focus'
+  observerPOE.library -[communicatesWith]-> observerPOE.workspace 'Restore distinct logical origins; use one Market origin for the library and editor'
+  observerPOE.workspace -[communicatesWith]-> session.scene 'Declare independent task windows and temporary modal covers'
+  observerPOE.host -[communicatesWith]-> observerPOE.evaluate 'A fresh item supersedes the old activation'
+  observerPOE.host -[communicatesWith]-> observerPOE.market 'Route only accepted market actions'
+  observerPOE.observation -[dependsOn]-> session.operation 'Read one selected game and its bounded observation on a worker'
+  observerPOE.offers -[communicatesWith]-> observerPOE.report 'Deliver away and back edges independently of whispers'
+  observerPOE.offers -[communicatesWith]-> observerPOE.hud 'Provide completed rows for the pinned Mini and optional area evidence for Session and Full'
+  observerPOE.report -[communicatesWith]-> observerPOE.hud 'Request one variant until dismissal or expiry'
+  observerPOE.hud -[communicatesWith]-> observerPOE.workspace 'Mount behind a picker or key capture; withdraw expired peers even when focus is away'
+  observerPOE.report -[dependsOn]-> observerPOE.library 'Request a durable preference change from the title bar'
+  observerPOE.library -[communicatesWith]-> observerPOE.report 'On success swap only a still-active request'
+  observerPOE.ledger -[communicatesWith]-> observerPOE.report 'Supply totals with explicit coverage of recorded trades'
+  observerPOE.observation -[communicatesWith]-> observerPOE.hud 'Latest local game state gates visibility; an accepted service receipt supplies progress'
+  observerPOE.observation -[communicatesWith]-> observerPOE.offers 'Apply game panels and stash state without waiting for the service round trip'
+  observerPOE.hud -[communicatesWith]-> session.loop 'Wake at the next visible change or report expiry'
+  observerPOE.host -[dependsOn]-> observerPOE.utilities 'Start and retire a foreground hold'
+  observerPOE.utilities -[communicatesWith]-> observerPOE.host 'Offer preset text once on release'
+  observerPOE.utilities -[dependsOn]-> observerPOE.library 'Queue a note draft or a wheel preference'
+  observerPOE.library -[communicatesWith]-> observerPOE.utilities 'Use accepted notes and presets'
+  observerPOE.utilities -[dependsOn]-> session.operation 'Read a bounded regular file then decode off the event thread'
+  observerPOE.library -[communicatesWith]-> observerPOE.offers 'Apply accepted reply templates and window settings'
+  observerPOE.offers -[communicatesWith]-> observerPOE.host 'Show a passive or interactive inbox without replacing a different panel'
+  observerPOE.offers -[communicatesWith]-> observerPOE.ledger 'Record only completed trades'
+  observerPOE.offers -[communicatesWith]-> observerPOE.sounds 'Offer received or buyer entered, coalesced by kind'
+  observerPOE.host -[dependsOn]-> observerPOE.sounds 'Preview an enabled event or drain the next cue'
+  observerPOE.sounds -[dependsOn]-> compute.plan 'Run a bounded desktop sound effect off the host loop'
+  observerPOE.offers -[dependsOn]-> observerPOE.locator 'Admit visible incoming whispers in the stash'
+  observerPOE.locator -[dependsOn]-> session.service 'Batch distinct item names, not full whispers'
+  observerPOE.locator -[communicatesWith]-> observerPOE.hud 'Place one marker in game coordinates'
+  observerPOE.hud -[communicatesWith]-> observerPOE.observation 'Confirm restart against an observed progress cursor'
+  observerPOE.observation -[communicatesWith]-> observerPOE.hud 'Publish the accepted revision or an unconfirmed restart'
+  observerPOE.hud -[communicatesWith]-> observerPOE.ledger 'Clear session trades on the successful receipt only'
+  observerPOE.ledger -[dependsOn]-> session.service 'Resolve league and currency names at one valuation revision'
+  observerPOE.host -[dependsOn]-> observerPOE.preferences 'Deliver settings commands or one captured key'
+  observerPOE.preferences -[dependsOn]-> observerPOE.library 'Queue validated player edits'
+  observerPOE.hud -[communicatesWith]-> observerPOE.library 'Coalesce completed tips with player settings writes'
+  observerPOE.library -[communicatesWith]-> observerPOE.host 'Apply bindings and note choices only from accepted documents'
+  observerPOE.library -[communicatesWith]-> observerPOE.evaluate 'Supply explicit league, recipes, profile and warning selections'
+  observerPOE.market -[dependsOn]-> observerPOE.library 'Commit only player-approved folders, edits and imports'
+  observerPOE.observation -[dependsOn]-> session.service 'Subscribe to progress independently of the HUD and trading'
+  observerPOE.runtime -[dependsOn]-> observerPOE.observation 'Drive bounded observations without a visible panel'
+  observerPOE.runtime -[dependsOn]-> observerPOE.evaluate 'Dispatch item and filter changes'
+  observerPOE.runtime -[dependsOn]-> observerPOE.market 'Route market demand separately from Evaluate'
+  observerPOE.runtime -[dependsOn]-> observerPOE.hud 'Offer session state even while trade is offline'
+  observerPOE.hud -[dependsOn]-> presentation.lifetime 'Provide artwork and panel actions above the root body, including HUD-only mounts'
+  observerPOE.evaluate -[dependsOn]-> session.service 'Declare item, estimate, trade, listing and currency comparison interests at independent revisions'
+  observerPOE.evaluate -[dependsOn]-> observerPOE.currencies 'Expose currencies from quotes and result rows independently'
+  observerPOE.market -[dependsOn]-> observerPOE.currencies 'Include both sides of an exchange'
+  observerPOE.currencies -[dependsOn]-> session.service 'Resolve catalog identities then request relative artwork paths'
+  observerPOE.currencies -[dependsOn]-> session.pictures 'Bind returned content descriptors to demanded slots'
+  observerPOE.market -[dependsOn]-> session.service 'Validate shared drafts and resolve searches independently of copy links'
+  observerPOE.hud -[communicatesWith]-> session.scene 'Publish passive observations and time-based changes'
+  observerPOE.observation -[dependsOn]-> session.service 'Own the PoE lease, checks, trade demand and scoped live subscriptions'
+  observerPOE.evaluate -[communicatesWith]-> session.scene 'Retain the item and applied results across refreshed reads and focus changes'
+  observerPOE.market -[communicatesWith]-> session.scene 'Display saved and editable criteria independently of a live watch'
+  observerPOE.market -[dependsOn]-> observerPOE.listingAlerts 'Associate a name only with an accepted live result'
+  observerPOE.listingAlerts -[communicatesWith]-> observerPOE.observation 'Supply only opted-in interests'
+  observerPOE.observation -[communicatesWith]-> observerPOE.listingAlerts 'Deliver ordered batches and subscription discontinuities'
+  observerPOE.listingAlerts -[communicatesWith]-> observerPOE.host 'Publish passive notices even without a panel'
+  observerPOE.listingAlerts -[dependsOn]-> observerPOE.sounds 'Enqueue a rate-limited cue in sound mode; Stop cancels only the listing cue'
+  observerWF.panels -[dependsOn]-> channel 'Reads belong to an opening: selection, ownership, quotes and artwork'
+  observerPOE.observation -[dependsOn]-> poeState 'Read session observations for the current game instance'
+  observerPOE.market -[dependsOn]-> tradeBrowser 'Open an explicit link or associate a live session'
+  observerPOE.evaluate -[communicatesWith]-> presentation.updates 'Replace accepted rows, not the panel owner'
+}
+
+views {
+  dynamic view inventoryPublication {
+    #perspective-runtime #perspective-data
+    title 'Preserve inventory dependencies through coalescing and reconnect'
+    wfBindings.resources -> wfBindings.http 'At discovery, bind the queue independently of profile readiness'
+    wfBindings.http -> images.evidence 'Corroborate the manager, queue and item-to-body relationship'
+    wfResponses.sampler -> wfResponses.reader 'Poll only the resolved fields; recheck the owner on change'
+    wfResponses.sampler -> observerWF.inventory 'Read a candidate independently of socket I/O'
+    observerWF.inventory -> observerWF.inventory 'Validate and filter before handoff or publication; compress the source once per observation'
+    observerWF.collector -> observerWF.health 'Report equipment instance decoding separately from HTTP acquisition, including when reconstructing a handed-off baseline'
+    wfPlayer.stacks -> observerWF.inventory 'A native collection read may finish after its baseline has changed'
+    observerWF.inventory -> observerWF.stock 'Accept a sample only for the matching sync after the baseline'
+    observerWF.stock -> session.service 'Offer the latest immutable pair; omit gear only on an acknowledged baseline'
+    session.service -> channel 'Transfer counts, profile, gear and source documents in bounded parts'
+    channel -> observerWF.stock 'Only a matching final receipt advances the baseline'
+    observerWF.stock -> session.service 'On a new lease send all evidence again without waiting for another game update'
+  }
+
+  dynamic view warframePanels {
+    #perspective-runtime
+    title 'Observe screens without waiting on price data'
+    observerWF.runtime -> observerWF.screens 'Start once per identified game after binding discovery'
+    observerWF.events -> observerWF.screens 'Wake on a screen signal, without discarding intervening dismissals'
+    observerWF.screens -> observerWF.panels 'Reconcile the current opening before any new scan finishes'
+    observerWF.panels -> observerWF.overlays 'Rewards only: passive pulse until labels arrive or the opening retires'
+    observerWF.screens -> wfInterface 'Sample the registry; resolve labels only for the requested opening'
+    observerWF.screens -> wfKiosk 'Check the kiosk and read the current tooltip'
+    observerWF.screens -> observerWF.panels 'Discard obsolete relic results and expired hovers'
+    observerWF.panels -> session.service 'Request item metadata or resolve reward names'
+    observerWF.panels -> session.service 'Fetch prices independently, retaining existing display data'
+    observerWF.panels -> observerWF.health 'Record the outcome against the corresponding operation'
+    observerWF.panels -> observerWF.overlays 'Project current labels and prices independently'
+    observerWF.overlays -> presentation.recipe 'Bind authored controls and placements'
+  }
+
+  dynamic view warframeRelicRecovery {
+    #perspective-runtime
+    title 'Recover a failed relic read without disguising the failure'
+    observerWF.screens -> observerWF.health 'Retain the native outcome separately'
+    observerWF.screens -> session.loop 'Set a stabilization deadline without occupying a worker'
+    observerWF.screens -> observerWF.recognition 'Start one cancellable fallback at a time for this opening'
+    observerWF.recognition -> session.windowCapture 'Request the Warframe window only'
+    observerWF.recognition -> session.tools 'Pass one page per visible label'
+    session.tools -> tesseract 'Run once for the entire squad'
+    observerWF.recognition -> observerWF.screens 'Discard on close, replacement or native success'
+    observerWF.screens -> session.loop 'On a failed frame schedule one retry, after 1 s for selection or 1.5 s for rewards'
+    observerWF.screens -> observerWF.health 'Report fallback outcome, never a native pass'
+    observerWF.screens -> observerWF.panels 'Late success may replace an error, not an accepted result or expired opening'
+  }
+
+  dynamic view warframeRewardCapture {
+    #perspective-runtime
+    title 'Record a requested reward opening'
+    session.service -> observerWF.commands 'Arm for the next reward, not the current opening'
+    observerWF.events -> observerWF.commands 'Accept a new opening within the arm interval'
+    observerWF.commands -> observerWF.health 'Report the triggered request'
+    observerWF.commands -> observerWF.rewardCapture 'Start after stabilization with pinned identity'
+    observerWF.rewardCapture -> session.windowCapture 'Capture the identified game window'
+    observerWF.rewardCapture -> wfRecording 'Retain validated reads even if the image failed'
+    wfRecording -> wfInterface 'Walk the registry with the current display profile'
+    observerWF.rewardCapture -> observerWF.commands 'Report terminal state without disturbing a subsequent arm'
+    observerWF.commands -> observerWF.health 'Publish the job result even after reconnect'
+  }
+
+  dynamic view warframeRewardArt {
+    #perspective-runtime
+    observerWF.panels -> observerWF.overlays 'Publish prices, set parts and empty picture slots immediately'
+    observerWF.panels -> session.service 'Resolve distinct visible part assets by provider and image name'
+    session.service -> observerWF.panels 'Publish each verified object only to the opening that requested it'
+    observerWF.panels -> observerWF.host 'Offer the newest known content for this opening'
+    observerWF.host -> session.pictures 'Replace the set of live slots'
+    session.pictures -> session.operation 'Submit read and decode together'
+    session.operation -> compute.plan 'Bind input pins and one completion'
+    compute.plan -> compute.blocking 'Read the requested object'
+    compute.blocking -> compute.completion 'Complete the byte input'
+    compute.completion -> compute.pool 'Verify the exact digest, then decode on the CPU team'
+    session.pictures -> paint.assets 'Decode with remaining pixel budget'
+    session.operation -> session.loop 'Signal completion by eventfd'
+    session.pictures -> observerWF.overlays 'Deliver shared pixels only if still demanded'
+  }
+
+  dynamic view warframePreviews {
+    #perspective-runtime
+    observerWF.previews -> observerWF.overlays 'Supply sampled elapsed time and scenario data'
+    observerWF.overlays -> presentation.recipe 'Build the same overlay used on a display'
+    observerWF.previews -> session.preview 'Provide the reusable composition and output dimensions'
+    session.preview -> presentation.region 'Update only the changed scopes'
+    session.preview -> paint.raster 'Encode the accepted frame, then allow buffer reuse'
+  }
+
+  dynamic view liveDiagnostics {
+    #perspective-runtime
+    title 'Submit health transitions and explicitly refreshed observations'
+    observerWF.collector -> observerWF.health 'Probe account independently. Inventory demand starts a three-second confirmation window for absent profiles. Only a matching sample restores health.'
+    observerWF.screens -> observerWF.health 'Expect movies after login, an opening or a prior success. Distinguish an empty registry from invalid candidates. Drop cancelled scans on retirement.'
+    observerWF.events -> observerWF.health 'Distinguish waiting, first data and interruption on this stream. Keep line text local.'
+    observerWF.equipment -> observerWF.health 'Keep cache hits distinct from successful reads'
+    observerWF.runtime -> observerWF.log 'Collect changed session and panel states'
+    observerWF.health -> observerWF.log 'Record changed checks without game payloads'
+    observerWF.log -> session.operation 'Append locally without waiting for disk on the event loop'
+    observerWF.health -> session.service 'Send changed checks independently of live requests'
+    session.service -> observerWF.commands 'A status refresh requests a new sample, independent of inventory'
+    observerWF.commands -> observerWF.health 'Snapshot current evidence on the event owner'
+    observerWF.health -> session.service 'Publish the report before confirming the refresh'
+  }
+
+  dynamic view warframeEvents {
+    #perspective-runtime #perspective-data
+    title 'Observe one Proton debug stream from multiple clients'
+    inspector.commands -> wfProcess 'Identify the game, Proton prefix and runtime'
+    inspector.commands -> wfEvents.inbox 'Start an observer for the selected session'
+    wfEvents.inbox -> wfEvents.feed 'Run the reader separately from the consumer'
+    wfEvents.feed -> session.identity 'Pin game lifetime'
+    wfEvents.feed -> session.runtime 'Acquire prefix lock or subscribe to the existing owner'
+    wfEvents.feed -> session.tools 'Only if elected owner, start the Win32 helper'
+    session.tools -> wfEvents.feed 'Packaged helper confirms DBWIN readiness before subscriptions open'
+    wfEvents.feed -> wfEvents.inbox 'Publish connection time, starting the observation interval'
+    wfEvents.feed -> wfEvents.inbox 'Deliver complete timestamped frames'
+    wfEvents.inbox -> session.inbox 'Enqueue observations up to the item and byte limits'
+    session.inbox -> session.loop 'Wake consumer on first record or termination'
+    session.loop -> inspector.commands 'Drain ordered events, emit summary with drop counters'
+    inspector.commands -> wfEvents.inbox 'At the limit, deadline or stop signal, cancel and join; only the owner reaps a producer'
+  }
+}
+
+views {
+  view wfCompanion {
+    #perspective-implementation
+    title 'Warframe ownership and commands'
+    include observerWF.*,
+            session.scene, session.pacing, session.service, session.controls
+  }
+
+  view poeCompanion {
+    #perspective-implementation
+    title 'PoE2 panels, HUD and session ownership'
+    include observerPOE.*,
+            session.scene, session.pacing, session.service, session.controls
+  }
+
+  view gameProducts {
+    #perspective-implementation #perspective-data
+    title 'Live events, resource observations and game UI'
+    include observerWF.collector, observerWF.events, observerWF.inventory, observerWF.host, observerWF.panels,
+            observerPOE.observation, observerPOE.host, observerPOE.hud, observerPOE.offers, observerPOE.workspace,
+            session.journal, session.observation, session.service, session.gameInput, session.scene,
+            channel
+  }
+}

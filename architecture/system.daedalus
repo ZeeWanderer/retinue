@@ -4,91 +4,131 @@ specification {
   element library
   element component
   element boundary
+  tag perspective-implementation
+  tag perspective-runtime
+  tag perspective-data
+  tag perspective-ui
+  tag perspective-ux
+  tag perspective-deployment
+  tag perspective-build
+  tag perspective-verification
 }
 
 model {
   tradeBrowser = application 'Player browser' {
+    #perspective-implementation #perspective-runtime #perspective-deployment
     description 'The official trade tab owns sign-in, live updates and seller actions. No credentials enter Retinue.'
     marketExtension = component 'Optional Market alerts extension' {
+      #perspective-implementation #perspective-runtime
       description 'Watch new listing rows after a toolbar action on one live item search. Seed existing IDs and deduplicate changes. Stop on navigation or disable.'
       metadata { source 'tools/poe2-live/extension/background.js' observer 'tools/poe2-live/extension/watch.js' permissions 'tools/poe2-live/extension/manifest.json' staging 'src/poe2companion/CMakeLists.txt' integration 'test/daemon/live.py' test 'tools/poe2-live/browser.test.mjs' }
     }
   }
   poeProviders = boundary 'External PoE2 data providers' {
+    #perspective-implementation #perspective-runtime #perspective-data
     metadata { source 'src/daemon/poe2/trade/service.cpp' catalog 'src/daemon/poe2/trade/catalog.cpp' prices 'src/daemon/poe2/trade/prices.cpp' }
-    trade = boundary 'Official trade API'
-    repo = boundary 'RePoE catalog'
-    estimate = boundary 'PoE Overlay prediction service'
-    history = boundary 'PoE Overlay exchange price feed'
-    images = boundary 'PoE image CDN'
+    trade = boundary 'Official trade API' { #perspective-implementation #perspective-runtime #perspective-data }
+    repo = boundary 'RePoE catalog' { #perspective-implementation #perspective-runtime #perspective-data }
+    estimate = boundary 'PoE Overlay prediction service' { #perspective-implementation #perspective-runtime #perspective-data }
+    history = boundary 'PoE Overlay exchange price feed' { #perspective-implementation #perspective-runtime #perspective-data }
+    images = boundary 'PoE image CDN' { #perspective-implementation #perspective-runtime #perspective-data }
   }
-  clientBuild.activate -> tradeBrowser.marketExtension 'Ship an unpacked extension; installation and activation are explicit'
+  clientBuild.activate -[communicatesWith]-> tradeBrowser.marketExtension 'Ship an unpacked extension; installation and activation are explicit'
 }
 
 views {
   view system {
+    #perspective-implementation
     title 'Retinue applications, services and providers'
-    include commands, workbench, inspector, observerWF, observerPOE, launcherARC,
-            session, presentation, paint, compute, channel, activation, switchboard,
-            broker, wfSources, poeProviders, tradeBrowser
+    include commands with { navigateTo commandFrontEnds }
+    include workbench with { navigateTo desktopOwners }
+    include inspector with { navigateTo inspection }
+    include observerWF with { navigateTo wfCompanion }
+    include observerPOE with { navigateTo poeCompanion }
+    include launcherARC with { navigateTo arcLauncher }
+    include session with { navigateTo eventOwnership }
+    include presentation with { navigateTo viewRuntime }
+    include paint with { navigateTo cpuPipeline }
+    include compute with { navigateTo resourceExecution }
+    include channel with { navigateTo protocolBoundary }
+    include activation with { navigateTo localRuntime }
+    include switchboard with { navigateTo workerTransfer }
+    include broker with { navigateTo daemonServices }
+    include wfSources with { navigateTo dataProviders }
+    include poeProviders with { navigateTo dataProviders }
+    include tradeBrowser with { navigateTo dataProviders }
   }
   view daemonServices of broker {
+    #perspective-implementation
     title 'Service generation: admission, leases, work and publication'
     include broker.*, channel, switchboard
   }
   view warframeServices of broker.warframe {
+    #perspective-implementation
     title 'Warframe service owners'
     include broker.warframe.*, broker.domains, broker.demand, broker.writes
   }
   view exileServices of broker.exile {
+    #perspective-implementation
     title 'Path of Exile 2 service owners'
     include broker.exile.*, broker.domains, broker.demand, broker.quota, tradeBrowser
   }
   view productBuild of clientBuild {
+    #perspective-implementation #perspective-build
     title 'Build, validation and installation'
     include clientBuild.*, vocabulary, tradeBrowser.marketExtension
   }
   view clientFrame {
+    #perspective-implementation
     title 'Application event, view and frame ownership'
     include workbench, observerWF, observerPOE, session, presentation, paint, compute
   }
   view viewRuntime of presentation {
+    #perspective-implementation
     title 'UI authoring, layout and publication'
     include presentation.*, clientBuild.dialect, session.output, paint
   }
   view cpuPipeline of paint {
+    #perspective-implementation
     title 'Display list, optimization and CPU execution'
     include paint.*, presentation, session.output, compute
   }
   view companionWindows {
+    #perspective-implementation
     title 'Companion interaction and lifetime'
     include observerWF.host, observerPOE.host, session.activation, session.activations,
             session.scene, session.window, session.keyboard, session.pacing, session.output, session.lifetime
   }
   view gameRuntime {
+    #perspective-implementation
     title 'Companion launch, shortcuts and replacement'
     include session.lifetime, session.checkpoint, session.installation, session.descriptors,
             session.process, session.loop, session.shortcut, observerWF.continuity,
             observerWF.host, observerPOE.host, clientBuild.activate
   }
   view commandFrontEnds of commands {
+    #perspective-implementation
     title 'Shared command and MCP operations'
     include commands.*, toolOperations, incidentHistory, datasetSchema, channel
   }
   view resourceExecution of compute {
+    #perspective-implementation
     title 'Finite work, blocking jobs and product lifetimes'
     include compute.*, paint, broker.jobs, broker.io
   }
   view inspection of inspector {
+    #perspective-implementation
     title 'Inspection reports and their evidence'
     include inspector.*, wfPlayer, wfResponses, wfCache, wfBindings, images, channel
   }
   view warframeInputs {
+    #perspective-implementation
     title 'Shared Warframe inputs for inspection and player observations'
     include wfPlayer.*, wfResponses.*, wfCache.*, wfBindings.attachments,
             observerWF.stock, inspector.player, inspector.weapon, inspector.responses, unoodle
   }
   view dataProviders {
+    #perspective-implementation #perspective-data
     title 'Remote providers and local notification and session storage'
     include wfSources.*, poeProviders.*, broker.network, broker.warframe.account,
             broker.warframe.alerts, linuxServices.*, broker.exile.live, tradeBrowser.marketExtension

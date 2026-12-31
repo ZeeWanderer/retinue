@@ -1,0 +1,404 @@
+model {
+  presentation = library 'Declarative presentation' {
+    #perspective-implementation #perspective-runtime
+    metadata { architectureState 'implemented' constraint ['forbid dependency workbench', 'forbid dependency observerPOE', 'forbid dependency observerWF', 'forbid dependency broker', 'acyclic dependency'] source 'src/ui' tests 'test/ui/views.view.cpp' }
+    updates = component 'Observable properties and bindings' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/ui/observation.cppm' symbol 'class retinue::ui::Observable' }
+      description 'Reads subscribe the current body. A relative KeyPath and its C++ spelling resolve to the same sequence of member pointers. A projection aliases the current owner by that sequence, not by selector type. Compare subscribed leaves on publication, not materialized view copies. Replacement write hooks retain a distinct identity. A toggle either writes a binding or requests a change and reads the confirmed value.'
+    }
+    images = component 'Image binding and source lifetime' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/ui/composition.cppm' image 'src/ui/views.cppm' program 'src/ui/program.cppm' tests 'test/ui/views.view.cpp' symbol 'src/ui/views.cppm#class retinue::ui::Image' }
+      description 'Image and Canvas consume an immutable asset or a provider. At binding, fixed logical extents combine with layout and display scale to request pixels. Unfiltered or intrinsic use requests source pixels. The mounted owner retains leases separately from immutable worker inputs so an empty-to-empty replacement can switch observations. Carry old pixels through a resize of the same source only. Vector paths stay intact until raster issue.'
+    }
+    canvas = component 'Intrinsic drawing' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/ui/canvas.cppm' program 'src/ui/program.cppm' tests 'test/ui/views.view.cpp' symbol 'class retinue::ui::GraphicsContext' }
+      description 'Resolve text, images and paths in logical coordinates during projection. Record one local drawing and its intrinsic size. Measurement reads the size; placement clips and positions the same recording. A new arrangement does not by itself call the drawing function. Input, lifetime and raster reuse follow the ordinary view and frame contracts.'
+    }
+    measuredSlots = component 'Measured layout dependencies' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/ui/measure.cpp' policy 'src/ui/views.cppm' tests 'test/ui/views.view.cpp' symbol ['fn retinue::ui::detail::measure_node', 'fn retinue::ui::detail::reuse_measurement'] }
+      description 'An explicit fitting layout names its measured children first. The owner resolves only those intrinsic sizes with the shared proposal and text solver, then allocates the dependent slot in points before mounting it. A policy may order measurements by prerequisite, not visual order. A bounded scroll consumes only its actual demand up to the proposal; overflow-only controls omit their input surface when they fit. Identity and traversal follow structural slots even across a wrap. The immutable arrangement carries the corresponding metrics into the frame graph. A change confined to the dependent slot does not measure its prerequisites again. No presentation-side callback or frame-late correction.'
+    }
+    recipe = component 'C++ views and structural layout' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/ui/views.cppm' tests 'test/ui/views.view.cpp' symbol 'src/ui/composition.cppm#class retinue::ui::detail::Builder' }
+      description 'Each body emits typed content. Containers and measured layouts take trailing blocks; only the dependent content callback of a fitting layout escapes. A conditional modifier consumes its child once using the same branch protocol as a written if. Groups, conditional branches and ForEach expand into a single ordered stream of siblings for the enclosing layout. Empty branches contribute no spacing. Picker applies one typed selection transform while expanding those same siblings. An option tag selects a value without replacing its structural or collection identity. Read selection inside the mounted option style. A binding writes locally; a projected selection asks the owner to decide. Reserve disjoint structural sites for sibling and conditional positions. ForEach and LazyVGrid share the Identifiable field or accessor, explicit path and computed key rules. Integer and enum keys pass through; text is hashed by value at the collection boundary. An optional builder index is not identity. Only a slot count or an explicit byPosition selector requests positional identity. Repeated sites retain the full row key and, only for nested collections, the containing keys. Mounted state and motion match the same address. Domain controllers supply data and effects, not redraw scope.'
+    }
+    windows = component 'Logical windows and popovers' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/ui/views.cppm' position 'src/ui/composition.cppm' tests 'test/ui/input.view.cpp' }
+      description 'WindowGroup defines the clipped screen on one host surface. WindowStack mounts ordered identities once each. Tab stays in the front window. An exposed peer hit carries a raise action alongside the original target; modal covers instead redirect the exact footprint to dismissal. Holes stay transparent. Window resolves the requested point or initial alignment. Descendants inherit usable bounds and a drag gesture. Popover takes a local or accepted screen anchor, flips or shrinks and creates a new local space. The application owns task lifetime, not coordinate conversion.'
+    }
+    lifetime = component 'Mounted view identity and inherited values' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/ui/observation.cppm' tests 'test/ui/identity.view.cpp' symbol 'class retinue::ui::Binding' }
+      description 'A mounted body owns named draft slots. Keyed reorder preserves the same owner. Replacing a branch drops its state and subscriptions. Resolve each typed environment key at the nearest provider; nested overrides hide outer writes. State, focus and gesture attributes resolve lazy handles on this owner, not on a temporary view. Actions capture the projected handle. Text styling inherits per field; a template image tints its existing alpha with explicit or inherited ink. Scoped control styles supply a typed mount at the label site. A local style wins.'
+    }
+    actions = component 'View actions on the event owner' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { constraint 'requireIncoming dependency session.output' source 'src/ui/composition.cppm' controls 'src/session/controls.cppm' acceptance 'src/ui/surface.cppm' tests ['test/session/controls.view.cpp', 'test/ui/surface.view.cpp'] symbol ['struct retinue::ui::detail::EventTable', 'fn retinue::ui::detail::EventTable::finish', 'fn retinue::ui::detail::EventTable::publish', 'fn retinue::ui::detail::Builder::listen', 'fn retinue::ui::ViewTree::activate'] }
+      description 'Stage changed closures and focus links by root revision on the event owner. A surface advances the table with its accepted geometry. Rejection keeps the displayed meaning. Edits without a new layout refresh the corresponding revision, and unmount revokes a token in every pending batch. Buttons bind a label and activation, including accepted bounds for anchored popups. PanelPosition clamps a transient origin during captured drag after a logical distance threshold. Cancellation drops the preview; only release commits a new requested origin. PopoverPlacement fits temporary content around its control. A disabled scope inherits its ancestor restriction and drops event and focus bindings. Keep exact input regions, including holes, with no activation. A pass-through decoration instead contributes no input regions. A covered owner still publishes the same regions but redirects clicks to dismissal and suspends focus, hover and scrolling. Focus bindings synchronize both ways against accepted controls, even without an ink change. Gesture capture freezes the coordinate conversion at press and resets transient state on release or cancellation. Removing a gesture makes only its drag route inert. Reserve the absent listener position, retire its token and preserve following siblings, including when a help or hover attachment disappears. Help schedules one reveal deadline and never takes input. An interactive hover source instead publishes a typed value and clipped logical bounds to HoverState. The popup keeps the source active across its own controls without replacing the source geometry. Leaving both or retiring the source clears that state. HoverPreview keeps keyed, non-interactive exit values until closing completes, reversing from the sampled amount on reentry. Reveal uses measured height; positioned content is clamped after measurement in logical surface bounds. Workers see only opaque identity, role and geometry.'
+    }
+    schema = component 'Static UI program' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/ui/program.cppm' symbol ['struct retinue::ui::ir::Instruction', 'struct retinue::ui::ir::Body'] }
+      description 'Compile expression structure and typed input comparisons once per shape. Subtree spans, text slots and read contracts are fixed. Repetition and alternatives use range slots, not a template per length or combination. No surface, model, gesture or worker state here.'
+    }
+    specialization = component 'Operand and consumer plans' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/ui/program.cppm' bindings 'src/ui/views.cppm' tests 'test/ui/blocks.view.cpp' symbol ['struct retinue::ui::ir::Compiled::Program', 'class retinue::ui::ir::Bindings', 'src/ui/views.cppm#fn retinue::ui::ViewBuilder::buildOperand'] }
+      description 'The source pass offers eligible expression prefixes to ViewBuilder. Only a proven constant ShapeOperand with zero radius becomes LiteralFill. This removes its owned payload and value comparison, not its instruction or address slot. Bindings retain typed dynamic operands. Compile motion sites and paint paths once per structure; runtime changes select products. The 64-site mask limits direct recoloring, not program length. Baseline demand propagates only from readers.'
+    }
+    projections = component 'Compiled layout dependencies' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/ui/program.cppm' consumer 'src/ui/layout.cpp' symbol 'struct retinue::ui::ir::ProposalInputs' }
+      description 'Project proposal-changing ancestors, including anchors, and mount sites into a static schedule. Read live operands by index. While binding, fold local width and height reads and axes forwarded to mounts. Join with child demand at publication. Measurement and graph construction may reuse an unchanged region before dispatch when no consumed axis changed. Measured decorations depend on primary size. Mark descendants of a flexible slot for a late proposal. Premeasured prerequisites already have their final allocation.'
+    }
+    region = component 'Retained local regions' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { constraint 'require dependency presentation.actions' source 'src/ui/composition.cppm' symbol ['class retinue::ui::ViewTree', 'src/ui/program.cppm#struct retinue::ui::ir::Region', 'fn retinue::ui::detail::Instance::update'] }
+      description 'Bind typed values and ordered mounts on the event owner. Resolve point lengths under the effective layout scale before indexing virtual rows. Nested mounts inherit scale, while monitor scaling stays in paint. Only evaluate active alternatives. Publish immutable bindings, not callbacks, to layout workers.'
+    }
+    gridWindow = component 'Mounted grid interval' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/ui/composition.cppm' authoring 'src/ui/views.cppm' layout 'src/ui/layout.cpp' tests 'test/ui/views.view.cpp' probe 'test/support/pipeline.cpp' symbol 'struct retinue::ui::detail::GridWindow' }
+      description 'The owner reconciles a bounded range, not every offset. With the same immutable declaration, cell geometry and scale, transfer intersecting mounts, update their observer slots, retire departing keys and invoke builders only for arrivals. Direct reads in the key or builder require renewing subscriptions over the interval. New declarations and geometry use keyed reconciliation. The layout consumer can have skipped intermediate snapshots: its absolute index hint must match instance identity before reuse.'
+    }
+    allocation = component 'Measured sibling allocation' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/ui/measure.cpp' layout 'src/ui/layout.cpp' tests ['test/ui/blocks.view.cpp', 'test/ui/views.view.cpp'] symbol ['fn retinue::ui::detail::same_geometry', 'fn retinue::ui::detail::measure_prefix', 'src/ui/measure.cpp#fn retinue::ui::detail::proposals'] }
+      description 'Reserve stack spacing, fixed siblings and slot minima. Share the remaining finite extent by descending priority, redistributing capped shares within each tier. The joining lane resolves deferred children at their assigned proposals. The same boxes drive paint, interaction and fitting prerequisites. Unbounded stacks keep intrinsic sizes. A Grid joins intrinsic track widths, then proposes the remainder to cells of the flexible column. Baselines cross mounts with the measured extent. A fitting region measures alternatives on the requested axes and selects one range for all consumers, with the original proposal for the fallback.'
+    }
+    layout = component 'Measure, place and virtualize' {
+      #perspective-implementation #perspective-runtime
+      metadata { constraint ['require dependency compute.plan', 'require dependency paint.assets', 'require dependency paint.fragments'] source 'src/ui/layout.cpp' interface 'src/ui/layout.cppm' field 'src/ui/field_p.cppm' symbol ['fn retinue::ui::arrange', 'struct retinue::ui::Record', 'src/ui/layout.cpp#fn retinue::ui::Input::changes', 'src/ui/layout.cpp#fn retinue::ui::Input::solve'] }
+      description 'Retain geometry, paint and local action products separately. Ordinary mounts reuse metrics when proposal reads, metric inputs and child dimensions including requested guides agree. For an unprepared flexible slot, reuse the last offer only under identical proposal and fonts with unchanged identities, order, measure and placement inputs across its sibling tree. Short-circuit shared subtrees. Prefix and ordinary layout use the same proof. Frame bounds constrain child proposals and the returned extent on each axis. A minimum alone preserves intrinsic measurement under an unspecified proposal. A content-sized single-line field uses its shaped display run, including composition, bounded by its own scaled width policy. Alignment uses the resolved frame; clipping remains explicit. An anchored overlay places a measured child around an accepted rectangle, with one scaled offset for both ink and input. Wrapped text determines the actual popover height. Fixed and measured scroll viewports share a clipped translation and thumb route, including the layout scale for keyboard movement. For a capped vertical panel reserve measured fixed views first; the remaining viewport defines clipping, scroll range and input geometry. A filled viewport uses all remaining height even for a short or empty list. Its footer stays in place across content changes. An explicit image slot reserves its size independent of availability or intrinsic dimensions; a new source updates only its centered, contained ink. A background, overlay or alpha mask gets the measured primary size before its own layout. A mask adds no input. A circle uses the frame, not the fitted pixels. Route forwarding depends on child hit bounds rather than the command inside. Visible rows share local structure under one scroll transform. Batch newly mounted matrix cells across team lanes. Solve each fresh subtree within its lane using normal proposals and measured prerequisites. Mounted cells retain identity reconciliation. After placing the child, emit configured contact shadows at the stationary viewport edges where content continues. This ink never contributes routes, track geometry or motion.'
+    }
+    motion = component 'Time and transitions' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/ui/motion.cpp' inputs 'src/ui/composition.cppm' wheel 'src/ui/scroll.cppm' tests 'test/ui/motion.view.cpp' symbol 'fn retinue::ui::sample' }
+      description 'Value-scoped animations and observed writes carry timing. Animatable bodies consume it before layout: sample named input members at frame credit, then project the dependent structure once. Independent fields keep their own start times. Ordinary effects interpolate placed geometry and opacity after layout. Each active branch keeps its original clock across unrelated updates. Compare with the previous target to recognize unchanged motion even when ink or bindings change; retarget changed geometry from the accepted presentation. Do not animate sampled outputs again. Clip, thumb and input use the presented box. First mount and updates share reduced motion. Decorative clocks pause at zero elapsed time while expiry and functional clocks continue. Fresh surfaces enter only explicitly marked scopes. Insertion and removal share an effect unless separately authored. Exits retain the outgoing effect, sampled position, opacity and immutable ink, never input. An interrupted exit resumes visually under a new input lifetime. Apply view transaction mutations from outer to inner scope even if only a nested reader was invalidated. Clearing animation removes inherited timing; disabling animations also prevents local value modifiers from adding it again.'
+    }
+    routes = component 'Accepted action map' {
+      #perspective-implementation #perspective-runtime #perspective-data
+      metadata { source 'src/ui/routes.cpp' builder 'src/ui/layout.cpp' observers 'src/ui/scroll.cppm' symbol ['fn retinue::ui::Placed::publishScroll', 'fn retinue::ui::Placed::input_regions'] }
+      description 'Action identity, order, placement and clip publish together. Secondary input resolves a scoped menu, preferring nested actions without adding a primary or keyboard target. Animated edge clips restrict ink and hits on the same axes. Fixed and virtual viewports share indicator geometry: the thumb owns dragging, and a seekable track can start the same capture. One point lookup resolves enclosing hover observers, a clipped hover anchor or its continuation, frontmost control and scroll area. Passive observers never enlarge the overlay input region or enter keyboard traversal. Focus sections group visible controls and scroll viewports in the accepted route tree; an inactive peer or covered subtree supplies no keyboard destinations. A circular content shape limits both local hits and host input regions. Geometry observers report clipped logical rectangles from accepted frames without intercepting input.'
+    }
+    reveal = component 'Keyboard reveal' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/ui/routes.cpp' request 'src/ui/scroll.cppm' placement 'src/ui/layout.cpp' owner 'src/session/controls.cppm' tests 'test/ui/views.view.cpp' focus 'test/session/controls.view.cpp' symbol 'fn retinue::ui::Placed::locate' }
+      description 'Resolve the latest request only against its matching accepted viewport. Row keys are local to that viewport. Walk mounted targets outside the moving clip without granting them input. Propagate corrected row bounds outward through enclosing scrolls; explicit scroll input supersedes a pending request. Suggestions keep the field focused. Bind focus to a requested control only after it becomes visible.'
+    }
+    input = component 'Interaction lifetime' {
+      #perspective-implementation #perspective-runtime
+      metadata { constraint 'require dependency presentation.routes' source 'src/ui/input.cppm' tests 'test/ui/input.view.cpp' symbol 'class retinue::ui::Interaction' }
+      description 'The event owner holds capture, hover and focus. Reconcile a control by component, structural site and action after publication. Removals cancel interactions; mere movement does not transfer them. A composed drag crossing its threshold cancels tap eligibility for that press, even on returning to the origin.'
+    }
+    editor = component 'Text input session' {
+      #perspective-implementation #perspective-runtime #perspective-ui
+      metadata { source 'src/ui/edit.cppm' controls 'src/ui/views.cppm' tests 'test/ui/edit.cpp' symbol 'fn retinue::ui::TextInput::selection' }
+      description 'Committed text and visual editing state are separate signals. A preedit replaces a selection visually, never the model. Steppers read the same committed binding as a text field and apply bounded increments only on activation. Workers see only an immutable display string, marked range, selection, style and version. Secure fields project bullets and convert accepted hits back to original grapheme boundaries. They offer neither clipboard selection nor surrounding text. Numeric bindings publish complete finite edits, retain incomplete drafts locally and normalize on blur or submit. Invalid drafts suppress submission.'
+    }
+  }
+
+  presentation.region -[dependsOn]-> presentation.updates 'Invalidate due clocks, coalescing missed intervals'
+  presentation.input -[dependsOn]-> presentation.routes 'Resolve physical input on the accepted generation'
+  presentation.routes -[communicatesWith]-> presentation.input 'Reconcile current hover, capture and keyboard focus'
+  presentation.routes -[dependsOn]-> presentation.actions 'Project accepted clipped geometry on the event owner. Publish the first value and distinct changes per observer'
+  presentation.input -[dependsOn]-> presentation.editor 'Route focused edits using accepted field geometry'
+  presentation.editor -[communicatesWith]-> presentation.updates 'Invalidate readers of changed text or visual state'
+  presentation.editor -[dependsOn]-> paint.assets 'Share grapheme boundaries with shaping'
+  presentation.updates -[communicatesWith]-> presentation.region 'Mark dirty scopes and paths'
+  presentation.region -[dependsOn]-> presentation.lifetime 'Scope draft slots and environment lookup to the mounted body'
+  presentation.lifetime -[dependsOn]-> presentation.updates 'Subscribe only bodies reading this inherited value or draft'
+  presentation.region -[dependsOn]-> presentation.actions 'Stage owner-side event edits under the immutable root revision'
+  session.output -[dependsOn]-> presentation.actions 'Publish staged callbacks and focus links only for the attached revision'
+  presentation.actions -[communicatesWith]-> session.controls 'Request focus on the accepted surface by token, not screen coordinates'
+  presentation.routes -[dependsOn]-> presentation.reveal 'Supply scroll tickets, mounted rows and viewport clips, excluding inactive peers'
+  presentation.reveal -[communicatesWith]-> presentation.updates 'Change only the necessary offsets; keep highlight and committed choice independent'
+  presentation.actions -[communicatesWith]-> presentation.updates 'Invalidate only changed button styles or readers of changed bindings'
+  presentation.layout -[communicatesWith]-> presentation.motion 'Supply resolved geometry; a sampled body consumes its inherited transition'
+  presentation.motion -[communicatesWith]-> presentation.routes 'Use only live slots at their displayed positions'
+  presentation.schema -[communicatesWith]-> presentation.projections 'Omit paint and input scopes from the constraint program'
+  presentation.schema -[communicatesWith]-> presentation.specialization 'Compile consumer projections alongside typed bindings'
+  presentation.specialization -[communicatesWith]-> presentation.region 'Bind dynamic operands and preserve the observed change sites'
+  presentation.projections -[communicatesWith]-> presentation.region 'Join bound proposal reads with mounted child demand'
+  presentation.projections -[communicatesWith]-> presentation.layout 'Resolve child proposals using current bindings'
+  presentation.projections -[dependsOn]-> presentation.allocation 'Identify slots whose final proposal depends on siblings'
+  presentation.layout -[dependsOn]-> presentation.allocation 'Resolve deferred mounts after independent measurements join'
+  presentation.recipe -[dependsOn]-> presentation.schema 'Compile the structural expression at build time'
+  presentation.schema -[communicatesWith]-> presentation.region 'Define typed slot bindings and mount sites'
+  presentation.recipe -[communicatesWith]-> presentation.region 'Evaluate only the selected calls at runtime'
+  presentation.windows -[dependsOn]-> presentation.recipe 'Compose stable layered views with placement offsets, not host windows'
+  presentation.windows -[dependsOn]-> presentation.lifetime 'Scope logical screen and window geometry to descendants'
+  presentation.actions -[communicatesWith]-> presentation.windows 'Supply requested origins and accepted control anchors'
+  presentation.schema -[communicatesWith]-> presentation.layout 'Provide fixed traversal, measurement and placement structure'
+  presentation.schema -[communicatesWith]-> presentation.routes 'Describe action, clipping and hit-testing scopes independently of ink'
+  presentation.region -[communicatesWith]-> presentation.measuredSlots 'Request the intrinsic sizes needed before a dependent body can run'
+  presentation.measuredSlots -[communicatesWith]-> presentation.region 'Bind the remaining size on the owner'
+  presentation.canvas -[dependsOn]-> presentation.schema 'Bind a measured drawing, not a backend callback'
+  presentation.canvas -[dependsOn]-> presentation.images 'Resolve the requested destination while evaluating the drawing'
+  presentation.images -[communicatesWith]-> presentation.updates 'Read only the current rendition and display density'
+  presentation.images -[dependsOn]-> presentation.schema 'Bind sizing, interpolation and immutable artwork'
+  presentation.measuredSlots -[communicatesWith]-> presentation.layout 'Share metrics and the proposal solver'
+  presentation.region -[communicatesWith]-> presentation.layout 'Skip unchanged regions before allocating graph producers'
+  presentation.region -[dependsOn]-> presentation.gridWindow 'Resolve the mounted interval and retain its observable dependencies'
+  presentation.gridWindow -[communicatesWith]-> presentation.layout 'Pass ordered instances and the first absolute index, never owner callbacks'
+  presentation.layout -[dependsOn]-> paint.assets 'Resolve intrinsic content'
+  presentation.layout -[communicatesWith]-> presentation.routes 'Bind placement, actions and grid metrics to the same candidate'
+  presentation.layout -[dependsOn]-> compute.plan 'Gather independent subtree products before running the parent solve'
+  presentation.layout -[dependsOn]-> compute.pool 'Fork leaf and grid batches inside the gather, after any subtree dependencies'
+  presentation.specialization -[dependsOn]-> paint.recipe 'Compile paint slots and composition rules per structure'
+  presentation.canvas -[dependsOn]-> paint.fragments 'Record procedural paint without losing group semantics'
+  presentation.region -[dependsOn]-> paint.fragments 'Refresh against the actual predecessor, including changed keyed children'
+  presentation.layout -[dependsOn]-> paint.fragments 'Bind measured boxes and shaped text on the producing lane'
+  presentation.motion -[dependsOn]-> paint.fragments 'Sample placements, opacity and visual exits without adding actions'
+  presentation.actions -[communicatesWith]-> observerPOE.workspace 'Route the accepted control before changing the active task'
+  presentation.editor -[communicatesWith]-> observerPOE.evaluate 'Commit bound values only after editing; keep composition local'
+  presentation.actions -[communicatesWith]-> workbench.orders 'Submit only the accepted password field or selected sign-in button'
+  presentation.images -[communicatesWith]-> session.artwork 'Resolve the mounted rendition through the SDK provider contract'
+}
+
+views {
+  dynamic view clientProgram {
+    #perspective-runtime
+    title 'From a C++ view to accepted pixels and actions'
+    clientBuild.dialect -> clientBuild.viewSource 'Translate expression blocks and property syntax before module scanning'
+    clientBuild.dialect -> presentation.recipe 'Export annotated declarations and builder operations'
+    clientBuild.viewSource -> clientBuild.viewUnits 'Preserve typed body projection behind a stable input partition'
+    clientBuild.viewUnits -> clientBuild.viewSema 'Parse generated units with SDK module imports'
+    clientBuild.viewSema -> presentation.recipe 'Check the typed C++ module before code generation'
+    presentation.recipe -> presentation.schema 'At compile time, specialize the static structure'
+    presentation.schema -> presentation.projections 'Compile mount constraints once per shape'
+    presentation.schema -> presentation.specialization 'Separate invariant operands and compile consumer plans'
+    presentation.specialization -> paint.recipe 'Compile paint and input slots in painter order'
+    presentation.specialization -> presentation.region 'Bind current inputs and keyed spans; capture their changes'
+    presentation.region -> presentation.measuredSlots 'For fitting containers, measure the prerequisite slots'
+    presentation.measuredSlots -> presentation.region 'Expand dependent content once at its allocated size'
+    session.loop -> session.pacing 'Coalesce pending redraws'
+    session.pacing -> session.output 'Admit a draw when permitted'
+    session.output -> paint.repair 'Snapshot the accepted version and backing history'
+    presentation.projections -> presentation.layout 'Evaluate projected inputs'
+    presentation.region -> presentation.layout 'Read only immutable versions'
+    presentation.layout -> compute.plan 'Gather changed child subtrees, retaining unchanged placements'
+    presentation.layout -> compute.pool 'Run batched leaves and independent grid cells at the join'
+    presentation.layout -> presentation.allocation 'Resolve deferred slots at their final proposals'
+    presentation.layout -> presentation.routes 'Retain local candidate hit data'
+    presentation.region -> paint.fragments 'Resolve deltas against the actual predecessor'
+    presentation.layout -> paint.fragments 'Bind only demanded operands'
+    paint.fragments -> paint.repair 'Diff displayed ink and incorporate missed backing history'
+    paint.repair -> paint.lowering 'Select demanded ranges'
+    paint.lowering -> paint.selection 'Determine valid substitutions at this scale and crop'
+    paint.selection -> paint.schedule 'Bind selected producers only'
+    paint.schedule -> compute.plan 'Expand the raster demand on the layout worker'
+    compute.plan -> compute.pool 'Dispatch ready batches'
+    compute.pool -> paint.raster 'Execute on the shared team'
+    paint.raster -> session.loop 'Signal completion'
+    session.loop -> session.output 'Validate the ticket and try to commit even if another request is pending'
+    session.output -> presentation.routes 'Only then change the input map'
+    presentation.routes -> presentation.input 'Reconcile live interaction owners'
+  }
+
+  dynamic view clientActionRebind {
+    #perspective-runtime #perspective-data
+    title 'When a mounted button changes before the next frame is accepted'
+    description 'Track acceptance independently of pending edits. A label may update alone or with its button. A callback-only change installs immediately only when its root is already displayed. A disabled or removed control loses its token immediately, even in queued edits.'
+    session.loop -> presentation.updates 'Update the displayed label'
+    presentation.updates -> presentation.region 'Evaluate the label, possibly without reevaluating its parent'
+    presentation.region -> presentation.actions 'Advance the root revision even if no callbacks changed'
+    session.loop -> presentation.updates 'Rebind the button before this revision is accepted'
+    presentation.updates -> presentation.region 'Keep the same root and token'
+    presentation.region -> presentation.actions 'Stage the callback on this unpublished revision'
+    session.pacing -> session.output 'Submit the new pixels and layout'
+    session.loop -> session.controls 'Drain input before collecting the pending frame'
+    session.controls -> presentation.input 'Hit-test the previously accepted layout'
+    presentation.input -> presentation.routes 'Find the displayed token'
+    session.controls -> presentation.actions 'Resolve that token against the attached callback'
+    session.loop -> session.output 'A refusal keeps the old table; retry the latest demand'
+    session.output -> presentation.actions 'On success record the attached revision and install edits through it'
+    session.output -> presentation.routes 'Publish the matching hit geometry'
+  }
+
+  dynamic view deferredAllocation {
+    #perspective-runtime #perspective-data
+    title 'A flexible child inside a changed stack or table'
+    description 'An ink-only change can reuse the negotiated child proposals. A different width, baseline demand, font collection or geometric dependency takes the sibling join path.'
+    presentation.region -> presentation.layout 'Supply an updated child with unchanged intrinsic size'
+    presentation.projections -> presentation.allocation 'Mark mounts waiting for sibling extents'
+    presentation.layout -> presentation.allocation 'Validate prior offers across the changed paths'
+    presentation.allocation -> presentation.layout 'Retain proven offers or defer those requiring negotiation'
+    presentation.layout -> compute.plan 'Schedule known proposals, skipping current children'
+    compute.plan -> presentation.layout 'Join available metrics'
+    presentation.layout -> presentation.allocation 'Negotiate only unresolved mounts'
+    presentation.layout -> paint.fragments 'Record changed ink independently from sizes and hit products'
+  }
+
+  dynamic view clientHover {
+    #perspective-runtime
+    title 'Hover without claiming the game underneath'
+    session.seat -> session.controls 'Deliver pointer movement or button state'
+    session.controls -> presentation.input 'Reconcile position and primary capture'
+    presentation.input -> presentation.routes 'Walk accepted geometry in reverse paint order'
+    presentation.routes -> presentation.input 'Collect observers and the clipped anchor up to the frontmost control'
+    session.controls -> presentation.actions 'An interactive continuation retains the source anchor across the popup buttons'
+    session.controls -> presentation.actions 'Start help at the time the anchor changes, from input or newly accepted layout. A stable anchor keeps its deadline'
+    presentation.actions -> presentation.updates 'Invalidate a styled label only when hovered or pressed state changes'
+    presentation.updates -> presentation.region 'Refresh affected label regions'
+  }
+
+  dynamic view clientResize {
+    #perspective-runtime
+    title 'Resize without starving a visible surface'
+    session.window -> session.seat 'Resolve cursor and drag edge against the configured window'
+    session.window -> session.loop 'Keep the last configure until credit and writer completion'
+    session.loop -> session.pacing 'Admit the latest dimensions without cancelling a visible frame'
+    session.pacing -> session.output 'Retain accepted input and offer one released slot at the new extent'
+    session.output -> paint.repair 'Begin a new backing epoch with full damage'
+    presentation.region -> presentation.layout 'Match cell identities and prune unchanged descendants'
+    presentation.layout -> compute.plan 'Resolve independent cell reflows on worker lanes'
+    presentation.layout -> presentation.routes 'Record proposed hit geometry'
+    presentation.layout -> paint.fragments 'Reuse local lists where inputs still match'
+    paint.repair -> paint.lowering 'Apply the new sampling geometry'
+    paint.products -> paint.selection 'Revalidate product identity and the new budget'
+    compute.pool -> paint.raster 'Render the full resized backing'
+    paint.raster -> session.loop 'Signal completion'
+    session.loop -> session.output 'Validate publication'
+    session.output -> session.window 'Attach the leased slot'
+    session.output -> presentation.routes 'Switch input only on successful presentation'
+  }
+
+  dynamic view clientScroll {
+    #perspective-runtime
+    title 'Crossing a row boundary'
+    session.window -> session.seat 'Receive a pointer frame'
+    session.seat -> session.controls 'Deliver one fractional wheel or pixel delta'
+    session.controls -> presentation.input 'Handle a pointer frame'
+    presentation.input -> presentation.routes 'Determine scroll owner before applying the delta'
+    session.controls -> presentation.actions 'Resolve the mounted scroll binding; no controller dispatch'
+    session.loop -> presentation.updates 'Sample the offset'
+    presentation.updates -> presentation.region 'Translate the viewport and compute the item range'
+    presentation.region -> presentation.gridWindow 'Transfer surviving instances and build arriving items when the declaration is stable'
+    session.pacing -> session.output 'Admit one writer when credit and a released backing are available'
+    session.output -> paint.repair 'Lease the backing and snapshot accepted history'
+    presentation.gridWindow -> presentation.layout 'Align the previous layout by first index, verify identity and reconcile other keys'
+    presentation.layout -> presentation.routes 'Build local hit data for new rows'
+    presentation.layout -> paint.fragments 'Keep order and move surviving spans by their parent'
+    paint.fragments -> paint.repair 'Include both clipped bounds of moved ink and changes within stationary scopes'
+    paint.repair -> paint.lowering 'Locate demanded spans'
+    paint.lowering -> paint.selection 'Identify required isolated groups'
+    paint.selection -> paint.schedule 'Share reads across matching placements'
+    paint.schedule -> compute.plan 'Declare only needed mask and content producers'
+    compute.plan -> compute.pool 'Schedule the live dependency closure'
+    compute.pool -> paint.raster 'Issue target work'
+    paint.raster -> session.loop 'Signal raster completion'
+    session.loop -> session.output 'Check the ticket and backing epoch'
+    session.output -> session.window 'Submit the buffer with logical damage'
+    session.output -> presentation.routes 'Accept input and the grid metrics for this frame'
+    presentation.routes -> presentation.actions 'Compute the visible range after ancestor clips and notify changed projections'
+  }
+
+  dynamic view clientModelChange {
+    #perspective-runtime #perspective-data
+    title 'Change a component without re-evaluating the enclosing page'
+    session.controls -> presentation.actions 'Resolve an accepted action on the event owner'
+    presentation.actions -> presentation.updates 'Write through a binding'
+    session.service -> session.loop 'Publish a model revision'
+    session.loop -> presentation.updates 'Write changed properties'
+    presentation.updates -> presentation.region 'Mark readers and ancestor paths'
+    presentation.recipe -> presentation.region 'Evaluate affected view bodies with retained typed inputs'
+    presentation.region -> presentation.lifetime 'Read local state and inherited keys in the mounted scope'
+    presentation.region -> presentation.layout 'Publish immutable changes only if outputs differ'
+    presentation.layout -> presentation.routes 'Prepare matching actions'
+    presentation.layout -> paint.fragments 'Place new or retained local output'
+  }
+
+  dynamic view clientFade {
+    #perspective-runtime
+    title 'Sample an interrupted transaction and demand isolated groups'
+    session.loop -> presentation.motion 'Supply a time and motion policy'
+    session.output -> presentation.motion 'Supply the last visible layout'
+    presentation.region -> presentation.layout 'Resolve or reuse the destination'
+    presentation.layout -> presentation.motion 'Share stationary children'
+    presentation.motion -> presentation.routes 'Move live actions, omit departed controls'
+    presentation.motion -> paint.fragments 'Place lists with sampled origins and opacity'
+    paint.fragments -> paint.repair 'Intersect visible ink with backing damage'
+    paint.repair -> paint.lowering 'Separate authored crop from damage'
+    paint.products -> paint.selection 'Index by source, phase, extent and scale'
+    paint.selection -> paint.schedule 'Prefer direct issue on a speculative miss'
+    paint.schedule -> compute.plan 'Declare required and shared producers'
+    compute.plan -> compute.pool 'Schedule missing isolated products before their consumers'
+    compute.pool -> paint.raster 'Draw in painter order; apply opacity at composite'
+    paint.raster -> paint.selection 'Reuse matching small primitives within the target'
+    paint.raster -> paint.feedback 'Keep the trial private to the frame'
+    paint.raster -> paint.products 'After flush, copy proven final rectangles within budget'
+    paint.raster -> session.loop 'Complete the candidate'
+    session.loop -> session.output 'Commit if still current'
+    session.output -> paint.products 'Accept observations and bounded reusable products together'
+  }
+
+  dynamic view clientEdit {
+    #perspective-runtime
+    title 'Compose text without committing a search'
+    session.window -> session.seat 'Receive text input for a focused surface'
+    session.seat -> session.controls 'Deliver the composition batch at done'
+    session.controls -> presentation.input 'Resolve the keyboard owner'
+    presentation.input -> presentation.editor 'Retain the original selection'
+    presentation.editor -> presentation.updates 'Invalidate the field but not committed text readers'
+    presentation.updates -> presentation.region 'Bind display text and marked range'
+    presentation.region -> presentation.layout 'Measure the displayed string'
+    presentation.layout -> presentation.routes 'Attach shaped caret geometry'
+    session.output -> presentation.routes 'Publish after the associated frame commits'
+    presentation.routes -> presentation.input 'Reconcile the focused control'
+    presentation.input -> presentation.editor 'Return its visible caret'
+    session.controls -> session.seat 'Position the candidate UI from accepted geometry'
+  }
+
+  dynamic view clientEditorClick {
+    #perspective-runtime
+    title 'Leave an editor and activate a button in one gesture'
+    session.seat -> session.controls 'Press over the exposed button'
+    session.controls -> presentation.input 'Capture its accepted target, not the editor'
+    session.controls -> presentation.actions 'Raise a peer if requested without consuming the press'
+    session.controls -> session.keyboard 'End editing and return the keyboard layer'
+    session.keyboard -> session.seat 'Retire the lease and its pending text input before unmapping'
+    session.seat -> session.controls 'Voluntary return preserves button capture'
+    session.seat -> session.controls 'Release on the visible surface'
+    session.controls -> presentation.input 'Require the same accepted target and button'
+    session.controls -> presentation.actions 'Invoke once unless cancelled or replaced'
+  }
+}
+
+views {
+  view declarationLowering {
+    #perspective-implementation #perspective-data
+    title 'Authored calls, typed operands and projections'
+    include clientBuild.dialect, clientBuild.viewSource, clientBuild.viewSema,
+            presentation.recipe, presentation.canvas, presentation.images, presentation.schema, presentation.specialization, presentation.projections, presentation.region,
+            paint.recipe
+  }
+
+  view invalidation {
+    #perspective-implementation #perspective-data
+    title 'From a changed value to active regions'
+    include presentation.updates, presentation.lifetime, presentation.actions, presentation.editor, presentation.images, presentation.region, presentation.projections, presentation.gridWindow, presentation.measuredSlots, presentation.layout, presentation.motion,
+            session.pacing, session.controls
+  }
+
+  view arrangement {
+    #perspective-implementation
+    title 'Measurement, layout products and mounting'
+    include presentation.region, presentation.projections, presentation.gridWindow, presentation.measuredSlots, presentation.allocation, presentation.layout, presentation.motion, presentation.routes,
+            compute.plan, compute.pool,
+            paint.fragments, paint.assets
+  }
+
+  view acceptedInput {
+    #perspective-implementation #perspective-data
+    title 'Input uses displayed geometry'
+    include session.seat, session.controls, session.loop, session.keyboard, session.selection, session.output,
+            presentation.windows, presentation.input, presentation.routes, presentation.reveal, presentation.actions, presentation.editor, presentation.updates, presentation.motion
+  }
+}

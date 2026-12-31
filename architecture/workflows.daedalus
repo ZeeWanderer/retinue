@@ -1,0 +1,654 @@
+model {
+  toolOperations = library 'Tool operations and bounded invocation' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    metadata { source 'src/tools/operations.cppm' runtime 'src/tools/operations.cpp' groups 'src/tools/search.cppm' exile 'src/tools/exile.cpp' tests 'test/daemon/tools.py' symbol 'class retinue::tools::Subscription' }
+    description 'Share typed read, refresh and watch operations between terminal, MCP and explicit Inspect requests. Discovery reports the same world projections and default columns used to form requests, filtered by audience. One PoE2 snapshot writer serves Inspect and daemon tools. Event-only watchers advance silently across quiet observations but expose disconnects and lost history. Bind each invocation to its deadline, delivery policy and cancellation. No argument grammar, process inspection, terminal rendering or domain logic.'
+  }
+  incidentHistory = library 'Read-only incident projection' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    metadata { source 'src/daemon/storage/history.cppm' tests 'test/daemon/tools.py' }
+    description 'One daemon-owned projection of unresolved failures. Managed doctor can read a private existing store when the service is absent, without starting it, creating a store or performing migration.'
+  }
+  journalReader = library 'Bounded local event reader' {
+    #perspective-implementation #perspective-runtime #perspective-data
+    metadata { source 'src/daemon/storage/logs.cppm' terminal 'src/cli/logs.cppm' tests 'test/installation/locations.py' }
+    description 'Open a user-owned regular file without following links. Read only the final MiB of complete records and redact before publishing. Distinguish absent, empty and unsafe files. File selection belongs to the local CLI; daemon queries only read managed locations.'
+  }
+  datasetSchema = library 'Query dataset descriptors' {
+    #perspective-implementation #perspective-data
+    metadata { source 'src/protocol/datasets.cppm' schema 'src/protocol/schema.cpp' }
+    description 'Declare names, field kinds, nullability, ordering, privacy and prerequisites once per dataset. Supply static descriptions to tools without opening a socket. The daemon owns query evaluation, the bound source revision and publication.'
+  }
+  extend commands {
+    terminal = component 'Terminal command tree' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/cli/main.cpp' parser 'src/arguments.cppm' symbol 'fn CommandsFor::execute' }
+      description 'Resolve executable aliases, arguments, help and completion locally. Render text, JSON or an update stream only at the output edge. Keep diagnostics separate from machine output. For managed lifetime changes show the effective timeout and its source. Reset means use the unit setting, not a fixed thirty seconds.'
+    }
+    forma = component 'Forma documents and comparison' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/cli/forma/command.cpp' reader 'src/cli/forma/documents.cpp' report 'src/cli/forma/visualization.cpp' tests 'test/daemon/planner.py' }
+      description 'The terminal owns paths. Plan each equipment configuration independently; never send paths to the solver. Save only successful results, retaining before and after, unchanged slots, named assignments and arcanes. Visualize a configuration or reopen a saved result offline. Earlier plans have no starting board: show it as unknown. Treat embedded paths as labels, never instructions to fetch data.'
+    }
+    local = component 'Local administration and reports' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/cli/doctor.cppm' install 'src/cli/install-service' tests 'test/installation/clients.py' probe 'test/installation/status.py' symbol 'fn retinue::cli::doctor' }
+      description 'Install or inspect units, releases and local configuration. Read active state and the registered ExecStart on one user bus connection. Distinguish socket-idle, missing executable, failed, starting, stopping and unknown manager state without activating a stopped service. An explicit endpoint bypasses the manager. Assemble doctor from independent installation, service and live evidence. Do not require the daemon to explain why it is down.'
+    }
+    paths = component 'Managed locations' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/cli/locations.cppm' roots 'src/session/paths.cppm' owners 'src/session/locations.cppm' tests 'test/installation/locations.py' }
+      description 'List per-owner paths, symlink targets and missing or inaccessible locations from effective XDG and launch settings. No connection, directory creation or inventory reads.'
+    }
+    steamSetup = component 'Reversible launch setup' {
+      #perspective-implementation #perspective-runtime #perspective-deployment
+      metadata { source 'src/session/steam_setup.cpp' tests 'test/session/steam.cpp' symbol 'fn retinue::session::configure_steam' }
+      description 'Preview or explicitly install the sibling companion on one selected profile. Require Steam closed for changes. Save a private edit receipt before writing; remove only our insertion on restore and refuse conflicting edits. Read prior Warframe receipts without Erlang. Never publish launch arguments in reports.'
+    }
+    launcher = component 'Warframe desktop launcher' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/cli/gui.cppm' tests 'test/installation/gui.py' symbol 'fn retinue::cli::gui' }
+      description 'Use the sibling wfgui and the icon family from the same installation. Status is read-only even if the app is not installed. Use the stable wfgui desktop identity for the window, launcher, icons and notifications. Install or remove only the managed files, independently of service availability.'
+    }
+    requests = component 'Remote command vocabulary' {
+      #perspective-implementation #perspective-runtime
+      metadata { constraint 'require dependency toolOperations' source 'src/cli/main.cpp' output 'src/tools/output.cppm' batch 'src/cli/market.cppm' }
+      description 'Describe typed operations once. A terminal invocation owns cancellation and output encoding. An MCP invocation has its own deadline and correlation, not a shell subprocess.'
+    }
+    worldFiles = component 'World and trader snapshot files' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/cli/snapshots.cppm' binding 'src/tools/search.cppm' atomic 'src/session/files.cppm' tests 'test/daemon/world.py' }
+      description 'The launcher can bind read-only defaults by dataset for MCP. Only the terminal can request writes. Read archives by default. On explicit refresh or opted-in expiry, request a validated export of the selected provider, never a URL or a server-side write. Publish to the named file by atomic replacement. No export body on stdout. Distinct world and trader files do not configure defaults for other requests.'
+    }
+    worldWatch = component 'World query comparisons' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/cli/watch.cppm' fanout 'src/tools/search.cppm' tests 'test/daemon/world.py' symbol 'fn retinue::cli::watch_world' }
+      description 'A terminal invocation owns ordered world predicates including explicitly requested personal views. Duplicate datasets keep separate predicates. Compare the feed edition and per-dataset cursors at one evaluation clock before changing any baseline. Retry mixed editions once within the original deadline. Persistent contention affects only that feed; partial or failed results never advance the comparison. Sleep without holding credit; stop when the consumer leaves.'
+    }
+    mcp = boundary 'MCP session' {
+      #perspective-implementation #perspective-runtime
+      metadata { source 'src/cli/mcp.cppm' tests 'test/daemon/tools.py' symbol 'fn retinue::cli::serve' }
+      description 'One stdio reactor accepts at most eight concurrent calls. Request ID owns its socket and deadline. Cancellation closes just that socket. Catalog, supplied loadouts and service status by default. The Warframe-only grant adds personal datasets without authorizing other games. The combined player scope also permits one PoE2 snapshot with recent changes and explicit historical status, never a continuing watch. Player reads and public provider refresh each require separate opt-in; administrative operations and filesystem paths are not tools.'
+    }
+  }
+
+  commands.terminal -[dependsOn]-> arcStatus 'ARC status without connecting to a service'
+  commands.terminal -[dependsOn]-> shellRegistration 'Register the command under its executable name'
+  commands.terminal -[dependsOn]-> arguments 'Resolve command words locally'
+  commands.terminal -[dependsOn]-> commands.local 'Inspect local state without opening a service connection'
+  commands.local -[dependsOn]-> journalReader 'Read active or selected logs in file order without activating the daemon'
+  broker.warframe.events -[dependsOn]-> journalReader 'Merge managed logs and rotations before filtering newest first'
+  commands.terminal -[dependsOn]-> commands.paths 'Show managed locations by owner even when the service is unavailable'
+  commands.paths -[dependsOn]-> session.runtime 'Resolve the same XDG locations as the clients'
+  commands.terminal -[dependsOn]-> commands.steamSetup 'Choose a game and profile, preview, install or restore locally'
+  commands.steamSetup -[dependsOn]-> session.steam 'Identify the unique game block and exact editable span'
+  commands.steamSetup -[dependsOn]-> session.installation 'Resolve the stable companion path next to this CLI'
+  commands.terminal -[dependsOn]-> commands.launcher 'Install, inspect or remove the current user launcher'
+  commands.launcher -[dependsOn]-> session.entries 'Publish icons before the launcher; recognize the previous desktop identity'
+  commands.terminal -[dependsOn]-> commands.requests 'Select a typed invocation from the same descriptions as help and completion'
+  commands.mcp -[dependsOn]-> commands.requests 'Execute only explicitly exposed operations under a caller deadline'
+  commands.terminal -[dependsOn]-> commands.worldFiles 'Choose files for a query, watch or refresh'
+  commands.mcp -[dependsOn]-> commands.worldFiles 'Bind read-only archives from launch arguments. Tools cannot override paths or publish files.'
+  commands.worldWatch -[dependsOn]-> commands.worldFiles 'Check each selected expiry once per poll'
+  commands.worldFiles -[dependsOn]-> toolOperations 'Ask for validated bytes or bind a file per compatible query'
+  commands.terminal -[dependsOn]-> messages 'Select a named target or translate a bounded slot-keyed buildset or typed request; the daemon binds inventory and exports'
+  commands.terminal -[dependsOn]-> commands.forma 'Plan, or render a source or saved report without connecting'
+  commands.forma -[dependsOn]-> messages 'Bind JSON or authored YAML to typed input; saved groups require the exact revision'
+  commands.forma -[dependsOn]-> commands.requests 'Submit one independent operation per configuration'
+  commands.mcp -[dependsOn]-> messages 'Decode a supplied Forma loadout, not local paths or saved group references'
+  commands.requests -[dependsOn]-> datasetSchema 'Discover names and field descriptions without querying live data'
+  commands.terminal -[dependsOn]-> commands.worldWatch 'Choose independent filters, fields and cadence'
+  commands.worldWatch -[dependsOn]-> datasetSchema 'Check access and stable identity before dispatch'
+  commands.worldWatch -[dependsOn]-> toolOperations 'Use bounded per-predicate requests without group deduplication'
+  toolOperations -[communicatesWith]-> commands.worldWatch 'Return complete pages or individual errors'
+  commands.worldWatch -[communicatesWith]-> commands.terminal 'Emit selected changes or a first snapshot, retaining previous values across gaps'
+  commands.requests -[dependsOn]-> toolOperations 'Bind typed inputs, scope and delivery policy'
+  toolOperations -[dependsOn]-> channel 'Drive one credit per connection under the invocation deadline'
+  toolOperations -[dependsOn]-> messages 'Match typed answers, errors and cursors'
+  broker.query -[dependsOn]-> datasetSchema 'Resolve field identity and type before scanning'
+  broker.store -[dependsOn]-> incidentHistory 'Project the open failures for this game on the live database'
+  commands.local -[dependsOn]-> incidentHistory 'Managed service unavailable only; never consult local history for a custom endpoint'
+  commands.local -[dependsOn]-> activation 'Install, start or inspect the user units independently of the service socket'
+  commands.local -[dependsOn]-> commands.requests 'Join available service evidence to independent local reports'
+  commands.local -[dependsOn]-> inspector.compatibility 'Share installed-file checks without spawning a second executable'
+  toolOperations -[dependsOn]-> datasetSchema 'Validate player visibility, projection and order before connecting'
+  channel -[communicatesWith]-> observerWF.stock 'A receipt binds sequence, part and finality'
+  channel -[communicatesWith]-> observerWF.panels 'Apply only to the current panel opening'
+  commands.local -[dependsOn]-> broker.recovery 'Explicit offline migration in a private directory without a live writer'
+  commands.launcher -[communicatesWith]-> desktopUX.launcher 'Show installation state, executable and paths'
+}
+
+views {
+  dynamic view clientSubscription {
+    #perspective-runtime
+    title 'Inspect a bounded stream from the C++ service'
+    inspector.commands -> toolOperations 'Select feed, limit including initial value and absolute deadline'
+    toolOperations -> channel 'Request baseline with empty cursor. For player, select metadata unless HUD or full is explicit'
+    channel -> broker.ingress 'Submit one watch'
+    broker.ingress -> broker.sessions 'Validate query scope'
+    broker.sessions -> broker.requests 'Keep one cancellable credit'
+    broker.requests -> broker.domains 'Resolve the next projection'
+    broker.domains -> broker.warframe.player 'For WatchPlayer compare the applied cursor against the selected projection'
+    broker.warframe.player -> broker.domains 'One DatasetPage: source and revision metadata with optional sanitized content'
+    broker.domains -> broker.requests 'Deliver a baseline, delta or explicit failure'
+    broker.requests -> broker.sessions 'Retire request before delivery'
+    broker.sessions -> broker.ingress 'Release reply'
+    broker.ingress -> channel 'Frame typed response'
+    channel -> toolOperations 'Validate a complete revision, repair Foundry baseline gaps, report missing PoE2 events'
+    toolOperations -> inspector.commands 'Render event as NDJSON'
+    inspector.commands -> toolOperations 'Acknowledge for next watch or end the subscription'
+  }
+
+  dynamic view toolPlan {
+    #perspective-runtime #perspective-data
+    title 'Plan from a supplied loadout or an explicitly selected group revision'
+    commands.terminal -> commands.forma 'Choose authored builds, a typed JSON document or a saved revision'
+    commands.forma -> messages 'Read one local input and keep paths out of the request'
+    commands.forma -> commands.requests 'Request one shared board for these builds'
+    commands.requests -> toolOperations 'Keep the complete request until its reply'
+    toolOperations -> channel 'Submit one typed PlanBuild'
+    channel -> broker.ingress 'Validate by the same reader used for the document'
+    broker.ingress -> broker.sessions 'Require query scope'
+    broker.sessions -> broker.requests 'Register cancellation and expiry'
+    broker.requests -> broker.warframe.planner 'Resolve a standalone board or saved revision'
+    broker.warframe.planner -> broker.jobs 'Compute the fit and costs, resolving missing mod facts when necessary'
+    broker.jobs -> broker.warframe.planner 'Return plan or explicit failure'
+    broker.warframe.planner -> broker.requests 'Check saved revision before delivery'
+    broker.requests -> broker.sessions 'Retire the ticket and return the plan or a conflict'
+    broker.sessions -> broker.ingress 'Release a single reply to the current peer'
+    broker.ingress -> channel 'Deliver a plan bound to the input or report a conflict'
+    channel -> toolOperations 'Match the request ID and saved revision'
+    toolOperations -> commands.requests 'Return before and after, cost and assignments only when available'
+    commands.requests -> commands.forma 'Serialize successful plans independently, not unresolved or impossible results'
+    commands.forma -> commands.terminal 'Show warnings, plans and report destinations'
+  }
+
+  dynamic view formaReport {
+    #perspective-runtime
+    title 'Inspect a source or saved plan without a running service'
+    commands.terminal -> commands.forma 'Open only the requested document'
+    commands.forma -> commands.terminal 'Compare slots and builds in standalone HTML or SVG, preserving unknown source evidence'
+  }
+
+  dynamic view localSetup {
+    #perspective-runtime
+    title 'Find local files and configure a companion without starting the service'
+    commands.terminal -> commands.paths 'Resolve one application or all managed locations'
+    commands.paths -> session.runtime 'Use the effective roots without creating them'
+    commands.paths -> commands.terminal 'Report presence, symlink targets, inaccessible and missing files'
+    commands.terminal -> commands.steamSetup 'Select game, install or restore, optional profile and preview'
+    commands.steamSetup -> session.installation 'Resolve the companion from the same release'
+    commands.steamSetup -> session.steam 'Find one matching profile and validate the launch field'
+    session.steam -> commands.steamSetup 'Report ambiguity or return a local edit span'
+    commands.steamSetup -> commands.terminal 'Preview without writes. Refuse changes during Steam use or when the saved command no longer matches'
+    commands.steamSetup -> commands.steamSetup 'Save the insertion receipt before changing options. On restore accept the original value after interruption, then retire the receipt'
+    commands.steamSetup -> commands.terminal 'Report the operation and profile, never the arguments'
+  }
+
+  dynamic view shellCompletion {
+    #perspective-runtime #perspective-build
+    title 'Register completions during installation and serve candidates locally'
+    clientBuild.compile -> clientBuild.install 'Install the selected command group into an inactive prefix'
+    clientBuild.install -> commands.terminal 'Invoke the installed CLI for each supported name'
+    commands.terminal -> shellRegistration 'Write the registration for that name'
+    clientBuild.install -> clientBuild.activate 'Validate the executables, publish, then reconcile developer links'
+    commands.terminal -> arguments 'On Tab resolve the current command without opening a service connection'
+  }
+
+  dynamic view retainedEvidence {
+    #perspective-runtime #perspective-data
+    title 'Separate retained events, open failures and capture authority'
+    observerWF.commands -> observerWF.health 'Project the arming deadline; the live timer stays monotonic'
+    observerWF.health -> observerWF.log 'Track transitions independently of health publication'
+    observerWF.log -> session.journal 'Retain private events and mirror the same new lines to an optional override. Never import that file'
+    observerWF.health -> session.service 'Report current process and capture outcome'
+    session.service -> channel 'Send typed health on the owner connection'
+    channel -> broker.ingress 'Validate the report'
+    broker.ingress -> broker.sessions 'Check the game lease'
+    broker.sessions -> broker.diagnostics 'Distinguish a failure, recovery and no evidence'
+    broker.diagnostics -> broker.writes 'Order capture changes independently from transitions in health'
+    broker.writes -> broker.store 'Persist the latest request separately from the last terminal result'
+    broker.warframe.market -> broker.warframe.events 'A failed catalog check also generates a warning'
+    broker.warframe.events -> broker.writes 'Serialize daemon warning delivery'
+    broker.writes -> session.journal 'Rotate before appending a batch'
+    commands.requests -> toolOperations 'Ask for private records from terminal or authorized MCP'
+    toolOperations -> datasetSchema 'Resolve the requested dataset and its privacy'
+    broker.query -> broker.warframe.events 'Read configured tails and rotations. Keep readable entries and attribute unreadable files; reject wholly unavailable reads'
+    broker.warframe.events -> broker.writes 'Wait for earlier warning appends'
+    broker.warframe.events -> broker.jobs 'Normalize complete events with optional timestamps and sanitized fields'
+    broker.query -> broker.warframe.observations 'For captures, take an independent snapshot'
+    broker.warframe.observations -> broker.writes 'Request, last completion and unresolved equipment error'
+    broker.warframe.observations -> broker.cache 'Use the actual pool file and its timestamp'
+    broker.warframe.observations -> broker.sessions 'Distinguish a connected game from the reporting process'
+    broker.warframe.observations -> broker.jobs 'Expire abandoned waits, never replay or synthesize a completion'
+    broker.jobs -> broker.query 'Filter and page against the selected revision'
+    broker.query -> broker.requests 'Reject stale continuations'
+  }
+
+  dynamic view resolutionRecovery {
+    #perspective-runtime #perspective-data
+    title 'Why an unresolved name or image remains after restart'
+    broker.assets -> broker.warframe.observations 'Report a completed acquisition even without a player'
+    broker.warframe.observations -> broker.writes 'Replace only this source and image outcome'
+    session.pictures -> session.service 'When pixels finish, report each demanded alias. Absence is not recovery.'
+    session.service -> channel 'Submit the latest outcomes on the game or desktop lease'
+    channel -> broker.ingress 'Validate the bounded report'
+    broker.ingress -> broker.capabilities 'Require a Warframe producer or desktop'
+    broker.capabilities -> broker.sessions 'Admit the report for the granted lease only'
+    broker.sessions -> broker.requests 'Use the existing lease identity'
+    broker.requests -> broker.domains 'Check the entire set of keys'
+    broker.domains -> broker.warframe.observations 'Bind the client scope, not supplied text'
+    broker.warframe.observations -> broker.writes 'Record decodes independently of acquisition and of the other display'
+    broker.writes -> broker.store 'Retain first and last observation. Success removes only the matching key.'
+    commands.requests -> toolOperations 'Request private diagnostics after restart'
+    toolOperations -> channel 'Open a new query, not a new game session'
+    channel -> broker.ingress 'Request a page'
+    broker.ingress -> broker.sessions 'Admit the query'
+    broker.sessions -> broker.requests 'Assign a ticket'
+    broker.requests -> broker.domains 'Dispatch to the Warframe query owner'
+    broker.domains -> broker.query 'Bind predicates and the expected cursor'
+    broker.query -> broker.warframe.observations 'Recover outstanding findings'
+    broker.warframe.observations -> broker.warframe.player 'Bind the live or saved observation. Reject a stale continuation epoch before catalog demand or reconciliation.'
+    broker.warframe.observations -> broker.warframe.catalog 'Only with stock: request the matching equipment and any needed upgrade sources'
+    broker.warframe.observations -> broker.jobs 'Share one complete unfiltered audit among concurrent queries'
+    broker.warframe.observations -> broker.writes 'Order the snapshot after earlier observations'
+    broker.writes -> broker.store 'Reconcile a complete audit once. Separate players and reset counts on identity change. On failure show only matching prior findings with age and a source error.'
+    broker.warframe.observations -> broker.jobs 'Filter the immutable result after releasing the writer'
+    broker.jobs -> broker.query 'Return a page bound to both the observation and the issue set'
+    broker.query -> broker.requests 'Reject superseded continuations'
+  }
+
+  dynamic view toolQuery {
+    #perspective-runtime #perspective-data
+    title 'One revision per source in a terminal or MCP query'
+    commands.requests -> datasetSchema 'Describe public and explicitly authorized datasets'
+    commands.requests -> toolOperations 'Pass the selection, original predicate and caller deadline'
+    toolOperations -> datasetSchema 'Expand named groups, reject unavailable sources before any requests, deduplicate in order'
+    toolOperations -> channel 'For each source: validate fields, then open an independent query scope. Up to four in flight per group.'
+    channel -> broker.ingress 'Offer one request ID'
+    broker.ingress -> broker.sessions 'Verify query role and connection credit'
+    broker.sessions -> broker.requests 'Bind a cancellable ticket to this connection'
+    broker.requests -> broker.domains 'Select a permitted domain'
+    broker.domains -> broker.query 'Bind the page to a source revision and the original relative-time anchor'
+    broker.query -> datasetSchema 'Resolve field types, ordered sort keys and missing values; bind relative time once'
+    broker.query -> broker.jobs 'Evaluate once against the pinned source'
+    broker.jobs -> broker.query 'Return an immutable page and the source revision'
+    broker.query -> broker.requests 'Recheck private inputs; publish the page or a conflict'
+    broker.requests -> broker.sessions 'Retire the matching ticket before delivery'
+    broker.sessions -> broker.ingress 'Release a single reply to the current peer'
+    broker.ingress -> channel 'Return the page and source cursor for this invocation'
+    channel -> toolOperations 'Continue only on the same revision, within the original budget'
+    toolOperations -> commands.requests 'Return typed values with missing distinct from zero or false'
+    commands.requests -> commands.mcp 'Encode negotiated structured results and JSON text. Store up to 128 next queries, not rows or service leases.'
+    commands.mcp -> toolOperations 'Resume only a session-issued query. Recheck authority and reject a changed source or clock.'
+  }
+
+  dynamic view marketQuotes {
+    #perspective-runtime #perspective-data
+    title 'Browse prices without fetching or explicitly quote a bounded selection'
+    commands.requests -> toolOperations 'Read the chosen page and total using the ordinary market query'
+    toolOperations -> channel 'Submit filter, ordering, fields and bounds'
+    channel -> broker.ingress 'Read public catalog'
+    broker.ingress -> broker.sessions 'Validate query role'
+    broker.sessions -> broker.requests 'Open ticket'
+    broker.requests -> broker.domains 'Dispatch dataset'
+    broker.domains -> broker.query 'Bind the snapshot'
+    broker.query -> broker.warframe.market 'Pin listing bytes, identities and unfiltered price summaries at one revision. Do not request orders.'
+    broker.warframe.market -> broker.jobs 'First demand after startup or idle: recover only this provider'
+    broker.jobs -> broker.warframe.marketArchive 'Read bounded public observations, never account or seller data'
+    broker.warframe.marketArchive -> broker.warframe.market 'Validate catalog digest and index. Keep original price ages and separate variants.'
+    broker.warframe.market -> broker.demand 'Only a missing or expired catalog needs a fetch. Mark an expired fallback with its observation time.'
+    broker.jobs -> broker.warframe.market 'Publish a validated catalog immediately. Queue an atomic replacement without delaying the next order request.'
+    broker.warframe.market -> broker.jobs 'Filter repeated tags by member before paging. Read provider data for free text and requested paths only. Project missing ducats separately from zero.'
+    broker.jobs -> broker.query 'Return the matching page or conflict'
+    broker.query -> broker.requests 'Publish initial selection'
+    broker.requests -> broker.sessions 'Retire ticket'
+    broker.sessions -> broker.ingress 'Reply'
+    broker.ingress -> channel 'Deliver initial matching rows'
+    channel -> toolOperations 'Reject a changed continuation'
+    toolOperations -> commands.requests 'Stop here for passive queries, count only or an excessive selection'
+    commands.requests -> toolOperations 'Explicit market command only: for each chosen slug, request a summary and age policy'
+    toolOperations -> channel 'One outstanding slug per invocation'
+    channel -> broker.ingress 'Separate read credit'
+    broker.ingress -> broker.sessions 'Query role only'
+    broker.sessions -> broker.requests 'Bind to requesting peer'
+    broker.requests -> broker.domains 'Dispatch price request'
+    broker.domains -> broker.warframe.market 'Share recent summaries; refresh must observe a later completion'
+    broker.warframe.market -> broker.demand 'Only missing or refreshed books. Respect quota, negative cache and joined requests.'
+    broker.warframe.market -> broker.jobs 'Validate a successful book and derive its bid, ask and counts'
+    broker.jobs -> broker.warframe.market 'Publish the validated price and live book. Only this completion can satisfy a refresh or deliver a contact.'
+    broker.warframe.market -> broker.jobs 'Queue only the summary behind any prior catalog replacement. Keep this lane independent of user writes.'
+    broker.jobs -> broker.warframe.marketArchive 'Save in order under the exact catalog and variant. Do not copy the catalog again.'
+    broker.warframe.marketArchive -> broker.warframe.market 'Report write status independently of the reply.'
+  }
+
+  dynamic view companionLifetime {
+    #perspective-runtime
+    title 'Companion lifetimes, independent of visible panels'
+    session.lifetime -> observerWF.runtime 'Choose verified game identity or resume the same process after replacement'
+    observerWF.runtime -> session.service 'Acquire a producer lease and independent control channel'
+    session.service -> channel 'Republish the latest complete observation after reconnect'
+    observerWF.screens -> session.scene 'Advance the local opening on screen change; dismiss without a service reply'
+    observerWF.runtime -> session.service 'Diff active reads by scope, independent of paint ticks'
+    session.service -> session.scene 'Accept matching replies only, never drive visibility from a late completion'
+    session.scene -> presentation.updates 'Apply immutable client-visible products in one revision'
+    session.scene -> session.keyboard 'Release interaction on withdrawal before the next frame'
+    observerWF.runtime -> session.service 'On process death retire the lease and all local interests'
+  }
+
+  dynamic view clientRecovery {
+    #perspective-runtime
+    title 'Focus loss, reconnect and process replacement are separate transitions'
+    session.activation -> session.activations 'Game no longer foreground; suspend game shortcuts'
+    session.window -> session.activations 'No native editor owns the panel either'
+    session.activations -> session.keyboard 'End interaction before waiting for a frame'
+    session.activations -> session.scene 'Withdraw surfaces without discarding the local model'
+    session.service -> session.loop 'A failed socket schedules one reconnect deadline independent of visibility'
+    session.service -> channel 'Claim a fresh game lease; submit a complete observation, not an old cursor'
+    session.activations -> session.service 'Reconcile current demand; never replay a one-shot command'
+    session.service -> session.scene 'Accept current data while keeping presentation hidden'
+    session.activation -> session.activations 'Same process regains focus'
+    session.activations -> session.scene 'Revalidate active screens and retire obsolete openings'
+    session.scene -> presentation.updates 'Prepare a single coherent replacement'
+    session.output -> presentation.routes 'Make interaction available only with matching pixels'
+    session.lifetime -> session.activations 'On process exit retire the model, inputs and all service interests'
+  }
+
+  dynamic view foundryUpdate {
+    #perspective-runtime #perspective-data
+    title 'Game inventory to Foundry without coupling service credit to a frame'
+    workbench.subscriptions -> channel 'Acquire a Foundry interest with the last applied cursor'
+    channel -> broker.ingress 'Request the next change'
+    broker.ingress -> broker.sessions 'Hold one credit, not a queue of frames'
+    observerWF.stock -> session.service 'Offer the next inventory part'
+    session.service -> channel 'Use the game lease to finish a new observation'
+    channel -> broker.ingress 'Validate the final part under the current game lease'
+    broker.ingress -> broker.domains 'Advance only the completed observation'
+    broker.domains -> broker.warframe.player 'Publish the new scoped inventory'
+    broker.warframe.player -> broker.sessions 'Wake dependent subscribers'
+    broker.sessions -> broker.domains 'Resolve their current Foundry view'
+    broker.domains -> broker.warframe.projections 'Bind recipe and stock revisions'
+    broker.warframe.projections -> broker.demand 'Join equivalent reads'
+    broker.demand -> broker.snapshots 'Pin the required revisions once'
+    broker.demand -> broker.jobs 'Compute the projected baseline and delta'
+    broker.jobs -> broker.domains 'Check the completed revision before publication'
+    broker.domains -> broker.sessions 'Choose a delta only for an exact predecessor'
+    broker.sessions -> broker.ingress 'Consume one credit'
+    broker.ingress -> channel 'Return a typed revision'
+    channel -> workbench.subscriptions 'Apply a coherent desktop model or request a new baseline'
+    workbench.subscriptions -> presentation.updates 'Invalidate affected properties'
+    workbench.subscriptions -> channel 'Acknowledge applied data independently of presentation'
+    presentation.updates -> presentation.region 'Resolve the latest model for visible rows'
+    presentation.region -> presentation.layout 'Bind visible geometry and actions'
+    presentation.layout -> paint.fragments 'Lower changed paint scopes in the client process'
+    paint.fragments -> paint.repair 'Plan the necessary target writes'
+    paint.repair -> paint.lowering 'Resolve the leased target and visible crops'
+    paint.lowering -> paint.selection 'Identify legal recipes'
+    paint.selection -> paint.schedule 'Bind the chosen products'
+    paint.schedule -> compute.plan 'Compile the client frame, not a service job'
+    compute.plan -> compute.pool 'Dispatch runnable work in the client'
+    compute.pool -> paint.raster 'Execute Blend2D work'
+    paint.raster -> session.loop 'Report completion'
+    session.loop -> session.output 'Check presentation freshness separately from the subscription cursor'
+    session.output -> presentation.routes 'Publish actions only with accepted pixels'
+  }
+
+  dynamic view offlineRecovery {
+    #perspective-runtime #perspective-data
+    title 'Install: preserve user data and transfer service ownership'
+    commands.local -> broker.recovery 'Dry import in a private directory or check the existing database before stopping anything'
+    commands.local -> activation 'Verify both units; stop the activating socket and previous writer'
+    commands.local -> broker.recovery 'Only on a fresh install: claim the data directory and reread durable state'
+    broker.recovery -> broker.store 'Commit schema and seed data together, reopen read-only and compare before no-replace publication'
+    commands.local -> activation 'Install and enable the user socket and login service'
+    observerWF.stock -> channel 'Connect for an observed game without spawning a child daemon'
+    channel -> activation 'Queue on the user listener even if the worker has exited'
+    activation -> switchboard 'Give the service the listener in the user manager environment'
+    switchboard -> broker.ingress 'Start a generation for queued demand'
+  }
+
+  dynamic view selection {
+    #perspective-runtime
+    title 'Selection: owned variants and deferred price enrichment'
+    observerWF.screens -> observerWF.panels 'New opening with its era'
+    observerWF.panels -> channel 'Read the unpriced or already priced list'
+    channel -> broker.ingress 'One bounded response per request'
+    broker.ingress -> broker.sessions 'Scope interest to the reader'
+    broker.sessions -> broker.domains 'Dispatch selection'
+    broker.domains -> broker.warframe.relics 'Resolve era and refinement'
+    broker.warframe.relics -> broker.warframe.projections 'Pin the current completed stock, never a partial transfer'
+    broker.warframe.relics -> broker.jobs 'Share catalog indexing. Rank the owned variants and return up to 32 rows'
+    broker.domains -> broker.sessions 'Check the observation still matches before publication'
+    broker.sessions -> broker.ingress 'Send known balances immediately'
+    channel -> observerWF.panels 'Mount the panel for this opening'
+    observerWF.panels -> channel 'Request missing prices only while this opening is current'
+    channel -> broker.ingress 'One follow-up read'
+    broker.ingress -> broker.sessions 'Withdraw work when the reader disconnects'
+    broker.sessions -> broker.domains 'Request price enrichment'
+    broker.domains -> broker.warframe.relics 'Respect the same era and the latest observation'
+    broker.warframe.relics -> broker.warframe.market 'Bound and deduplicate quote work across peers'
+    broker.warframe.relics -> broker.jobs 'Re-rank against current stock and available prices'
+    channel -> observerWF.panels 'Update the existing panel without resetting interaction'
+  }
+
+  dynamic view kiosk {
+    #perspective-runtime
+    title 'Display known ownership without waiting for a quote'
+    observerWF.panels -> channel 'Read owned kiosk entries once per opening'
+    channel -> broker.ingress 'Supply a scoped request'
+    broker.ingress -> broker.sessions 'Register the current interest and supersede the old reply'
+    broker.sessions -> broker.domains 'Select the Warframe item owner'
+    broker.domains -> broker.warframe.relics 'Resolve the exact part or recipe'
+    broker.warframe.relics -> broker.warframe.projections 'Pin the last atomic inventory and equipment baseline'
+    broker.warframe.relics -> broker.warframe.catalog 'Join Foundry recipe aliases and equipment components even if Market is unavailable'
+    broker.warframe.relics -> broker.jobs 'Use only unique trade paths for prices; keep parent badges on built parts and blueprints'
+    broker.domains -> broker.sessions 'Publish badges and available prices without waiting on orders'
+    broker.sessions -> channel 'Return the inventory for the current stock'
+    channel -> observerWF.panels 'Accept the inventory independently of the hovered item'
+    observerWF.screens -> observerWF.panels 'Match unique title and ducats; show known badges now'
+    observerWF.panels -> observerWF.health 'Separate catalog errors from ambiguous matches or a missing item confirmed on a second sample'
+    observerWF.panels -> channel 'One outstanding quote; prefer the current hover over warming'
+    channel -> broker.ingress 'Request a listed slug'
+    broker.ingress -> broker.domains 'Dispatch a bounded quote request'
+    broker.domains -> broker.warframe.market 'Ask for a quote only on listed items'
+    broker.warframe.market -> broker.demand 'Share pending quotes or use a permitted stale value'
+    broker.demand -> broker.jobs 'Compile quote refresh and validation'
+    broker.jobs -> broker.network 'Refresh when needed'
+    broker.network -> wfSources.market 'Request under the current provider budget'
+    broker.network -> compute.completion 'Finish the shared read'
+    compute.completion -> compute.pool 'Resume quote validation'
+    compute.pool -> broker.jobs 'Return the validated quote'
+    broker.jobs -> broker.domains 'Retain the quote even if the old tooltip closed'
+    broker.domains -> broker.sessions 'Only current subscribers still need the result'
+    broker.sessions -> broker.ingress 'Resolve the active reply credit'
+    broker.ingress -> channel 'Return quote or known absence'
+    channel -> observerWF.panels 'Match opening and part before rendering'
+  }
+
+  dynamic view notificationLifetime {
+    #perspective-runtime #perspective-data
+    title 'Seed and filter persistent or desktop-scoped fissure alerts'
+    commands.requests -> toolOperations 'Set notification policy with a stable mutation ID'
+    toolOperations -> channel 'Submit with one bounded credit'
+    channel -> broker.ingress 'Submit mutation'
+    broker.ingress -> broker.sessions 'Check role and connection'
+    broker.sessions -> broker.domains 'Reserve the write lane'
+    broker.domains -> broker.warframe.alerts 'Validate mode and filters'
+    broker.warframe.alerts -> broker.store 'Commit receipt and policy before acknowledgement'
+    broker.warframe.alerts -> broker.policy 'Hold a background lease for persistent mode'
+    broker.policy -> broker.warframe.alerts 'Session demand instead follows GUI connections only'
+    broker.warframe.alerts -> broker.warframe.world 'Join the shared world observation'
+    broker.warframe.world -> broker.demand 'Request a refresh only when due'
+    broker.demand -> broker.jobs 'Share one refresh between alerts and current read subscribers'
+    broker.jobs -> compute.plan 'Declare missions and optional node labels with independent decoders'
+    broker.jobs -> broker.network 'Start transfers on the reactor'
+    broker.network -> wfSources.world 'Refresh current missions and stale labels'
+    broker.network -> compute.completion 'Fulfil each dependency as it finishes'
+    compute.completion -> compute.pool 'Decode and join named missions or report provider failure'
+    compute.pool -> broker.jobs 'Wake the reactor'
+
+    broker.jobs -> broker.domains 'Return a generation-tagged world snapshot'
+    broker.domains -> broker.warframe.alerts 'Apply filters and ignore already delivered events'
+    broker.warframe.alerts -> linuxServices.notify 'Publish the new notification'
+  }
+
+  dynamic view editorShortcut {
+    #perspective-runtime
+    title 'Request a different item while a trade editor owns the keyboard'
+    session.seat -> session.controls 'Offer an unconsumed key after capture and editing'
+    session.controls -> observerPOE.workspace 'Match Evaluate or Inspect against the saved chord'
+    observerPOE.workspace -> observerPOE.host 'Supersede the old item request; no game action yet'
+    session.controls -> session.keyboard 'Release the temporary keyboard, preserving pointer capture'
+    observerPOE.host -> session.activation 'Wait for verified game focus or retire the pending read on blur'
+    observerPOE.host -> session.gameInput 'Read a fresh selection only for the current request'
+    session.gameInput -> observerPOE.host 'Deliver one matching reply'
+    observerPOE.host -> observerPOE.evaluate 'Replace the reading state without closing the Market peer'
+  }
+
+  dynamic view marketPresence {
+    #perspective-runtime #perspective-data
+    title 'Market presence belongs to one game and account'
+    broker.sessions -> broker.policy 'Warframe starts with or without a desktop lease'
+    broker.policy -> broker.warframe.presence 'Allow publication of the saved choice only while Warframe is running'
+    broker.warframe.presence -> broker.jobs 'Read the local owner and explicit choice, not a grant to publish'
+    broker.warframe.presence -> broker.warframe.account 'An active game requests identity verification for a visible choice'
+    broker.warframe.account -> broker.network 'Serialize the profile check and token rotation without reading orders'
+    broker.network -> broker.warframe.account 'Return the verified identity or a failure'
+    broker.warframe.account -> broker.warframe.presence 'Grant the matching account only. On failure withdraw and invalidate stale watchers.'
+    broker.warframe.presence -> broker.network 'Request the wfm WebSocket subprotocol'
+    broker.network -> wfSources.market 'Drive TLS and upgrade through the multi socket reactor'
+    broker.network -> broker.warframe.presence 'Only a negotiated stream can receive the sign-in message'
+    broker.warframe.presence -> broker.network 'Authenticate the bound account; reconcile status after acknowledgement'
+    broker.network -> broker.warframe.presence 'Assemble a complete status event across fragments'
+    broker.warframe.presence -> broker.requests 'Publish status, not just the desired preference'
+    broker.policy -> broker.warframe.presence 'On Warframe exit retire the visible grant even with desktop demand'
+    broker.warframe.presence -> broker.network 'Drain any pending acknowledgement, request Invisible, then close on confirmation, error or timeout'
+  }
+
+  dynamic view remoteRecovery {
+    #perspective-runtime
+    title 'Reconcile a market edit with a missing reply'
+    workbench.editing -> channel 'Submit one typed order change with the displayed revision and a stable identity'
+    channel -> broker.ingress 'Use a desktop lease'
+    broker.ingress -> broker.capabilities 'Validate frame, UID and operation channel'
+    broker.capabilities -> broker.sessions 'Reject private commands on general or producer connections'
+    broker.sessions -> broker.domains 'Allocate a reply ticket, not a mutation lifetime'
+    broker.domains -> broker.warframe.account 'Serial account owner: replay any existing receipt before preparing a change'
+    broker.warframe.account -> broker.network 'Refresh profile and owned orders, including hidden listings'
+    broker.network -> broker.warframe.account 'Return private state and any token rotation'
+    broker.warframe.account -> broker.effects 'Check account and snapshot, calculate the desired post-edit order set'
+    broker.effects -> broker.writes 'Reserve one scoped unresolved intent'
+    broker.writes -> broker.store 'Commit intent fingerprint and desired digest before HTTP'
+    broker.effects -> broker.warframe.account 'Only a new durable identity authorizes dispatch'
+    broker.warframe.account -> broker.network 'Send the order mutation once'
+    broker.network -> wfSources.market 'Use a private connection without redirects'
+    broker.network -> broker.warframe.account 'Missing reply: leave the durable outcome unknown'
+    broker.warframe.account -> broker.network 'On the next read, including after replacement, fetch authoritative orders'
+    broker.network -> broker.warframe.account 'Return all orders under the same account'
+    broker.warframe.account -> broker.effects 'Compare observed state or require explicit review, never replay automatically'
+    broker.effects -> broker.writes 'Store observed or reviewed separately from confirmed and rejected'
+  }
+
+  dynamic view collectorWatch {
+    #perspective-runtime
+    title 'Live collector statistics without reading inventory or republishing player data'
+    commands.terminal -> commands.requests 'One snapshot, a bounded watch, or cancellation by job ID'
+    commands.requests -> toolOperations 'Keep the same connection and grant one credit after printing a sample'
+    toolOperations -> channel 'Request only counters'
+    channel -> broker.ingress 'Authenticate the consumer independently from the game owner'
+    broker.ingress -> broker.sessions 'Pin one outstanding request to the consumer'
+    broker.sessions -> broker.domains 'Require the current Warframe producer for a new read'
+    broker.domains -> broker.collectorWatches 'Keep at most four named watches, never create a job for a snapshot'
+    broker.collectorWatches -> broker.controls 'Combine due credits in one sampling dispatch, count missed intervals'
+    broker.controls -> broker.sessions 'Reject a result from another generation or game'
+    broker.sessions -> broker.collectorWatches 'Only the matching producer ticket can supply the counters'
+    broker.collectorWatches -> broker.requests 'Return sample or terminal state; disconnect cancels interest'
+    broker.requests -> broker.ingress 'Deliver one response to each credited reader'
+    broker.ingress -> channel 'Do not replay pending jobs after replacement'
+    channel -> toolOperations 'Validate sample and job identity'
+    toolOperations -> commands.terminal 'Print timings, queue pressure, totals and skipped intervals'
+  }
+
+  dynamic view serviceEvidence {
+    #perspective-runtime #perspective-data
+    title 'Service status from resident state, without provider work'
+    commands.requests -> toolOperations 'Terminal and MCP share a status query'
+    toolOperations -> channel 'Request counters only'
+    channel -> broker.ingress 'Read service status'
+    broker.ingress -> broker.domains 'Take one reactor observation'
+    broker.domains -> broker.evidence 'Uptime, attached games, desktop count and outstanding work'
+    broker.evidence -> broker.network 'Count pending and active transfers without URLs'
+    broker.evidence -> broker.warframe.market 'Read cache age and failures without pricing or warming the cache'
+    broker.evidence -> broker.requests 'Omit age for a nonresident catalog'
+    broker.requests -> broker.ingress 'No account, seller, query or location details'
+    broker.ingress -> channel 'Return the same projection to terminal and MCP'
+  }
+
+  dynamic view idleDoctor {
+    #perspective-runtime
+    title 'Managed doctor: no service activation'
+    commands.terminal -> commands.local 'Inspect local evidence'
+    commands.local -> inspector.compatibility 'Inspect installed files independently'
+    commands.local -> activation 'Detect idle or failed service behind a listening socket'
+    commands.local -> incidentHistory 'Read unresolved failures for this game if the managed store exists'
+  }
+
+  dynamic view doctor {
+    #perspective-runtime
+    title 'Doctor: installed files, activation, last observation and history'
+    commands.local -> inspector.compatibility 'Inspect files even when the service is down'
+    commands.local -> activation 'Detect a listening managed socket with an inactive service; do not wake it'
+    commands.local -> commands.requests 'Query a running service or an explicitly supplied socket'
+    commands.requests -> toolOperations 'Use bounded reads, never a producer lease'
+    toolOperations -> channel 'Read generation and session'
+    channel -> broker.ingress 'Submit a query credit'
+    broker.ingress -> broker.sessions 'Check role and live producer'
+    broker.sessions -> broker.requests 'Read session evidence'
+    broker.requests -> broker.controls 'When connected request a fresh report and check process identity again'
+    broker.requests -> broker.diagnostics 'Read unresolved incidents independently of live evidence'
+    broker.diagnostics -> broker.store 'Return open failures only'
+    broker.store -> incidentHistory 'Project open failures for the requested game'
+    broker.requests -> broker.sessions 'Return outcomes independently'
+    broker.sessions -> broker.ingress 'Deliver one reply per read'
+    broker.ingress -> channel 'Bounded responses'
+    channel -> toolOperations 'Check reply types and request IDs'
+    toolOperations -> commands.local 'Combine evidence without inferring success for missing observations'
+  }
+}
+
+views {
+  view operationOwners {
+    #perspective-implementation
+    title 'Commands, tools and recovery'
+    include commands.terminal, commands.requests, commands.mcp, commands.local, commands.forma, commands.paths, commands.launcher, commands.steamSetup,
+            arguments,
+            shellRegistration,
+            toolOperations,
+            datasetSchema,
+            journalReader,
+            incidentHistory,
+            channel
+  }
+
+  view protocolBoundary {
+    #perspective-implementation #perspective-data
+    title 'Message ownership across local clients'
+    include vocabulary,
+            messages,
+            channel,
+            session.service,
+            commands.mcp, commands.requests,
+            toolOperations,
+            inspector.commands,
+            broker.ingress, broker.capabilities, broker.requests, broker.sessions, broker.controls
+  }
+
+  view arcLauncher {
+    #perspective-implementation
+    title 'ARC status, launch and diagnostics'
+    include launcherARC,
+            arcStatus,
+            commands.terminal,
+            session.gameFiles, session.lifetime, session.installation
+  }
+}

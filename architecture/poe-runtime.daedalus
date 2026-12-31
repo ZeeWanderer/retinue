@@ -1,0 +1,357 @@
+views {
+  dynamic view itemEnrichment {
+    #perspective-runtime #perspective-data
+    title 'First inspection and optional catalog enrichment'
+    broker.domains -> broker.exile.inspection 'Parse item, keep warning identity distinct from search identity'
+    broker.exile.inspection -> broker.demand 'On Evaluate or Waystone demand join the shared ranking graph'
+    broker.exile.inspection -> broker.cache 'Probe three independent public documents'
+    broker.demand -> broker.jobs 'Continue clipboard evaluation against available catalog evidence'
+    broker.jobs -> broker.domains 'Return rows and report whether the optional catalog is loading'
+    broker.jobs -> broker.network 'Fetch missing or expired public facts'
+    broker.network -> poeProviders.repo 'Get base definitions, affix rolls or internal IDs'
+    broker.network -> compute.completion 'Resume dependent decoders'
+    compute.completion -> compute.pool 'Validate and index each document'
+    compute.pool -> broker.jobs 'Join all three indexes or expose unavailable enrichment'
+    broker.jobs -> broker.domains 'Release only follow-up readers awaiting this generation'
+  }
+
+  dynamic view exileActivation {
+    #perspective-runtime
+    title 'An item outlives focus, never its owning game'
+    observerPOE.runtime -> observerPOE.observation 'Resolve one current game'
+    observerPOE.runtime -> observerPOE.host 'Offer foreground process and surface state'
+    observerPOE.host -> session.activation 'Confirm the active game window'
+    session.activation -> session.gameInput 'Scope chords to that window only'
+    session.gameInput -> observerPOE.host 'Request Evaluate with a new copy identity'
+    observerPOE.host -> session.gameInput 'Wait for released modifiers and a fresh selection'
+    session.gameInput -> observerPOE.host 'Validate that focus and opening still match'
+    observerPOE.host -> observerPOE.evaluate 'Replace item, retire dependent reads'
+    observerPOE.evaluate -> session.service 'Resolve the item and its active filters'
+    session.service -> observerPOE.evaluate 'Return only current product revisions'
+    observerPOE.evaluate -> session.scene 'Show the item while results arrive'
+    session.activation -> observerPOE.host 'Suspend game shortcuts on loss of game foreground'
+    observerPOE.host -> session.window 'Continue presenting if the native editor took focus'
+    session.window -> observerPOE.host 'No game or editor focus remains'
+    observerPOE.host -> session.window 'Release keyboard, pointer and mapped content'
+    observerPOE.runtime -> observerPOE.host 'Same game regains focus'
+    observerPOE.host -> session.window 'Re-present retained item and selection'
+  }
+
+  dynamic view tradeAlerts {
+    #perspective-runtime
+    title 'Trade and listing sounds share a bounded queue, not a single overwritten effect'
+    observerPOE.observation -> observerPOE.offers 'Resolve logs beside the observed executable; try KakaoClient.txt only when Client.txt is absent'
+    observerPOE.runtime -> observerPOE.offers 'Accept one ordered log batch'
+    observerPOE.offers -> observerPOE.sounds 'Incoming request, then buyer arrival'
+    observerPOE.host -> observerPOE.sounds 'Take one enabled cue'
+    observerPOE.sounds -> compute.plan 'Play a named sound at the selected volume'
+    observerPOE.listingAlerts -> observerPOE.sounds 'A listing can arrive while the first sound plays'
+    observerPOE.host -> observerPOE.sounds 'After completion take the next distinct cue, respecting current settings'
+  }
+
+  dynamic view exileStash {
+    #perspective-runtime
+    title 'Resolve an incoming item without submitting a market search'
+    observerPOE.offers -> observerPOE.locator 'Select live incoming requests with the stash open'
+    observerPOE.locator -> session.service 'Read distinct item names under a cancellable revision'
+    session.service -> channel 'Send a bounded catalog request'
+    channel -> broker.ingress 'Decode item_bases without a league'
+    broker.domains -> broker.exile.trade 'Match an unambiguous longest base on word boundaries in the item index'
+    session.service -> observerPOE.locator 'Ignore expired identities and unresolved types'
+    observerPOE.locator -> observerPOE.hud 'On Locate, paint the cell without intercepting input'
+  }
+
+  dynamic view exileAction {
+    #perspective-runtime
+    title 'A click does not need a repaint to dispatch work'
+    session.activation -> observerPOE.host 'Authorize game shortcuts only for the verified foreground window'
+    observerPOE.host -> session.window 'Admit panel input during a native keyboard lease as well'
+    observerPOE.host -> session.window 'Drain buffered events against accepted geometry'
+    session.seat -> session.controls 'Deliver one ordered batch'
+    session.controls -> presentation.actions 'Activate the mounted handler'
+    presentation.actions -> presentation.updates 'Change the current request or effect'
+    observerPOE.runtime -> observerPOE.evaluate 'In the same turn, reconcile current work'
+    observerPOE.evaluate -> session.service 'Submit changed demand before waiting for presentation'
+    observerPOE.host -> session.window 'Present only if needed and credited'
+  }
+
+  dynamic view exileHud {
+    #perspective-runtime
+    title 'Validate the player once and gate each HUD element separately'
+    observerPOE.observation -> session.service 'Observe the current character under the game lease'
+    session.service -> observerPOE.observation 'Return session totals, pace and bounded visits'
+    observerPOE.observation -> observerPOE.offers 'Start the AFK subscription at the end of the active game log'
+    observerPOE.offers -> observerPOE.report 'An explicit log event enters AFK; no focus inference'
+    observerPOE.report -> observerPOE.hud 'Select the saved variant'
+    observerPOE.observation -> observerPOE.hud 'Use the local scene and panels, then check receipt identity, level and freshness'
+    observerPOE.hud -> observerPOE.workspace 'Join the window stack independently of the active editor'
+    observerPOE.hud -> session.scene 'Publish only the current visible page'
+    observerPOE.hud -> session.loop 'Register the next display boundary'
+    observerPOE.observation -> observerPOE.hud 'Inventory opens locally before a service reply'
+    observerPOE.hud -> session.scene 'Hide the corner and pinned Mini, keep the AFK peer and eligible bottom XP'
+  }
+
+  dynamic view exileAreaContext {
+    #perspective-runtime
+    title 'Join optional log context to the current visit, independently of panel detection'
+    observerPOE.observation -> observerPOE.offers 'Read bounded history for area context only, without replaying whispers or AFK'
+    observerPOE.offers -> observerPOE.observation 'Report waiting, read failure or recovery independently from the game state'
+    observerPOE.offers -> observerPOE.hud 'Generating level: clear the previous tile immediately'
+    observerPOE.observation -> observerPOE.hud 'The current area may change before or after the log pair'
+    observerPOE.offers -> observerPOE.hud 'Match the same log client and a nonzero tile hash within 30 seconds'
+    observerPOE.observation -> observerPOE.hud 'Require a fresh matching player, local zone, latest accepted zone and current progress visit'
+    observerPOE.hud -> session.scene 'Enrich Session and Full recap only, never infer encounter visibility'
+  }
+
+  dynamic view exileRestart {
+    #perspective-runtime
+    title 'Rebase progress without resetting the player session'
+    observerPOE.hud -> observerPOE.observation 'Confirm against the cursor that opened the prompt'
+    observerPOE.observation -> session.service 'Queue once on the current producer connection'
+    session.service -> channel 'Send RestartExile with the observed cursor'
+    channel -> broker.ingress 'Reserve a single response'
+    broker.ingress -> broker.capabilities 'Require the PoE2 producer'
+    broker.domains -> broker.exile.player 'Validate the progress generation and rebase at the latest sample'
+    broker.exile.player -> broker.sessions 'Wake existing watchers without synthesizing game events'
+    observerPOE.observation -> observerPOE.hud 'Consume the receipt; never retry after a disconnect'
+    observerPOE.hud -> observerPOE.ledger 'Start a new ledger on acknowledgement without clearing the offer history'
+  }
+
+  dynamic view exileLedger {
+    #perspective-runtime #perspective-data
+    title 'Complete a whisper and value a whole trade without sharing the message'
+    observerPOE.runtime -> observerPOE.offers 'Accept the ordered log batch and suppress duplicate requests'
+    observerPOE.offers -> observerPOE.host 'Display only when eligible, independent of monitoring'
+    observerPOE.host -> observerPOE.offers 'Complete by offer identity'
+    observerPOE.offers -> observerPOE.ledger 'Accumulate the sale or purchase by its set of currencies'
+    observerPOE.ledger -> session.service 'On demand request missing conversion rates by league and unit'
+    session.service -> broker.exile.prices 'Resolve the currency labels and selected quote'
+    session.service -> observerPOE.ledger 'Accept only the matching valuation revision'
+    observerPOE.ledger -> observerPOE.host 'Show totals and valued fraction, omitting incomplete baskets'
+  }
+
+  dynamic view exileWheel {
+    #perspective-runtime
+    title 'Release a held shortcut into a local picture note'
+    session.gameInput -> observerPOE.host 'Press an enabled shortcut while the game is active'
+    observerPOE.host -> observerPOE.utilities 'Snapshot marks and actions at the press origin'
+    observerPOE.host -> session.gameInput 'Request a sample only while the gesture is active'
+    session.gameInput -> observerPOE.host 'Match the original binding; verify the active game again on release'
+    observerPOE.host -> observerPOE.utilities 'Project the final pointer into the fitted overlay; select from the displayed center'
+    observerPOE.utilities -> observerPOE.library 'For a note, select the stored content'
+    observerPOE.utilities -> session.operation 'For a picture only, schedule a bounded local file read'
+    session.operation -> paint.assets 'Decode on the CPU executor after the read'
+    session.operation -> observerPOE.utilities 'Accept only for the requesting reader generation'
+  }
+
+  dynamic view exilePreferences {
+    #perspective-runtime
+    title 'A preference becomes active only after its document is accepted'
+    observerPOE.host -> observerPOE.preferences 'Open an editor from committed settings'
+    observerPOE.preferences -> observerPOE.host 'For shortcut capture, suspend grabs and reserve key delivery'
+    session.window -> observerPOE.preferences 'Deliver the physical chord before editor or navigation shortcuts'
+    observerPOE.preferences -> observerPOE.library 'Reject conflicts or queue the changed settings snapshot'
+    observerPOE.library -> session.operation 'Validate and atomically replace the selected unchanged source'
+    session.operation -> observerPOE.library 'Publish success or leave the previous snapshot active'
+    observerPOE.library -> observerPOE.host 'Reconcile game bindings from accepted intent'
+    observerPOE.library -> observerPOE.evaluate 'Snapshot the profile book for each new activation'
+    observerPOE.evaluate -> session.service 'Request ranges for custom IDs with this item'
+    session.service -> observerPOE.evaluate 'Select defaults against matching category, ranges and revision'
+  }
+
+  dynamic view marketWorkspace {
+    #perspective-runtime #perspective-data
+    title 'Transfer from the library to a Market editor without retiring the item'
+    presentation.actions -> observerPOE.workspace 'Open Market above the trading task'
+    observerPOE.workspace -> presentation.windows 'Keep the first window mounted; layer the library above it'
+    observerPOE.workspace -> session.scene 'Raise exposed peers without intercepting the first action; only option popovers redirect to dismissal'
+    observerPOE.workspace -> observerPOE.market 'Give the library separate drag, scroll and editor state'
+    presentation.actions -> observerPOE.workspace 'New search: dismiss library and activate the Market editor'
+    observerPOE.workspace -> presentation.windows 'Mount editor with its own identity at the library position'
+    observerPOE.workspace -> observerPOE.evaluate 'Keep servicing the original item on its own transport'
+    observerPOE.workspace -> observerPOE.market 'Advance the editor on a second transport and independent request revisions'
+    observerPOE.market -> session.service 'Request listings without invalidating the item search'
+    session.service -> observerPOE.market 'Admit only replies for the current Market criteria'
+    presentation.actions -> observerPOE.workspace 'Close Market and retire its editor'
+    observerPOE.workspace -> observerPOE.evaluate 'Expose the original item and results without another lookup'
+  }
+
+  dynamic view windowPositions {
+    #perspective-runtime
+    title 'Remember a window across reopening and companion replacement'
+    observerPOE.library -> observerPOE.workspace 'Restore a saved origin on first use of each logical window'
+    observerPOE.workspace -> presentation.windows 'Clamp to the current screen without overwriting the saved point'
+    presentation.actions -> observerPOE.workspace 'Move the specific title bar in logical units'
+    observerPOE.workspace -> observerPOE.library 'Commit the final position on release; combine outstanding moves with the next settings write'
+    observerPOE.library -> session.operation 'Save without overwriting pending changes to other documents'
+    session.operation -> observerPOE.library 'Accept the updated workspace or report a conflict'
+  }
+
+  dynamic view tradeRequestOwnership {
+    #perspective-runtime #perspective-data
+    title 'Search results belong to the requesting window, not the focused one'
+    observerPOE.evaluate -> session.service 'Start the item search on its own request slot'
+    presentation.actions -> observerPOE.workspace 'Open New search and give keyboard input to Market'
+    observerPOE.market -> session.service 'Submit a different base on the Market request slot'
+    session.service -> observerPOE.evaluate 'Item reply: update the item table without taking focus'
+    presentation.actions -> observerPOE.workspace 'Activate Evaluate while the Market request is still pending'
+    session.service -> observerPOE.market 'Market reply: update the Market table without taking focus'
+    observerPOE.workspace -> observerPOE.evaluate 'A different copied item retires only the old item requests'
+  }
+
+  dynamic view marketGroups {
+    #perspective-runtime #perspective-data
+    title 'Reopen market criteria and edit a stat group'
+    observerPOE.host -> observerPOE.market 'Select saved criteria and retire the previous editor'
+    observerPOE.market -> session.service 'Resolve up to 160 distinct stat IDs in one separate read'
+    session.service -> channel 'Send typed catalog demand'
+    channel -> broker.ingress 'Check caller and lookup bounds'
+    broker.ingress -> broker.sessions 'Register a cancellable read'
+    broker.sessions -> broker.domains 'Route to the catalog owner'
+    broker.domains -> broker.exile.trade 'Look up labels and options in the stats index, without a league or listing search'
+    session.service -> observerPOE.market 'Admit definitions only for the current draft'
+    observerPOE.host -> observerPOE.market 'Commit local mode, bounds, toggles or a new group with its first stat'
+    observerPOE.market -> session.service 'Resolve all stat IDs from an accepted listing on a separate cancellable revision'
+    session.service -> observerPOE.market 'Append a new group only on complete resolution with the original search still current'
+    observerPOE.market -> observerPOE.library 'Persist criteria, not catalog labels or unresolved picker state'
+  }
+
+  dynamic view tradeSettings {
+    #perspective-runtime
+    title 'Open settings while evaluating an item and return to the same search'
+    presentation.actions -> observerPOE.workspace 'Gear or F9, with an active trading task'
+    observerPOE.workspace -> observerPOE.preferences 'Retain the trading task as context for the editor; release row hover'
+    observerPOE.workspace -> presentation.windows 'Present the same movable Settings window above the mounted task'
+    observerPOE.workspace -> session.scene 'Activate exposed controls on first click; only an open option popover captures outside clicks'
+    session.service -> observerPOE.evaluate 'Still accept matching estimates and result pages'
+    presentation.actions -> observerPOE.workspace 'Dismiss the innermost choice, page or Settings window'
+    observerPOE.workspace -> observerPOE.evaluate 'Resume interaction without copying the item or resubmitting the search'
+    observerPOE.workspace -> session.scene 'Restore task controls with their existing draft and scroll position'
+  }
+
+  dynamic view tradeEdit {
+    #perspective-runtime
+    title 'Commit a filter or replace a sorted result set'
+    presentation.editor -> observerPOE.evaluate 'Deliver a committed bound value with the editor generation'
+    observerPOE.evaluate -> session.service 'Cancel obsolete demand; reject late replies by slot revision'
+    observerPOE.evaluate -> presentation.updates 'Publish edited range, validity and search state'
+    presentation.actions -> observerPOE.evaluate 'Expand an estimate or enable its suggested editable rows without replacing manual selections'
+    observerPOE.evaluate -> session.service 'Request independent details once per item and league'
+    session.service -> observerPOE.evaluate 'Merge only matching factors, preserving the displayed price'
+    presentation.actions -> presentation.updates 'Select a new sort order while keeping the accepted rows'
+    observerPOE.evaluate -> session.service 'Request the new order, then the first range for its handle'
+    session.service -> observerPOE.evaluate 'Match request revision, handle and search ID'
+    observerPOE.evaluate -> session.scene 'Replace the listing collection and reset only its offset'
+  }
+
+  dynamic view tradeRead {
+    #perspective-runtime #perspective-data
+    title 'Evaluate and Market: independent search, page, estimate and currency comparisons'
+    observerPOE.evaluate -> session.service 'Offer item identity and active filter revision'
+    session.service -> channel 'Issue independent search, page and estimate reads'
+    channel -> broker.ingress 'Match role, game session and operation'
+    broker.ingress -> broker.sessions 'Register separate result and estimate interests'
+    broker.sessions -> broker.domains 'Select domain owners'
+    broker.domains -> broker.exile.inspection 'Resolve modifier identities, preset eligibility, Quick selection and the full order for Broad'
+    broker.domains -> broker.exile.prices 'Use the item key for estimates or quote history independently of stock filters'
+    broker.exile.prices -> broker.demand 'Join an eligible estimate by payload; request ranked factors only on disclosure'
+    broker.domains -> broker.exile.trade 'Bind the query, sort and requested result range'
+    broker.exile.trade -> broker.exile.player 'Resolve scoped league'
+    broker.exile.trade -> broker.diagnostics 'Report filter preparation by Evaluate, Market or exchange origin'
+    broker.exile.trade -> broker.demand 'Join the search through decoded handle publication or reuse same-league listings; keep each caller revision'
+    broker.demand -> broker.jobs 'Prepare only missing listing IDs in the order pinned by the search handle'
+    broker.exile.trade -> broker.quota 'Read automatic reserve and policy expiry before issue'
+    broker.jobs -> broker.network 'Issue on the reactor'
+    broker.network -> broker.quota 'Wait outside the compute pool for the correct quota'
+    broker.network -> poeProviders.trade 'Fetch at most ten requested listings'
+    broker.network -> broker.exile.trade 'Reconcile route with provider policy and counters before admitting the next transfer'
+    broker.network -> compute.completion 'Complete a trade response'
+    compute.completion -> compute.pool 'Decode one response'
+    compute.pool -> broker.jobs 'Return typed levels, sockets, DPS, quality, method and listing time with item requirements and property value ranges'
+    broker.jobs -> broker.exile.trade 'Return the outcome of the actual request, independently of cache reuse'
+    broker.exile.trade -> broker.diagnostics 'Report fresh search, exchange or listing failures and recovery without item or seller content'
+    broker.diagnostics -> broker.writes 'Queue changed checks before a subsequent doctor read; do not delay the trade reply on storage'
+    broker.jobs -> broker.domains 'Return the submitted revision to the current ticket'
+    broker.domains -> broker.sessions 'Publish request-local results and a monotonic observation of the shared provider budget'
+    broker.sessions -> broker.ingress 'Return the matching reply'
+    broker.ingress -> channel 'Deliver result revision'
+    channel -> session.service 'Complete only the matching request'
+    session.service -> observerPOE.evaluate 'Ignore obsolete rows even if they completed last'
+    observerPOE.evaluate -> observerPOE.tradeBudget 'Offer the daemon observation independently of result success'
+    observerPOE.market -> observerPOE.tradeBudget 'Offer observations from the independent Market connection'
+    observerPOE.tradeBudget -> presentation.updates 'One countdown for both windows, independent of foreground and close order'
+    observerPOE.evaluate -> presentation.updates 'Publish estimates between the item and listings independently of results expansion'
+    observerPOE.evaluate -> observerPOE.currencies 'Publish prices without an image dependency'
+    observerPOE.evaluate -> session.service 'For mixed non-exchange asks, request rates for the published league and currency set'
+    session.service -> observerPOE.evaluate 'Apply current factors only; failed coverage leaves provider order intact'
+    observerPOE.evaluate -> presentation.updates 'Project price order and hover equivalents without changing listing identity or scroll position'
+    observerPOE.currencies -> session.service 'Resolve current currency IDs and request matching artwork'
+    observerPOE.currencies -> session.pictures 'Bind verified descriptors to observed price slots'
+    session.pictures -> observerPOE.currencies 'Replace fallbacks as individual images become available'
+    session.controls -> presentation.input 'Visit clipped scroll routes in the accepted frame'
+    session.controls -> presentation.actions 'Deliver the visible content interval on the event owner'
+    presentation.actions -> observerPOE.evaluate 'Check publication, visible tail, pending requests and failures'
+    observerPOE.evaluate -> observerPOE.tradeBudget 'Consult the current retry boundary while the offset is still pending'
+    observerPOE.evaluate -> session.service 'Issue one revocable next offset when due'
+    session.service -> observerPOE.evaluate 'A successful empty page with more offsets keeps the previous table until a replacement arrives'
+    observerPOE.evaluate -> presentation.updates 'Report a failed read in the existing table header, or on the item if there is no table'
+  }
+
+  dynamic view exchange {
+    #perspective-runtime
+    title 'Exchange: one provider result, local display order and whole lots'
+    observerPOE.market -> session.service 'Submit disjoint Have and Want sets, stock, group flag, status and league'
+    session.service -> channel 'Keep the request revision'
+    channel -> broker.ingress 'Request Exchange for this session'
+    broker.ingress -> broker.sessions 'Route the active reader'
+    broker.sessions -> broker.domains 'Resolve the league'
+    broker.domains -> broker.exile.trade 'Validate both sides; omit display sort from the remote request and cache identity'
+    broker.exile.trade -> broker.demand 'Share the search through publication of sellers and their matching offers'
+    broker.domains -> broker.sessions 'Return seller groups, whole-lot terms and localized phrases'
+    broker.sessions -> broker.ingress 'Return the matching reply'
+    broker.ingress -> channel 'Deliver result revision'
+    channel -> session.service 'Match the operation'
+    session.service -> observerPOE.market 'Initialize quantities from the stock minimum, limited by whole lots available'
+    observerPOE.market -> observerPOE.currencies 'Resolve artwork independently for both sides'
+    observerPOE.market -> session.scene 'Keep unlike pairs in seller order; allow local sorting only for comparable sellers'
+    observerPOE.host -> observerPOE.market 'Change quantity, sort, fold or explicitly copy against the selected publication'
+    observerPOE.market -> session.scene 'Refresh totals and rows without a new provider read'
+  }
+
+  dynamic view liveSearch {
+    #perspective-runtime #perspective-data
+    title 'Market alerts: the saved library survives changes to the live session'
+    observerPOE.market -> session.service 'Search saved criteria with live intent attached to this request'
+    session.service -> observerPOE.market 'Return the actual trade result, not the filter-sharing URL'
+    observerPOE.market -> tradeBrowser 'Open a live results page by explicit user action'
+    observerPOE.market -> observerPOE.listingAlerts 'Remember the label and color against the result key'
+    observerPOE.listingAlerts -> observerPOE.observation 'Offer keys only for silent or sound mode'
+    observerPOE.observation -> session.service 'Replace the enabled search fingerprints on the producer connection'
+    session.service -> channel 'Watch batches separately from player data'
+    channel -> broker.ingress 'Register a reply credit'
+    broker.ingress -> broker.capabilities 'Gate subscription changes to the current PoE2 producer'
+    broker.sessions -> broker.domains 'Route registration and watches to a single owner'
+    broker.domains -> broker.exile.live 'Listen under demand, with an independent cursor'
+    tradeBrowser.marketExtension -> broker.exile.live 'Check loopback host, extension origin, path, fingerprint and bounded count'
+    broker.exile.live -> broker.sessions 'Publish a nonzero batch only to waiting credits'
+    observerPOE.observation -> observerPOE.listingAlerts 'Consume each accepted cursor once'
+    observerPOE.listingAlerts -> observerPOE.host 'Schedule expiry of up to four notices'
+    observerPOE.listingAlerts -> observerPOE.sounds 'In sound mode queue an eligible listing event'
+    broker.exile.player -> broker.exile.live 'Revoke registrations and withdraw the listener at a session boundary'
+    broker.exile.live -> broker.sessions 'Wake watchers with a discontinuity, never replay a prior character'
+  }
+
+  dynamic view exileSession {
+    #perspective-runtime #perspective-data
+    title 'Retain session continuity, distinguish partial observations and signal lost events'
+    observerPOE.observation -> session.service 'Submit ordered snapshots only on the current game lease'
+    session.service -> channel 'Transfer observation or failed read with sequence and observation time'
+    channel -> poeModel 'Validate player, XP, social identity and coherent population'
+    channel -> broker.ingress 'Attach the versioned request to one reply slot'
+    broker.ingress -> broker.capabilities 'Require a PoE2 producer for observations, not for watches'
+    broker.sessions -> broker.domains 'Dispatch the typed request to the active process scope'
+    broker.domains -> broker.exile.player 'Reject ambiguous retries, reconcile identity and retain bounded progress'
+    broker.exile.player -> broker.sessions 'Publish the latest state, requested event delta and any gap'
+    broker.sessions -> broker.ingress 'Return a fresh cursor to each waiting reader'
+  }
+}

@@ -1,0 +1,45 @@
+// These are executable checks, not calls made by a frame. Keep the test edges
+// out of dependency paths and the order of execution in the runtime views.
+model {
+  frameChecks = boundary 'Frame acceptance checks' {
+    #perspective-verification
+    metadata { source 'test/CMakeLists.txt' }
+    input = component 'Displayed actions' {
+      #perspective-verification
+      metadata { source 'test/ui/surface.view.cpp' constraint 'requireIncoming verification presentation.actions' }
+    }
+    admission = component 'Resize, retirement and refused commits' {
+      #perspective-verification
+      metadata { source 'test/session/pump.cpp' constraint 'requireIncoming verification session.output' }
+    }
+    metrics = component 'Offers, sibling changes and grid crossings' {
+      #perspective-verification
+      metadata { source 'test/ui/views.view.cpp' constraint 'requireIncoming verification presentation.layout' }
+    }
+    repaint = component 'Fragmented repair and painter order' {
+      #perspective-verification
+      metadata { source 'test/paint/raster.cpp' constraint ['requireIncoming verification paint.raster', 'requireIncoming verification paint.repair'] }
+    }
+    lanes = component 'Host preparation join and band coverage' {
+      #perspective-verification
+      metadata { source 'vendor/blend2d/blend2d-testing/retinue/worker_contract.cpp' constraint ['requireIncoming verification compute.pool', 'requireIncoming verification paint.bands'] }
+    }
+  }
+
+  presentation.actions -[checkedBy]-> frameChecks.input 'Rebinding follows the accepted revision, even after a label-only change'
+  session.output -[checkedBy]-> frameChecks.admission 'Refusal preserves the last input and revocation cancels publication'
+  presentation.layout -[checkedBy]-> frameChecks.metrics 'Reuse flexible offers only while all negotiation inputs agree'
+  paint.repair -[checkedBy]-> frameChecks.repaint 'Keep backing repair distinct from presentation damage'
+  paint.raster -[checkedBy]-> frameChecks.repaint 'Preserve crop, order and occurrence translation across disjoint clips'
+  compute.pool -[checkedBy]-> frameChecks.lanes 'Independent lane and participant counts'
+  paint.bands -[checkedBy]-> frameChecks.lanes 'Submit each row band once after geometry and source preparation'
+}
+
+views {
+  view frameVerification {
+    #perspective-verification
+    title 'Executable checks for each frame boundary'
+    include frameChecks.*, presentation.actions, session.output, presentation.layout,
+            paint.repair, paint.raster, compute.pool, paint.bands
+  }
+}

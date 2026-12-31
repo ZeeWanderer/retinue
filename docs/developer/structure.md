@@ -2,7 +2,7 @@
 
 Retinue has one local service, three graphical clients, a launch-only companion
 and two command-line programs. Follow the source from the [target list](../../src/CMakeLists.txt).
-The [architecture model](../../architecture/system.c4) describes both ownership
+The [architecture model](../../architecture/system.daedalus) describes both ownership
 and user journeys. It is not required to build or run the applications.
 
 ## Who owns what?
@@ -29,6 +29,17 @@ the desktop's selection and subscriptions, not the player's records.
 A [view](../ui/first-view.md) reads observable state. Its geometry, input
 targets and paint belong to the same accepted presentation. A client does
 not create Blend2D contexts or choose raster cache victims.
+
+To trace a click, start with the [desktop journeys](../../architecture/desktop-journeys.daedalus)
+or [overlay states](../../architecture/overlay-ux.daedalus). A transition describes
+what the user sees next. Follow `implementedBy` to the handler, then
+`dependsOn` to the services it needs. A callback to a client does not make
+the shared UI library depend on that client.
+
+For a click during a redraw, follow [action publication](../../architecture/presentation.daedalus)
+and [paint and repair](../../architecture/paint-compiler.daedalus).
+The [frame checks](../../architecture/frame-contracts.daedalus) link each
+boundary to the test that exercises it.
 
 ## Source organization
 

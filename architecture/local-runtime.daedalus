@@ -1,0 +1,58 @@
+specification {
+  deploymentNode machine
+  deploymentNode processGroup
+}
+
+deployment {
+  linux = machine 'Linux user session' {
+    apps = processGroup 'Independent user applications' {
+      instanceOf commands
+      instanceOf workbench
+      instanceOf inspector
+      instanceOf tradeBrowser
+    }
+    companions = processGroup 'Game launchers and companions' {
+      instanceOf observerWF
+      instanceOf observerPOE
+      instanceOf launcherARC
+    }
+    manager = processGroup 'Optional user manager' {
+      instanceOf activation
+    }
+    supervisor = processGroup 'Daemon supervisor' {
+      instanceOf switchboard
+    }
+    generation = processGroup 'Service worker' {
+      instanceOf broker
+    }
+    replacement = processGroup 'Candidate worker before activation' {
+      instanceOf broker
+    }
+    manager.activation -[communicatesWith]-> supervisor.switchboard 'Keep the listener across idle exits and restarts'
+    supervisor.switchboard -[communicatesWith]-> generation.broker 'Pass the listener and grant a single generation the right to write'
+    supervisor.switchboard -[communicatesWith]-> replacement.broker 'Probe before pausing the active worker; import a checkpoint before granting authority'
+    generation.broker -[communicatesWith]-> supervisor.switchboard 'Yield a checkpoint on pause; resume only if activation fails before grant'
+    apps.commands -[communicatesWith]-> generation.broker 'Local commands and subscriptions'
+    apps.workbench -[communicatesWith]-> generation.broker 'Desktop projections and actions'
+    apps.inspector -[communicatesWith]-> generation.broker 'Daemon-backed inspection'
+    companions.observerWF -[communicatesWith]-> generation.broker 'Warframe lease, observations and services'
+    companions.observerPOE -[communicatesWith]-> generation.broker 'PoE2 lease, observations and services'
+    apps.tradeBrowser -[communicatesWith]-> generation.broker 'Optional loopback listing counts, not the Unix control socket'
+  }
+}
+
+views {
+  deployment view localRuntime {
+    #perspective-deployment #perspective-runtime
+    title 'Local process boundaries'
+    description 'Clients may run separately or together. Both game leases share one active worker. The managed supervisor detects changed package images. For automatic or explicit replacement it probes another worker before transferring authority. Identical copies leave clients connected. Companion reload does not restart the daemon.'
+    include linux.apps.*, linux.companions.*, linux.manager.*, linux.supervisor.*, linux.generation.*
+  }
+
+  deployment view workerTransfer {
+    #perspective-deployment #perspective-runtime
+    title 'Worker replacement without concurrent writers'
+    description 'Instances denote roles during replacement. The supervisor retains the same listener. A failed probe leaves the current worker live. After pause the new worker must accept the checkpoint before grant. A successful grant is final and the former worker retires.'
+    include linux.manager.*, linux.supervisor.*, linux.generation.*, linux.replacement.*
+  }
+}
