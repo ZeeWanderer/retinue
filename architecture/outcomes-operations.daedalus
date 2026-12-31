@@ -21,7 +21,7 @@ model {
                   'test target test/daemon/reference.py#L370-L432@23f87bb316423dc0',
                   'test target test/daemon/reference.py#L932-L959@8efae0ce8077670d',
                   'test target test/daemon/artwork.py#L249-L313@15725caca020c244',
-                  'test target test/daemon/notifications.py#L415-L428@5d0c2e597d4c28c0',
+                  'test target test/daemon/notifications.py#L415-L428@eab9778d1c70936a',
                   'test target test/session/pictures.cpp#L259-L361@25a64d158e35d3b5',
                   'test target test/daemon/artwork.py#L316-L338@d3f3d0949278ffd5']
       }
@@ -32,20 +32,25 @@ model {
       #perspective-ux #perspective-implementation
       metadata {
         constraint ['requireIncoming realization productContract.incidents', 'require realization']
-        interaction 'incidents' surface 'Warframe CLI' target 'Filtered diagnostic records'
-        evidence ['test surface test/daemon/tools.py#L547-L549@14193bb3b59c5c8e',
-                  'test target test/daemon/tools.py#L538-L584@81c631dbcf1761f9',
-                  'test target test/inspect/daemon.py#L160-L168@fe125bdd71a99c3c']
+        interaction 'incidents' surface 'Warframe and PoE2 CLI' target 'Filter open checks or inspect previous failures, changed causes and recovery by game'
+        evidence ['test surface test/daemon/tools.py#L550-L552@14193bb3b59c5c8e',
+                  'test target test/daemon/tools.py#L541-L657@6f71799647076706',
+                  'test target test/inspect/daemon.py#L160-L175@4d164b7819f847ed',
+                  'test target test/daemon/trade.py#L324-L384@456d696b9d67f079',
+                  'test target test/daemon/trade.py#L1124-L1167@a393ce4004a22ab4',
+                  'test target test/daemon/relics.py#L95-L115@9c711470eaa549da']
       }
-      -[implementedBy]-> broker.warframe.observations 'Read'
+      -[implementedBy]-> broker.warframe.observations 'Read the query projection'
+      -[implementedBy]-> incidentHistory 'Select one consistent episode history including changes and recovery'
+      -[implementedBy]-> commands.terminal 'Filter check names without changing stored health'
     }
     captures = component 'Separate active jobs and completed reports' {
       #perspective-ux #perspective-implementation
       metadata {
         constraint ['requireIncoming realization productContract.captures', 'require realization']
         interaction 'captures' surface 'Warframe CLI' target 'Filtered capture records'
-        evidence ['test surface test/daemon/tools.py#L598-L600@bdca52c05e0cabae',
-                  'test target test/daemon/tools.py#L586-L627@3d235982b9198716',
+        evidence ['test surface test/daemon/tools.py#L671-L673@bdca52c05e0cabae',
+                  'test target test/daemon/tools.py#L659-L700@3d235982b9198716',
                   'test target test/wfcompanion/health.cpp#L54-L75@57b64ee6206b7ed9',
                   'test target test/wfcompanion/health.cpp#L317-L331@12728a24f98323f7']
       }
@@ -56,9 +61,9 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.retainedLogs', 'require realization']
         interaction 'retainedLogs' surface 'Warframe diagnostics' target 'Query retained companion and service events by time, level, message and source, including rotated records and events without timestamps'
-        evidence ['test surface test/daemon/tools.py#L755-L759@b2ca7ce5fa3d75a3',
-                  'test target test/daemon/tools.py#L755-L809@4407e5cf0c323e2a',
-                  'test target test/daemon/relics.py#L745-L776@4a68fa3aa46b7241']
+        evidence ['test surface test/daemon/tools.py#L828-L832@b2ca7ce5fa3d75a3',
+                  'test target test/daemon/tools.py#L828-L882@4407e5cf0c323e2a',
+                  'test target test/daemon/relics.py#L749-L780@4a68fa3aa46b7241']
       }
       -[implementedBy]-> broker.warframe.events 'Select a retained event without creating or clearing an incident'
     }
@@ -67,8 +72,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.captureLifetime', 'require realization']
         interaction 'captureLifetime' surface 'Warframe diagnostics' target 'Inspect request expiry and the age, revision and last read error of cached equipment even when a previous result remains available'
-        evidence ['test surface test/daemon/tools.py#L872-L879@5a7adb27ee9d7f89',
-                  'test target test/daemon/tools.py#L872-L942@d8471bd7a3ed939c',
+        evidence ['test surface test/daemon/tools.py#L945-L952@5a7adb27ee9d7f89',
+                  'test target test/daemon/tools.py#L945-L1015@d8471bd7a3ed939c',
                   'test target test/wfcompanion/commands.cpp#L111-L136@9da21844587eb16b',
                   'test target test/wfcompanion/companion.py#L189-L217@b27b4a4814272253']
       }
@@ -96,10 +101,10 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.serviceEvidence', 'require realization']
         interaction 'serviceEvidence' surface 'Service status' target 'Inspect uptime, outstanding work and cache state from the terminal and MCP'
-        evidence ['test surface test/daemon/tools.py#L359-L365@7c2c027db5b51f06',
-                  'test target test/daemon/tools.py#L347-L372@3f049870db53b87d',
+        evidence ['test surface test/daemon/tools.py#L362-L368@7c2c027db5b51f06',
+                  'test target test/daemon/tools.py#L350-L375@3f049870db53b87d',
                   'test target test/daemon/relics.py#L74-L111@1f6152e924441d4f',
-                  'test target test/daemon/relics.py#L150-L183@a0eb1dd2a13e6c92']
+                  'test target test/daemon/relics.py#L154-L187@a0eb1dd2a13e6c92']
       }
       -[implementedBy]-> broker.evidence 'Inspect uptime, HTTP work and resident Market pressure'
       -[implementedBy]-> toolOperations 'Share the same read-only status between terminal and MCP'
@@ -125,13 +130,13 @@ model {
         result 'Wait for a reader before dispatch, then report the applied outcome'
         surface 'Companion controls'
         target 'Await the first listener without sending a control to a replacement lease or retrying a sent command'
-        evidence ['test surface test/daemon/tools.py#L995-L997@8206f73bddbf546c',
-                  'test gesture test/daemon/tools.py#L996-L999@27a7583ddc5eba7e',
-                  'test result test/daemon/tools.py#L1000-L1004@6b0f9755b1388d10',
+        evidence ['test surface test/daemon/tools.py#L1068-L1070@8206f73bddbf546c',
+                  'test gesture test/daemon/tools.py#L1069-L1072@27a7583ddc5eba7e',
+                  'test result test/daemon/tools.py#L1073-L1077@6b0f9755b1388d10',
                   'test target test/daemon/sessions.py#L202-L224@842ed8d04dd891d4',
                   'test target test/daemon/sessions.py#L226-L236@6656ab913941c7cc',
                   'test target test/daemon/sessions.py#L171-L180@5df11782c4e74318',
-                  'test target test/daemon/tools.py#L994-L1005@f438969fd4a5d532']
+                  'test target test/daemon/tools.py#L1067-L1078@f438969fd4a5d532']
       }
       -[implementedBy]-> broker.sessions 'Uses'
       -[implementedBy]-> broker.requests 'Uses'
@@ -262,7 +267,7 @@ model {
         interaction 'statusRead' surface 'CLI' target 'Report a missing service manager without activating a socket or confusing it with healthy idle'
         evidence ['test surface test/installation/locations.py#L97-L99@774c858cf0b3b1fe',
                   'test target test/installation/locations.py#L88-L109@ab0e59c910d6fb4b',
-                  'test target test/daemon/tools.py#L139-L194@a6b2b8d4d0508384']
+                  'test target test/daemon/tools.py#L139-L197@3e320022a8e80fe3']
       }
       -[implementedBy]-> commands.local 'Uses'
       -[implementedBy]-> activation 'Uses'
@@ -301,8 +306,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.privateTools', 'require realization']
         interaction 'privateTools' surface 'MCP' target 'Read private Warframe data without granting PoE2 access and receive typed results and errors'
-        evidence ['test surface test/daemon/tools.py#L397-L401@4ae3edf3d82309c2',
-                  'test target test/daemon/tools.py#L393-L421@fce14720ab387677']
+        evidence ['test surface test/daemon/tools.py#L400-L404@4ae3edf3d82309c2',
+                  'test target test/daemon/tools.py#L396-L424@fce14720ab387677']
       }
       -[implementedBy]-> commands.mcp 'Negotiate JSON results and expose only the authorized tools and resource descriptions'
       -[implementedBy]-> toolOperations 'Enforce game access again before opening a channel'
@@ -312,8 +317,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.resumeTools', 'require realization']
         interaction 'resumeTools' surface 'MCP' target 'Read remaining matches in the same order and reject continuation across a source change'
-        evidence ['test surface test/daemon/tools.py#L427-L432@6899fcb6dfa6a776',
-                  'test target test/daemon/tools.py#L423-L451@019f7bca89f6ba2e']
+        evidence ['test surface test/daemon/tools.py#L430-L435@6899fcb6dfa6a776',
+                  'test target test/daemon/tools.py#L426-L454@019f7bca89f6ba2e']
       }
       -[implementedBy]-> commands.mcp 'Retain bounded next requests by session without holding data or a socket'
       -[implementedBy]-> toolOperations 'Use the bound projection, offset, cursor and clock'
@@ -324,9 +329,9 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.archiveTools', 'require realization']
         interaction 'archiveTools' surface 'MCP' target 'Read a chosen snapshot with source age but never let tool arguments choose paths or write files'
-        evidence ['test surface test/daemon/tools.py#L458-L461@e9de471f7382ccc4',
-                  'test target test/daemon/tools.py#L453-L468@2b384491277ed718',
-                  'test target test/daemon/tools.py#L984-L991@920251735d996910']
+        evidence ['test surface test/daemon/tools.py#L461-L464@e9de471f7382ccc4',
+                  'test target test/daemon/tools.py#L456-L471@2b384491277ed718',
+                  'test target test/daemon/tools.py#L1057-L1064@920251735d996910']
       }
       -[implementedBy]-> commands.worldFiles 'Resolve launcher-selected snapshot paths'
       -[implementedBy]-> commands.mcp 'Deny file selection or publication by tool argument'
@@ -337,9 +342,9 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.playerTools', 'require realization']
         interaction 'playerTools' surface 'MCP' target 'Opt-in typed queries with filtering and projection'
-        evidence ['test surface test/daemon/tools.py#L357-L358@9b71f2b12aad85da',
-                  'test target test/daemon/tools.py#L357-L391@7d70bd8cec5b15d5',
-                  'test target test/daemon/tools.py#L1073-L1101@34fa6f73435ff926']
+        evidence ['test surface test/daemon/tools.py#L360-L361@9b71f2b12aad85da',
+                  'test target test/daemon/tools.py#L360-L394@7d70bd8cec5b15d5',
+                  'test target test/daemon/tools.py#L1146-L1174@34fa6f73435ff926']
       }
       -[implementedBy]-> broker.query 'Uses'
     }
@@ -348,8 +353,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.exileMcp', 'require realization']
         interaction 'exileMcp' surface 'PoE2 MCP' target 'Expose only in player scope and distinguish live observations from saved evidence after exit and restart'
-        evidence ['test surface test/daemon/tools.py#L1025-L1032@2693db12e8a002b0',
-                  'test target test/daemon/tools.py#L1025-L1072@dcdc8f025076dc73']
+        evidence ['test surface test/daemon/tools.py#L1098-L1105@2693db12e8a002b0',
+                  'test target test/daemon/tools.py#L1098-L1145@dcdc8f025076dc73']
       }
       -[implementedBy]-> commands.mcp 'Require player scope and reject arguments'
       -[implementedBy]-> toolOperations 'Issue one cancellable initial read including events'
@@ -504,6 +509,8 @@ views {
             productRoutes.resolutionRecovery -> broker.warframe.observations,
             productRoutes.resolutionRecovery -> broker.writes,
             productRoutes.incidents -> broker.warframe.observations,
+            productRoutes.incidents -> incidentHistory,
+            productRoutes.incidents -> commands.terminal,
             productRoutes.captures -> broker.warframe.observations,
             productRoutes.retainedLogs -> broker.warframe.events,
             productRoutes.captureLifetime -> observerWF.commands,

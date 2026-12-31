@@ -7,7 +7,7 @@ model {
   incidentHistory = library 'Read-only incident projection' {
     #perspective-implementation #perspective-runtime #perspective-data
     metadata { source 'src/daemon/storage/history.cppm' tests 'test/daemon/tools.py' }
-    description 'One daemon-owned projection of unresolved failures. Managed doctor can read a private existing store when the service is absent, without starting it, creating a store or performing migration.'
+    description 'One read snapshot for open checks or episode history. The Warframe query uses the same summaries without the change trail. Managed commands can read a private existing store when the service is absent without activation, creation or migration.'
   }
   journalReader = library 'Bounded local event reader' {
     #perspective-implementation #perspective-runtime #perspective-data
@@ -106,7 +106,7 @@ model {
   toolOperations -[dependsOn]-> channel 'Drive one credit per connection under the invocation deadline'
   toolOperations -[dependsOn]-> messages 'Match typed answers, errors and cursors'
   broker.query -[dependsOn]-> datasetSchema 'Resolve field identity and type before scanning'
-  broker.store -[dependsOn]-> incidentHistory 'Project the open failures for this game on the live database'
+  broker.store -[dependsOn]-> incidentHistory 'Project open checks or bounded episode history for the selected game'
   commands.local -[dependsOn]-> incidentHistory 'Managed service unavailable only; never consult local history for a custom endpoint'
   commands.local -[dependsOn]-> activation 'Install, start or inspect the user units independently of the service socket'
   commands.local -[dependsOn]-> commands.requests 'Join available service evidence to independent local reports'
@@ -582,6 +582,20 @@ views {
     broker.evidence -> broker.requests 'Omit age for a nonresident catalog'
     broker.requests -> broker.ingress 'No account, seller, query or location details'
     broker.ingress -> channel 'Return the same projection to terminal and MCP'
+  }
+
+  dynamic view incidentReview {
+    #perspective-ux #perspective-runtime #perspective-data
+    title 'Investigate a failure after a retry'
+    commands.terminal -> commands.local 'Select game, open checks or history and optional name prefix'
+    commands.local -> activation 'For a managed endpoint only, distinguish a live service from an idle listener'
+    commands.local -> commands.requests 'For live or explicit sockets request the chosen projection'
+    commands.requests -> toolOperations 'Require the matching history flag; an open-only reply cannot establish an empty archive'
+    broker.requests -> broker.writes 'Read after already accepted observations'
+    broker.writes -> broker.store 'Take one snapshot for the selected game'
+    broker.store -> incidentHistory 'Join archived explanations by episode, not just check name'
+    commands.local -> incidentHistory 'For an unavailable managed service read saved evidence without upgrading an older database'
+    commands.local -> commands.terminal 'Filter check names and present failure, prior reports and recovery without retrying the action'
   }
 
   dynamic view idleDoctor {

@@ -64,12 +64,11 @@ namespace retinue::service
 			compute::Team& team, ReadDataset const& op, std::uint64_t epoch, HistoryRecords const& rows)
 		{
 			return query::read(team, op, {epoch, rows.revision}, rows.issues,
-				[](HistoryRecords::Incident const& row)
+				[](Incidents::Issue const& v)
 				{
-					auto& v = row.issue;
 					return std::array<Cell, 9>{v.name.starts_with("service.") ? "daemon"sv : "companion"sv, v.name,
-						v.build, v.detail, v.first * 1000, v.last * 1000, v.count, row.resolved.has_value(),
-						row.resolved ? Cell{*row.resolved * 1000} : Cell{}};
+						v.build, v.detail, v.first * 1000, v.last * 1000, v.count, v.resolved.has_value(),
+						v.resolved ? Cell{*v.resolved * 1000} : Cell{}};
 				});
 		}
 

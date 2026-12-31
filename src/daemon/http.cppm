@@ -77,6 +77,10 @@ export namespace retinue::service
 		};
 		std::string policy;
 		std::vector<Limit> limits;
+		std::string transport_error{};
+
+		// No request headers, URLs, error buffers or response text.
+		std::string failure() const;
 	};
 
 	// One reactor and one set of mutually shareable connections. No auth material

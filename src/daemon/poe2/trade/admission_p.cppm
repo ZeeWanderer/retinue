@@ -6,9 +6,11 @@ module;
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <uv.h>
@@ -27,6 +29,39 @@ namespace retinue::service::trade
 		search,
 		fetch
 	};
+
+	// Consumers may finish decoding in any order or be cancelled. Claim the
+	// observation on the reactor at publication, once per participating check.
+	class Attempt
+	{
+		bool fresh_{};
+		std::shared_ptr<std::set<std::string>> claims_;
+
+	public:
+		Attempt() = default; // Cache hit.
+		explicit Attempt(std::size_t readers) : fresh_(true)
+		{
+			if (readers > 1) claims_ = std::make_shared<std::set<std::string>>();
+		}
+		bool claim(std::string_view check) const
+		{
+			return fresh_ && (!claims_ || claims_->emplace(check).second);
+		}
+	};
+
+	struct ProviderResponse
+	{
+		HttpResponse data;
+		Attempt attempt;
+	};
+	using Reader = std::move_only_function<void(ProviderResponse)>;
+
+	void distribute(std::vector<Reader>& readers, HttpResponse response)
+	{
+		Attempt attempt(readers.size());
+		for (auto& deliver : readers) deliver({response, attempt});
+	}
+
 	class Admission
 	{
 		using Time = std::uint64_t;
@@ -40,7 +75,7 @@ namespace retinue::service::trade
 			Route route;
 			PublicRead read;
 			bool automatic;
-			std::vector<Http::Callback> consumers;
+			std::vector<Reader> consumers;
 		};
 		uv_loop_t& loop_;
 		Http& http_;
@@ -131,7 +166,7 @@ namespace retinue::service::trade
 		{
 			auto readers = std::move(queue_.front().consumers);
 			queue_.pop_front();
-			for (auto& done : readers) done(r);
+			distribute(readers, std::move(r));
 		}
 
 	public:
@@ -163,7 +198,7 @@ namespace retinue::service::trade
 			for (auto& task : queue_)
 				if (task.read.url == url && task.read.json == body) task.automatic = false;
 		}
-		void read(Route route, PublicRead read, bool automatic, Http::Callback done)
+		void read(Route route, PublicRead read, bool automatic, Reader done)
 		{
 			for (auto& task : queue_)
 			{
@@ -172,8 +207,8 @@ namespace retinue::service::trade
 				task.consumers.push_back(std::move(done));
 				return;
 			}
-			if (queue_.size() >= 32) return done({});
-			auto& task = queue_.emplace_back(route, std::move(read), automatic, std::vector<Http::Callback>{});
+			if (queue_.size() >= 32) return done({{}, Attempt(1)});
+			auto& task = queue_.emplace_back(route, std::move(read), automatic, std::vector<Reader>{});
 			task.consumers.push_back(std::move(done));
 			next();
 		}

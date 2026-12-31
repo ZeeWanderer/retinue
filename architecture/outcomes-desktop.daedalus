@@ -10,7 +10,7 @@ model {
         evidence ['test surface test/wfgui/session.cpp#L74-L81@ade2c6e85095fb9c',
                   'test target test/daemon/planner.py#L22-L86@21973a61aa0d2838',
                   'test target test/daemon/planner.py#L171-L212@e63a39892cde593e',
-                  'test target test/daemon/notifications.py#L453-L489@4b7a21a26e9f4b95',
+                  'test target test/daemon/notifications.py#L453-L489@73a730136476b2eb',
                   'test target test/wfgui/session.cpp#L74-L106@6551578dc395952b']
       }
       -[implementedBy]-> broker.warframe.builds 'Reject conflicting keys and preserve the original and plan on a repeat'
@@ -422,7 +422,7 @@ model {
         constraint ['requireIncoming realization productContract.partialRefinements', 'require realization']
         interaction 'partialRefinements' surface 'Relic Planner' target 'Keep unquoted probability in the estimate but compare upgrades only from complete prices'
         evidence ['source surface src/wfgui/collection/relic_p.view.cppm#L52-L58@f835e97d2ab5a9e6',
-                  'test target test/daemon/relics.py#L698-L730@3250405fefbf642f']
+                  'test target test/daemon/relics.py#L702-L734@3250405fefbf642f']
       }
       -[communicatesWith]-> desktopUX.relics 'Show the estimate without a speculative gain'
       -[implementedBy]-> broker.warframe.relics 'Value each grade independently'

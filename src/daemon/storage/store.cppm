@@ -35,11 +35,6 @@ export namespace retinue::service
 
 	struct HistoryRecords
 	{
-		struct Incident
-		{
-			Incidents::Issue issue;
-			std::optional<std::uint64_t> resolved;
-		};
 		struct Capture
 		{
 			CaptureStatus status;
@@ -47,7 +42,7 @@ export namespace retinue::service
 			std::uint64_t updated_ms;
 		};
 		std::uint64_t revision{};
-		std::vector<Incident> issues;
+		std::vector<Incidents::Issue> issues;
 		std::vector<Capture> captures;
 		std::string equipment_error;
 	};
@@ -95,7 +90,7 @@ export namespace retinue::service
 		Answer settle(std::string const& scope, std::string const& id, EffectState);
 		Answer reconcile(std::string const& scope, std::string const& observed, std::string const& anonymous);
 		Answer record(Game, ReportHealth const&);
-		Answer incidents(Game) const;
+		Answer incidents(ReadIncidents) const;
 		Answer records(Game, bool captures, HistoryRecords&) const;
 		Answer artwork(std::vector<ResolutionIssue> const&);
 		Answer diagnostics(ResolutionAudit const&, ResolutionRecords&);

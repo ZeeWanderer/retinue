@@ -285,8 +285,28 @@ namespace retinue::cli
 
 	export void print(Incidents const& history)
 	{
-		if (history.issues.empty()) std::puts("No unresolved incidents");
-		for (auto& issue : history.issues) std::puts(std::format("{}: {}", issue.name, incident_detail(issue)).c_str());
+		if (history.issues.empty()) std::puts(history.history ? "No recorded incidents" : "No unresolved incidents");
+		for (auto& issue : history.issues)
+		{
+			if (!history.history)
+			{
+				std::puts(std::format("{}: {}", issue.name, incident_detail(issue)).c_str());
+				continue;
+			}
+			auto timestamp = [](std::uint64_t seconds)
+			{
+				return local_time(seconds * 1000, "%Y-%m-%d %H:%M:%S %z");
+			};
+			std::puts(
+				std::format("[{}] {}: {}", issue.resolved ? "resolved" : "open", issue.name, incident_detail(issue))
+					.c_str());
+			if (issue.count > 1) std::puts(std::format("  First: {}", timestamp(issue.first)).c_str());
+			for (auto& sample : issue.previous)
+				std::puts(std::format(
+					"  Report {} at {} ({}): {}", sample.report, timestamp(sample.last), sample.build, sample.detail)
+						.c_str());
+			if (issue.resolved) std::puts(std::format("  Resolved: {}", timestamp(*issue.resolved)).c_str());
+		}
 	}
 
 	export void print(Sale const& sale)

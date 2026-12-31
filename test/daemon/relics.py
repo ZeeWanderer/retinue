@@ -109,6 +109,10 @@ class PublicInventory(MarketFixture):
             self.assertNotIn(private, evidence)
         self.assertIn("platinum: 3", self.query('read_quote { slug:"mod" }'))
         self.assertEqual(self.feed.requests, ["/v2/items", zero, url, url + "?rank=10"])
+        failures = self.query("read_incidents {game:WARFRAME}")
+        self.assertIn("service.market.orders", failures)
+        self.assertNotIn("Seller", failures)
+        self.assertNotIn("service.market.catalog", failures)
 
     def test_exact_catalog_metadata_does_not_require_prices_or_stock(self):
         self.feed.responses["/v2/items"] = (200, dict(data=[

@@ -13,7 +13,7 @@ model {
     diagnostics = component 'Health and incident history' {
       #perspective-implementation #perspective-runtime #perspective-data
       metadata { source 'src/daemon/sessions.cppm' durable 'src/daemon/storage/store.cpp' poe2 'src/daemon/poe2/service.cppm' }
-      description 'Resolve checks per build, observed process and adapter. Missing evidence is unverified. Preserve a failed primary even if a fallback succeeds. Archive the failure in the same transaction that clears it from doctor. Keep the latest 1024 resolved episodes per game, never prune open ones. Persist capture request and completion separately even on a report without check transitions.'
+      description 'One open episode per game and check. Ignore identical companion snapshots and untested adapters; count fresh failed attempts. Preserve changed reasons or builds with their last report number. Only an exercised success archives the episode and its earlier evidence in the transaction clearing it from doctor. Bound each game to 1024 resolved episodes and 512 earlier explanations without pruning open failures. Capture requests and completions remain independent.'
     }
     collectorWatches = component 'Credit-driven Warframe collector diagnostics' {
       #perspective-implementation #perspective-runtime #perspective-data
@@ -231,7 +231,7 @@ model {
       trade = component 'Trade search and listing fetch' {
         #perspective-implementation #perspective-runtime #perspective-data
         metadata { source 'src/daemon/poe2/trade/service.cpp' interface 'src/daemon/poe2/trade/service.cppm' contracts ['src/protocol/poe2/trade.cpp', 'src/protocol/poe2/trade.cppm'] admission 'src/daemon/poe2/trade/admission_p.cppm' json 'src/daemon/poe2/trade/json_p.cppm' query 'src/daemon/poe2/trade/query.cpp' listings 'src/daemon/poe2/trade/listings.cpp' wire 'src/protocol/poe2/trade.proto' tests 'test/daemon/trade.py' symbol 'fn retinue::service::Trade::Trade' }
-        description 'Rank normalized base and unique names before paging. Match all lookup terms across name, group and supported IDs. Preserve exact metadata lookups independently of text search. Construct searches and restore links. Evaluate restoration is a distinct local request. Compile against resident identities only, resolve the same normalized provider key, and return completed consecutive pages within the result freshness window and reply limit. A miss never joins a pending provider request or reports a filter diagnosis. Map item level to the type filters and unique cultivation and identification to independent miscellaneous filters. Keep the opaque, URL-bounded search ID separate from short listing IDs. Share equivalent reads by league, realm, provider sort, normalized filters and authorization scope. Exchange requests omit sort: preserve seller groups and all eligible lots in provider order. A local display order does not change request identity. An in-flight search owns the provider request and worker decode through publication of one immutable result handle. A reader leaving does not withdraw the search. Tag results with the initiating revision. Return a fresh budget observation on every reply, including hits and errors. Order observations independently across connections by a strictly increasing local monotonic timestamp. Measure the cooldown and active window lifetimes from that stamp.'
+        description 'Rank normalized base and unique names before paging. Match all lookup terms across name, group and supported IDs. Preserve exact metadata lookups independently of text search. Construct searches and restore links. Evaluate restoration is a distinct local request. Compile against resident identities only, resolve the same normalized provider key, and return completed consecutive pages within the result freshness window and reply limit. A miss never joins a pending provider request or reports a filter diagnosis. Map item level to the type filters and unique cultivation and identification to independent miscellaneous filters. Keep the opaque, URL-bounded search ID separate from short listing IDs. Share equivalent reads by league, realm, provider sort, normalized filters and authorization scope. Exchange requests omit sort: preserve seller groups and all eligible lots in provider order. A local display order does not change request identity. An in-flight search owns the provider request and worker decode through publication of one immutable result. Issue separate Evaluate and Market handles over that result to attribute later pages without duplicating provider work. A reader leaving does not withdraw the search. Tag results with the initiating revision. Return a fresh budget observation on every reply, including hits and errors. Order observations independently across connections by a strictly increasing local monotonic timestamp. Measure the cooldown and active window lifetimes from that stamp.'
       }
       prices = component 'Estimates, currency and exchange' {
         #perspective-implementation #perspective-runtime #perspective-data
@@ -293,7 +293,7 @@ model {
   broker.network -[dependsOn]-> broker.quota 'Reserve actual request capacity after cache lookup and joining'
   broker.jobs -[communicatesWith]-> broker.network 'Post network issue to the owning reactor'
   broker.network -[communicatesWith]-> compute.completion 'Complete the response input for graph validation or abandon on withdrawal'
-  broker.network -[communicatesWith]-> broker.diagnostics 'Attribute rate, freshness and provider faults'
+  broker.network -[communicatesWith]-> broker.domains 'Distinguish queue, transport and HTTP outcomes; domain owners decide whether the check ran'
   broker.domains -[dependsOn]-> broker.cache 'Only the publication owner can accept a validated generation for cache writeback'
   broker.domains -[dependsOn]-> broker.assets 'Resolve a scoped image descriptor'
   broker.assets -[dependsOn]-> broker.demand 'Join one content revision, not one request per rendered instance'
@@ -407,7 +407,7 @@ model {
   broker.jobs -[communicatesWith]-> broker.warframe.market 'Publish validated observations to interested readers without waiting for archive writes'
   broker.jobs -[communicatesWith]-> broker.warframe.marketArchive 'Read a generation, renew an unchanged catalog, replace it or save one summary'
   broker.warframe.marketArchive -[communicatesWith]-> broker.warframe.market 'Return original times without live offers, or report a failed cache write independently of provider success'
-  broker.warframe.market -[communicatesWith]-> broker.diagnostics 'Report storage transitions without turning a successful public read into a failed one'
+  broker.warframe.market -[communicatesWith]-> broker.diagnostics 'Separate fresh catalog, order-book and storage outcomes. Cached prices do not attest to provider recovery'
   broker.warframe.market -[dependsOn]-> broker.warframe.projections 'Pin optional stock for exact order item paths and rank quantities'
   broker.warframe.market -[dependsOn]-> broker.warframe.catalog 'Read blueprint aliases for a component request; direct slugs need no join'
   broker.warframe.catalog -[communicatesWith]-> broker.warframe.market 'Pin the recipe index alongside the listings for a component lookup'
@@ -462,7 +462,7 @@ model {
   broker.exile.trade -[dependsOn]-> broker.exile.inspection 'Compile selected constraints against catalog identities'
   broker.exile.trade -[dependsOn]-> broker.exile.prices 'Check prediction eligibility locally on Evaluate inspection, without requesting a quote'
   broker.exile.trade -[dependsOn]-> broker.demand 'Share search IDs and listing batches with matching scope'
-  broker.exile.trade -[dependsOn]-> broker.diagnostics 'Report filter preparation, fresh search, exchange and fetch outcomes independently. Never clear provider failures on cache hits or quota deferrals.'
+  broker.exile.trade -[dependsOn]-> broker.diagnostics 'Separate fresh Evaluate and Market searches, exchange and paging. Attribute catalog sections, estimates and price history independently. Cache hits and quota deferrals cannot clear provider failures.'
   broker.exile.trade -[dependsOn]-> broker.quota 'Before issue, enforce the currently observed shared policies and reserve capacity for manual interaction'
   broker.network -[communicatesWith]-> broker.exile.trade 'Learn only policy IDs and matching limit windows, independent of response cookies'
   broker.domains -[dependsOn]-> broker.exile.prices 'Read an estimate or currency exchange data'

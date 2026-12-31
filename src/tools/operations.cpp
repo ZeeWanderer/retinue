@@ -129,7 +129,11 @@ namespace retinue::tools
 						return session && session->game == value.game;
 					}
 					if constexpr (std::is_same_v<T, WatchExile>) return std::holds_alternative<ExileSession>(*reply);
-					if constexpr (std::is_same_v<T, ReadIncidents>) return std::holds_alternative<Incidents>(*reply);
+					if constexpr (std::is_same_v<T, ReadIncidents>)
+					{
+						auto* report = std::get_if<Incidents>(&*reply);
+						return report && report->history == value.history;
+					}
 					if constexpr (std::is_same_v<T, Command>) return std::holds_alternative<CommandResult>(*reply);
 					if constexpr (std::is_same_v<T, ReadBuilds>) return std::holds_alternative<Builds>(*reply);
 					if constexpr (std::is_same_v<T, PlanBuild>)

@@ -139,11 +139,15 @@ class Provider(BaseHTTPRequestHandler):
             return self.reply({}, 404)
         if self.path.startswith("/api/trade2/data/"):
             section = self.path.split("/")[-1]
+            if section == self.server.broken_catalog:
+                return self.reply({}, 503)
             rows = METADATA[section]
             if section == "stats" and self.server.pseudo:
                 rows = rows + [dict(id="pseudo", entries=self.server.pseudo)]
             return self.reply(dict(result=rows))
         if self.path.startswith("/api/trade2/fetch/"):
+            if self.server.page_error:
+                return self.reply(self.server.error_body, self.server.page_error)
             if self.server.malformed_page:
                 return self.reply({"result": False})
             ids = self.path.split("/")[-1].split("?")[0].split(",")
@@ -162,6 +166,8 @@ class Provider(BaseHTTPRequestHandler):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.posts.append((self.path, data))
         if self.path == "/api/item/price":
+            if self.server.estimate_error:
+                return self.reply(self.server.error_body, self.server.estimate_error)
             result = dict(predicted_price=8, predicted_price_low=7, predicted_price_high=9,
                           predicted_price_confidence=75)
             if data.get("includeQueryFeatures"):
@@ -182,8 +188,11 @@ class Provider(BaseHTTPRequestHandler):
             return self.reply({}, 404)
         self.server.entered.set()
         self.server.resume.wait(6)
+        if self.server.fail == -1:
+            self.close_connection = True
+            return
         if self.server.fail:
-            return self.reply({}, self.server.fail)
+            return self.reply(self.server.error_body, self.server.fail)
         ids = self.server.listing_ids.copy()
         if data["sort"].get("price") == "desc":
             ids.reverse()
@@ -214,6 +223,9 @@ class Trade(n.Harness, unittest.TestCase):
         self.feed.listing_ids = ["a", "gone", "b"]
         self.feed.malformed_page = False
         self.feed.fail = 0
+        self.feed.page_error = self.feed.estimate_error = 0
+        self.feed.broken_catalog = None
+        self.feed.error_body = {}
         self.feed.league = "Standard"
         self.feed.entered = threading.Event()
         self.feed.resume = threading.Event()
@@ -289,20 +301,87 @@ class Trade(n.Harness, unittest.TestCase):
             self.assertIn("invalid_response", self.query(search(BASE, "refresh:true")))
         self.assertIn("search_id:", self.query(search()))  # cache is not a provider retry
         issues = self.trade_failures()
-        self.assertIn("Invalid trade search ID", issues["service.trade.search"])
+        self.assertIn("Invalid trade search ID", issues["service.trade.market.search"])
         self.assertNotIn("realm", str(issues))
         self.feed.search_id = "Valid"
         self.feed.listing_ids = ["a" * 300]
         self.assertIn("invalid_response", self.query(search(BASE, "refresh:true")))
-        self.assertIn("Invalid trade result list", self.trade_failures()["service.trade.search"])
+        self.assertIn("Invalid trade result list", self.trade_failures()["service.trade.market.search"])
         self.feed.listing_ids = ["a"]
         reply = self.query(search(BASE, "refresh:true"))
         self.feed.malformed_page = True
         self.assertIn("invalid_response", self.page(reply))
-        self.assertEqual(set(self.trade_failures()), {"service.trade.fetch"})
+        self.assertEqual(set(self.trade_failures()), {"service.trade.market.fetch"})
         self.feed.malformed_page = False
         self.assertIn('id: "a"', self.page(reply))
         self.assertFalse(self.trade_failures())
+
+    def history(self, prefix="service.trade"):
+        data = subprocess.check_output([n.client, "--json", "--socket", self.path, "poe2",
+                                        "incidents", "--history", "--check", prefix], timeout=5)
+        return json.loads(data)["issues"]
+
+    def test_provider_failure_retains_classification_not_payload_and_only_matching_retries_resolve(self):
+        draft = "copied_item:" + json.dumps(ITEM)
+        self.feed.fail = 400
+        self.feed.error_body = {"error": {"code": 2, "message": "Invalid query"}}
+        for _ in range(2):
+            self.assertIn("provider_unavailable", self.query(search(draft)))
+        self.feed.fail = 503
+        self.feed.error_body = {"error": {"code": 3, "message": "Invalid query: PRIVATE-ECHO " + ITEM}}
+        self.assertIn("provider_unavailable", self.query(search(draft)))
+        self.feed.fail = 0
+        self.assertIn("search_id", self.query(search()))
+        self.assertEqual(set(self.trade_failures()), {"service.trade.evaluate.search"})
+        [row] = self.history()
+        self.assertFalse(row["resolved"])
+        self.assertEqual((row["application"], row["count"]), ("daemon", 3))
+        self.assertIn("HTTP 503; provider code 3", row["detail"])
+        [old] = row["previous"]
+        self.assertEqual(old["report"], 2)
+        self.assertIn("HTTP 400; provider code 2; Invalid query", old["detail"])
+        self.assertNotIn("PRIVATE-ECHO", str(row))
+        self.assertNotIn("Gloom Band", str(row))
+        self.assertNotIn("/api/", str(row))
+        self.assertIn("search_id", self.query(search(draft, "refresh:true")))
+        self.assertFalse(self.trade_failures())
+        [closed] = self.history("service.trade.evaluate")
+        self.assertTrue(closed["resolved"])
+        self.assertEqual(closed["previous"], [old])
+        self.assertEqual(self.history("service.trade.market"), [])
+
+    def test_disconnected_search_and_failed_page_have_distinct_recoveries(self):
+        self.feed.fail = -1
+        self.assertIn("provider_unavailable", self.query(search()))
+        self.assertIn("curl ", self.trade_failures()["service.trade.market.search"])
+        self.feed.fail = 0
+        result = self.query(search())
+        self.feed.page_error = 502
+        self.assertIn("provider_unavailable", self.page(result))
+        issues = self.trade_failures()
+        self.assertEqual(set(issues), {"service.trade.market.fetch"})
+        self.assertIn("HTTP 502", issues["service.trade.market.fetch"])
+        self.feed.page_error = 0
+        self.assertIn('id: "a"', self.page(result))
+        self.assertFalse(self.trade_failures())
+        self.assertEqual(len(self.history()), 2)
+
+    def test_price_estimate_failure_does_not_clear_on_search(self):
+        estimate = "estimate {text:" + json.dumps(ITEM) + "}"
+        self.feed.estimate_error = 500
+        self.assertIn("provider_unavailable", self.query(estimate))
+        self.assertIn("search_id", self.query(search()))
+        self.assertIn("HTTP 500", self.trade_failures()["service.trade.estimate"])
+        self.feed.estimate_error = 0
+        self.assertIn("value: 8", self.query(estimate))
+        self.assertFalse(self.trade_failures())
+
+    def test_catalog_failure_is_not_a_bad_filter(self):
+        self.feed.broken_catalog = "items"
+        self.query(search())
+        failures = self.trade_failures()
+        self.assertEqual(set(failures), {"service.trade.catalog.items"})
+        self.assertIn("HTTP 503", failures["service.trade.catalog.items"])
 
     def test_filter_failure_keeps_its_origin_and_never_saves_item_text(self):
         draft = "copied_item:" + json.dumps(ITEM)
@@ -1041,6 +1120,51 @@ class Trade(n.Harness, unittest.TestCase):
         self.assertLess(hit.index('id: "a"'), hit.index('id: "row47"'))
         self.assertNotIn("next:", hit)
         self.assertEqual((len(self.feed.posts), len(self.feed.gets)), before)
+
+    def test_shared_exchange_does_not_share_incident_ownership(self):
+        item = "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 5/10"
+        evaluate = 'copied_item:' + json.dumps(item) + ' currency:"exalted"'
+        market = 'have:"exalted" want:"divine"'
+        self.feed.sellers = []
+        self.assertIn("invalid_response", self.query(search(evaluate)))
+        self.feed.sellers = None
+        other = self.query(search(market))
+        cached = self.query(search(evaluate))
+        self.assertEqual(len(self.feed.posts), 2)
+        self.assertNotEqual(handle(cached), handle(other))
+        self.assertEqual(handle(cached), handle(self.query(search(evaluate))))
+        self.assertEqual(set(self.trade_failures()), {"service.trade.evaluate.exchange"})
+        self.assertIn("lot: 2", self.query(search(evaluate, "refresh:true")))
+        self.assertFalse(self.trade_failures())
+
+    def test_listing_failure_counts_requests_not_readers(self):
+        result = self.query(search())
+        request = "page {handle:" + str(handle(result)) + "}"
+        self.feed.page_error = 502
+        a, b = message(request), message(request, 2)
+        with self.connect() as first, self.connect() as second:
+            first.sendall(a)
+            second.sendall(b)
+            self.assertIn("provider_unavailable", n.receive(first))
+            self.assertIn("provider_unavailable", n.receive(second))
+        self.assertIn("provider_unavailable", self.page(result))
+        [incident] = self.history("service.trade.market.fetch")
+        attempts = sum(path.startswith("/api/trade2/fetch/") for path in self.feed.gets)
+        self.assertGreaterEqual(attempts, 2)
+        self.assertEqual(incident["count"], attempts)
+
+    def test_cached_estimate_does_not_clear_a_later_failure(self):
+        basic = "estimate {text:" + json.dumps(ITEM) + "}"
+        detailed = "estimate {details:true text:" + json.dumps(ITEM) + "}"
+        self.assertIn("value: 8", self.query(basic))
+        self.feed.estimate_error = 503
+        self.assertIn("provider_unavailable", self.query(detailed))
+        self.assertIn("value: 8", self.query(basic))
+        self.assertEqual(len(self.feed.posts), 2)
+        self.assertIn("HTTP 503", self.trade_failures()["service.trade.estimate"])
+        self.feed.estimate_error = 0
+        self.assertIn("value: 8", self.query(detailed))
+        self.assertFalse(self.trade_failures())
 
 
 if __name__ == "__main__":

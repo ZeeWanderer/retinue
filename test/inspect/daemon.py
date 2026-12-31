@@ -166,6 +166,13 @@ class Inspect(n.Harness, unittest.TestCase):
         self.assertFalse(json.loads(self.invoke("get", "incidents"))["response"]["issues"])
         history = json.loads(self.invoke("get", "incident-history"))["response"]["rows"]
         self.assertEqual([(row["name"], row["resolved"]) for row in history], [("sample", True)])
+        poe = self.connect()
+        attach(poe, game="POE2")
+        for value in ("false", "true"):
+            report = 'report_health {build:"a" checks {name:"other" passed:' + value + '}}'
+            self.assertIn("receipt", self.query(report, poe))
+        history = json.loads(self.invoke("get", "incident-history", "--game", "poe2"))["response"]["issues"]
+        self.assertEqual([(row["name"], row["resolved"]) for row in history], [("other", True)])
 
     def test_limit_and_deadline(self):
         task = subprocess.Popen([binary, "daemon", "subscribe", "notifications", "--limit", "2"],

@@ -351,7 +351,7 @@ class Service(Harness, unittest.TestCase):
         self.assertIn("lith", replay)
         self.assertIn("revision: 1", replay)
         with contextlib.closing(sqlite3.connect(self.db)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (9,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (10,))
 
     def test_subscriber_recovers_after_unread_receipt(self):
         watcher = self.connect()
@@ -424,7 +424,7 @@ class Service(Harness, unittest.TestCase):
         self.start()
         self.assertIn("SESSION", self.query("read_notifications {}"))
         with contextlib.closing(sqlite3.connect(self.db)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (9,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (10,))
             self.assertEqual(db.execute("SELECT count(*) FROM resolution_issue").fetchone(), (0,))
 
     def test_admission_and_schema(self):
@@ -477,7 +477,7 @@ class Service(Harness, unittest.TestCase):
         self.assertIn("revision: 2", self.query(repeat))
         self.assertIn("CONFLICT", self.query(command(214, 2, add(4, "b" * 64))))
         with contextlib.closing(sqlite3.connect(self.db)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (9,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (10,))
             self.assertEqual(db.execute("SELECT revision FROM build_plan WHERE id='g'").fetchone(), (2,))
             saved = json.loads(db.execute("SELECT document FROM build_group WHERE id='g'").fetchone()[0])
             self.assertEqual([m["snapshot"]["xp"] for m in saved["members"]], [3])

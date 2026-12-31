@@ -305,10 +305,12 @@ can clear it by decoding that image. Check `scope` to distinguish the desktop
 from the companion. `count`, `first_seen` and `last_seen` describe observations
 of the current problem. Reading the same page doesn't increment the count.
 
-`warframe incidents` and `doctor`
-show unresolved failures. The `incidents` query also includes up to 1,024
-recently resolved episodes recorded since history was enabled. In Inspect,
-use `daemon get incident-history` for both open and resolved records.
+`warframe incidents` and `doctor` show unresolved failures. The `incidents`
+query also includes up to 1,024 recently resolved episodes. Each row
+summarizes one episode. For earlier failure reasons, use
+`retinue warframe incidents --history` or `retinue poe2 incidents --history`.
+In Inspect, `daemon get incident-history` returns the Warframe query;
+add `--game poe2` for the PoE2 [incident timeline](developer/health.md#incident-history).
 
 To check a startup failure without connecting to the daemon, read the
 local files directly:

@@ -270,6 +270,40 @@ namespace retinue::service
 		}
 		if (version >= 9 && !prepare(db, "SELECT revision FROM build_receipt LIMIT 0"))
 			return fail(Errc::invalid, "incompatible build receipts");
+		if (!probe && version == 9)
+		{
+			// Keep the previous explanation, not another copy of every repeated
+			// failure. Bind it to the archive row before the name can reopen.
+			if (!run(db, R"sql(
+            CREATE TABLE IF NOT EXISTS incident_change(
+                id INTEGER PRIMARY KEY, game INTEGER NOT NULL, name TEXT NOT NULL,
+                build TEXT NOT NULL, detail TEXT NOT NULL, last INTEGER NOT NULL,
+                report INTEGER NOT NULL, episode INTEGER
+            ) STRICT;
+            CREATE INDEX IF NOT EXISTS changes_by_game ON incident_change(game,id);
+            CREATE INDEX IF NOT EXISTS changes_by_episode ON incident_change(episode,game,name);
+            CREATE TRIGGER IF NOT EXISTS incident_changed AFTER UPDATE ON incidents
+            WHEN OLD.detail != NEW.detail OR OLD.build != NEW.build BEGIN
+                INSERT INTO incident_change(game,name,build,detail,last,report)
+                    VALUES(OLD.game,OLD.name,OLD.build,OLD.detail,OLD.last,OLD.count);
+                DELETE FROM incident_change WHERE game=NEW.game AND id <=
+                    (SELECT id FROM incident_change WHERE game=NEW.game ORDER BY id DESC LIMIT 1 OFFSET 512);
+            END;
+            CREATE TRIGGER IF NOT EXISTS incident_closed AFTER INSERT ON resolved_incident BEGIN
+                UPDATE incident_change SET episode=NEW.id
+                    WHERE episode IS NULL AND game=NEW.game AND name=NEW.name;
+            END;
+            CREATE TRIGGER IF NOT EXISTS incident_retired AFTER DELETE ON resolved_incident BEGIN
+                DELETE FROM incident_change WHERE episode=OLD.id;
+            END;
+            PRAGMA user_version=10;
+        )sql"))
+				return fail(Errc::io, "upgrade incident evidence");
+			version = 10;
+		}
+		if (version >= 10 &&
+			!prepare(db, "SELECT game,name,build,detail,last,report,episode FROM incident_change LIMIT 0"))
+			return fail(Errc::invalid, "incompatible incident evidence");
 		if (initial)
 		{
 			if (auto ok = seed(db, initial->policy, initial->groups); !ok) return std::unexpected(ok.error());
@@ -923,9 +957,9 @@ namespace retinue::service
 		return Receipt{};
 	}
 
-	Answer Store::incidents(Game game) const
+	Answer Store::incidents(ReadIncidents op) const
 	{
-		auto result = open_issues(db_->handle, game);
+		auto result = read_issues(db_->handle, op);
 		if (!result) return failed;
 		return std::move(*result);
 	}

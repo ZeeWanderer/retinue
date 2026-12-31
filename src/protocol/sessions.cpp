@@ -281,6 +281,7 @@ namespace retinue::service
 	void write(wire::Request& out, ReadIncidents const& read)
 	{
 		out.mutable_read_incidents()->set_game(wire::Game(read.game));
+		out.mutable_read_incidents()->set_history(read.history);
 	}
 
 	void write(wire::Request& out, Command const& op)
@@ -343,7 +344,7 @@ namespace retinue::service
 		if (in.has_read_session() && known_game(in.read_session().game()))
 			return Request{in.id(), ReadSession{Game(in.read_session().game())}};
 		if (in.has_read_incidents() && known_game(in.read_incidents().game()))
-			return Request{in.id(), ReadIncidents{Game(in.read_incidents().game())}};
+			return Request{in.id(), ReadIncidents{Game(in.read_incidents().game()), in.read_incidents().history()}};
 		if (in.has_command())
 		{
 			auto value = read_command(in.command());
@@ -394,6 +395,7 @@ namespace retinue::service
 	void write(wire::Response& out, Incidents const& list)
 	{
 		auto* data = out.mutable_incidents();
+		data->set_history(list.history);
 		for (auto& issue : list.issues)
 		{
 			auto* row = data->add_issues();
@@ -403,6 +405,15 @@ namespace retinue::service
 			row->set_first(issue.first);
 			row->set_last(issue.last);
 			row->set_count(issue.count);
+			if (issue.resolved) row->set_resolved(*issue.resolved);
+			for (auto& prior : issue.previous)
+			{
+				auto* sample = row->add_previous();
+				sample->set_build(prior.build);
+				sample->set_detail(prior.detail);
+				sample->set_last(prior.last);
+				sample->set_report(prior.report);
+			}
 		}
 	}
 
@@ -495,9 +506,27 @@ namespace retinue::service
 		if (in.has_incidents())
 		{
 			Incidents value;
-			if (in.incidents().issues_size() > 1024) return fail(Errc::decode, "too many incidents");
+			value.history = in.incidents().history();
+			unsigned open{}, resolved{}, samples{};
 			for (auto& row : in.incidents().issues())
-				value.issues.emplace_back(row.name(), row.build(), row.detail(), row.first(), row.last(), row.count());
+			{
+				if (row.name().empty() || !bounded(row.name(), 128) || !bounded(row.build(), 128) ||
+					!bounded(row.detail(), 1024) || !row.count() ||
+					(!value.history && (row.has_resolved() || row.previous_size())) ||
+					++(row.has_resolved() ? resolved : open) > 1024)
+					return fail(Errc::decode, "invalid incident");
+				auto& issue = value.issues.emplace_back(
+					row.name(), row.build(), row.detail(), row.first(), row.last(), row.count());
+				if (row.has_resolved()) issue.resolved = row.resolved();
+				for (auto& sample : row.previous())
+				{
+					if (++samples > 512 || !bounded(sample.build(), 128) || !bounded(sample.detail(), 1024) ||
+						!sample.report() || sample.report() >= issue.count ||
+						(!issue.previous.empty() && sample.report() <= issue.previous.back().report))
+						return fail(Errc::decode, "invalid incident evidence");
+					issue.previous.emplace_back(sample.build(), sample.detail(), sample.last(), sample.report());
+				}
+			}
 			return Response{in.id(), std::move(value)};
 		}
 		if (in.has_dispatch())

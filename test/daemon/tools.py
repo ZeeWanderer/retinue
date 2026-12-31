@@ -157,6 +157,9 @@ class Tools(n.Harness, unittest.TestCase):
         store.parent.mkdir(mode=0o700)
         shutil.copyfile(self.db, store)
         before = store.read_bytes()
+        [issue] = self.terminal("warframe", "incidents", "--history")["issues"]
+        self.assertEqual(issue["name"], "missing")
+        self.assertFalse(issue["resolved"])
         rows = self.terminal("warframe", "doctor", code=1)["checks"]
         self.assertIn(("stored", "fail", "missing"), [(r["source"], r["state"], r["name"]) for r in rows])
         rows = self.terminal("--socket", self.peer, "warframe", "doctor", code=1)["checks"]
@@ -559,6 +562,76 @@ class Tools(n.Harness, unittest.TestCase):
         report("passed:false")
         self.assertEqual(self.terminal("warframe", "query", "incidents", "name=tooltip")["total"], 2)
         self.assertEqual(len(self.terminal("warframe", "incidents")["issues"]), 1)
+
+    def test_history_keeps_reason_changes_with_their_episode(self):
+        owner = self.connect()
+        attach(owner, game="POE2")
+        def report(build, detail, passed="false"):
+            check = f'name:"reader" passed:{passed} detail:"{detail}"'
+            self.assertIn("receipt", self.query(f'report_health {{build:"{build}" checks {{{check}}}}}', owner))
+
+        report("v1", "first")
+        report("v1", "first")
+        report("v2", "first")
+        report("v2", "second")
+        report("v2", "", "true")
+        report("v2", "reopened")
+        self.assertEqual(self.terminal("warframe", "incidents", "--history")["issues"], [])
+        self.assertEqual(self.terminal("poe2", "incidents", "--check", "other")["issues"], [])
+        self.stop()
+        self.start()
+        args = ["poe2", "incidents", "--history", "--check", "reader"]
+        rows = self.terminal(*args)["issues"]
+        self.assertEqual(len(rows), 2)
+        old = next(r for r in rows if r["resolved"])
+        new = next(r for r in rows if not r["resolved"])
+        self.assertEqual((new["detail"], new["previous"], new["count"]), ("reopened", [], 1))
+        self.assertEqual((old["detail"], old["application"], old["count"]), ("second", "companion", 3))
+        self.assertGreaterEqual(old["resolved_at"], old["last"])
+        self.assertEqual([(p["report"], p["build"], p["detail"]) for p in old["previous"]],
+                         [(1, "v1", "first"), (2, "v2", "first")])
+        text = subprocess.check_output([n.client, *args], env=self.env, text=True, timeout=5)
+        for marker in ("[resolved] reader", "[open] reader", "Report 1", "Resolved:"):
+            self.assertIn(marker, text)
+        [now] = self.terminal("poe2", "incidents")["issues"]
+        self.assertEqual(now["detail"], "reopened")
+        self.assertNotIn("previous", now)
+
+    def test_previous_schema_and_change_retention(self):
+        owner = self.connect()
+        attach(owner, game="POE2")
+        def report(ok):
+            self.assertIn("receipt", self.query('report_health {build:"v9" checks {name:"reader" passed:'
+                                                + ok + ' detail:"legacy"}}', owner))
+        report("false")
+        report("true")
+        report("false")
+        self.stop()
+        with sqlite3.connect(self.db) as db:
+            db.executescript("""
+                DROP TRIGGER incident_changed;
+                DROP TRIGGER incident_closed;
+                DROP TRIGGER incident_retired;
+                DROP TABLE incident_change;
+                PRAGMA user_version=9;
+            """)
+        self.start()
+        args = ("poe2", "incidents", "--history")
+        before = self.terminal(*args)["issues"]
+        self.assertEqual(sorted(r["resolved"] for r in before), [False, True])
+        self.assertTrue(all(r["detail"] == "legacy" and not r["previous"] for r in before))
+        self.stop()
+        with sqlite3.connect(self.db) as db:
+            db.executemany("UPDATE incidents SET detail=?, count=count+1 WHERE name='reader'",
+                           [(str(i),) for i in range(515)])
+        self.start()
+        after = self.terminal(*args)["issues"]
+        [active] = [r for r in after if not r["resolved"]]
+        self.assertEqual(active["count"], 516)
+        self.assertEqual(active["detail"], "514")
+        self.assertEqual([p["report"] for p in active["previous"]], list(range(4, 516)))
+        self.assertEqual(next(r for r in after if r["resolved"])["previous"], [])
+        self.assertEqual(self.terminal("poe2", "incidents")["issues"][0]["count"], 516)
 
     def test_upgrading_open_incidents_preserves_them_and_bounds_only_the_archive(self):
         owner = self.connect()

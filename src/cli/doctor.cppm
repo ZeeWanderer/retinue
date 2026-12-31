@@ -267,6 +267,19 @@ namespace retinue::cli
 		return unknown;
 	}
 
+	export Result<Incidents> incidents(std::string const& path, ReadIncidents request, bool managed)
+	{
+		if (!availability(managed, path))
+		{
+			auto result = tools::read<Incidents>(path, request, tools::Clock::now() + 3s);
+			if (result || !managed || result.error().code != Errc::io) return result;
+		}
+		auto saved = saved_issues(request.game, request.history);
+		if (!saved) return std::unexpected(saved.error());
+		if (!*saved) return fail(Errc::io, "no recorded incident history available");
+		return std::move(**saved);
+	}
+
 	export int doctor(std::string const& path, Game game, bool managed, bool json)
 	{
 		Findings rows;

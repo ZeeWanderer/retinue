@@ -7,6 +7,7 @@ module;
 #include <optional>
 #include <sqlite3.h>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
@@ -18,30 +19,64 @@ import retinue.paths;
 
 namespace retinue::service
 {
-	export inline constexpr int service_schema = 9;
+	export inline constexpr int service_schema = 10;
 
-	export Result<Incidents> open_issues(sqlite3* db, Game game)
+	export Result<Incidents> read_issues(sqlite3* db, ReadIncidents op, bool evidence = true)
 	{
-		constexpr auto sql =
-			"SELECT name,build,detail,first,last,count FROM incidents WHERE game=? ORDER BY last DESC,name";
+		// A single read snapshot keeps concurrent recovery from attaching
+		// previous reports to the next occurrence of the same check.
+		std::string sql = R"sql(
+            WITH episodes AS (
+                SELECT name,build,detail,first,last,count,NULL AS resolved,NULL AS episode
+                FROM incidents WHERE game=?1
+        )sql";
+		if (op.history)
+			sql += R"sql(
+                UNION ALL
+                SELECT name,build,detail,first,last,count,resolved,id FROM resolved_incident WHERE game=?1
+        )sql";
+		sql += ") SELECT e.*";
+		if (op.history && evidence)
+			sql += R"sql(, c.build, c.detail, c.last, c.report FROM episodes e
+                LEFT JOIN incident_change c ON c.game=?1 AND c.name=e.name AND c.episode IS e.episode
+                ORDER BY e.last DESC, e.name, e.episode DESC NULLS FIRST, c.id
+            )sql";
+		else sql += " FROM episodes e ORDER BY e.last DESC, e.name, e.episode DESC NULLS FIRST";
 		sqlite3_stmt* stmt{};
-		if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr)) return fail(Errc::io, "read incident history");
+		if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr)) return fail(Errc::io, "read incident history");
 		std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(stmt, sqlite3_finalize);
-		if (sqlite3_bind_int(stmt, 1, int(game))) return fail(Errc::io, "select incident history");
+		if (sqlite3_bind_int(stmt, 1, int(op.game))) return fail(Errc::io, "select incident history");
 		Incidents result;
+		result.history = op.history;
 		int status{};
+		unsigned opened{}, closed{}, changes{};
+		sqlite3_int64 previous{};
 		auto field = [&](int i)
 		{
 			return reinterpret_cast<char const*>(sqlite3_column_text(stmt, i));
 		};
 		while ((status = sqlite3_step(stmt)) == SQLITE_ROW)
 		{
-			if (result.issues.size() >= 1024 || !field(0) || !field(1) || !field(2) ||
-				sqlite3_column_bytes(stmt, 0) > 128 || sqlite3_column_bytes(stmt, 1) > 128 ||
-				sqlite3_column_bytes(stmt, 2) > 1024)
-				return fail(Errc::decode, "invalid incident history");
-			result.issues.emplace_back(field(0), field(1), field(2), sqlite3_column_int64(stmt, 3),
-				sqlite3_column_int64(stmt, 4), sqlite3_column_int64(stmt, 5));
+			auto id = sqlite3_column_int64(stmt, 7);
+			if (!field(0) || sqlite3_column_bytes(stmt, 0) > 128) return fail(Errc::decode, "invalid incident name");
+			if (result.issues.empty() || previous != id || result.issues.back().name != field(0))
+			{
+				if (++(id ? closed : opened) > 1024 || !field(1) || !field(2) || sqlite3_column_bytes(stmt, 1) > 128 ||
+					sqlite3_column_bytes(stmt, 2) > 1024 || sqlite3_column_int64(stmt, 5) <= 0)
+					return fail(Errc::decode, "invalid incident history");
+				auto& issue = result.issues.emplace_back(field(0), field(1), field(2), sqlite3_column_int64(stmt, 3),
+					sqlite3_column_int64(stmt, 4), sqlite3_column_int64(stmt, 5));
+				if (id) issue.resolved = sqlite3_column_int64(stmt, 6);
+				previous = id;
+			}
+			if (op.history && evidence && sqlite3_column_type(stmt, 11) != SQLITE_NULL)
+			{
+				if (++changes > 512 || !field(8) || !field(9) || sqlite3_column_bytes(stmt, 8) > 128 ||
+					sqlite3_column_bytes(stmt, 9) > 1024)
+					return fail(Errc::decode, "invalid incident evidence");
+				result.issues.back().previous.emplace_back(
+					field(8), field(9), sqlite3_column_int64(stmt, 10), sqlite3_column_int64(stmt, 11));
+			}
 		}
 		if (status != SQLITE_DONE) return fail(Errc::io, "read incident history");
 		return result;
@@ -49,7 +84,7 @@ namespace retinue::service
 
 	// The managed socket may be listening while the service is intentionally
 	// absent. Never bootstrap, migrate or take the generation's writer lock here.
-	export Result<std::optional<Incidents>> saved_issues(Game game)
+	export Result<std::optional<Incidents>> saved_issues(Game game, bool history = false)
 	{
 		auto paths = session::Paths::discover();
 		if (!paths) return std::unexpected(paths.error());
@@ -83,8 +118,9 @@ namespace retinue::service
 		auto schema = sqlite3_column_int(stmt, 0);
 		if (schema == 2) return {}; // Incident recording began in v3.
 		if (schema < 3 || schema > service_schema) return fail(Errc::invalid, "unsupported incident schema");
-		auto result = open_issues(db, game);
+		auto result = read_issues(db, {game, history && schema >= 5}, schema >= 10);
 		if (!result) return std::unexpected(result.error());
+		result->history = history;
 		return std::move(*result);
 	}
 } // namespace retinue::service

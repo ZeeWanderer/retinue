@@ -10,6 +10,7 @@ module;
 #include <vector>
 
 module retinue.daemon.storage.store;
+import retinue.daemon.storage.history;
 
 namespace retinue::service
 {
@@ -17,15 +18,16 @@ namespace retinue::service
 	{
 		auto& revisions = db_->revisions[game];
 		rows.revision = captures ? revisions.captures : revisions.incidents;
-		auto query = prepare(db_->handle, captures ? R"sql(
+		if (!captures)
+		{
+			auto report = read_issues(db_->handle, {game, true}, false);
+			if (!report) return failed;
+			rows.issues = std::move(report->issues);
+			return Receipt{};
+		}
+		auto query = prepare(db_->handle, R"sql(
             SELECT job,state,directory,error,elapsed_ms,read_bytes,written_bytes,result,updated_ms,expires_ms
             FROM capture_observation WHERE game=? ORDER BY result
-        )sql" :
-													 R"sql(
-            SELECT name,build,detail,first,last,count,NULL AS resolved,0 AS id FROM incidents WHERE game=?1
-            UNION ALL
-            SELECT name,build,detail,first,last,count,resolved,id FROM resolved_incident WHERE game=?1
-            ORDER BY last DESC,name,id DESC
         )sql");
 		auto* stmt = query.get();
 		if (!stmt || sqlite3_bind_int(stmt, 1, int(game))) return failed;
@@ -42,22 +44,11 @@ namespace retinue::service
 		int status;
 		while ((status = sqlite3_step(stmt)) == SQLITE_ROW)
 		{
-			if (captures)
-			{
-				if (rows.captures.size() >= 2) return failed;
-				rows.captures.push_back(
-					{{text(0), text(1), text(2), text(3), number(4), number(5), number(6), number(9)}, number(7) != 0,
-						number(8)});
-			}
-			else
-			{
-				if (rows.issues.size() >= 2048) return failed;
-				rows.issues.push_back({{text(0), text(1), text(2), number(3), number(4), number(5)},
-					sqlite3_column_type(stmt, 6) == SQLITE_NULL ? std::nullopt : std::optional{number(6)}});
-			}
+			if (rows.captures.size() >= 2) return failed;
+			rows.captures.push_back({{text(0), text(1), text(2), text(3), number(4), number(5), number(6), number(9)},
+				number(7) != 0, number(8)});
 		}
 		if (status != SQLITE_DONE) return failed;
-		if (captures)
 		{
 			auto error = prepare(db_->handle, "SELECT detail FROM incidents WHERE game=? AND name='equipment_pools'");
 			if (!error || sqlite3_bind_int(error.get(), 1, int(game))) return failed;

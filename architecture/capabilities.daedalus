@@ -633,7 +633,7 @@ model {
     }
     incidents = component 'Query incident history' {
       #perspective-ux
-      metadata { constraint 'require realization productRoutes.incidents' interaction 'incidents' surface 'Warframe CLI' target 'Filtered diagnostic records' }
+      metadata { constraint 'require realization productRoutes.incidents' interaction 'incidents' surface 'Warframe and PoE2 CLI' target 'Filter open checks or inspect previous failures, changed causes and recovery by game' }
     }
     retainedLogs = component 'Investigate an event, not just an outstanding check' {
       #perspective-ux

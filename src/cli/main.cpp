@@ -381,7 +381,10 @@ namespace
 		Branch group;
 		args::Command doctor{group, "doctor", "Check installed files, companion health and unresolved incidents"};
 		args::Command status{group, "status", "Show game session and overlay state"};
-		args::Command incidents{group, "incidents", "List unresolved failures"};
+		args::Command incidents{group, "incidents", "List failures, unresolved by default"};
+		args::Flag history{incidents, "history", "Include resolved incidents and earlier failure reasons", {"history"},
+			Options::Single};
+		Option check{incidents, "prefix", "Filter by check name prefix", {"check"}, Options::Single};
 		args::Command hud{group, "hud", "Control the status plaque"};
 		args::Command overlay{group, "overlay", "Control the game overlay"};
 		String visibility{hud, "show|hide", "Visibility", Options::Required};
@@ -395,7 +398,13 @@ namespace
 		{
 			if (doctor) return cli::doctor(client.socket, game, managed, client.machine);
 			if (status) return client.read<Session>(ReadSession{game});
-			if (incidents) return client.read<Incidents>(ReadIncidents{game});
+			if (incidents)
+			{
+				auto report = cli::incidents(client.socket, {game, bool(history)}, managed);
+				if (!report) return error(report.error().operation);
+				if (check) std::erase_if(report->issues, [&](auto& row) { return !row.name.starts_with(*check); });
+				return show(*report, client.machine);
+			}
 			if (hud || overlay)
 			{
 				if (*visibility != "show" && *visibility != "hide") return error("expected show or hide");

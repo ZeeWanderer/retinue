@@ -83,7 +83,12 @@ namespace retinue::inspect
 			if (options.dataset == "session") return read<service::Session>(path, service::ReadSession{options.game});
 			if (options.dataset == "incidents")
 				return read<service::Incidents>(path, service::ReadIncidents{options.game});
-			if (options.game != service::Game::warframe) return fail(Errc::invalid, "expected session or incidents");
+			if (options.game != service::Game::warframe)
+			{
+				if (options.dataset == "incident-history")
+					return read<service::Incidents>(path, service::ReadIncidents{options.game, true});
+				return fail(Errc::invalid, "expected session, incidents or incident-history");
+			}
 			service::ReadDataset op;
 			op.dataset = options.dataset == "incident-history" ? "incidents" : options.dataset;
 			return read<service::DatasetPage>(path, std::move(op));

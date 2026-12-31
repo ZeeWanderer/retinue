@@ -41,6 +41,18 @@ A successful installation check does not mean that a particular in-game screen
 has been exercised. See [health reporting](developer/health.md) and
 [service setup](daemon.md).
 
+For an error that disappeared before you could run doctor, include resolved
+incidents. Filter by a check name or the start of one:
+
+```bash
+retinue poe2 incidents --history --check service.trade
+retinue warframe incidents --history --check service.market
+retinue --json poe2 incidents --history
+```
+
+The [incident timeline](developer/health.md#incident-history) shows when
+the failure started, whether the cause changed and when the check recovered.
+
 For daemon load, use `retinue service status`. A running service reports uptime,
 pending requests, compute graphs, HTTP transfers and the Warframe Market cache.
 Counts are for memory, not disk. A catalog can be stale even if the last fetch

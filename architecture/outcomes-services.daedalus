@@ -11,7 +11,7 @@ model {
                   'test target test/daemon/reference.py#L778-L807@0c77b7c6bdac362a',
                   'test target test/daemon/reference.py#L885-L914@d19439b23617b083',
                   'test target test/daemon/reference.py#L916-L929@749d89a38b486785',
-                  'test target test/daemon/tools.py#L944-L963@ac526a0f6b83f68a']
+                  'test target test/daemon/tools.py#L1017-L1036@ac526a0f6b83f68a']
       }
       -[implementedBy]-> broker.query 'Keep text matching separate from JSON key spelling and numeric comparisons'
       -[implementedBy]-> toolOperations 'Use the same rules in CLI and tool requests'
@@ -45,8 +45,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.countOnly', 'require realization']
         interaction 'countOnly' surface 'Warframe query' target 'Request zero rows through CLI or MCP and receive the filtered total without paginating rows'
-        evidence ['test surface test/daemon/tools.py#L857-L860@32d8a847b9e16cd2',
-                  'test target test/daemon/tools.py#L852-L870@4033afe86c3fd739']
+        evidence ['test surface test/daemon/tools.py#L930-L933@32d8a847b9e16cd2',
+                  'test target test/daemon/tools.py#L925-L943@4033afe86c3fd739']
       }
       -[implementedBy]-> broker.query 'Uses'
     }
@@ -70,7 +70,7 @@ model {
         interaction 'unifiedSearch' surface 'Warframe CLI' target 'Combined matches from selected datasets'
         evidence ['test surface test/daemon/reference.py#L213-L219@46b4ad9f726ed091',
                   'test target test/daemon/reference.py#L208-L223@a91907f7b91bf1c7',
-                  'test target test/daemon/tools.py#L629-L685@89a2e47538e5348e']
+                  'test target test/daemon/tools.py#L702-L758@89a2e47538e5348e']
       }
       -[implementedBy]-> toolOperations 'Select and aggregate'
     }
@@ -84,7 +84,7 @@ model {
                   'test target test/daemon/reference.py#L835-L843@25f00640587c577c',
                   'test target test/daemon/reference.py#L845-L870@5f26bf09b1fc8e96',
                   'test target test/daemon/reference.py#L872-L883@ae94674771e8fb80',
-                  'test target test/daemon/tools.py#L965-L980@1e43f5adadf70f27']
+                  'test target test/daemon/tools.py#L1038-L1053@1e43f5adadf70f27']
       }
       -[implementedBy]-> toolOperations 'Select source per dataset; only the launcher can bind MCP directories'
       -[implementedBy]-> broker.warframe.localCatalog 'Reject unsafe files, with no fallback or managed writes'
@@ -109,7 +109,7 @@ model {
         interaction 'playerDiscovery' surface 'Warframe queries' target 'Search sanitized nested field names and scalar values from the CLI and authorized MCP'
         evidence ['test surface test/daemon/player.py#L203-L206@29974926db0aec4b',
                   'test target test/daemon/player.py#L188-L207@16cad947aa28b885',
-                  'test target test/daemon/tools.py#L1073-L1101@34fa6f73435ff926']
+                  'test target test/daemon/tools.py#L1146-L1174@34fa6f73435ff926']
       }
       -[implementedBy]-> broker.query 'Keep the projected view and the requested collection'
       -[implementedBy]-> broker.warframe.player 'Match keys and values without indexing removed credentials'
@@ -145,7 +145,7 @@ model {
                   'test target test/daemon/world.py#L851-L872@4391e868d1575ee1',
                   'test target test/daemon/world.py#L133-L160@ec2a9b75abc635ca',
                   'test target test/daemon/mastery.py#L110-L119@561f0fe57633bf5d',
-                  'test target test/daemon/tools.py#L496-L519@b3fdf4a41ecd509a']
+                  'test target test/daemon/tools.py#L499-L522@b3fdf4a41ecd509a']
       }
       -[implementedBy]-> toolOperations 'Validate all selectors before dispatch. Require explicit refresh permission on MCP.'
       -[implementedBy]-> broker.warframe.catalog 'Validate the selected release and coalesce only identical checks'
@@ -160,8 +160,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.worldSchema', 'require realization']
         interaction 'worldSchema' surface 'Warframe queries' target 'Identify typed views, available and default fields without disclosing personal datasets'
-        evidence ['test surface test/daemon/tools.py#L728-L734@8c26435ef66d6f02',
-                  'test target test/daemon/tools.py#L728-L753@f57adc88063c9a29']
+        evidence ['test surface test/daemon/tools.py#L801-L807@8c26435ef66d6f02',
+                  'test target test/daemon/tools.py#L801-L826@f57adc88063c9a29']
       }
       -[implementedBy]-> toolOperations 'Uses'
     }
@@ -186,7 +186,7 @@ model {
         interaction 'worldOffline' surface 'Warframe queries' target 'Identifiable stale data after refresh failure and daemon restart'
         evidence ['test surface test/daemon/world.py#L627-L632@6bd3fc252e6e9b02',
                   'test target test/daemon/world.py#L622-L689@a89d6e3e0182f05c',
-                  'test target test/daemon/tools.py#L701-L725@8c340477ecef4a07']
+                  'test target test/daemon/tools.py#L774-L798@8c340477ecef4a07']
       }
       -[implementedBy]-> broker.warframe.world 'Reads'
     }
@@ -208,7 +208,7 @@ model {
         interaction 'worldWatch' surface 'Warframe CLI' target 'Per-query changes without combining different editions of a feed'
         evidence ['test surface test/daemon/world.py#L506-L508@cc23c9f6d3607fcd',
                   'test target test/daemon/world.py#L504-L600@3e96d0e1d01b7d2c',
-                  'test target test/daemon/tools.py#L271-L306@32e40a3c7dbfb48a']
+                  'test target test/daemon/tools.py#L274-L309@32e40a3c7dbfb48a']
       }
       -[implementedBy]-> commands.worldWatch 'Uses'
     }
@@ -224,7 +224,7 @@ model {
                   'test target test/daemon/world.py#L980-L1004@bdc9c8d6bd4a0f50',
                   'test target test/daemon/world.py#L1006-L1030@7e0c28448873c408',
                   'test target test/daemon/world.py#L1082-L1093@f7fb6ac1c1975e13',
-                  'test target test/daemon/tools.py#L984-L991@920251735d996910']
+                  'test target test/daemon/tools.py#L1057-L1064@920251735d996910']
       }
       -[implementedBy]-> commands.worldFiles 'Validate terminal paths and atomically publish successful downloads'
       -[implementedBy]-> commands.worldWatch 'Report a gap, not removal, on a stale or invalid document'
@@ -248,7 +248,7 @@ model {
         interaction 'equipmentChoices' surface 'Warframe queries' target 'Filter weekly risks and private equipment together or by slot, live and after exit without live authority'
         evidence ['test surface test/daemon/reference.py#L268-L274@c30116911198abcb',
                   'test target test/daemon/reference.py#L256-L345@9ef90cfb772bd784',
-                  'test target test/daemon/tools.py#L688-L699@e901b8a716f63d35',
+                  'test target test/daemon/tools.py#L761-L772@e901b8a716f63d35',
                   'test target test/daemon/world.py#L602-L620@b0d7dda4aca135be']
       }
       -[implementedBy]-> broker.warframe.loadouts 'Reads'
@@ -260,7 +260,7 @@ model {
         interaction 'announcementLanguage' surface 'Warframe query' target 'Use the requested message before filtering or watching; do not continue a page in another language'
         evidence ['test surface test/daemon/world.py#L1103-L1107@d47d797ec3ce5019',
                   'test target test/daemon/world.py#L1096-L1127@5cd19e48c28eb9d2',
-                  'test target test/daemon/tools.py#L1007-L1022@abd194711b2f616d']
+                  'test target test/daemon/tools.py#L1080-L1095@abd194711b2f616d']
       }
       -[implementedBy]-> broker.warframe.worldRecords 'Uses'
       -[implementedBy]-> commands.worldWatch 'Uses'
@@ -373,7 +373,7 @@ model {
                   'test target test/wfcompanion/companion.py#L219-L269@58d7478c9432f03c',
                   'test target test/wfcompanion/companion.py#L271-L281@b19876f2a567a0a9',
                   'test target test/wfcompanion/companion.py#L283-L292@36e6e49955906b9b',
-                  'test target test/daemon/tools.py#L822-L850@2cc6c7b97eb8b9f7']
+                  'test target test/daemon/tools.py#L895-L923@2cc6c7b97eb8b9f7']
       }
       -[implementedBy]-> observerWF.log 'Keep one authoritative journal, mirror an optional second path'
       -[implementedBy]-> session.journal 'Rotate and append only to safe, independent files'
@@ -384,8 +384,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.logDamage', 'require realization']
         interaction 'logDamage' surface 'Warframe logs' target 'Redact a malformed structured entry without losing other records or leaking the damaged text'
-        evidence ['test surface test/daemon/tools.py#L813-L815@67a1b03707fc086b',
-                  'test target test/daemon/tools.py#L811-L820@b0b2339221a40508']
+        evidence ['test surface test/daemon/tools.py#L886-L888@67a1b03707fc086b',
+                  'test target test/daemon/tools.py#L884-L893@b0b2339221a40508']
       }
       -[implementedBy]-> broker.warframe.events 'Uses'
     }
@@ -594,11 +594,11 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.marketRecovery', 'require realization']
         interaction 'marketRecovery' surface 'Warframe Market' target 'Last known catalog, basic and variant quotes retain source time without a new order request'
-        evidence ['test surface test/daemon/relics.py#L1130-L1136@1bf5a19b77dc4753',
-                  'test target test/daemon/relics.py#L1130-L1182@2c32777bd6aa3358',
-                  'test target test/daemon/relics.py#L1184-L1208@4c09c59fa5ec4dae',
-                  'test target test/daemon/relics.py#L1210-L1236@72ebc2e5f067c9b6',
-                  'test target test/daemon/relics.py#L1275-L1303@6138d9dc59ca81df']
+        evidence ['test surface test/daemon/relics.py#L1134-L1140@1bf5a19b77dc4753',
+                  'test target test/daemon/relics.py#L1134-L1186@2c32777bd6aa3358',
+                  'test target test/daemon/relics.py#L1188-L1212@4c09c59fa5ec4dae',
+                  'test target test/daemon/relics.py#L1214-L1240@72ebc2e5f067c9b6',
+                  'test target test/daemon/relics.py#L1279-L1307@6138d9dc59ca81df']
       }
       -[implementedBy]-> broker.warframe.marketArchive 'Read a public generation on demand'
     }
@@ -607,9 +607,9 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.quotes', 'require realization']
         interaction 'quotes' surface 'Warframe CLI' target 'Guarded bulk quotes'
-        evidence ['test surface test/daemon/relics.py#L1042-L1046@2f4b3f99d08e5db3',
-                  'test target test/daemon/relics.py#L1042-L1116@d8297743c5a2ebb2',
-                  'test target test/daemon/relics.py#L1238-L1273@96274d45c5bdc8bf']
+        evidence ['test surface test/daemon/relics.py#L1046-L1050@2f4b3f99d08e5db3',
+                  'test target test/daemon/relics.py#L1046-L1120@d8297743c5a2ebb2',
+                  'test target test/daemon/relics.py#L1242-L1277@96274d45c5bdc8bf']
       }
       -[implementedBy]-> broker.warframe.market 'Reads'
     }

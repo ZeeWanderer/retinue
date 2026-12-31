@@ -134,8 +134,17 @@ message Session {
   uint64 start_ticks = 3;
   ReportHealth health = 4;
 }
-message ReadIncidents { Game game = 1; }
+message ReadIncidents {
+  Game game = 1;
+  bool history = 2;
+}
 message Incidents {
+  message Evidence {
+    string build = 1;
+    string detail = 2;
+    uint64 last = 3;
+    uint64 report = 4;
+  }
   message Issue {
     string name = 1;
     string build = 2;
@@ -143,8 +152,11 @@ message Incidents {
     uint64 first = 4;
     uint64 last = 5;
     uint64 count = 6;
+    optional uint64 resolved = 7;
+    repeated Evidence previous = 8;
   }
   repeated Issue issues = 1;
+  bool history = 2;
 }
 message Command {
   enum Action {

@@ -108,7 +108,7 @@ namespace retinue::service::trade
 	{
 		Reply reply;
 		std::vector<std::string> ids;
-		std::string_view problem;
+		std::string problem;
 	};
 	using ResultPin = std::shared_ptr<Results const>;
 	std::string clean(std::string_view);

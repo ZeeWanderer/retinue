@@ -97,6 +97,7 @@ namespace retinue::service
 		std::move_only_function<void()> drained;
 		bool restored{}, catalog_failed{};
 		std::optional<bool> archive_healthy;
+		std::optional<bool> catalog_healthy, orders_healthy;
 		uv_timer_t timer{};
 		std::uint64_t catalog_due{}, variants_due{}, last_read{}, variants_generation{}, parts_generation{},
 			identity_retry{};
@@ -189,6 +190,26 @@ namespace retinue::service
 							done(std::move(response));
 						});
 				});
+		}
+
+		template <class T>
+		struct MarketRead
+		{
+			std::optional<T> data;
+			std::string failure;
+		};
+
+		template <class T>
+		std::optional<T> observed_read(char const* name, std::optional<bool>& last, Result<MarketRead<T>> result)
+		{
+			bool passed = result && result->data.has_value();
+			if (!passed || last != true)
+			{
+				last = passed;
+				report(ReportHealth{RETINUE_VERSION, false, false,
+					{{name, passed, result ? std::move(result->failure) : std::string(result.error().operation)}}});
+			}
+			return result ? std::move(result->data) : std::nullopt;
 		}
 
 		void storage(bool saved)
@@ -309,21 +330,23 @@ namespace retinue::service
 			compute::Graph graph;
 			auto data = fetch(graph, Provider::wf_market, market + "/items", 8u << 20, market_ticket);
 			auto decoded = graph.produce(
-				[prior = items, key = listing_source](compute::Team&, HttpResponse const& response) -> Result<Release>
+				[prior = items, key = listing_source](
+					compute::Team&, HttpResponse const& response) -> MarketRead<Release>
 				{
-					if (response.status != 200) return fail(Errc::io, "market catalog unavailable");
+					if (response.status != 200) return {{}, response.failure()};
 					MarketObservation value{response.bytes, content_revision(response.body()), market_time(), {}};
-					if (prior && value.source == key) return Release{std::move(value), prior};
+					if (prior && value.source == key) return {Release{std::move(value), prior}, {}};
 					auto index = index_listings(response.body());
-					if (!index) return std::unexpected(index.error());
-					return Release{std::move(value), std::move(*index)};
+					if (!index) return {{}, std::string(index.error().operation)};
+					return {Release{std::move(value), std::move(*index)}, {}};
 				},
 				data);
 			auto job = jobs.submit(std::move(graph), decoded,
-				[this](Result<Release> result)
+				[this](Result<MarketRead<Release>> observation)
 				{
 					loading.reset();
 					if (stopped) return;
+					auto result = observed_read("service.market.catalog", catalog_healthy, std::move(observation));
 					catalog_failed = !result;
 					if (result)
 					{
@@ -489,25 +512,26 @@ namespace retinue::service
 			auto response = fetch(
 				graph, Provider::wf_market, market + "/orders/item/" + slug + "/top" + suffix, 1u << 20, market_ticket);
 			auto observed = graph.produce(
-				[item = items->at(slug)](compute::Team&, HttpResponse const& data) -> Result<ObservedBook>
+				[item = items->at(slug)](compute::Team&, HttpResponse const& data) -> MarketRead<ObservedBook>
 				{
-					if (data.status != 200) return fail(Errc::io, "order book unavailable");
+					if (data.status != 200) return {{}, data.failure()};
 					auto result = order_book(data.body(), item);
-					if (!result) return std::unexpected(result.error());
+					if (!result) return {{}, std::string(result.error().operation)};
 					Quote price{};
 					if (!result->sell.empty()) price.platinum = result->sell.front().platinum;
 					if (!result->buy.empty()) price.summary.bid = result->buy.front().platinum;
 					price.summary.sellers = unsigned(result->sell.size());
 					price.summary.buyers = unsigned(result->buy.size());
 					price.summary.quoted_at = market_time();
-					return ObservedBook{std::make_shared<PublicBook const>(std::move(*result)), price};
+					return {ObservedBook{std::make_shared<PublicBook const>(std::move(*result)), price}, {}};
 				},
 				response);
 			auto job = jobs.submit(std::move(graph), observed,
-				[this, key = slug + suffix](Result<ObservedBook> result)
+				[this, key = slug + suffix](Result<MarketRead<ObservedBook>> observation)
 				{
 					pricing.reset();
 					if (stopped) return;
+					auto result = observed_read("service.market.orders", orders_healthy, std::move(observation));
 					auto now = uv_now(&loop);
 					std::erase_if(books, [now](auto& entry) { return entry.second.quote.until <= now; });
 					std::erase_if(unavailable, [now](auto& entry) { return entry.second <= now; });

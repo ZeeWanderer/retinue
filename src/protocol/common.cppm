@@ -157,15 +157,24 @@ export namespace retinue::service
 	struct ReadIncidents
 	{
 		Game game;
+		bool history{};
 	};
 	struct Incidents
 	{
+		struct Evidence
+		{
+			std::string build, detail;
+			std::uint64_t last, report;
+		};
 		struct Issue
 		{
 			std::string name, build, detail;
 			std::uint64_t first, last, count;
+			std::optional<std::uint64_t> resolved{};
+			std::vector<Evidence> previous{};
 		};
 		std::vector<Issue> issues;
+		bool history{};
 	};
 	enum class Action
 	{

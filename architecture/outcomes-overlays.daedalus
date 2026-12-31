@@ -7,8 +7,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.partHistory', 'require realization']
         interaction 'partHistory' surface 'Relic rewards' target 'Recognize a mastered or pending item without counting spare parts as crafted'
-        evidence ['test surface test/daemon/relics.py#L903-L905@757954df14841c32',
-                  'test target test/daemon/relics.py#L894-L906@a032cd11ca6d7818']
+        evidence ['test surface test/daemon/relics.py#L907-L909@757954df14841c32',
+                  'test target test/daemon/relics.py#L898-L910@a032cd11ca6d7818']
       }
       -[communicatesWith]-> wfOverlayUX.rewards 'Show the parent history'
       -[implementedBy]-> broker.warframe.relics 'Resolve the exact parent and its recipes'
@@ -18,9 +18,9 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.vaultEvidence', 'require realization']
         interaction 'vaultEvidence' surface 'Relic rewards' target 'Use family drop availability only when the equipment record is silent'
-        evidence ['test surface test/daemon/relics.py#L915-L918@6a93064f8c379310',
-                  'test target test/daemon/relics.py#L908-L926@3d0f00ccf6905260',
-                  'test target test/daemon/relics.py#L928-L934@75c76dd2da8ac55a']
+        evidence ['test surface test/daemon/relics.py#L919-L922@6a93064f8c379310',
+                  'test target test/daemon/relics.py#L912-L930@3d0f00ccf6905260',
+                  'test target test/daemon/relics.py#L932-L938@75c76dd2da8ac55a']
       }
       -[communicatesWith]-> wfOverlayUX.rewards 'Display the vault badge'
       -[implementedBy]-> broker.warframe.relics 'Look up missing evidence only on demand'
@@ -30,9 +30,9 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.labelTolerance', 'require realization']
         interaction 'labelTolerance' surface 'Relic rewards' target 'Keep exact identity first and refuse ambiguous OCR corrections'
-        evidence ['test surface test/daemon/relics.py#L930-L932@904666beda17484d',
-                  'test target test/daemon/relics.py#L928-L934@75c76dd2da8ac55a',
-                  'test target test/daemon/relics.py#L936-L945@a68db1d16477aca1',
+        evidence ['test surface test/daemon/relics.py#L934-L936@904666beda17484d',
+                  'test target test/daemon/relics.py#L932-L938@75c76dd2da8ac55a',
+                  'test target test/daemon/relics.py#L940-L949@a68db1d16477aca1',
                   'test target test/wfcompanion/overlays.cpp#L561-L590@d9ba7de1c9d4f599']
       }
       -[implementedBy]-> observerWF.recognition 'Recognize Forma outside Market'
@@ -58,8 +58,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.rewardReplay', 'require realization']
         interaction 'rewardReplay' surface 'Relic rewards' target 'Exercise the interactive reward workflow without waiting for a game event'
-        evidence ['test surface test/daemon/relics.py#L1018-L1023@711aef4943b353ef',
-                  'test target test/daemon/relics.py#L1014-L1038@68108c1e3ba0688e']
+        evidence ['test surface test/daemon/relics.py#L1022-L1027@711aef4943b353ef',
+                  'test target test/daemon/relics.py#L1018-L1042@68108c1e3ba0688e']
       }
       -[implementedBy]-> observerWF.previews 'Uses'
       -[implementedBy]-> session.window 'Uses'
@@ -69,8 +69,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.kioskBadges', 'require realization']
         interaction 'kioskBadges' surface 'Ducat kiosk' target 'Show known progress without Market membership and price only a unique matching item'
-        evidence ['test surface test/daemon/relics.py#L873-L875@8c43e3857f2700d8',
-                  'test target test/daemon/relics.py#L868-L892@97af780422bb5e9d']
+        evidence ['test surface test/daemon/relics.py#L877-L879@8c43e3857f2700d8',
+                  'test target test/daemon/relics.py#L872-L896@97af780422bb5e9d']
       }
       -[communicatesWith]-> wfOverlayUX.tooltip 'Keep badges without price'
       -[implementedBy]-> broker.warframe.relics 'Keep blueprints separate from crafted parts'
@@ -80,8 +80,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.partialValue', 'require realization']
         interaction 'partialValue' surface 'Relic selection' target 'Prefer fully priced choices, then rank partial estimates without assigning a seller to unknown drops'
-        evidence ['test surface test/daemon/relics.py#L847-L851@101148d0bf4d545c',
-                  'test target test/daemon/relics.py#L837-L855@ef13fa9afc2b88f7']
+        evidence ['test surface test/daemon/relics.py#L851-L855@101148d0bf4d545c',
+                  'test target test/daemon/relics.py#L841-L859@ef13fa9afc2b88f7']
       }
       -[implementedBy]-> broker.warframe.market 'Uses'
       -[implementedBy]-> observerWF.panels 'Uses'
@@ -175,8 +175,8 @@ model {
         constraint ['requireIncoming realization productContract.restoreComparison', 'require realization']
         interaction 'restoreComparison' surface 'PoE2 Evaluate' target 'Restore a matching result without submitting a new trade query on a miss'
         evidence ['test surface test/poe2companion/trade.cpp#L923-L929@257b5b7c29c105ee',
-                  'test target test/daemon/trade.py#L987-L1025@f90e631c4af718da',
-                  'test target test/daemon/trade.py#L1027-L1043@c9e6ccb2f4f79c31',
+                  'test target test/daemon/trade.py#L1066-L1104@f90e631c4af718da',
+                  'test target test/daemon/trade.py#L1106-L1122@c9e6ccb2f4f79c31',
                   'test target test/poe2companion/trade.cpp#L923-L986@be5e8b72756f8562']
       }
       -[communicatesWith]-> poeTradeUX.previous 'A miss keeps the draft editable and does not request a search'
@@ -188,8 +188,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.repeatTrade', 'require realization']
         interaction 'repeatTrade' surface 'PoE2 trade' target 'Reuse a search within its league and respect explicit refresh'
-        evidence ['test surface test/daemon/trade.py#L768-L771@0cb6c22b704d540b',
-                  'test target test/daemon/trade.py#L768-L781@261b0941737df2c0']
+        evidence ['test surface test/daemon/trade.py#L847-L850@0cb6c22b704d540b',
+                  'test target test/daemon/trade.py#L847-L860@261b0941737df2c0']
       }
       -[implementedBy]-> broker.exile.trade 'Uses'
     }
@@ -198,8 +198,8 @@ model {
       metadata {
         constraint ['requireIncoming realization productContract.exchangeRates', 'require realization']
         interaction 'exchangeRates' surface 'PoE2 trade' target 'Use the correct league for conversions and omit missing instruments'
-        evidence ['test surface test/daemon/trade.py#L922-L926@d8b7a57b7eb3fd97',
-                  'test target test/daemon/trade.py#L922-L935@1e1f54c8319bf888']
+        evidence ['test surface test/daemon/trade.py#L1001-L1005@d8b7a57b7eb3fd97',
+                  'test target test/daemon/trade.py#L1001-L1014@1e1f54c8319bf888']
       }
       -[implementedBy]-> broker.exile.prices 'Uses'
     }
@@ -252,7 +252,7 @@ model {
         evidence ['test surface test/poe2companion/panels.cpp#L6010-L6015@899aa036d3f57030',
                   'test target test/poe2companion/trade.cpp#L987-L1034@7642d7e390763b73',
                   'test target test/poe2companion/panels.cpp#L6010-L6126@64ead53a72309228',
-                  'test target test/daemon/trade.py#L783-L810@4b650c898c6bac93',
+                  'test target test/daemon/trade.py#L862-L889@4b650c898c6bac93',
                   'test target test/builds_protocol.cpp#L140-L162@825c0a9490418a58']
       }
       -[communicatesWith]-> poeTradeUX.countdown 'Keep showing the remaining time after closing a peer'
@@ -329,7 +329,7 @@ model {
         constraint ['requireIncoming realization productContract.tradeLinks', 'require realization']
         interaction 'tradeLinks' surface 'PoE2 Market' target 'Keep groups, disabled filters and numeric or string options without running a search'
         evidence ['source surface src/poe2companion/views/saved_searches_p.view.cppm#L136-L149@0d897d2e2b51c69d',
-                  'test target test/daemon/trade.py#L838-L860@9ed9fb90e5d0e206']
+                  'test target test/daemon/trade.py#L917-L939@9ed9fb90e5d0e206']
       }
       -[implementedBy]-> broker.exile.market 'Uses'
     }
@@ -339,8 +339,8 @@ model {
         constraint ['requireIncoming realization productContract.tradeShare', 'require realization']
         interaction 'tradeShare' surface 'PoE2 Market' target 'Preview hierarchy, order and values before importing or searching'
         evidence ['source surface src/poe2companion/views/saved_searches_p.view.cppm#L123-L131@d0c7c5a997be73ae',
-                  'test target test/daemon/trade.py#L937-L957@e99f40fe29fcd596',
-                  'test target test/daemon/trade.py#L959-L974@d7529f9dbc01e1ed']
+                  'test target test/daemon/trade.py#L1016-L1036@e99f40fe29fcd596',
+                  'test target test/daemon/trade.py#L1038-L1053@d7529f9dbc01e1ed']
       }
       -[implementedBy]-> broker.exile.market 'Uses'
     }

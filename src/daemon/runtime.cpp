@@ -177,7 +177,7 @@ namespace retinue::service
 					}
 					else if constexpr (std::is_same_v<T, ReadIncidents>)
 					{
-						writes.accept([game = op.game](Store& db) { return db.incidents(game); },
+						writes.accept([op](Store& db) { return db.incidents(op); },
 							[this, ticket](Answer result) { resolve(ticket, std::move(result)); });
 					}
 					else if constexpr (std::is_same_v<T, WatchCommand>)

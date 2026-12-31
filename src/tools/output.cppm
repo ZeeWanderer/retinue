@@ -229,6 +229,19 @@ namespace retinue::tools
 			row.number("first", issue.first);
 			row.number("last", issue.last);
 			row.number("count", issue.count);
+			if (!report.history) continue;
+			row.text("application", issue.name.starts_with("service.") ? "daemon" : "companion");
+			row.flag("resolved", issue.resolved.has_value());
+			if (issue.resolved) row.number("resolved_at", *issue.resolved);
+			auto previous = row.array("previous");
+			for (auto& sample : issue.previous)
+			{
+				auto prior = row.add(previous);
+				prior.number("report", sample.report);
+				prior.number("last", sample.last);
+				prior.text("build", sample.build);
+				prior.text("detail", sample.detail);
+			}
 		}
 	}
 

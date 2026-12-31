@@ -19,6 +19,16 @@ module retinue.daemon.http;
 
 namespace retinue::service
 {
+	std::string HttpResponse::failure() const
+	{
+		if (!transport_error.empty()) return transport_error;
+		if (status == 200) return {};
+		if (!status) return issued ? "No HTTP response" : "Request not admitted";
+		auto reason = "HTTP " + std::to_string(status);
+		if (retry_seconds) reason += "; retry after " + std::to_string(retry_seconds) + " s";
+		return reason;
+	}
+
 	namespace
 	{
 		// The multi handle owns the handshake. After upgrade libuv drives the
@@ -427,7 +437,9 @@ namespace retinue::service
 				{
 					auto done = std::move(task.done);
 					pending.erase(it);
-					done({});
+					HttpResponse response;
+					response.transport_error = "Request expired in the HTTP queue";
+					done(std::move(response));
 					return wake();
 				}
 				if (quota.next > now || quota.concurrent >= concurrency(read.provider) || !fits(read))
@@ -443,7 +455,9 @@ namespace retinue::service
 					active.erase(id);
 					auto done = std::move(task.done);
 					pending.erase(it);
-					done({});
+					HttpResponse response;
+					response.transport_error = "Could not start HTTP transfer";
+					done(std::move(response));
 					return wake();
 				}
 				++quota.concurrent;
@@ -546,6 +560,7 @@ namespace retinue::service
 				{
 					HttpResponse response;
 					response.issued = true;
+					response.transport_error = "HTTP transfer loop failed";
 					request.done(std::move(response));
 				}
 				return;
@@ -581,6 +596,17 @@ namespace retinue::service
 					if (request.provider == Provider::poe_trade) trade_limits(easy, response);
 					if (request.scoped) response.authorization = header(easy, "authorization");
 					response.bytes = std::make_shared<std::string const>(std::move(request.bytes));
+				}
+				else
+				{
+					auto code = message->data.result;
+					auto reason = code == CURLE_WRITE_ERROR || code == CURLE_FILESIZE_EXCEEDED ?
+					                  "Response exceeds size limit" :
+					                  curl_easy_strerror(code);
+					response.transport_error = "curl " + std::to_string(code) + ": " + reason;
+					long status{};
+					if (curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK && status)
+						response.transport_error += " (HTTP " + std::to_string(status) + ")";
 				}
 				auto done = std::move(request.done);
 				auto& quota = quotas[request.provider];

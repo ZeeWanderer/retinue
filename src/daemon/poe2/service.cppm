@@ -156,7 +156,9 @@ export namespace retinue::service
 					// Enqueue before the reply so a subsequent doctor read sees it.
 					// The first success must also clear a failure from an older daemon.
 					auto& last = checks_[check.name];
-					if (last == check) return;
+					// Unlike periodic companion snapshots, a new failed provider
+					// attempt is evidence even if its explanation is unchanged.
+					if (check.passed == true && last == check) return;
 					last = check;
 					writes.accept([check = std::move(check)](Store& db)
 						{ return db.record(Game::poe2, ReportHealth{RETINUE_VERSION, false, false, {check}}); },

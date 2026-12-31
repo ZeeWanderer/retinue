@@ -17,6 +17,7 @@ module;
 #include <variant>
 #include <vector>
 #include <uv.h>
+#include <yyjson.h>
 
 module retinue.daemon.poe2.trade.service;
 import retinue.compute;
@@ -25,6 +26,7 @@ import retinue.daemon.jobs;
 import retinue.daemon.reads;
 import retinue.daemon.http;
 import :admission_p;
+import :json_p;
 
 namespace retinue::service::trade
 {
@@ -61,6 +63,16 @@ namespace retinue::service::trade
 
 		using Row = std::shared_ptr<Listing const>;
 		constexpr Time comparison_lifetime = 60000;
+		enum class Origin
+		{
+			evaluate,
+			market
+		};
+		std::string check_name(Origin origin, std::string_view stage)
+		{
+			std::string name = origin == Origin::evaluate ? "service.trade.evaluate." : "service.trade.market.";
+			return name.append(stage);
+		}
 		struct SearchSlot
 		{
 			Time observed{};
@@ -71,6 +83,20 @@ namespace retinue::service::trade
 			// A vanished listing consumes an offset too. Pin only consecutive,
 			// successfully delivered pages, up to one reply, without copying rows.
 			std::vector<Row> prefix;
+			// Share the result and listings, but keep the feature that will
+			// request each page. Identical queries can come from both panels.
+			std::array<Time, 2> handles{};
+
+			Time handle(Origin origin, Time& serial)
+			{
+				auto& value = handles[unsigned(origin)];
+				if (!value)
+				{
+					if (!++serial) ++serial;
+					value = serial;
+				}
+				return value;
+			}
 		};
 		using Rows = std::map<std::string, Row>;
 		struct Batch
@@ -81,6 +107,7 @@ namespace retinue::service::trade
 		};
 		struct PagePlan
 		{
+			Origin origin{};
 			Reply reply;
 			std::vector<std::string> ids;
 			Rows found;
@@ -93,11 +120,11 @@ namespace retinue::service::trade
 			Time handle{};
 			std::vector<Row> prefix;
 		};
-		using Remote = std::variant<std::monostate, HttpResponse, SearchResult>;
+		using Remote = std::variant<std::monostate, ProviderResponse, SearchResult>;
 		struct SearchFlight
 		{
 			bool fresh{}, automatic{true}, exchange{};
-			std::vector<compute::Completion<Remote>> readers;
+			std::map<Origin, std::vector<compute::Completion<Remote>>> readers;
 			std::optional<compute::Submission> job;
 		};
 		struct Delivered
@@ -105,6 +132,9 @@ namespace retinue::service::trade
 			Reply reply;
 			Rows fetched;
 			std::vector<Row> page;
+			std::string problem;
+			char const* check{};
+			Attempt attempt;
 		};
 		using QueryPin = std::shared_ptr<Query const>;
 		using DeliveryPin = std::shared_ptr<Delivered>;
@@ -115,6 +145,26 @@ namespace retinue::service::trade
 			if (r.status == 409 && !r.issued) return "manual_search_required";
 			if (r.status == 200) return {};
 			return "provider_unavailable";
+		}
+
+		std::string provider_problem(HttpResponse const& response)
+		{
+			auto reason = response.failure();
+			auto& bytes = response.body();
+			if (reason.empty() || bytes.empty() || bytes.size() > 8192) return reason;
+			auto doc = document(bytes);
+			if (!doc) return reason;
+			auto cause = field(yyjson_doc_get_root(doc.get()), "error");
+			auto code = field(cause, "code");
+			if (yyjson_is_int(code) && yyjson_get_sint(code) >= -9999 && yyjson_get_sint(code) <= 9999)
+				reason += "; provider code " + std::to_string(yyjson_get_sint(code));
+			// A provider may echo a submitted filter, account or item in its
+			// message. Preserve known classifications, never arbitrary text.
+			auto message = str(cause, "message", 64);
+			for (auto known : {"Invalid query", "Invalid input", "Invalid request", "Invalid filter", "Invalid filters",
+					 "Invalid league", "Not found", "Forbidden", "Internal error", "Service unavailable"})
+				if (message == known) reason.append("; ").append(known);
+			return reason;
 		}
 
 		void done(compute::Completion<Answer> complete, Reply reply)
@@ -173,7 +223,9 @@ namespace retinue::service::trade
 		{
 			Pin data;
 			unsigned lifetime;
+			std::string status, problem;
 		};
+		constexpr std::array section_names = {"leagues", "filters", "items", "stats", "static"};
 		struct CachedBody
 		{
 			HttpResponse data;
@@ -193,11 +245,11 @@ namespace retinue::service::trade
 		Ranking ranking;
 		Trade::Report report;
 		std::array<Source, unsigned(Section::count)> sources;
-		std::map<Time, SearchSlot> searches;
+		std::deque<SearchSlot> searches;
 		std::map<std::string, SearchFlight> flights;
 		std::deque<Batch> recent;
 		std::map<std::string, CachedBody> prices;
-		std::map<std::string, std::vector<Http::Callback>> pending;
+		std::map<std::string, std::vector<Reader>> pending;
 		bool stopped{};
 
 		Engine(uv_loop_t& loop, Jobs& jobs, Http& http, Reads& reads, Time epoch, std::string cache, bool managed,
@@ -208,12 +260,12 @@ namespace retinue::service::trade
 		{
 		}
 
-		void provider_check(char const* name, Reply const& reply, std::string_view problem)
+		void provider_check(std::string name, std::string const& status, std::string_view problem)
 		{
-			if (reply.status == "manual_search_required" || reply.status == "rate_limited") return;
-			auto detail = reply.status;
+			if (status == "manual_search_required" || status == "rate_limited") return;
+			auto detail = status;
 			if (!detail.empty() && !problem.empty()) detail.append(": ").append(problem);
-			report({name, reply.status.empty(), std::move(detail)});
+			report({std::move(name), status.empty(), std::move(detail)});
 		}
 
 		Time now() const
@@ -226,6 +278,9 @@ namespace retinue::service::trade
 			auto& source = sources[unsigned(section)];
 			source.job.reset();
 			if (stopped) return;
+			auto check = std::string("service.trade.catalog.") + section_names[unsigned(section)];
+			if (parsed) provider_check(std::move(check), parsed->status, parsed->problem);
+			else report({std::move(check), false, "Could not process trade catalog"});
 			Pin value;
 			if (parsed && parsed->data)
 			{
@@ -254,16 +309,17 @@ namespace retinue::service::trade
 			auto response = jobs.reactor<HttpResponse>(graph,
 				[this, section](auto done)
 				{
-					constexpr std::array names = {"leagues", "filters", "items", "stats", "static"};
 					admission.read(Route::metadata,
-						{Provider::poe_trade, paths.trade + "data/" + names[unsigned(section)], 8u << 20}, false,
-						[done = std::move(done)](HttpResponse r) mutable { done(std::move(r)); });
+						{Provider::poe_trade, paths.trade + "data/" + section_names[unsigned(section)], 8u << 20},
+						false, [done = std::move(done)](ProviderResponse r) mutable { done(std::move(r.data)); });
 				});
 			auto out = graph.produce(
 				[section](compute::Team&, HttpResponse const& r)
 				{
-					return SourceResult{r.status == 200 ? index(section, r.body()) : Pin{},
-						std::min(86400u, r.fresh_seconds.value_or(300))};
+					SourceResult result{r.status == 200 ? index(section, r.body()) : Pin{},
+						std::min(86400u, r.fresh_seconds.value_or(300)), error(r), provider_problem(r)};
+					if (result.status.empty() && !result.data) result.status = "invalid_response";
+					return result;
 				},
 				response);
 			auto job = jobs.submit(std::move(graph), out,
@@ -272,10 +328,10 @@ namespace retinue::service::trade
 			else complete(section, std::unexpected(job.error()));
 		}
 
-		void price(PublicRead read, std::string key, Http::Callback done)
+		void price(PublicRead read, std::string key, Reader done)
 		{
 			auto hit = prices.find(key);
-			if (hit != prices.end() && hit->second.until > now()) return done(hit->second.data);
+			if (hit != prices.end() && hit->second.until > now()) return done({hit->second.data, {}});
 			auto& waiters = pending[key];
 			waiters.push_back(std::move(done));
 			if (waiters.size() > 1) return;
@@ -299,11 +355,11 @@ namespace retinue::service::trade
 							prices[key] = {response, now() + seconds * 1000};
 						}
 						auto batch = pending.extract(key);
-						for (auto& deliver : batch.mapped()) deliver(response);
+						distribute(batch.mapped(), std::move(response));
 					}))
 			{
 				auto batch = pending.extract(key);
-				for (auto& deliver : batch.mapped()) deliver({});
+				distribute(batch.mapped(), {});
 			}
 		}
 
@@ -312,28 +368,32 @@ namespace retinue::service::trade
 			if (stopped) return;
 			auto flight = flights.extract(key);
 			auto& group = flight.mapped();
-			auto check = group.exchange ? "service.trade.exchange" : "service.trade.search";
-			if (result) provider_check(check, (*result)->reply, (*result)->problem);
-			else report({check, false, "Could not process trade response"});
-			Time handle{};
+			SearchSlot* slot{};
 			if (result && (*result)->reply.status.empty())
 			{
-				while (searches.size() >= 10) searches.erase(searches.begin());
-				if (!++serial) ++serial;
-				handle = serial;
-				searches.emplace(
-					handle, SearchSlot{now(), std::move(flight.key()), *result, group.fresh, group.automatic, {}});
+				// Retire pre-split checks only on a fresh success of their route.
+				report({group.exchange ? "service.trade.exchange" : "service.trade.search", true, {}});
+				while (searches.size() >= 10) searches.pop_front();
+				slot = &searches.emplace_back(
+					SearchSlot{now(), std::move(flight.key()), *result, group.fresh, group.automatic, {}});
 			}
-			for (auto& reader : group.readers)
+			for (auto& [origin, readers] : group.readers)
 			{
-				if (result) reader(Remote{SearchResult{*result, handle, {}}});
-				else reader(std::unexpected(result.error()));
+				auto check = check_name(origin, group.exchange ? "exchange" : "search");
+				if (result) provider_check(std::move(check), (*result)->reply.status, (*result)->problem);
+				else report({std::move(check), false, "Could not process trade response"});
+				auto handle = slot ? slot->handle(origin, serial) : 0;
+				for (auto& reader : readers)
+				{
+					if (result) reader(Remote{SearchResult{*result, handle, {}}});
+					else reader(std::unexpected(result.error()));
+				}
 			}
 		}
 
 		// The shared product owns the decode, not the first reader. Its reservation
 		// ends only when the result is published or all readers receive a failure.
-		void search(QueryPin const& query, bool restore, compute::Completion<Remote> output)
+		void search(QueryPin const& query, Origin origin, bool restore, compute::Completion<Remote> output)
 		{
 			auto path =
 				paths.trade + (query->exchange ? "exchange/" : "search/") + "poe2/" + escape(query->reply.league);
@@ -342,9 +402,9 @@ namespace retinue::service::trade
 			{
 				for (auto it = searches.rbegin(); it != searches.rend(); ++it)
 				{
-					auto& info = it->second;
+					auto& info = *it;
 					if (info.key != key || now() - info.observed >= comparison_lifetime) continue;
-					SearchResult hit{info.result, it->first, {}};
+					SearchResult hit{info.result, info.handle(origin, serial), {}};
 					if (restore)
 					{
 						// A newer explicit refresh supersedes older rows even before
@@ -360,7 +420,7 @@ namespace retinue::service::trade
 			auto& group = it->second;
 			group.fresh |= query->refresh;
 			group.automatic &= query->automatic;
-			group.readers.push_back(std::move(output));
+			group.readers[origin].push_back(std::move(output));
 			if (!first)
 			{
 				if (!query->automatic) admission.promote(path, query->body);
@@ -370,13 +430,15 @@ namespace retinue::service::trade
 			group.exchange = query->exchange;
 			admission.read(Route::search, {Provider::poe_trade, std::move(path), 8u << 20, query->body},
 				query->automatic,
-				[this, key = std::move(key), query](HttpResponse r)
+				[this, key = std::move(key), query](ProviderResponse response)
 				{
+					auto& r = response.data;
 					if (r.status != 200)
 					{
 						auto result = std::make_shared<Results>();
 						result->reply.league = query->reply.league;
 						result->reply.status = error(r);
+						result->problem = provider_problem(r);
 						return complete_search(key, ResultPin(std::move(result)));
 					}
 					compute::Graph graph;
@@ -416,10 +478,13 @@ namespace retinue::service::trade
 				                            PublicRead{Provider::poe_estimate, paths.prediction, 65536, query.body};
 				auto key = read.url + "\n" + query.body;
 				return price(std::move(read), std::move(key),
-					[output = std::move(output)](HttpResponse r) mutable { output(Remote{std::move(r)}); });
+					[output = std::move(output)](ProviderResponse r) mutable { output(Remote{std::move(r)}); });
 			}
 			if (query.body.empty()) return output(Remote{});
-			search(prepared, std::holds_alternative<Restore>(request.operation), std::move(output));
+			auto* restore = std::get_if<Restore>(&request.operation);
+			auto& draft = restore ? restore->draft : std::get<Search>(request.operation).draft;
+			search(prepared, draft.copied_item.empty() ? Origin::market : Origin::evaluate, restore != nullptr,
+				std::move(output));
 		}
 
 		static DeliveryPin decode(Request const& op, Query const& query, Remote const& input)
@@ -446,15 +511,28 @@ namespace retinue::service::trade
 				return data;
 			}
 			reply = query.reply;
-			if (auto* response = std::get_if<HttpResponse>(&input))
+			if (auto* response = std::get_if<ProviderResponse>(&input))
 			{
-				reply.status = error(*response);
-				if (!reply.status.empty()) return data;
-				auto& bytes = response->body();
+				data->attempt = response->attempt;
+				data->check =
+					std::holds_alternative<Prices>(op.operation) ? "service.trade.prices" : "service.trade.estimate";
+				reply.status = error(response->data);
+				if (!reply.status.empty())
+				{
+					data->problem = response->data.failure();
+					return data;
+				}
+				auto& bytes = response->data.body();
 				if (auto* q = std::get_if<Prices>(&op.operation)) price_rows(reply, *q, bytes, query.currencies.get());
 				else estimate(reply, bytes, query.factors);
 			}
 			return data;
+		}
+
+		auto slot_for(Time handle)
+		{
+			return std::ranges::find_if(
+				searches, [handle](auto& slot) { return handle && std::ranges::contains(slot.handles, handle); });
 		}
 
 		void page(Time ticket, Time revision, Page const& op)
@@ -463,11 +541,13 @@ namespace retinue::service::trade
 			auto plan = std::make_shared<PagePlan>();
 			plan->reply.revision = revision;
 			plan->reply.handle = op.handle;
-			auto hit = searches.find(op.handle);
-			if (hit == searches.end() || now() - hit->second.observed >= 300000) plan->reply.status = "search_expired";
+			auto hit = slot_for(op.handle);
+			if (hit == searches.end() || now() - hit->observed >= 300000) plan->reply.status = "search_expired";
 			else
 			{
-				auto& slot = hit->second;
+				auto& slot = *hit;
+				plan->origin =
+					slot.handles[unsigned(Origin::evaluate)] == op.handle ? Origin::evaluate : Origin::market;
 				auto& input = *slot.result;
 				plan->reply.search_id = input.reply.search_id;
 				plan->reply.league = input.reply.league;
@@ -500,31 +580,38 @@ namespace retinue::service::trade
 					}
 				}
 			}
-			auto body = jobs.reactor<HttpResponse>(graph,
+			auto body = jobs.reactor<ProviderResponse>(graph,
 				[this, plan](auto complete)
 				{
 					if (stopped) return;
-					if (plan->missing.empty()) return complete(HttpResponse{});
+					if (plan->missing.empty()) return complete(ProviderResponse{});
 					auto url =
 						paths.trade + "fetch/" + plan->missing + "?query=" + plan->reply.search_id + "&realm=poe2";
 					admission.read(Route::fetch, {Provider::poe_trade, std::move(url), 8u << 20}, plan->automatic,
-						[complete = std::move(complete)](HttpResponse response) mutable
+						[complete = std::move(complete)](ProviderResponse response) mutable
 						{ complete(std::move(response)); });
 				});
 			auto rows = graph.produce(
-				[plan](compute::Team&, HttpResponse const& r)
+				[plan](compute::Team&, ProviderResponse const& response)
 				{
 					auto out = std::make_shared<Delivered>();
+					auto& r = response.data;
+					out->attempt = response.attempt;
 					out->reply = plan->reply;
 					if (!plan->missing.empty())
 					{
 						out->reply.status = error(r);
-						if (!out->reply.status.empty()) return out;
+						if (!out->reply.status.empty())
+						{
+							out->problem = provider_problem(r);
+							return out;
+						}
 						bool valid{};
 						auto data = listings(r.body(), valid);
 						if (!valid)
 						{
 							out->reply.status = "invalid_response";
+							out->problem = "Invalid listing page";
 							return out;
 						}
 						for (auto& id : plan->ids)
@@ -550,17 +637,22 @@ namespace retinue::service::trade
 				[this, plan, offset = op.offset](auto finish, DeliveryPin const& data)
 				{
 					if (stopped) return;
-					auto hit = searches.find(data->reply.handle);
-					if (hit != searches.end() && !data->page.empty() &&
-						now() - hit->second.observed < comparison_lifetime)
+					auto hit = slot_for(data->reply.handle);
+					if (hit != searches.end() && !data->page.empty() && now() - hit->observed < comparison_lifetime)
 					{
-						auto& prefix = hit->second.prefix;
+						auto& prefix = hit->prefix;
 						if (prefix.size() == offset && prefix.size() + data->page.size() <= listing_limit)
 							prefix.append_range(data->page);
 					}
 					if (!plan->missing.empty())
-						provider_check("service.trade.fetch", data->reply,
-							data->reply.status == "invalid_response" ? "Invalid listing page" : "");
+					{
+						auto name = check_name(plan->origin, "fetch");
+						if (data->attempt.claim(name))
+						{
+							if (data->reply.status.empty()) report({"service.trade.fetch", true, {}});
+							provider_check(std::move(name), data->reply.status, data->problem);
+						}
+					}
 					if (!data->fetched.empty())
 					{
 						recent.push_front({data->reply.league, now(), std::move(data->fetched)});
@@ -655,6 +747,9 @@ namespace retinue::service::trade
 				[this](auto finish, DeliveryPin const& data)
 				{
 					if (stopped) return;
+					if (data->check && data->reply.status != "ineligible" && data->reply.status != "unknown_currency" &&
+						data->attempt.claim(data->check))
+						provider_check(data->check, data->reply.status, data->problem);
 					admission.annotate(data->reply);
 					done(std::move(finish), std::move(data->reply));
 				},
@@ -667,8 +762,8 @@ namespace retinue::service::trade
 			ranking.retire();
 			auto t = now();
 			std::erase_if(prices, [t](auto& entry) { return entry.second.until <= t; });
-			std::erase_if(searches, [t](auto& entry) { return t - entry.second.observed >= 300000; });
-			for (auto& [_, slot] : searches)
+			std::erase_if(searches, [t](auto& slot) { return t - slot.observed >= 300000; });
+			for (auto& slot : searches)
 				if (t - slot.observed >= comparison_lifetime) slot.prefix.clear();
 			while (!recent.empty() && t - recent.back().observed >= 60000) recent.pop_back();
 			for (auto& source : sources)

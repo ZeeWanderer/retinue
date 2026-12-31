@@ -65,6 +65,44 @@ turn the failed reader into a verified success. For example, a successful
 price lookup does not verify the currently hovered item. Use the same check
 identity on recovery so a successful rerun can resolve the incident.
 
+## Incident history
+
+Use `retinue poe2 incidents --history --check service.trade` to investigate a
+trade failure after a retry. For Warframe, try
+`retinue warframe incidents --history`. Omit `--history` to see only checks
+that still need a successful observation. Reading incidents does not retry a
+request. When the managed service is idle, the CLI can read the existing
+database without waking it. An explicit socket never falls back to local data.
+
+Each incident belongs to one game and check. Its first failure opens it.
+The latest failure supplies the main reason and build. If either changes,
+history shows the earlier reason with its last report number and timestamp.
+Identical companion status snapshots are not new reports. Repeated failed
+PoE2 search attempts count even if the provider returns the same error.
+A successful check closes the incident; a later failure opens a new one.
+
+For example, `service.trade.evaluate.search` and
+`service.trade.market.search` can share a provider result. Each records only
+fresh requests it participated in. If several readers share a listing or
+price request, its failure counts once per check. A cached result, automatic
+deferral or rate limit neither clears nor opens a search failure. Listing fetches,
+estimates and individual catalog sections have separate checks.
+Warframe Market tracks catalog and order-book reads separately; the latter
+describes the provider, not the availability of any particular listing.
+
+Network failures distinguish an HTTP status from a transport or queue error.
+Trade errors can include a numeric provider code and a recognized error
+label. The reporter does not copy response bodies, item text, request URLs
+or headers into the incident. Older entries keep their original detail;
+missing status codes cannot be reconstructed.
+
+The store retains open incidents, up to 1,024 resolved incidents and up to
+512 earlier explanations per game. The limits on earlier explanations do
+not affect the report count. JSON uses Unix seconds for `first`, `last`
+and `resolved_at`; the latter is absent while open. The `previous` array
+lists retained changes in report order. The [Warframe query](../query.md)
+uses milliseconds and returns one summary row per incident.
+
 Compare `retinue warframe status` with `retinue warframe incidents`.
 See [terminal reporting](../../src/cli/doctor.cppm) and
 [session tests](../../test/daemon/tools.py).
