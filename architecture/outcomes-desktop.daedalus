@@ -192,7 +192,7 @@ model {
                   'test target test/ui/motion.view.cpp#L575-L608@9ecb727cb656255a',
                   'test target test/ui/motion.view.cpp#L610-L637@12c9d6a00645c123',
                   'test target test/ui/motion.view.cpp#L639-L681@a6508398eb826e8f',
-                  'test target test/wayland/wayland.cpp#L27-L109@d7a909627de74baf',
+                  'test target test/wayland/wayland.cpp#L159-L242@679e5149cabf2126',
                   'test target test/wfcompanion/overlays.cpp#L22-L99@d462cf664903a2a2',
                   'test target test/poe2companion/panels.cpp#L1577-L1671@7a555bafd1bb9339']
       }
@@ -258,7 +258,7 @@ model {
         evidence ['test surface test/wfgui/preferences.cpp#L104-L111@f60e7e8e8d2be1c4',
                   'test target test/wfgui/preferences.cpp#L39-L59@2bc6b1cd7dee3d5f',
                   'test target test/wfgui/preferences.cpp#L104-L173@73a8db0984653ca5',
-                  'test target test/wayland/wayland.cpp#L50-L62@9ce5b8ba26a69584']
+                  'test target test/wayland/wayland.cpp#L184-L196@9ce5b8ba26a69584']
       }
       -[implementedBy]-> workbench.preferences 'Restore stable IDs and merge only deliberate edits'
       -[communicatesWith]-> desktopUX.window 'Show the fitted scale but remember the chosen one'

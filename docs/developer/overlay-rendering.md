@@ -24,6 +24,12 @@ finishes its writes before submission. Repair the leased buffer and send the
 current change region to the compositor. Do not treat frame credit and release
 of a particular buffer as the same event. See [repair](render-relocate.md).
 
+Both desktop and overlay windows wait for frame credit, a free buffer and
+completion of the previous writer before sampling a new visual state. If
+the compositor returns credit first, input and keyboard deadlines remain
+active, but animation does not wake the loop. The next buffer release lets
+the window sample the latest state without replaying intermediate changes.
+
 Test a passive scene, an interactive scene, a drag, loss and return of focus,
 and closure with a pending update. A transparent preview checks neither
 compositor behavior nor the game's restored input.

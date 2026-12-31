@@ -469,11 +469,18 @@ namespace retinue::wayland
 			return {};
 		}
 
+		// A frame callback grants permission, not storage. Sample and schedule
+		// visual work only when the same slot could actually take the frame.
+		std::optional<std::size_t> available_slot() const
+		{
+			if (closed || !configured || hidden || writing || credit) return {};
+			for (std::size_t i = 0; i < slots.size(); ++i)
+				if (!slots[i] || !slots[i]->attached) return i;
+			return {};
+		}
+
 		Status resize()
 		{
-			// Never acknowledge a new size on the commit of an older writer.
-			// Collapse configure bursts until a new frame can actually start.
-			if (writing || credit) return {};
 			if (pending_serial)
 			{
 				if (desktop) xdg_surface_ack_configure(desktop, *pending_serial);
@@ -672,7 +679,11 @@ namespace retinue::wayland
 		{
 			if (returning && now >= *returning) returning.reset();
 			if (closed || !configured || hidden) return {};
-			if (auto status = resize(); !status) return status;
+			auto available = available_slot();
+			if (available)
+			{
+				if (auto status = resize(); !status) return status;
+			}
 			if (auto status = deliverInput(now); !status || !pump) return status;
 			if (auto result = sync_input(now); !result) return result;
 			if (writing)
@@ -690,8 +701,9 @@ namespace retinue::wayland
 				writing = nullptr;
 				controls.presented(pump->input(), now);
 				if (auto sync = sync_input(now); !sync) return sync;
+				return {};
 			}
-			if (credit) return {};
+			if (!available) return {};
 			controls.tick(now);
 			if (root && (root->pending() || root->animating() || root->deadline().value_or(ui::Time::max()) <= now))
 			{
@@ -717,21 +729,17 @@ namespace retinue::wayland
 				}
 				return {};
 			}
-			for (auto& slot : slots)
+			auto& slot = slots[*available];
+			if (!slot) slot = std::make_unique<Slot>();
+			if (auto ok = slot->create(link->shm, pixels); !ok) return ok;
+			auto result = pump->start(std::move(*slot->backing), now);
+			slot->backing.reset();
+			if (!result)
 			{
-				if (!slot) slot = std::make_unique<Slot>();
-				if (slot->attached) continue;
-				if (auto ok = slot->create(link->shm, pixels); !ok) return ok;
-				auto result = pump->start(std::move(*slot->backing), now);
-				slot->backing.reset();
-				if (!result)
-				{
-					slot.reset();
-					return result;
-				}
-				writing = slot.get();
-				break;
+				slot.reset();
+				return result;
 			}
+			writing = slot.get();
 			return {};
 		}
 	};
@@ -861,9 +869,10 @@ namespace retinue::wayland
 		if (state_->keyboard && state_->keyboard->enter_by) poll.wake_at(*state_->keyboard->enter_by);
 		if (state_->returning) poll.wake_at(*state_->returning);
 		if (state_->writing) (void)poll.add(state_->pump->fd());
-		else if (state_->root && !state_->credit && !state_->hidden && state_->configured)
+		else if (state_->root && state_->available_slot())
 		{
-			if (state_->root->pending() || state_->root->animating()) poll.wake_at(ui::Time{});
+			if (state_->root->pending() || state_->root->animating() || (state_->pump && state_->pump->wanted()))
+				poll.wake_at(ui::Time{});
 			else if (auto due = state_->root->deadline()) poll.wake_at(*due);
 		}
 	}

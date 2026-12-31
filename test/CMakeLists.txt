@@ -141,7 +141,8 @@ set_tests_properties(inspect-process inspect-poe_snapshot inspect-weapon inspect
   PROPERTIES RESOURCE_LOCK fixture_game)
 
 add_executable(wayland-check wayland/wayland.cpp)
-target_link_libraries(wayland-check PRIVATE retinue_wayland)
+target_link_libraries(wayland-check PRIVATE retinue_wayland PkgConfig::WAYLAND)
+target_link_options(wayland-check PRIVATE LINKER:--wrap=wl_proxy_add_listener)
 
 add_executable(game-input-check session/game_input.cpp)
 target_link_libraries(game-input-check PRIVATE retinue_game_input retinue_tasks PkgConfig::GAME_KEYS)

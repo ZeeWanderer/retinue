@@ -12,6 +12,10 @@ model {
       #perspective-verification
       metadata { source 'test/session/pump.cpp' constraint 'requireIncoming verification session.output' }
     }
+    backpressure = component 'Frame callback before buffer release' {
+      #perspective-verification
+      metadata { source 'test/wayland/wayland.cpp' runner 'scripts/tests/wayland.sh' constraint 'requireIncoming verification session.window' }
+    }
     metrics = component 'Offers, sibling changes and grid crossings' {
       #perspective-verification
       metadata { source 'test/ui/views.view.cpp' constraint 'requireIncoming verification presentation.layout' }
@@ -28,6 +32,7 @@ model {
 
   presentation.actions -[checkedBy]-> frameChecks.input 'Rebinding follows the accepted revision, even after a label-only change'
   session.output -[checkedBy]-> frameChecks.admission 'Refusal preserves the last input and revocation cancels publication'
+  session.window -[checkedBy]-> frameChecks.backpressure 'Withhold all releases during animation; one release admits only the latest intent'
   presentation.layout -[checkedBy]-> frameChecks.metrics 'Reuse flexible offers only while all negotiation inputs agree'
   paint.repair -[checkedBy]-> frameChecks.repaint 'Keep backing repair distinct from presentation damage'
   paint.raster -[checkedBy]-> frameChecks.repaint 'Preserve crop, order and occurrence translation across disjoint clips'
@@ -39,7 +44,7 @@ views {
   view frameVerification {
     #perspective-verification
     title 'Executable checks for each frame boundary'
-    include frameChecks.*, presentation.actions, session.output, presentation.layout,
+    include frameChecks.*, presentation.actions, session.output, session.window, presentation.layout,
             paint.repair, paint.raster, compute.pool, paint.bands
   }
 }

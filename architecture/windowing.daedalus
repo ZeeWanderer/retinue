@@ -134,7 +134,7 @@ model {
     }
     window = component 'Wayland surfaces and interaction' {
       #perspective-implementation #perspective-runtime
-      metadata { source 'src/wayland/window.cpp' interface 'src/wayland/wayland.cppm' tests 'test/wayland/wayland.cpp' compositor 'scripts/tests/wayland.sh' symbol ['fn retinue::wayland::Window::mount', 'fn retinue::wayland::Window::hide', 'fn retinue::wayland::Window::State::advance'] }
+      metadata { source 'src/wayland/window.cpp' build 'src/wayland/CMakeLists.txt' interface 'src/wayland/wayland.cppm' tests 'test/wayland/wayland.cpp' compositor 'scripts/tests/wayland.sh' symbol ['fn retinue::wayland::Window::mount', 'fn retinue::wayland::Window::hide', 'fn retinue::wayland::Window::State::advance', 'fn retinue::wayland::Window::State::available_slot', 'fn retinue::wayland::Window::watch'] }
       description 'Desktop toplevel and overlay layer roles, game activation, keyboard handoff, pointer frames, clipboard and IME. Both overlay layers use the utility namespace on Plasma to avoid compositor map/unmap animations. Other hosts retain application namespaces. Presentation permission is separate from buffer validity. Use the same edge geometry for cursor feedback and interactive resize. Acknowledge the latest configuration only after the previous writer has finished. Resize only released backing slots.'
     }
     keyboard = component 'Overlay keyboard lease' {
@@ -277,10 +277,11 @@ views {
   dynamic view clientWake {
     #perspective-runtime
     title 'Wake a mounted view only when due'
-    session.window -> presentation.region 'Read pending work and the earliest active timeline'
-    session.window -> session.loop 'Arm one deadline only if a frame can be admitted'
-    session.loop -> session.window 'Wake on a due deadline or newly granted frame credit'
-    session.window -> presentation.region 'Sample one time for the tree'
+    session.window -> session.loop 'Keep input, keyboard deadlines and writer completion independent of visual work'
+    session.window -> presentation.region 'With no writer, callback credit and one released or unused slot, read pending work and the active timeline'
+    session.window -> session.loop 'Arm visual deadlines only with that admission opportunity'
+    session.loop -> session.window 'Wake on deadlines, completion, frame callback or a buffer release; recheck admission'
+    session.window -> presentation.region 'Sample the newest intent once for the available slot'
     presentation.region -> presentation.updates 'Invalidate due timelines and actively interpolating bodies'
     presentation.updates -> presentation.region 'Mark readers and paths; drop clocks with retired owners'
     session.window -> session.pacing 'Offer changed output or sample an active transition with credit'
